@@ -8,13 +8,20 @@
  * - generateAiMenu：食谱库的一日菜单（无日期上下文）。
  */
 
+import type { AgentTool } from '@earendil-works/pi-agent-core'
+
 import type { AiModel, DailyTargets } from '@/types'
 import { dietService } from '@/services/dietService'
 import { mealLayoutFor } from '@/utils/programEngine'
 import { extractJsonObject, lastAssistantText } from './json'
 import { jsonArrayItems } from './streamExtract'
 import { RustAgent } from './rustAgent'
-import { buildAppAgentTools, findAppTool } from './tools/registry'
+
+/** 菜单生成只通过注入使用工具，避免 recipeGen ↔ tools/registry ↔ stores/program 的循环。 */
+export interface RecipeTooling {
+  tools: AgentTool[]
+  toolLabel: (name: string) => string
+}
 
 export interface AiMenuItem {
   label: string
@@ -111,13 +118,15 @@ export async function generateDayMenu(
   config: AiModel,
   ctx: DayMenuContext,
   stream?: MenuStreamHandlers,
+  tooling?: RecipeTooling,
 ): Promise<AiMenuResult> {
+  if (!tooling) throw new Error('菜单生成缺少工具上下文')
   const agent = new RustAgent({
     initialState: {
       systemPrompt: systemPrompt(ctx),
       modelPk: config.id,
       thinkingLevel: 'off',
-      tools: buildAppAgentTools(['search_food', 'get_food']),
+      tools: tooling.tools,
       messages: [],
     },
   })
@@ -147,7 +156,7 @@ export async function generateDayMenu(
         // 工具后模型重新输出最终答复：累积从头计，避免工具前零星文本混进协议流
         acc = ''
         mealCount = 0
-        let brief = findAppTool(e.toolName)?.label ?? e.toolName
+        let brief = tooling.toolLabel(e.toolName)
         try {
           const s = JSON.stringify(e.args) ?? ''
           if (s && s !== '{}') brief += ` ${s.length > 40 ? `${s.slice(0, 37)}…` : s}`
@@ -274,6 +283,7 @@ export async function generateAiMenu(
   config: AiModel,
   input: AiMenuInput,
   stream?: MenuStreamHandlers,
+  tooling?: RecipeTooling,
 ): Promise<AiMenuResult> {
   return generateDayMenu(
     config,
@@ -288,5 +298,6 @@ export async function generateAiMenu(
       dateNote: '',
     },
     stream,
+    tooling,
   )
 }

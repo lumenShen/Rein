@@ -23,7 +23,7 @@
 import { computed, watch } from 'vue'
 
 import { fmtKg } from '@/utils/format'
-import { router } from '@/router'
+import { appRouter } from '@/system/appRouter'
 import { sessionService } from '@/services/sessionService'
 import { trackingService } from '@/services/trackingService'
 import { useExerciseLibStore } from '@/stores/exerciseLib'
@@ -575,7 +575,7 @@ async function tick(): Promise<void> {
 async function openWorkout(target: 'run' | 'course'): Promise<void> {
   await init()
   try {
-    if (target === 'run') await router.push('/session/run')
+    if (target === 'run') await appRouter().push('/session/run')
     else if (kind.value === 'course') openImmersive() // 陈旧通知不至于把用户扔进空壳
   } catch (e) {
     // 跳转失败不该把异常抛回通知点按这条链（原生推送是无返回值的）

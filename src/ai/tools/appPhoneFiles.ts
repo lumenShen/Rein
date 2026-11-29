@@ -451,6 +451,3 @@ export const tools: AppTool[] = [
 ]
 
 export const appPhoneFilesTools = tools
-
-/** 与其它 app 工具文件一致的短名别名（registry 两种命名都能接）。 */
-export const phoneFilesTools = tools

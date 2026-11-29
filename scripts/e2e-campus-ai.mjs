@@ -390,7 +390,8 @@ async function main() {
     await evalJS(`location.hash = '#/campus/settings'`)
     await waitFor(`document.querySelector('h1')?.textContent === '课表配置与设置'`, 10000, '配置页挂载')
     await waitFor(`document.body.textContent.includes('AI 操作记录')`, 8000, '记录区出现')
-    // 记录是挂载后才去拉的（异步），所以这里要等它回来，而不是立刻数
+    // 记录列表在 SheetModal 内，open=false 时不会渲染；先打开抽屉再断言行。
+    await clickSel('.audit-card .link-row', '打开 AI 操作记录')
     await waitFor(`document.querySelectorAll('.audit li').length >= 1`, 8000, '记录行出现')
     const rows = await evalJS(`document.querySelectorAll('.audit li').length`)
     ok('设置页列出了 AI 的操作记录', rows >= 1, `${rows} 条`)

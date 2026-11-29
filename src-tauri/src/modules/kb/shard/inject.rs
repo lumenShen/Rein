@@ -205,12 +205,11 @@ pub fn select(
         let line_tokens = estimate_tokens(&line);
 
         // includeConversation 的独立上限：2 条 / 600 字符。
-        if c.shard.origin == "conversation" {
-            if conversation_count >= INJECT_CONVERSATION_MAX
-                || conversation_chars + line_chars > INJECT_CONVERSATION_CHARS
-            {
-                continue;
-            }
+        if c.shard.origin == "conversation"
+            && (conversation_count >= INJECT_CONVERSATION_MAX
+                || conversation_chars + line_chars > INJECT_CONVERSATION_CHARS)
+        {
+            continue;
         }
         // 按内容去重（锚点优先：它先进入 seen）。
         if !seen.insert(content.to_string()) {

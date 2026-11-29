@@ -244,7 +244,7 @@ fn validate(req: &TerminalRequest, opts: &TerminalOptions) -> Result<ResolvedInv
     validate_args(&req.args)?;
 
     let timeout_ms = req.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS);
-    if timeout_ms < MIN_TIMEOUT_MS || timeout_ms > MAX_TIMEOUT_MS {
+    if !(MIN_TIMEOUT_MS..=MAX_TIMEOUT_MS).contains(&timeout_ms) {
         return Err(bad_request(format!(
             "timeoutMs 必须在 {MIN_TIMEOUT_MS}..={MAX_TIMEOUT_MS} 之间"
         )));
@@ -517,8 +517,7 @@ fn validate_shell_script(args: &[String], cwd: &Path, roots: &[PathBuf]) -> Resu
             i += 1;
             break;
         }
-        if arg.starts_with('-') {
-            let flags = &arg[1..];
+        if let Some(flags) = arg.strip_prefix('-') {
             if flags.is_empty() || !flags.chars().all(|c| matches!(c, 'e' | 'u' | 'x' | 'E')) {
                 return Err(permission_denied(format!(
                     "shell 只允许执行允许目录内的脚本文件；不接受参数 {arg}"
@@ -713,7 +712,13 @@ fn execute(inv: ResolvedInvocation, opts: &TerminalOptions) -> Result<TerminalOu
                 let _ = std::fs::remove_file(path);
             }
             let err = spawn_error(&inv.program, error);
-            audit(opts, &inv, None, 0, false, Some(err.code()), "error", false);
+            audit(
+                opts,
+                &inv,
+                None,
+                0,
+                TerminalAuditStatus::Error(err.code()),
+            );
             return Err(err);
         }
     };
@@ -748,20 +753,16 @@ fn execute(inv: ResolvedInvocation, opts: &TerminalOptions) -> Result<TerminalOu
     let (stderr, err_cut) = render(stderr_bytes, stderr_truncated);
     let truncated = out_cut || err_cut;
 
-    let code = if timed_out {
-        Some("connected_app_timeout")
-    } else {
-        None
-    };
     let audited = audit(
         opts,
         &inv,
         exit_code,
         duration_ms,
-        timed_out,
-        code,
-        if timed_out { "error" } else { "allowed" },
-        !timed_out,
+        if timed_out {
+            TerminalAuditStatus::TimedOut
+        } else {
+            TerminalAuditStatus::Allowed
+        },
     );
 
     Ok(TerminalOutcome {
@@ -1372,6 +1373,12 @@ struct TerminalAuditEntry {
     summary: String,
 }
 
+enum TerminalAuditStatus {
+    Error(&'static str),
+    TimedOut,
+    Allowed,
+}
+
 static AUDIT_LOCK: Mutex<()> = Mutex::new(());
 
 /// 终端审计路径。与 `db::data_dir` 的桌面分支一致；`REIN_DATA_DIR` 隔离优先。
@@ -1421,13 +1428,15 @@ fn audit(
     invocation: &ResolvedInvocation,
     exit_code: Option<i32>,
     duration_ms: u64,
-    timed_out: bool,
-    code: Option<&'static str>,
-    decision: &str,
-    ok: bool,
+    status: TerminalAuditStatus,
 ) -> bool {
     let Some(path) = opts.audit_path.as_deref() else {
         return false;
+    };
+    let (timed_out, code, decision, ok) = match status {
+        TerminalAuditStatus::Error(code) => (false, Some(code), "error", false),
+        TerminalAuditStatus::TimedOut => (true, Some("connected_app_timeout"), "error", false),
+        TerminalAuditStatus::Allowed => (false, None, "allowed", true),
     };
     let entry = TerminalAuditEntry {
         at: chrono::Local::now().to_rfc3339(),

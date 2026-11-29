@@ -13,6 +13,7 @@ import { defineStore } from 'pinia'
 
 import { kbService } from '@/services/kbService'
 import { useModelsStore } from '@/stores/models'
+import { aiMemoryContext } from '@/stores/memoryBridge'
 import { runMemoryDream } from '@/ai/memoryDream'
 import type {
   MemoryInjectShard,
@@ -70,8 +71,7 @@ export const useMemoryStore = defineStore('memory', () => {
     const expect = expectChatId ?? null
     const stillOnChat = async (): Promise<boolean> => {
       if (!expect) return true
-      const { useAiStore } = await import('@/stores/ai')
-      return useAiStore().chatId === expect
+      return aiMemoryContext().chatId === expect
     }
     const now = Date.now()
     if (injectCache && injectCache.query === q && now - injectCache.at < INJECT_TTL_MS) {
@@ -109,8 +109,7 @@ export const useMemoryStore = defineStore('memory', () => {
    * 会话已切换/没有消息时不显示（避免把上一轮的卡片带到新会话）。
    */
   async function loadCardsForChat(chatId: string, lastUserText?: string): Promise<void> {
-    const { useAiStore } = await import('@/stores/ai')
-    const ai = useAiStore()
+    const ai = aiMemoryContext()
     if (ai.chatId && ai.chatId !== chatId) return
     if (ai.messages.length === 0) {
       cards.value = []
@@ -128,7 +127,7 @@ export const useMemoryStore = defineStore('memory', () => {
     }
     const injected = await injectForPrompt(text, chatId)
     // await 期间可能已切会话：晚到的卡片不能留在新会话顶部；注入失败/空结果也不留旧卡。
-    if (ai.chatId !== chatId || !injected) {
+    if (aiMemoryContext().chatId !== chatId || !injected) {
       cards.value = []
     }
   }
@@ -233,8 +232,7 @@ export const useMemoryStore = defineStore('memory', () => {
   /** 空闲时检查 Dream：busy/正在 Dream 时跳过；5 分钟内存节流；无模型不产生 run。 */
   async function maybeDreamOnIdle(): Promise<void> {
     if (dreaming.value) return
-    const { useAiStore } = await import('@/stores/ai')
-    if (useAiStore().busy) return
+    if (aiMemoryContext().busy) return
     const now = Date.now()
     if (now - lastIdleCheck < DREAM_IDLE_THROTTLE_MS) return
     lastIdleCheck = now

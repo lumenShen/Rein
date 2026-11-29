@@ -9,7 +9,7 @@
  * （takePending 一次性取走）。
  */
 
-import { router } from '@/router'
+import { appRouter } from '@/system/appRouter'
 import { shareService, type SharedFileMeta } from '@/services/shareService'
 
 export interface PendingShare {
@@ -51,6 +51,7 @@ async function takeAndRoute(): Promise<void> {
     const data = await shareService.shareRead(first.file)
     pending = { name: data.name, mime: data.mime, base64: data.dataBase64 }
     // 已在 AI 页时 query 不变不会触发页面 watch：先跳走再跳回（hash 路由轻量）
+    const router = appRouter()
     const target = { path: '/ai', query: { intent: 'share' } }
     if (router.currentRoute.value.path === '/ai' && router.currentRoute.value.query.intent === 'share') {
       await router.replace({ path: '/ai', query: {} })

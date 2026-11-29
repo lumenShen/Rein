@@ -14,10 +14,6 @@ use crate::error::{ReinError, Result};
 use super::super::models::ConnectedAppInvokeReply;
 use super::super::{fs_ops, paths};
 
-pub(crate) fn is_desktop_file_app(id: &str) -> bool {
-    paths::is_desktop_file_app(id)
-}
-
 fn bad_request(message: impl Into<String>) -> ReinError {
     ReinError::coded("connected_app_bad_request", message)
 }

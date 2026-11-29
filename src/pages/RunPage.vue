@@ -10,13 +10,16 @@ import HeartRateSheet from '@/components/health/HeartRateSheet.vue'
 import HeartRateSummary from '@/components/health/HeartRateSummary.vue'
 import HeartRateZoneMeter from '@/components/health/HeartRateZoneMeter.vue'
 import HoldToEnd from '@/components/run/HoldToEnd.vue'
+import OsmTileLayer from '@/components/run/OsmTileLayer.vue'
 import SegmentedControl from '@/components/common/SegmentedControl.vue'
 import { hrZoneMeta } from '@/config/hr'
 import { useHeartRateStore } from '@/stores/heartRate'
 import { useRunStore, fmtClock, fmtPace } from '@/stores/run'
 import { DISP_MIN_M, HERO_METER_MAX_M } from '@/stores/runGate'
 import { trackingService, type TrackingStatus } from '@/services/trackingService'
+import { warmOsmTileSource } from '@/services/osmTileSource'
 import { buildRunSummary, fmtDuration, type SplitRow } from '@/utils/runSummary'
+import { projectLocal } from '@/utils/osm'
 import { fmtDateCn, todayStr } from '@/utils/date'
 import { motionRich } from '@/system/motion'
 import { usePressGlow } from '@/composables/usePressGlow'
@@ -76,6 +79,9 @@ const preflightDegraded = ref(false)
 const manualKmText = ref<string | number>('')
 
 onMounted(async () => {
+  // 底图源预热与运动运行时并行：开跑前就把可用的 OSM 瓦片源选好，
+  // 首个落点抵达时直接出图，不必在轨迹出现后再等探测。
+  void warmOsmTileSource()
   // 先等运动系统运行时的启动接管（冷开直达本页时防竞态）；
   // 状态机已激活（收起后再进入 / 运行时已恢复）则原样展示，不重复恢复
   void refreshTrackStatus() // 与 whenReady 并行：冷开直达准备页也要能读到保活状态
@@ -551,8 +557,6 @@ const FIT_SCALE_MIN = 0.002
 /** 比例尺允许的渲染长度（CSS px）：太短读不出、太长喧宾夺主 */
 const SCALE_BAR_MIN_PX = 40
 const SCALE_BAR_MAX_PX = 120
-/** 每纬度米数（等距圆柱近似） */
-const M_LAT = 111_320
 /** 方向箭头：首枚离起点 56px，之后每 96px 一枚，最多 8 枚，两端各留 26px 不压标记 */
 const ARROW_START_PX = 56
 const ARROW_SPACING_PX = 96
@@ -598,13 +602,39 @@ const manualCam = ref<Cam | null>(null)
 /** 运动方向朝上的旋转角（度，EMA 平滑） */
 const headingDeg = ref(0)
 
-/** 局部米坐标（相对轨迹首点；首点不增不改 → 手动相机在世界系下稳定） */
+/**
+ * 局部米坐标（相对轨迹首点；首点不增不改 → 手动相机在世界系下稳定）。
+ *
+ * 投影与 OSM 瓦片同源（Web Mercator，见 utils/osm）：底图、轨迹、箭头与
+ * 比例尺落在同一个坐标系里。等距圆柱近似在 30km 以上的纵向跨度会与底图
+ * 错开几十米，长距离全览时能看出来。
+ */
 const trackMeters = computed(() => {
   const pts = r.trackPoints
   if (pts.length === 0) return null
   const o = pts[0]!
-  const kx = Math.cos((o.lat * Math.PI) / 180)
-  return pts.map((p) => ({ x: (p.lon - o.lon) * kx * M_LAT, y: -(p.lat - o.lat) * M_LAT }))
+  return pts.map((p) => projectLocal(o, p))
+})
+
+/** OSM 瓦片原点 = 轨迹首点；没有首个落点时整层不渲染，暗色网格继续兜底 */
+const mapOrigin = computed(() => {
+  const p = r.trackPoints[0]
+  return p ? { lat: p.lat, lon: p.lon } : null
+})
+
+/** 传入底图组件的可见窗口（从 canvas 的四字段里取子集） */
+const mapViewport = computed(() => ({
+  width: canvas.value.w,
+  winTop: canvas.value.winTop,
+  winH: canvas.value.winH,
+}))
+
+/** 至少一块瓦片已经落到画面上：才亮 OSM 署名（网格始终垫在底图之下） */
+const mapReady = ref(false)
+
+// 轨迹清空（新一次跑步）时底图组件会卸载；父层再兜一次状态，避免署名残留
+watch(mapOrigin, (v) => {
+  if (!v) mapReady.value = false
 })
 
 watch(trackMeters, (m) => {
@@ -825,6 +855,15 @@ const scaleBarStyle = computed(() => {
   const c = canvas.value
   return {
     right: `${c.pad}px`,
+    bottom: `${Math.max(c.pad, c.h - (c.winTop + c.winH) + c.pad)}px`,
+  }
+})
+
+/** OSM 署名：与比例尺同一条底边，落在画面左下角（抽屉上沿之上） */
+const osmAttrStyle = computed(() => {
+  const c = canvas.value
+  return {
+    left: `${c.pad}px`,
     bottom: `${Math.max(c.pad, c.h - (c.winTop + c.winH) + c.pad)}px`,
   }
 })
@@ -1149,11 +1188,22 @@ function bumpKm(delta: number): void {
     <section
       ref="heroEl"
       class="hero stage-dark"
+      :class="{ 'has-map': mapReady }"
       @pointerdown="onMapDown"
       @pointermove="onMapMove"
       @pointerup="onMapUp"
       @pointercancel="onMapUp"
     >
+      <!-- OSM 底图：铺在轨迹之下，与轨迹共用同一台相机（见 OsmTileLayer）。
+           没有首个落点时不渲染；瓦片全部失败时这一层自然消失，露出暗色网格。 -->
+      <OsmTileLayer
+        v-if="mapOrigin"
+        :origin="mapOrigin"
+        :cam="view.cam"
+        :viewport="mapViewport"
+        @ready-change="mapReady = $event"
+      />
+
       <!-- 画布坐标 = 整屏的 CSS px（viewBox 与实际尺寸 1:1，preserveAspectRatio=none）：
            线宽、半径、比例尺因此都是「屏幕上多少 px」的直接写法，不再被 slice 系数放大。
            轨迹照旧画满整屏（抽屉盖住下沿无妨），中心由 camera 钉在可见窗口中心。 -->
@@ -1187,6 +1237,15 @@ function bumpKm(delta: number): void {
         <i class="sb-bar" :style="{ width: `${scaleBar.px.toFixed(1)}px` }" />
         <span class="sb-label">{{ scaleBar.label }}</span>
       </div>
+
+      <!-- OSM 署名：只要底图露出来就必须在画面上（标准文案，不做本地化改写）。
+           纯文字、不拦截地图手势；版权页地址收进 title，避免外链把应用导航走。 -->
+      <span
+        v-if="mapReady"
+        class="osm-attr"
+        :style="osmAttrStyle"
+        title="地图数据 © OpenStreetMap 贡献者 · openstreetmap.org/copyright"
+      >© OpenStreetMap contributors</span>
 
       <header ref="sheadEl" class="shead row between">
         <button class="min" aria-label="收起运动模式" @click="minimize">
@@ -1625,12 +1684,15 @@ function bumpKm(delta: number): void {
   opacity: 1;
 }
 
-/* 底图网格：向右上渐隐 */
+/* 底图网格：向右上渐隐。它垫在 OSM 瓦片**下面**（z-index 0 < 瓦片 1），
+   瓦片缺失/未加载的位置会自然露出这层纹理，而不是一整块纯黑；
+   瓦片盖住时它完全不可见，所以不需要「有地图就隐藏网格」的状态。 */
 /* impeccable-disable-next-line codex-grid-background: trajectory map scale grid */
 .hero::before {
   content: '';
   position: absolute;
   inset: 0;
+  z-index: 0;
   background-image:
     linear-gradient(var(--hero-grid) 1px, transparent 1px),
     linear-gradient(90deg, var(--hero-grid) 1px, transparent 1px);
@@ -1642,6 +1704,7 @@ function bumpKm(delta: number): void {
 .hero .map {
   position: absolute;
   inset: 0;
+  z-index: 2;
   width: 100%;
   height: 100%;
 }
@@ -1739,6 +1802,24 @@ function bumpKm(delta: number): void {
   line-height: 1;
   letter-spacing: 0.5px;
   color: var(--hero-text-dim);
+  text-shadow: 0 1px 2px var(--scrim);
+}
+
+/* OSM 署名：地图数据必须有可见署名。小字压在画面左下角，与比例尺同一条底边 ——
+   两者是「这张图的尺子」与「这张图的来源」，落在同一水平线上但分居左右。
+   纯文字（pointer-events:none）：不抢地图手势，也不在 Tauri 里点出外链。 */
+.osm-attr {
+  position: absolute;
+  z-index: 4;
+  padding: var(--sp-2) var(--sp-6);
+  border-radius: var(--radius-xs);
+  background: rgba(0, 0, 0, 0.38);
+  color: var(--hero-text-dim);
+  font-size: var(--fs-micro);
+  line-height: 1.3;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  pointer-events: none;
   text-shadow: 0 1px 2px var(--scrim);
 }
 

@@ -69,14 +69,6 @@ fn fetch_messages(
     Ok(rows)
 }
 
-fn exists_seq_before(conn: &Connection, chat_id: &str, seq: i64) -> Result<bool> {
-    Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM ai_chat_messages WHERE chat_id = ?1 AND seq < ?2)",
-        params![chat_id, seq],
-        |r| r.get(0),
-    )?)
-}
-
 fn exists_seq_at_or_after(conn: &Connection, chat_id: &str, seq: i64) -> Result<bool> {
     Ok(conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM ai_chat_messages WHERE chat_id = ?1 AND seq >= ?2)",

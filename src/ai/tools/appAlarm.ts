@@ -139,6 +139,5 @@ export const alarmTools: AppTool[] = [
   }),
 ]
 
-/** registry 使用的别名（与 ask 约定的 `tools` 同一份数组）。 */
+/** registry 使用的短名导出。 */
 export const tools = alarmTools
-export const appAlarmTools = alarmTools

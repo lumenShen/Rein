@@ -8,6 +8,8 @@ import { aiService } from '@/services/aiService'
 import { dietService } from '@/services/dietService'
 import { kbService } from '@/services/kbService'
 import { useMemoryStore } from '@/stores/memory'
+import { bindPagingAiStore } from '@/stores/chatPagingBridge'
+import { bindAiMemoryContext } from '@/stores/memoryBridge'
 import { useDietStore } from '@/stores/diet'
 import { useNutritionStore } from '@/stores/nutrition'
 import { useModelsStore } from '@/stores/models'
@@ -15,6 +17,7 @@ import { hasImage, getEntry, registerImage, registerSourceImage, resetChat, setA
 import { chatStreamView } from '@/ai/streamExtract'
 import { createStreamAggregator } from '@/ai/streamBubbles'
 import { toParsedItems, type ModelFoodRow } from '@/ai/foodMatch'
+import { fromStoredChatMessage, legacyCallToProcess } from '@/ai/chatMessage'
 import { buildCardStateBlock, MAX_MEMOS } from '@/ai/cardState'
 import { listCardOutcomes, recordCardOutcome } from '@/ai/cardOutcomes'
 import { findAppTool, resolveToolPlan } from '@/ai/tools/registry'
@@ -28,14 +31,12 @@ import { todayStr } from '@/utils/date'
 import { voiceService } from '@/services/voiceService'
 import type {
   AiChat,
-  AiChatMessage,
   AiChatMessageInput,
   AiDocMeta,
   AiMessage,
   KbEntry,
   MealType,
   ParsedFoodItem,
-  ProcessSegment,
   ProcessToolCall,
   TargetAdjustProposal,
   ToolCallRecord,
@@ -212,23 +213,6 @@ function legacyToolRecord(c: ProcessToolCall): ToolCallRecord {
   }
 }
 
-/** 旧版持久化记录 → 过程段工具调用（历史恢复用） */
-function legacyCallToProcess(t: ToolCallRecord, i: number, msgId: string): ProcessToolCall {
-  return {
-    callId: t.zoomId ?? `tc-${msgId}-${i}`,
-    toolName: t.label || t.name,
-    rawName: t.name,
-    arguments: t.argsBrief,
-    result: t.resultBrief,
-    isError: t.status === 'error',
-    pending: false,
-    ...(t.resultImage ? { resultImage: t.resultImage } : {}),
-    ...(t.zoomId
-      ? { zoomId: t.zoomId, zoomW: t.zoomW, zoomH: t.zoomH, ...(t.zoomRect ? { zoomRect: t.zoomRect } : {}) }
-      : {}),
-  }
-}
-
 export const useAiStore = defineStore('ai', () => {
   const toast = useToast()
   const messages = ref<AiMessage[]>([])
@@ -337,76 +321,6 @@ export const useAiStore = defineStore('ai', () => {
     void aiService.aiChatAppend(chatId.value, toInput(m))
   }
 
-  function fromStored(s: AiChatMessage): AiMessage {
-    const m: AiMessage = {
-      id: s.id,
-      role: s.role,
-      kind: s.kind,
-      at: s.createdAt,
-      // 分页字段随历史一起恢复：冷启动全量加载（ai_chat_messages）与
-      // 分页（ai_chat_page）必须给出同一个 anchor，段构建/跳转才不会漂移。
-      seq: s.seq,
-      anchorId: s.anchorId ?? undefined,
-    }
-    if (s.text) m.text = s.text
-    if (s.imageBase64) {
-      m.imageBase64 = s.imageBase64
-      m.mime = s.mime ?? 'image/jpeg'
-    }
-    if (s.payload) {
-      try {
-        const p = JSON.parse(s.payload) as {
-          items?: AiMessage['items']
-          source?: AiMessage['source']
-          committedAt?: string | null
-          mealType?: AiMessage['mealType']
-          proposal?: AiMessage['proposal']
-          thinking?: string
-          thinkingSec?: number
-          segments?: ProcessSegment[]
-          quote?: string
-          calls?: ToolCallRecord[]
-          doc?: AiDocMeta
-          images?: AiMessage['images']
-          imgNote?: string
-          voice?: AiMessage['voiceMeta']
-          files?: KbEntry[]
-        }
-        if (s.kind === 'food-parse') {
-          m.items = p.items
-          m.source = p.source
-          if (p.committedAt) m.committed = true
-          if (p.mealType) m.mealType = p.mealType
-          if (p.proposal) m.proposal = p.proposal
-          if (p.thinking) m.thinking = p.thinking
-        } else if (p.thinking) {
-          m.thinking = p.thinking
-        }
-        if (s.kind === 'tools' && p.calls) m.toolCalls = p.calls
-        if (p.segments?.length) m.segments = p.segments
-        if (typeof p.thinkingSec === 'number') m.thinkingSec = p.thinkingSec
-        if (p.quote) m.quoteText = p.quote
-        if (p.doc) m.doc = p.doc
-        if (p.images) m.images = p.images
-        if (p.imgNote) m.imgNote = p.imgNote
-        if (p.voice) m.voiceMeta = p.voice
-        if (p.files?.length) m.files = p.files
-      } catch {
-        /* 损坏的历史 payload 忽略，卡片仍可展示文本 */
-      }
-    }
-    // 旧格式（无 payload.segments）补出过程段：推理在前、工具在后，供统一渲染与放大镜注册
-    if (!m.segments?.length) {
-      const segs: ProcessSegment[] = []
-      if (m.thinking) segs.push({ kind: 'reasoning', text: m.thinking })
-      for (const [i, t] of (m.toolCalls ?? []).entries()) {
-        segs.push({ kind: 'tool', call: legacyCallToProcess(t, i, m.id) })
-      }
-      if (segs.length > 0) m.segments = segs
-    }
-    return m
-  }
-
   /** 启动载入：取最近会话（无则新建），并恢复其消息 */
   async function init(): Promise<void> {
     if (loaded.value) return
@@ -420,7 +334,7 @@ export const useAiStore = defineStore('ai', () => {
         await aiService.aiChatEnsure(chatId.value, null)
         chats.value = await aiService.aiChatList()
       }
-      messages.value = (await aiService.aiChatMessages(chatId.value)).map(fromStored)
+      messages.value = (await aiService.aiChatMessages(chatId.value)).map(fromStoredChatMessage)
       resetStreaming()
       restoreBubbleMetaFromHistory()
       attachChatContext(chatId.value, messages.value)
@@ -560,7 +474,7 @@ export const useAiStore = defineStore('ai', () => {
     scheduleMemoryExtraction(chatId.value, messages.value)
     chatId.value = id
     try {
-      messages.value = (await aiService.aiChatMessages(id)).map(fromStored)
+      messages.value = (await aiService.aiChatMessages(id)).map(fromStoredChatMessage)
       resetStreaming()
       restoreBubbleMetaFromHistory()
       attachChatContext(id, messages.value)
@@ -577,8 +491,8 @@ export const useAiStore = defineStore('ai', () => {
    *
    * 不重置会留下上一轮的 `hasMoreAfter/nextAfterSeq`：清空后新发的消息没有 seq，
    * 下一次 `loadNewer` 会把它们当成「更早的页」再 append 一遍；切会话时旧游标
-   * 还可能让 `loadTail` 的响应被 `requestedChatId` 提前认领。动态引入避免
-   * ai ↔ chatPaging 的静态循环依赖。
+   * 还可能让 `loadTail` 的响应被 `requestedChatId` 提前认领。分页 store 按需加载，
+   * 避免把分页状态机带到首屏主包。
    */
   async function resetPaging(reloadTail: boolean): Promise<void> {
     const { useChatPagingStore } = await import('@/stores/chatPaging')
@@ -963,8 +877,7 @@ export const useAiStore = defineStore('ai', () => {
     // 发送必须基于会话尾部：用户可能刚「查看原文」跳到旧 anchor，分页窗口被
     // around 页整体替换。不先对齐尾页的话，本轮 history 只剩旧页，且之后
     // loadNewer 会把中间消息追加到新消息之后（数组不再按 seq 有序）。
-    // 动态引入避免 ai ↔ chatPaging 的静态循环依赖。
-    // 对齐有一次异步 IPC：先占住 busy，期间不能被另一次发送插进来。
+    // 分页 store 按需加载；对齐有一次异步 IPC，先占住 busy，期间不能被另一次发送插进来。
     const sendChatId = chatId.value
     busy.value = true
     try {
@@ -1356,6 +1269,19 @@ export const useAiStore = defineStore('ai', () => {
     if (p?.changes.length) recordCardOutcome('target-adjust', '放弃了 AI 目标调整建议 —— 目标未改动')
     targetProposal.value = null
   }
+
+  bindPagingAiStore({
+    get messages() { return messages.value },
+    set messages(next) { messages.value = next },
+    get busy() { return busy.value },
+    get chatId() { return chatId.value },
+    init,
+  })
+  bindAiMemoryContext(() => ({
+    chatId: chatId.value,
+    messages: messages.value,
+    busy: busy.value,
+  }))
 
   return {
     messages,

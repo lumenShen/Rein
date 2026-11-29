@@ -22,5 +22,3 @@ pub mod inject;
 pub mod model;
 pub mod retrieve;
 pub mod store;
-
-pub use model::*;

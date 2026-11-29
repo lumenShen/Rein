@@ -149,7 +149,6 @@ export function scheduleRounds(
       used += b.min
       const lastFocus = available - used
       rounds.push({ focusMin: lastFocus, breakAfterMin: null, longBreak: false })
-      used += lastFocus
       break
     }
     // 这颗就是最后一颗，不再排收尾休息

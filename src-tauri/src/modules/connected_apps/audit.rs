@@ -93,6 +93,7 @@ pub fn now_iso() -> String {
 }
 
 /// 键名脱敏（值替换 `***`）；只处理对象/数组的浅层递归。
+#[cfg(test)]
 pub fn redact(value: &Value) -> Value {
     match value {
         Value::Object(map) => {

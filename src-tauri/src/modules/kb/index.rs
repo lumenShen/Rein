@@ -52,6 +52,7 @@ pub(crate) fn content_hash(parts: &[&str]) -> String {
 ///    启动都白写 1.4k 次 + 放大 WAL；
 /// 2. `listing` 把 `kb_docs.updated_at` 当「最近更新时间」显示并按它排序 —— 每次启动
 ///    全库时间戳被刷成「刚刚」，关于你 → 文件夹里所有派生文件的排序与时间都失真。
+///
 /// 内容没变就没有「更新」可言，不写才是对的。
 pub fn upsert_doc(
     conn: &Connection,

@@ -391,7 +391,7 @@ pub(crate) fn validate(
                 .get("content")
                 .and_then(Value::as_str)
                 .ok_or_else(|| InvalidCall::bad("content 必须是字符串"))?;
-            let content_bytes = content.as_bytes().len();
+            let content_bytes = content.len();
             if content_bytes > MAX_WRITE_BYTES {
                 return Err(InvalidCall::too_large(format!(
                     "写入内容超过 1MB（{content_bytes} 字节）"

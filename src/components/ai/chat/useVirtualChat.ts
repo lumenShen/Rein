@@ -126,7 +126,7 @@ export function useVirtualChat(options: VirtualChatOptions): VirtualChat {
   /** 前缀和：offsets[i] = 段 i 的顶部；offsets[n] = 总高 */
   const offsets = computed<number[]>(() => {
     // 读 version 以便 delete/清空时即使 Map 引用不变也重算
-    heightVersion.value
+    void heightVersion.value
     const segs = segments.value
     const out = new Array<number>(segs.length + 1)
     out[0] = 0

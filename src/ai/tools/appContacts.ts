@@ -229,4 +229,3 @@ export const contactsTools: AppTool[] = [
 ]
 
 export const tools = contactsTools
-export const appContactsTools = contactsTools

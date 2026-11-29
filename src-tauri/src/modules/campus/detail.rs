@@ -50,7 +50,7 @@ fn pick_activity(
         weekday.map_or(true, |w| a.weekday == Some(w))
             && start_unit.map_or(true, |u| a.start_unit == Some(u))
     };
-    let in_week = |a: &&TimetableActivity| week.map_or(false, |w| a.week_indexes.contains(&w));
+    let in_week = |a: &&TimetableActivity| week.is_some_and(|w| a.week_indexes.contains(&w));
     if let Some(a) = activities.iter().filter(slot).find(|a| in_week(a)) {
         return Some(a);
     }

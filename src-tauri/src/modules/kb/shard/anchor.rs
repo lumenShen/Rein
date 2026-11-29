@@ -23,7 +23,7 @@ use crate::modules::kb::chunk::chunk_text;
 use super::model::SHARD_MAX_CHARS;
 
 /// `process_extract` 需要的 anchor 行（§3.2 第 1 步的 SELECT）。
-/// 不携带 `image_base64`；`payload` 用于提取 thinking/segments。
+/// 不携带 `image_base64`；thinking/segments 从回合消息的 payload 提取。
 #[derive(Debug, Clone)]
 pub struct AnchorRow {
     pub id: String,
@@ -31,7 +31,6 @@ pub struct AnchorRow {
     pub seq: i64,
     pub kind: String,
     pub text: Option<String>,
-    pub payload: Option<String>,
     pub created_at: String,
 }
 
@@ -51,10 +50,11 @@ pub fn is_terminal_assistant(role: &str, kind: &str, text: Option<&str>) -> bool
 /// 当前会话的 anchor（每回合一条；`anchor_id = id` 的 assistant 消息）（附录 C）。
 ///
 /// 返回 seq 最大的那条：即最近一个回合的 anchor。
+#[cfg(test)]
 pub fn current_anchor(conn: &Connection, chat_id: &str) -> Result<Option<AnchorRow>> {
     let row = conn
         .query_row(
-            "SELECT id, chat_id, seq, kind, text, payload, created_at
+            "SELECT id, chat_id, seq, kind, text, created_at
              FROM ai_chat_messages
              WHERE chat_id = ?1 AND role = 'assistant' AND anchor_id = id
              ORDER BY seq DESC LIMIT 1",
@@ -66,8 +66,7 @@ pub fn current_anchor(conn: &Connection, chat_id: &str) -> Result<Option<AnchorR
                     seq: r.get(2)?,
                     kind: r.get(3)?,
                     text: r.get(4)?,
-                    payload: r.get(5)?,
-                    created_at: r.get(6)?,
+                    created_at: r.get(5)?,
                 })
             },
         )
@@ -81,7 +80,7 @@ pub fn current_anchor(conn: &Connection, chat_id: &str) -> Result<Option<AnchorR
 pub fn anchor_row(conn: &Connection, anchor_id: &str) -> Result<Option<AnchorRow>> {
     let row = conn
         .query_row(
-            "SELECT id, chat_id, seq, kind, text, payload, created_at
+            "SELECT id, chat_id, seq, kind, text, created_at
              FROM ai_chat_messages
              WHERE id = ?1 AND anchor_id = id AND role = 'assistant'",
             [anchor_id],
@@ -92,8 +91,7 @@ pub fn anchor_row(conn: &Connection, anchor_id: &str) -> Result<Option<AnchorRow
                     seq: r.get(2)?,
                     kind: r.get(3)?,
                     text: r.get(4)?,
-                    payload: r.get(5)?,
-                    created_at: r.get(6)?,
+                    created_at: r.get(5)?,
                 })
             },
         )
@@ -359,8 +357,7 @@ pub fn backfill_missing(conn: &Connection, recent_days: i64) -> Result<i64> {
             }
             let existing = turn
                 .iter()
-                .filter(|m| m.anchor_id.as_deref() == Some(m.id.as_str()))
-                .last()
+                .rfind(|m| m.anchor_id.as_deref() == Some(m.id.as_str()))
                 .map(|m| m.id.clone());
             let anchor = if let Some(existing) = existing {
                 // 回合已有 anchor（live 路径打过标）：新同步进来的 NULL 行继承它，不移动 anchor。
@@ -586,7 +583,6 @@ mod tests {
             seq: 4,
             kind: "text".into(),
             text: Some("回答".into()),
-            payload: None,
             created_at: "2026-01-02T00:00:00+00:00".into(),
         };
         let msg = |id: &str, seq: i64, role: &str, payload: Option<&str>| AiChatMessage {

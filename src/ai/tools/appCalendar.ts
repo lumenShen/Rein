@@ -289,4 +289,3 @@ export const calendarTools: AppTool[] = [
 ]
 
 export const tools = calendarTools
-export const appCalendarTools = calendarTools

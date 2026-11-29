@@ -16,120 +16,15 @@ import { ref } from 'vue'
 import { defineStore } from 'pinia'
 
 import { aiService, type AiChatPage } from '@/services/aiService'
-import { useAiStore } from '@/stores/ai'
+import { fromStoredChatMessage } from '@/ai/chatMessage'
+import { pagingAiStore } from './chatPagingBridge'
 import type {
   AiChatMessage,
-  AiDocMeta,
   AiMessage,
-  KbEntry,
-  ProcessSegment,
-  ProcessToolCall,
-  ToolCallRecord,
 } from '@/types'
 
 /** 一页 16 个完整回合：覆盖 sendText 的 16 条历史、24 条抽取、6 张食物卡、3 条纪要 */
 export const PAGE_TURNS = 16
-
-/** E 域在 stores/ai.ts 暴露的分页接口（未合并时全部可缺省） */
-interface PagingAiStore {
-  messages: AiMessage[]
-  busy: boolean
-  chatId: string
-  init(): Promise<void>
-  mapStored?: (rows: AiChatMessage[]) => AiMessage[]
-  replaceMessages?: (next: AiMessage[]) => void
-  prependMessages?: (older: AiMessage[]) => void
-  appendMessages?: (next: AiMessage[]) => void
-}
-
-function pagingAi(): PagingAiStore {
-  return useAiStore() as unknown as PagingAiStore
-}
-
-/* ---------- 未合并 E 域时的最小 fromStored ---------- */
-
-function legacyCallToProcess(t: ToolCallRecord, i: number, msgId: string): ProcessToolCall {
-  return {
-    callId: t.zoomId ?? `tc-${msgId}-${i}`,
-    toolName: t.label || t.name,
-    rawName: t.name,
-    arguments: t.argsBrief,
-    result: t.resultBrief,
-    isError: t.status === 'error',
-    pending: false,
-    ...(t.resultImage ? { resultImage: t.resultImage } : {}),
-    ...(t.zoomId
-      ? { zoomId: t.zoomId, zoomW: t.zoomW, zoomH: t.zoomH, ...(t.zoomRect ? { zoomRect: t.zoomRect } : {}) }
-      : {}),
-  }
-}
-
-function fallbackFromStored(s: AiChatMessage): AiMessage {
-  // 分页字段：Rust 的 ai_chat_page 已返回 seq 与 anchor_id，直接带上，
-  // 段构建/跳转的落点才与后端一致。
-  const m: AiMessage = {
-    id: s.id,
-    role: s.role,
-    kind: s.kind,
-    at: s.createdAt,
-    seq: s.seq,
-    anchorId: s.anchorId ?? undefined,
-  }
-  if (s.text) m.text = s.text
-  if (s.imageBase64) {
-    m.imageBase64 = s.imageBase64
-    m.mime = s.mime ?? 'image/jpeg'
-  }
-  if (s.payload) {
-    try {
-      const p = JSON.parse(s.payload) as {
-        items?: AiMessage['items']
-        source?: AiMessage['source']
-        committedAt?: string | null
-        mealType?: AiMessage['mealType']
-        proposal?: AiMessage['proposal']
-        thinking?: string
-        thinkingSec?: number
-        segments?: ProcessSegment[]
-        quote?: string
-        calls?: ToolCallRecord[]
-        doc?: AiDocMeta
-        images?: AiMessage['images']
-        imgNote?: string
-        voice?: AiMessage['voiceMeta']
-        files?: KbEntry[]
-      }
-      if (s.kind === 'food-parse') {
-        m.items = p.items
-        m.source = p.source
-        if (p.committedAt) m.committed = true
-        if (p.mealType) m.mealType = p.mealType
-        if (p.proposal) m.proposal = p.proposal
-        if (p.thinking) m.thinking = p.thinking
-      } else if (p.thinking) {
-        m.thinking = p.thinking
-      }
-      if (s.kind === 'tools' && p.calls) m.toolCalls = p.calls
-      if (p.segments?.length) m.segments = p.segments
-      if (typeof p.thinkingSec === 'number') m.thinkingSec = p.thinkingSec
-      if (p.quote) m.quoteText = p.quote
-      if (p.doc) m.doc = p.doc
-      if (p.images) m.images = p.images
-      if (p.imgNote) m.imgNote = p.imgNote
-      if (p.voice) m.voiceMeta = p.voice
-      if (p.files?.length) m.files = p.files
-    } catch {
-      /* 损坏的 payload 忽略；文本仍可读 */
-    }
-  }
-  if (!m.segments?.length) {
-    const segs: ProcessSegment[] = []
-    if (m.thinking) segs.push({ kind: 'reasoning', text: m.thinking })
-    for (const [i, t] of (m.toolCalls ?? []).entries()) segs.push({ kind: 'tool', call: legacyCallToProcess(t, i, m.id) })
-    if (segs.length > 0) m.segments = segs
-  }
-  return m
-}
 
 export const useChatPagingStore = defineStore('chatPaging', () => {
   const ready = ref(false)
@@ -155,18 +50,18 @@ export const useChatPagingStore = defineStore('chatPaging', () => {
   let requestedChatId: string | null = null
 
   function mapRows(rows: AiChatMessage[]): AiMessage[] {
-    const s = pagingAi()
-    return s.mapStored ? s.mapStored(rows) : rows.map(fallbackFromStored)
+    const s = pagingAiStore()
+    return s.mapStored ? s.mapStored(rows) : rows.map(fromStoredChatMessage)
   }
 
   function replaceMessages(next: AiMessage[]): void {
-    const s = pagingAi()
+    const s = pagingAiStore()
     if (s.replaceMessages) s.replaceMessages(next)
     else s.messages = next
   }
 
   function prependMessages(older: AiMessage[]): void {
-    const s = pagingAi()
+    const s = pagingAiStore()
     // 按 id 去重：分页边界可能重叠（撤回留洞、并发写入），重复前插会让同一条
     // 消息渲染两次并进入模型 history。
     const seen = new Set(s.messages.map((m) => m.id))
@@ -181,7 +76,7 @@ export const useChatPagingStore = defineStore('chatPaging', () => {
   }
 
   function appendMessages(next: AiMessage[]): void {
-    const s = pagingAi()
+    const s = pagingAiStore()
     // 按 id 去重；同一条消息已在 store 里时补齐后端才有的 seq/anchorId
     // （本地发送的消息没有这两个字段），但不重复入列。
     const byId = new Map(s.messages.map((m) => [m.id, m] as const))
@@ -242,7 +137,7 @@ export const useChatPagingStore = defineStore('chatPaging', () => {
     const p = (async () => {
       try {
         const page = await aiService.aiChatPage(chatId, null, null, PAGE_TURNS)
-        if (gen !== generation || pagingAi().chatId !== chatId) return
+        if (gen !== generation || pagingAiStore().chatId !== chatId) return
         replaceMessages(mapRows(page.messages))
         applyCursors(page)
         ready.value = true
@@ -250,7 +145,7 @@ export const useChatPagingStore = defineStore('chatPaging', () => {
         if (gen !== generation) return
         fail(e)
         // 失败时不要清掉可能已经存在的全量消息（旧 init 路径），只把空会话标为就绪
-        if (pagingAi().messages.length === 0) replaceMessages([])
+        if (pagingAiStore().messages.length === 0) replaceMessages([])
         ready.value = true
       } finally {
         if (token === tailToken) loadingTail.value = false
@@ -266,7 +161,7 @@ export const useChatPagingStore = defineStore('chatPaging', () => {
 
   /** 向上加载更早一页。返回是否真的插入了消息。 */
   async function loadOlder(): Promise<boolean> {
-    const s = pagingAi()
+    const s = pagingAiStore()
     if (!s.chatId || s.busy || loadingBefore.value) return false
     if (requestedChatId !== s.chatId) {
       // 当前窗口不属于这个会话（例如旧路径 selectChat 刚切过来）：先对齐尾页
@@ -300,7 +195,7 @@ export const useChatPagingStore = defineStore('chatPaging', () => {
 
   /** 向下加载更新的一页（around 跳转后用户继续往下读）。 */
   async function loadNewer(): Promise<boolean> {
-    const s = pagingAi()
+    const s = pagingAiStore()
     if (!s.chatId || s.busy || loadingAfter.value) return false
     if (requestedChatId !== s.chatId) return false
     if (!hasMoreAfter.value) return false
@@ -334,7 +229,7 @@ export const useChatPagingStore = defineStore('chatPaging', () => {
    */
   async function jumpToAnchor(messageId: string): Promise<string | null> {
     if (!messageId) return null
-    const s = pagingAi()
+    const s = pagingAiStore()
     if (s.messages.some((m) => m.id === messageId)) return messageId
     if (s.busy || !s.chatId) return null
     const chat = s.chatId
@@ -359,7 +254,7 @@ export const useChatPagingStore = defineStore('chatPaging', () => {
     started.value = true
     loadingTail.value = true
     try {
-      const s = pagingAi()
+      const s = pagingAiStore()
       await s.init()
       if (ready.value) return
       if (s.messages.length > 0) {
@@ -382,7 +277,7 @@ export const useChatPagingStore = defineStore('chatPaging', () => {
       started.value = true
       loadingTail.value = true
       try {
-        const s = pagingAi()
+        const s = pagingAiStore()
         await s.init()
         if (ready.value) return
         if (s.messages.length > 0) {
@@ -409,7 +304,7 @@ export const useChatPagingStore = defineStore('chatPaging', () => {
    * 发送语义永远是「接着最近一轮说」，所以先把窗口拉回尾页。
    */
   async function alignToTail(): Promise<void> {
-    const s = pagingAi()
+    const s = pagingAiStore()
     if (!s.chatId) return
     if (!ready.value) {
       await ensureReady()
@@ -428,7 +323,7 @@ export const useChatPagingStore = defineStore('chatPaging', () => {
    * 这里只兜住「未合并时旧 selectChat 直接全量加载」的路径，避免游标停留在旧会话。
    */
   async function syncChat(): Promise<void> {
-    const s = pagingAi()
+    const s = pagingAiStore()
     if (!s.chatId || s.busy) return
     if (requestedChatId === s.chatId) return
     await loadTail(s.chatId)

@@ -36,7 +36,7 @@ import {
   type CheckedRow,
   type ShoppingDay,
 } from '@/utils/shoppingList'
-import type { AiMenuMeal } from '@/ai/recipeGen'
+import type { AiMenuMeal, RecipeTooling } from '@/ai/recipeGen'
 import type { ProgramAdjustment, ProgramChange, ProgramPlan, ProgramRecord } from '@/types'
 
 export const DEFAULT_PROGRAM_WEEKS = 4
@@ -296,6 +296,7 @@ export const useProgramStore = defineStore('program', () => {
     record: ProgramRecord,
     date: string,
     onStatus?: (status: string) => void,
+    tooling?: RecipeTooling,
   ): Promise<AiMenuMeal[]> {
     const n = useNutritionStore()
     if (!n.profile) await n.loadProfile()
@@ -331,6 +332,7 @@ export const useProgramStore = defineStore('program', () => {
         dateNote: date,
       },
       onStatus ? { onTool: onStatus } : undefined,
+      tooling,
     )
 
     await programService.setProgramMeals(record.id, date, JSON.stringify(res.meals))

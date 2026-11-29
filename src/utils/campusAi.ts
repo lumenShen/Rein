@@ -9,7 +9,7 @@
  * 而「我猜是会话过期了」这种预设会把判断带偏（真因常常是教务改了接口）。
  */
 
-import { router } from '@/router'
+import { appRouter } from '@/system/appRouter'
 import { useAiStore } from '@/stores/ai'
 import { grabStatusMeta } from '@/stores/courseSelect'
 import type { GrabState, GrabTask } from '@/types'
@@ -108,6 +108,6 @@ export function askAiForGrabRescue(state: GrabState | null): void {
       ? grabRescuePrompt(state)
       : '【抢课排障】抢课页现在读不到引擎状态（campus_grab_state 没返回），请你先看现场（campus_status）判断是哪里断了，再动手。',
   )
-  // 直接拿 router 实例：这个函数从点击回调里调，那里没有组件实例可用 `useRouter()`
-  void router.push({ name: 'ai' })
+  // 从点击回调里调，没有组件实例可用 useRouter()；appRouter 是 main 绑定后的运行时桥
+  void appRouter().push({ name: 'ai' })
 }

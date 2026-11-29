@@ -1,8 +1,8 @@
 //! shard 持久化：CRUD、异步 jobs、legacy 回填、conversation 抽取与跨设备对账（§2.4 / §3）。
 //!
 //! 附录 A 把面向 B/C 的关键函数集中列在 `store`；实现上：
-//! - 历史追加的实际入口是 `history::append`，`store::append_history` 保留附录 A 的门面签名；
-//! - `backfill_missing` 的实现在 `anchor`（§10 A），这里再导出以保持附录 A 的调用路径。
+//! - 历史追加的实际入口是 `history::append`；
+//! - `backfill_missing` 的实现在 `anchor`（§10 A）。
 //!
 //! 事务与级联纪律：
 //! - `memory_shard_history` 的 FK 级联在 `PRAGMA foreign_keys=OFF` 的迁移窗口/测试连接上不生效，
@@ -24,7 +24,6 @@ use super::decay;
 use super::history;
 use super::model::MemoryShard;
 
-pub use super::anchor::backfill_missing;
 pub use super::model::ShardParams;
 
 /// 全库 shard 软上限；只卡 conversation 写入（§3.2 第 6 步 / §3.5）。
@@ -304,6 +303,7 @@ pub fn insert_shard(tx: &Transaction<'_>, new: NewShard<'_>) -> Result<i64> {
 ///   否则 FK `ON DELETE SET NULL` 会把旧 shards 的 `consolidated_into` 清空，
 ///   让它们重新出现在列表/检索里；
 /// - history、embed job、`kb_docs` 镜像都显式清理（FK 级联在 `foreign_keys=OFF` 时不生效）。
+#[cfg(test)]
 pub fn delete_shard(conn: &Connection, id: i64) -> Result<bool> {
     let tx = conn.unchecked_transaction()?;
     let exists: Option<i64> = tx
@@ -331,6 +331,7 @@ pub fn delete_shard(conn: &Connection, id: i64) -> Result<bool> {
     Ok(true)
 }
 
+#[cfg(test)]
 fn delete_one_shard_tx(tx: &Transaction<'_>, id: i64) -> Result<()> {
     tx.execute(
         "DELETE FROM memory_jobs WHERE kind = 'embed' AND ref_id = CAST(?1 AS TEXT)",
@@ -355,6 +356,7 @@ fn delete_one_shard_tx(tx: &Transaction<'_>, id: i64) -> Result<()> {
 }
 
 /// 三态计数 `(active, dormant, archived, total)`，不含已合并 shard（stats 用）。
+#[cfg(test)]
 pub fn state_counts(conn: &Connection) -> Result<(i64, i64, i64, i64)> {
     let counts = conn.query_row(
         "SELECT
@@ -367,13 +369,6 @@ pub fn state_counts(conn: &Connection) -> Result<(i64, i64, i64, i64)> {
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )?;
     Ok(counts)
-}
-
-/// 追加 history（birth/search_hit/manual_*/dream_*）；`false` = 幂等跳过（§4.3 / 附录 A）。
-///
-/// 实现转调 `history::append`；签名保留附录 A 的 `store` 门面。
-pub fn append_history(tx: &Transaction<'_>, shard_id: i64, ev: NewHistory<'_>) -> Result<bool> {
-    history::append(tx, shard_id, ev)
 }
 
 /// 与 history 同事务更新 shard 的 stability / last_event_at / state 缓存（§4.3 / 附录 A）。
@@ -724,7 +719,7 @@ pub fn process_extract(conn: &Connection, anchor_id: &str) -> Result<i64> {
         _ => false,
     };
     if !readable {
-        delete_anchor_shards_tx(&tx, Some(&anchor.chat_id), &[anchor.id.clone()])?;
+        delete_anchor_shards_tx(&tx, Some(&anchor.chat_id), std::slice::from_ref(&anchor.id))?;
         delete_extract_job(&tx, anchor_id)?;
         tx.commit()?;
         return Ok(0);
@@ -786,7 +781,7 @@ pub fn process_extract(conn: &Connection, anchor_id: &str) -> Result<i64> {
 
     // 7. 替换才删旧；新建直接插
     if old_shard_count > 0 {
-        delete_anchor_shards_tx(&tx, Some(&anchor.chat_id), &[anchor.id.clone()])?;
+        delete_anchor_shards_tx(&tx, Some(&anchor.chat_id), std::slice::from_ref(&anchor.id))?;
     }
 
     let params = params_for("conversation");
@@ -954,6 +949,7 @@ pub fn reconcile_conversation_shards(conn: &Connection, recent_days: i64) -> Res
 /// kb_vectors/kb_chunks/kb_docs(source_type='memory') + kb_dirty（附录 A）。
 ///
 /// 该层用原始 DELETE，维护页路径 `foreign_keys OFF`，所以 kb_docs 及其派生必须显式删。
+#[cfg(test)]
 pub fn clear_all(conn: &Connection) -> Result<()> {
     let tx = conn.unchecked_transaction()?;
     tx.execute("DELETE FROM memory_jobs", [])?;

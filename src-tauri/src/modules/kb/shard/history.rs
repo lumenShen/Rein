@@ -12,11 +12,16 @@
 //! 本模块不负责更新 `memory_shards` 的缓存列 —— 调用方在同一事务里调
 //! `store::touch_shard`，history 与缓存必须一起提交。
 
-use rusqlite::{Connection, OptionalExtension, Transaction};
+use rusqlite::{Connection, Transaction};
+#[cfg(test)]
+use rusqlite::OptionalExtension;
 
 use crate::error::Result;
 
-use super::model::{MemoryShardHistory, S_MAX};
+use super::model::MemoryShardHistory;
+#[cfg(test)]
+use super::model::S_MAX;
+#[cfg(test)]
 use super::retrieve::{ALPHA_BASE, ALPHA_REDUCED, REDUCED_AFTER_HITS};
 use super::store::NewHistory;
 
@@ -89,6 +94,7 @@ pub fn load(conn: &Connection, shard_id: i64) -> Result<Vec<MemoryShardHistory>>
 ///
 /// `search_hit` 用 `rank`/`hits_30d` 重算 alpha，所以调 `ALPHA_*` 可重放；
 /// 调 `s0` 只影响新 shard。空 history 返回 0（调用方不应把 0 当合法 stability）。
+#[cfg(test)]
 pub fn replay(history: &[MemoryShardHistory]) -> f64 {
     let Some(birth) = history.first() else {
         return 0.0;
@@ -148,6 +154,7 @@ pub fn count_rows(conn: &Connection, shard_id: i64) -> Result<i64> {
 }
 
 /// 某条事件是否存在（例如 `manual_archive` 是否已经写过）。供命令层做幂等提示。
+#[cfg(test)]
 pub fn has_event(conn: &Connection, shard_id: i64, event: &str) -> Result<bool> {
     let found: Option<i64> = conn
         .query_row(

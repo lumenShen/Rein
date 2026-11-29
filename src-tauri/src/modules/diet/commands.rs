@@ -504,7 +504,7 @@ fn update_meal_on(
     }
     let sql = format!("SELECT {MEAL_SELECT}, {FOOD_COLS} FROM meal_logs ml JOIN foods f ON f.id = ml.food_id WHERE ml.id = ?1");
     let mut log = conn.query_row(&sql, [id], meal_from_row)?;
-    attach_meal_units(&conn, std::slice::from_mut(&mut log))?;
+    attach_meal_units(conn, std::slice::from_mut(&mut log))?;
     Ok(log)
 }
 

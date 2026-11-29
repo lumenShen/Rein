@@ -13,6 +13,7 @@ import { useToast } from '@/composables/useToast'
 import { useModelsStore } from '@/stores/models'
 import { useNutritionStore } from '@/stores/nutrition'
 import { generateAiMenu, type AiMenuMeal } from '@/ai/recipeGen'
+import { loadRecipeTooling } from '@/ai/recipeTooling'
 import type { RecipeTemplate } from '@/utils/recipeFilter'
 import { isRestricted, RECIPES } from '@/utils/recipeFilter'
 
@@ -127,6 +128,7 @@ async function generateAi(): Promise<void> {
       {
         onMeals: (meals) => (aiStreamMeals.value = meals),
       },
+      await loadRecipeTooling(),
     )
     aiMeals.value = res.meals
     aiWarnings.value = res.warnings

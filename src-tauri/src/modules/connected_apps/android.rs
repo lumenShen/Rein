@@ -12,10 +12,10 @@
 //! 不共写同一文件。JNI 调用抛出的 Java 异常必须 `exception_clear()`，否则会回到
 //! Java 主线程炸掉整个进程（healthsync 的实测教训）。
 
+#[cfg(target_os = "android")]
 use std::path::Path;
 #[cfg(target_os = "android")]
-use std::time::Instant;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tauri::AppHandle;
@@ -23,22 +23,27 @@ use tauri::AppHandle;
 use crate::error::Result;
 
 use super::models::{
-    ConnectedAppInvokeReply, ConnectedAppMeta, ConnectedAppRequestResult, ConnectedAppStatus,
-    NativeInvokeResult, NativeStateFile,
+    ConnectedAppInvokeReply, ConnectedAppRequestResult, ConnectedAppStatus, NativeStateFile,
 };
 #[cfg(target_os = "android")]
-use super::models::NativeInvokeRequest;
+use super::models::{ConnectedAppMeta, NativeInvokeRequest, NativeInvokeResult};
 use super::state::{self, AppSpec, EnabledMap, FlagMap};
 #[cfg(target_os = "android")]
 use super::{subdir, write_json_atomic, MAX_RESULT_FILE_BYTES};
-use super::{bridge_dir, read_json_file, REQUESTS_SUBDIR, STATE_FILE};
+use super::{bridge_dir, read_json_file, STATE_FILE};
+#[cfg(target_os = "android")]
+use super::REQUESTS_SUBDIR;
 
 /// 桥调用（发起）的等待上限：JNI 只负责「把指令交给主线程」，5s 足够。
+#[cfg(target_os = "android")]
 const BRIDGE_WAIT: Duration = Duration::from_secs(5);
+#[cfg(target_os = "android")]
 const RESULT_POLL: Duration = Duration::from_millis(50);
 /// `connected_app_status` 等 Kotlin 后台 refresh 写新 state 的轮询次数（10 × 50ms）。
+#[cfg(target_os = "android")]
 const STATE_POLL_ATTEMPTS: usize = 10;
 /// 迟到结果文件的清理期限。
+#[cfg(target_os = "android")]
 const STALE_AFTER: Duration = Duration::from_secs(60 * 60);
 
 fn read_state(app: &AppHandle) -> Option<NativeStateFile> {
@@ -339,6 +344,7 @@ pub(crate) async fn invoke(
     }
 }
 
+#[cfg(target_os = "android")]
 fn to_reply(app_id: &str, method: &str, result: NativeInvokeResult) -> ConnectedAppInvokeReply {
     let meta = ConnectedAppMeta {
         truncated: if result.truncated { Some(true) } else { None },
@@ -372,6 +378,7 @@ fn to_reply(app_id: &str, method: &str, result: NativeInvokeResult) -> Connected
 }
 
 /// 超时按方法：普通查询 15s、文件搜索 25s、位置 20s（plan §3.1）。
+#[cfg(target_os = "android")]
 fn timeout_for(method: &str) -> Duration {
     if method.contains("search") {
         Duration::from_secs(25)
@@ -383,6 +390,7 @@ fn timeout_for(method: &str) -> Duration {
 }
 
 /// 清理迟到结果 / 请求文件（>1h）。
+#[cfg(target_os = "android")]
 fn cleanup_stale(dir: &Path) {
     for sub in [None, Some(REQUESTS_SUBDIR), Some(super::RESULTS_SUBDIR)] {
         let scan = match sub {

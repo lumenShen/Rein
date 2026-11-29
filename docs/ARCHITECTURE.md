@@ -32,12 +32,15 @@
 | `src/components/common` | 与领域无关的通用组件 | 领域 store 依赖 |
 | `src/composables/*` | 跨组件复用的交互 / 动效逻辑，不认识具体领域：`useMediaQuery`（断点）、`useScrolled`（滚动容器沿父链解析）、`useDragDock`（悬浮条拖拽停靠与弹簧）、`useGrowOnOpen`（详情卡双 rAF 入场）、`useContentSwap`（**容器尺寸 spring + 内容交错模糊交换**，见 §5）、`useTwoStepConfirm`（两步确认） | 领域 store 依赖（按域收拢的那几个除外，如 `useVoiceMemos` / `useBentoLayout`）；IPC 直连 |
 | `src/system/*` | 应用级运行时单例（`workoutRuntime` 运动接管、`recorderRuntime` 录音、`voiceRuntime` 语音会话、`micBus` 麦克风互斥仲裁、`sessionImmersive` 沉浸层显隐、`globalFloat` 全局浮窗的显示时机 / 快照推送 / 浮窗动作、`perf` 掉帧判定与降级档） | 组件渲染逻辑、IPC 直连 |
+| `src/system/appRouter.ts` | main 挂载前绑定 router；system / utils 需要跳转时只依赖此桥，不反向 import `router.ts` | 在模块顶层触发导航；形成 router ↔ page / system 循环 |
 | `src/services/*` | 命令名 → 类型化函数 | 业务逻辑 |
+| `src/stores/chatPagingBridge.ts` · `memoryBridge.ts` | ai store 向分页 / 记忆 store 暴露最小只读适配；对方不反向 import ai store | 持有完整 ai store；形成 store 间循环 |
 | `src/stores/exerciseLib.ts` | 动作库缓存与解析：`byId` / `resolveName(item)` / `musclesOf(item)` / `tipsOf(item)` / `forKind` / `search`。课程的展示名一律先查它，查不到才回落课程条目里的名称快照 | 写业务数据（增删改一律经 service）；认识页面组件 |
 | `src/plugins/*` | 功能插件声明与注册表：`builtin/` 一个模块一个文件（`definePlugin`），`registry.ts` 纯数据（不认识 Pinia），`types.ts` 扩展点形状 | 启用状态（在 `stores/features.ts`）；直接 import router |
 | `src/stores/features.ts` | 插件启用态（localStorage `rein.features.v1`）+ 派生列表：`tools` / `nav(surface)` / `isEnabled`（含**父关子关**的继承判定） | 业务逻辑；认识具体页面组件 |
 | `src/mock/server.ts` | 与 Rust 相同的命令契约（**只在纯浏览器构建里存在**：Tauri 构建经 vite alias 换成 `src/mock/disabled.ts` 空实现，见 §15） | 生产分支逻辑 |
 | `src/ai/*` | AI 推理层（pi-ai / pi-agent-core）：`runtime.ts` 模型装配、`probe.ts` max_tokens=1 能力探测、`vision.ts` 照片食物识别。模型请求由 WebView 直连 provider，不经 Rust | 直接 import '@tauri-apps/api'；**被 App/main 的静态 import 链够到**（`stores/ai` 一次静态 import 就把工具注册表与全部工具域拖进首屏主包 —— 入口侧一律函数内动态 import，见 §15） |
+| `src/ai/recipeTooling.ts` | 菜单生成器的工具注入入口；调用时按需加载 registry，`recipeGen` 本身不反向 import 工具注册表 | 静态 import registry；形成 recipeGen ↔ registry ↔ program store 循环 |
 | `src/components/program/*` | 健康方案 UI（2026-10-04「溶解」重构后只剩向导与管理）：`ProgramConstraints`（内联约束向导，chips 写回 profile）、`ProgramCompare`（三档对比矩阵 + 4 周强度预览双视图）、`ProgramEvidenceSheet`（三条研究曲线）、`ProgramReviewSheet`（AI 复盘：数据先行 + 建议逐条采纳 + 实时汇总）、`ProgramStatusCard`（主页常驻状态卡：周次 / 今日动作 / 复盘到期入口）。执行发生在日常界面：训练课在画布（`CanvasTimeline` 的 `.blk.prog` + 点块直达开课），今日菜单在营养页 `components/nutrition/ProgramMenuCard.vue` | 直连 IPC；方案参数的写入 |
 | `src/utils/trainingAdvice.ts` | **训练建议引擎**（纯数据 + 纯函数，无 IPC、不落库）：动作库默认处方 × 历史做组的 e1RM 基线（平均状态）× 今日状态（恢复间隔 / 周容量 / 趋势 / 自评）= 逐动作建议重量×次数×组数；另出每肌群周组数地标（MEV/MAV/MRV）对照。科学依据逐条写在文件头（Epley/Brzycki、Zourdos RPE 表、Schoenfeld 剂量反应、Damas 恢复窗口） | 任何 IPC / store 依赖；写库（建议只做预填与解释） |
 | `src/components/exercise/*` | 训练课与动作库 UI：`SessionOverlay`（沉浸训练层：今日建议 chip + 依据 + 今日状态自评）、`SessionCourseDrawer` / `SessionExerciseSwapSheet`（全课浏览、换动作 = 从动作库同类型动作里选）、`ExercisePickerSheet` / `ExerciseFormSheet`（课程编辑的动作库选择器与自建动作表单）、`ExerciseLibrarySheet`（动作详情：肌群 / 曲线 / 今日建议 / 隐藏）、`ExerciseVolumeCard`（本周容量看板）、`StrengthProgressCard` / `WeightCurve` / `ExerciseDetailDrawer`（按库 id 的重量曲线） | 直连 IPC（一律走 services）；把建议写回课程 |

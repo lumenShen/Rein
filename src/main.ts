@@ -3,6 +3,7 @@ import { createApp } from 'vue'
 
 import App from './App.vue'
 import { router } from './router'
+import { bindAppRouter } from './system/appRouter'
 import { usePomodoroStore } from './stores/pomodoro'
 import { useHeartRateStore } from './stores/heartRate'
 import { externalAccessRuntime } from './system/externalAccessRuntime'
@@ -17,6 +18,7 @@ import './styles/base.css'
 const app = createApp(App)
 app.use(createPinia())
 app.use(router)
+bindAppRouter(router)
 // 番茄钟状态核：恢复今日轮次 / 关联待办，并接管上次未走完的运行态（幂等，只在这里调一次）
 usePomodoroStore().init()
 

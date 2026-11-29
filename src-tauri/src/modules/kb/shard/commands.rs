@@ -766,7 +766,7 @@ pub(crate) fn mark_important_conn(
         ));
     }
     let p = store::params_for("marked_important");
-    let stability = (cur.stability * 2.0).max(90.0).min(S_MAX);
+    let stability = (cur.stability * 2.0).clamp(90.0, S_MAX);
     let now = now_string();
     tx.execute(
         "UPDATE memory_shards
@@ -1106,7 +1106,6 @@ pub fn memory_shard_search(
         model_id.as_deref(),
         include_dormant,
         include_archived,
-        revive_archived,
         top_k,
     )?;
 

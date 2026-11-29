@@ -739,7 +739,6 @@ pub(crate) fn allocate_chat_seq(conn: &rusqlite::Connection, chat_id: &str) -> R
 /// 不碰 shard 表：conversation shard 的删除/抽取任务由命令层在**同一事务**里补做。
 /// 拆开是为了让锚点/seq 单测不依赖 A 域 `shard::store` 的实现进度。
 pub(crate) struct AppendOutcome {
-    pub seq: i64,
     /// 本条是否是 terminal assistant（抽取决定于它，而不是它是否成为 anchor）。
     pub is_terminal: bool,
     /// anchor 从哪条旧消息移走（需要删它的 conversation shard）。
@@ -789,7 +788,6 @@ pub(crate) fn append_message_in_tx(
     if input.role != "assistant" {
         // user 消息先留 NULL，等本回合 terminal assistant 出现后整回合回填。
         return Ok(AppendOutcome {
-            seq,
             is_terminal,
             replaced_anchor: None,
         });
@@ -867,7 +865,6 @@ pub(crate) fn append_message_in_tx(
     };
 
     Ok(AppendOutcome {
-        seq,
         is_terminal,
         replaced_anchor,
     })

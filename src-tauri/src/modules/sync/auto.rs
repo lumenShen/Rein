@@ -71,11 +71,10 @@ fn loop_forever(app: AppHandle) {
                 && since_last_run >= interval.as_millis() as i64;
 
             if first_tick || interval_due {
-                match super::commands::spawn_session(app.clone(), true) {
-                    Ok(()) => last_attempt = Some(Instant::now()),
-                    // 极小概率的竞态：检查完就被手动同步抢先了。不算一次尝试，下一拍再来。
-                    Err(_) => {}
+                if let Ok(()) = super::commands::spawn_session(app.clone(), true) {
+                    last_attempt = Some(Instant::now());
                 }
+                // 极小概率的竞态：检查完就被手动同步抢先了。不算一次尝试，下一拍再来。
             }
         }
 

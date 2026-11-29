@@ -35,15 +35,16 @@ pub(crate) const BRIDGE_DIR: &str = "connected_apps";
 /// Kotlin 写的 8 个 Android app 原生事实。
 pub(crate) const STATE_FILE: &str = "state.json";
 /// 请求文件子目录（Rust 写，供排查/审计）。
+#[cfg(target_os = "android")]
 pub(crate) const REQUESTS_SUBDIR: &str = "requests";
 /// 结果文件子目录（Kotlin 写）。
+#[cfg(target_os = "android")]
 pub(crate) const RESULTS_SUBDIR: &str = "results";
-/// NotificationListenerService 的有界缓存。
-pub(crate) const NOTIFICATIONS_FILE: &str = "notifications.json";
 
 /// IPC payload 上限（2MB）。
 pub(crate) const MAX_IPC_PAYLOAD_BYTES: usize = 2 * 1024 * 1024;
 /// 结果文件上限（>4MB 视为异常，拒绝读取）。
+#[cfg(target_os = "android")]
 pub(crate) const MAX_RESULT_FILE_BYTES: u64 = 4 * 1024 * 1024;
 
 /// 桥目录（不存在则建）。与 `healthsync::bridge_dir` 同一先例：
@@ -59,6 +60,7 @@ pub(crate) fn bridge_dir(app: &AppHandle) -> Result<PathBuf> {
     Ok(dir)
 }
 
+#[cfg(target_os = "android")]
 pub(crate) fn subdir(app: &AppHandle, name: &str) -> Result<PathBuf> {
     let dir = bridge_dir(app)?.join(name);
     std::fs::create_dir_all(&dir)?;
@@ -72,6 +74,7 @@ pub(crate) fn read_json_file<T: serde::de::DeserializeOwned>(path: &Path) -> Opt
 }
 
 /// 小文件原子写：先写 `.tmp` 再 rename（Windows 先删目标）。
+#[cfg(target_os = "android")]
 pub(crate) fn write_json_atomic<T: serde::Serialize>(path: &Path, value: &T) -> Result<()> {
     let text = serde_json::to_string(value)?;
     let tmp = path.with_extension("tmp");
@@ -81,14 +84,4 @@ pub(crate) fn write_json_atomic<T: serde::Serialize>(path: &Path, value: &T) -> 
     }
     std::fs::rename(&tmp, path)?;
     Ok(())
-}
-
-/// 当前构建是否可能支持连接应用（四个平台；iOS 不在此列）。
-pub(crate) fn platform_has_connected_apps() -> bool {
-    cfg!(any(
-        target_os = "android",
-        target_os = "windows",
-        target_os = "macos",
-        target_os = "linux"
-    ))
 }

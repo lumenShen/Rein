@@ -189,10 +189,8 @@ pub(crate) fn keyword_scores(conn: &Connection, query: &str) -> Result<KeywordHi
                     r.get::<_, i64>(0)
                 }) {
                     Ok(rows) => {
-                        for row in rows {
-                            if let Ok(id) = row {
-                                out.scores.insert(id, 0.70);
-                            }
+                        for id in rows.flatten() {
+                            out.scores.insert(id, 0.70);
                         }
                     }
                     Err(e) => eprintln!("[memory] FTS 查询失败，降级 LIKE：{e}"),
@@ -235,10 +233,8 @@ pub fn rank(
     active_model: Option<&str>,
     include_dormant: bool,
     include_archived: bool,
-    revive_archived: bool,
     top_k: usize,
 ) -> Result<(Vec<MemorySearchHit>, &'static str)> {
-    let _ = revive_archived; // 复活只发生在 reinforce；rank 只决定结果集。
     let trimmed = query.map(str::trim).filter(|q| !q.is_empty());
     // 1 字查询不扫全表（§5.4）：与空查询一样只按权重浏览。
     let browse_only = trimmed.map(|q| q.chars().count() < 2).unwrap_or(true);
@@ -326,6 +322,7 @@ pub fn rank(
 /// 参数里的 `hits` 是 `(shard_id, relevance, rank)`，`rank` 从 0 起。
 /// `keyword_mode=true` 时调用方必须已保证 query ≥ [`REINFORCE_MIN_QUERY_CHARS`] 且
 /// `hits` 只来自 FTS（LIKE 的 0.55 本来也过不了 [`RELEVANCE_THRESHOLD`]）。
+#[cfg(test)]
 pub fn reinforce(
     conn: &Connection,
     hits: &[(i64, f64, usize)],
@@ -334,7 +331,7 @@ pub fn reinforce(
     reinforce_opts(conn, hits, keyword_mode, false)
 }
 
-/// 同 [`reinforce`]，但允许显式挖坟：`revive_archived=true` 时 relevance ≥0.75 的
+/// 命中强化的扩展版本：`revive_archived=true` 时 relevance ≥0.75 的
 /// archived 命中才会被复活；否则绝不静默撤销用户的手动归档（§5.2 / §5.3）。
 pub fn reinforce_opts(
     conn: &Connection,
@@ -771,7 +768,7 @@ mod tests {
         )
         .unwrap();
 
-        let (hits, _) = rank(&conn, None, None, None, true, true, false, 8).unwrap();
+        let (hits, _) = rank(&conn, None, None, None, true, true, 8).unwrap();
         assert!(hits.iter().any(|h| h.shard_id == id), "includeArchived 应能挖坟");
 
         // 没有显式 revive：只返回，不改状态、不写 history。
@@ -810,7 +807,7 @@ mod tests {
             0.15,
             &now_rfc3339(),
         );
-        let (hits, mode) = rank(&conn, Some("膝盖"), None, None, true, false, false, 8).unwrap();
+        let (hits, mode) = rank(&conn, Some("膝盖"), None, None, true, false, 8).unwrap();
         assert_eq!(mode, "keyword");
         let hit = hits
             .iter()
@@ -836,11 +833,11 @@ mod tests {
             &now_rfc3339(),
         );
         let (hits, keyword_mode) =
-            rank(&conn, Some("关键词"), None, None, true, false, false, 8).unwrap();
+            rank(&conn, Some("关键词"), None, None, true, false, 8).unwrap();
         assert_eq!(keyword_mode, "keyword");
         assert!(!hits.is_empty());
 
-        let (_, weight_mode) = rank(&conn, None, None, None, true, false, false, 8).unwrap();
+        let (_, weight_mode) = rank(&conn, None, None, None, true, false, 8).unwrap();
         assert_eq!(weight_mode, "weight");
     }
 
@@ -850,7 +847,7 @@ mod tests {
         // FTS5 语法字符不能把检索整体打挂：失败也降级 LIKE。
         for q in ["foo\"bar", "*", "a:b", "膝盖\"不适", "foo*"] {
             assert!(
-                rank(&conn, Some(q), None, None, true, false, false, 8).is_ok(),
+                rank(&conn, Some(q), None, None, true, false, 8).is_ok(),
                 "query {q} 不应报错"
             );
         }

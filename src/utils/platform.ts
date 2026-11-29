@@ -39,7 +39,7 @@ function detectByUserAgent(ua: string): PlatformKey | null {
  */
 function platformFromUpdateSnapshot(): PlatformKey | null {
   if (!isTauri) return null
-  let platform: string | null = null
+  let platform: string | null
   try {
     platform = useUpdateStore().snapshot?.platform ?? null
   } catch {

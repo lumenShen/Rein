@@ -3,41 +3,15 @@
 //! 约定：
 //! - 所有跨域返回结构体统一 `#[serde(rename_all = "camelCase")]`；
 //! - 字段名与方案 §7.2 / §5.1 / §5.2 / §6.2–6.4 逐字一致，B/C 域不得在本文件增删字段；
-//! - `origin` / `state` 在行结构里仍是 `String`（与 SQLite 列一致），
-//!   `SourceType` / `ShardState` 只作为取值集合的枚举投影供新代码做类型约束。
+//! - `origin` / `state` 在行结构里使用 `String`，与 SQLite 列及现有前端契约一致。
 
 use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
 // ---------------------------------------------------------------------------
-// 取值集合（§2.4 #3 / §2.2 CHECK）
-// ---------------------------------------------------------------------------
-
-/// `memory_shards.origin` 的取值集合（§2.4 #3）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SourceType {
-    Conversation,
-    DreamSummary,
-    ManualWrite,
-    MarkedImportant,
-}
-
-/// `memory_shards.state` 的取值集合（三态，§2.2 / §4.1）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ShardState {
-    Active,
-    Dormant,
-    Archived,
-}
-
-// ---------------------------------------------------------------------------
 // 常量（§4.2 参数表；按表里「位置」列归属）
 // ---------------------------------------------------------------------------
 
-/// 单个 shard 内容的 token 上限（§4.2）。
-pub const SHARD_MAX_TOKENS: i64 = 1024;
 /// 单个 shard 内容的字符硬上限，≈1024 中文 token（§4.2 / §3.3 / §5.5）。
 pub const SHARD_MAX_CHARS: usize = 1800;
 /// stability 的全局上限（天），防止无限强化（§4.2）。
@@ -142,9 +116,6 @@ pub struct MemoryShardHistory {
     pub run_id: String,
     pub note: String,
 }
-
-/// 任务书里的名字；与 §7.2 的 `MemoryShardHistory` 是同一个类型。
-pub type ShardHistoryEntry = MemoryShardHistory;
 
 /// `memory_shard_get` 的返回：shard + 全量历史 + 溯源消息 id。
 #[derive(Debug, Clone, Serialize)]

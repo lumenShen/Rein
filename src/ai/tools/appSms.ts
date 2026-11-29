@@ -147,4 +147,3 @@ export const smsTools: AppTool[] = [
 ]
 
 export const tools = smsTools
-export const appSmsTools = smsTools

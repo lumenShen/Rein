@@ -194,7 +194,7 @@ let healthLastSync: string | null = null
 let healthImported = 12
 let healthExported = 0
 let healthSteps = 0
-let healthGrantedCategories = { exercise: true, activity: true, body: true, vitals: true }
+const healthGrantedCategories = { exercise: true, activity: true, body: true, vitals: true }
 
 /**
  * 心率设备 mock：浏览器没有蓝牙，给一台演示手环与随时间波动的心率，便于调 UI。
@@ -5965,8 +5965,9 @@ function mockSanitizeSegment(raw: string): string {
   let out = ''
   for (const ch of raw.trim()) {
     if ([...out].length >= 16) break
+    const code = ch.codePointAt(0) ?? 0
     if (bad.has(ch)) out += '-'
-    else if (!/[\u0000-\u001f\u007f]/.test(ch)) out += ch
+    else if (code > 0x1f && code !== 0x7f) out += ch
   }
   const trimmed = out.trim().replace(/^-+|-+$/g, '')
   return trimmed || '未命名'
@@ -6870,9 +6871,9 @@ function mockChatPage(
     list.map((m) => ({ ...m, anchorId: anchors.get(m.id) ?? null }))
   const hasUser = msgs.some((m) => m.role === 'user')
 
-  let messages: AiChatMessage[] = []
+  let messages: AiChatMessage[]
   let hasMoreBefore = false
-  let hasMoreAfter = false
+  let hasMoreAfter: boolean
 
   if (!hasUser) {
     // legacy：整段一个回合；单页最多 1000 条（与 Rust LEGACY_PAGE_MAX_MESSAGES 一致）。
@@ -12853,7 +12854,7 @@ export async function mockInvoke<T>(cmd: string, args: Args = {}): Promise<T> {
       )
 
     case 'connected_app_invoke': {
-      let payload: unknown = {}
+      let payload: unknown
       try {
         payload = JSON.parse(String(args.payloadJson ?? '{}'))
       } catch {

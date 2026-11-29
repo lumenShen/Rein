@@ -4,7 +4,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 
 import { buildFocusSnapshot, buildWorkoutSnapshot } from '@/components/float/snapshot'
 import { useToast } from '@/composables/useToast'
-import { router } from '@/router'
+import { appRouter } from '@/system/appRouter'
 import { floatService } from '@/services/floatService'
 import { isTauri } from '@/services/transport'
 import { enterFocusImmersive, focusImmersiveLevel } from '@/system/focusImmersive'
@@ -275,7 +275,7 @@ export function setFloatForm(form: GlobalFloatForm): void {
 async function bringApp(route?: string): Promise<void> {
   if (route) {
     try {
-      await router.push(route.includes('/') ? route : { name: route })
+      await appRouter().push(route.includes('/') ? route : { name: route })
     } catch {
       /* 路由不存在（会话已结束等）不该把动作链打断 */
     }

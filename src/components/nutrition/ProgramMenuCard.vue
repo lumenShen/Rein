@@ -13,6 +13,7 @@ import { todayStr } from '@/utils/date'
 import { macroEnergyShare } from '@/utils/nutritionCalc'
 import type { ProgramMeal } from '@/types'
 import type { AiMenuMeal } from '@/ai/recipeGen'
+import { loadRecipeTooling } from '@/ai/recipeTooling'
 
 /**
  * 方案今日菜单卡（营养页）：聚焦「今天按方案吃什么」。
@@ -134,9 +135,10 @@ async function regenerate(): Promise<void> {
   aiStatus.value = ''
   try {
     await models.load()
+    const tooling = await loadRecipeTooling()
     aiMeals.value = await program.generateDayMeals(program.active, todayStr(), (s) => {
       aiStatus.value = s
-    })
+    }, tooling)
   } catch (e) {
     aiError.value = e instanceof Error ? e.message : String(e)
   } finally {
