@@ -1,6 +1,6 @@
 [package]
 name = "rein-gpui"
-version = "0.1.0"
+version = "0.12.2"
 edition = "2024"
 rust-version = "1.92"
 publish = false
@@ -9,8 +9,11 @@ publish = false
 anyhow = "1"
 chrono = "0.4"
 dirs = "6"
+gpui-base = "=0.11.0"
+gpui-component = "=0.11.0"
 gpui-kit = "=0.11.0"
 rein-lib = { package = "rein", path = "../src-tauri" }
+serde_json = "1"
 
 [[bin]]
 name = "rein-gpui"

@@ -1148,7 +1148,7 @@ pub fn ai_usage_record(state: State<AppState>, input: AiUsageInput) -> Result<()
     usage_record_on(&conn, &input)
 }
 
-pub(super) fn usage_record_on(conn: &rusqlite::Connection, input: &AiUsageInput) -> Result<()> {
+pub(crate) fn usage_record_on(conn: &rusqlite::Connection, input: &AiUsageInput) -> Result<()> {
     let now = Utc::now().to_rfc3339();
     conn.execute(
         "INSERT INTO ai_usage (ts, chat_id, model_pk, model_name, model_id, provider, source, \

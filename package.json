@@ -21,6 +21,7 @@
     "app:build": "tauri build",
     "native:dev": "cargo run --manifest-path native/Cargo.toml",
     "native:check": "cargo check --manifest-path native/Cargo.toml",
+    "native:audit": "node scripts/check-native-route-parity.mjs",
     "native:test": "cargo test --manifest-path src-tauri/Cargo.toml native::tests --lib && cargo test --manifest-path native/Cargo.toml"
   },
   "dependencies": {
