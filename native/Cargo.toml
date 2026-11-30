@@ -1,0 +1,19 @@
+[package]
+name = "rein-gpui"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+publish = false
+
+[dependencies]
+anyhow = "1"
+chrono = "0.4"
+dirs = "6"
+gpui-kit = "=0.11.0"
+rein-lib = { package = "rein", path = "../src-tauri" }
+
+[[bin]]
+name = "rein-gpui"
+path = "src/main.rs"
+
+[workspace]

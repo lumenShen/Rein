@@ -4,7 +4,8 @@
 //! 每次在这里登记新命令时，必须同步更新前端 `src/services/*Service.ts`。
 
 mod db;
-mod error;
+pub mod error;
+pub mod native;
 mod modules;
 mod state;
 

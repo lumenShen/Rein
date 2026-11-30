@@ -18,7 +18,10 @@
     "tauri": "tauri",
     "preapp:dev": "node scripts/sweep-temp.mjs",
     "app:dev": "tauri dev",
-    "app:build": "tauri build"
+    "app:build": "tauri build",
+    "native:dev": "cargo run --manifest-path native/Cargo.toml",
+    "native:check": "cargo check --manifest-path native/Cargo.toml",
+    "native:test": "cargo test --manifest-path src-tauri/Cargo.toml native::tests --lib && cargo test --manifest-path native/Cargo.toml"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "0.84.2",

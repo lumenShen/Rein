@@ -8,7 +8,7 @@ use tauri::Manager;
 
 use crate::error::{ReinError, Result};
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// 数据目录整体搬家的环境变量。桌面端有效；未设置时行为与从前一字不差。
@@ -71,7 +71,11 @@ fn resolve_override_dir(raw: &str) -> Result<PathBuf> {
 /// 打开（必要时创建）应用数据目录下的 SQLite 库，并完成迁移与种子。
 pub fn init(app: &tauri::AppHandle) -> Result<Connection> {
     let dir = data_dir(app)?;
-    std::fs::create_dir_all(&dir)?;
+    init_in(&dir)
+}
+
+pub(crate) fn init_in(dir: &Path) -> Result<Connection> {
+    std::fs::create_dir_all(dir)?;
 
     let conn = Connection::open(dir.join("rein.db"))?;
     tune(&conn)?;

@@ -17,7 +17,7 @@ pub fn get_daily_summary(state: State<AppState>, date: String) -> Result<DailySu
 }
 
 /// 汇总本体：收 `&Connection` 而不是 `State`，测试才能在内存库上直接跑。
-fn daily_summary_on(conn: &rusqlite::Connection, date: &str) -> Result<DailySummary> {
+pub(crate) fn daily_summary_on(conn: &rusqlite::Connection, date: &str) -> Result<DailySummary> {
     let targets = profile_targets(conn)?;
 
     // 当日摄入：记录 × 每100g 值聚合（单日数据量小，Rust 侧累加足够）

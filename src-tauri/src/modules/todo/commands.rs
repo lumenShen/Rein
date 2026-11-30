@@ -663,7 +663,7 @@ pub fn sync_recurrences(state: State<AppState>, today: String) -> Result<usize> 
 
 /// `sync_recurrences` 的本体：收 `&Connection` 而不是 `State`，测试才能在内存库上直接跑
 /// （与 `ai::commands::usage_summary_on` 同一套路）。
-fn sync_recurrences_on(conn: &rusqlite::Connection, today: &str) -> Result<usize> {
+pub(crate) fn sync_recurrences_on(conn: &rusqlite::Connection, today: &str) -> Result<usize> {
     let Some(today_d) = parse_date(today) else {
         return Err(crate::error::ReinError::Message(
             "日期格式应为 YYYY-MM-DD".into(),
