@@ -453,7 +453,15 @@ function onError(e: Event): void {
   position: absolute;
   display: block;
   max-width: none;
-  /* 滤镜放在原生瓦片上，平移时复用已栅格化纹理，不重滤整张大地图。 */
-  filter: invert(1) hue-rotate(180deg) brightness(0.72) contrast(0.94) saturate(0.55);
+}
+
+/* 暗色档才是跑步页的「深色剧场」：官方 OSM 是浅色制图，每块原生瓦片做一次
+   暗色映射（invert + hue-rotate 把陆地压暗、水域回到蓝、道路与标签提亮，
+   再降饱和让橙色轨迹保持唯一的强调色）。滤镜挂在瓦片自己身上，平移/旋转时
+   复用已栅格化的纹理，不重滤整张大地图；亮色档不加滤镜，直接显示官方浅色制图。 */
+@media (prefers-color-scheme: dark) {
+  .tile {
+    filter: invert(1) hue-rotate(180deg) brightness(0.72) contrast(0.94) saturate(0.55);
+  }
 }
 </style>

@@ -2932,4 +2932,35 @@ html[data-motion='rich'] .drawer.is-scrolled::before {
   font-weight: var(--fw-medium);
   color: var(--text-3);
 }
+
+/* ---------- 亮色档：地图舞台跟随系统主题 ----------
+   tokens.css 里的 --hero-* 是一套**暗场材料**（设置页的材质标本台、训练详情里的
+   轨迹小卡也拿它用），所以覆写只落在 .hero 上，不改变全局：
+   · 底图回到官方 OSM 的浅色制图（OsmTileLayer 的滤镜也只在暗色档生效）；
+   · 文字/比例尺/署名翻成深色，玻璃 chip 翻成浅色，轨迹箭头与起终点标记
+     由 --hero-text / --hero-bg 自动反相。
+   放在样式表末尾：上面的 .shead / .osm-attr / .sb-label 基础规则同特指度，
+   靠源码顺序才能被这几条翻过来。 */
+@media (prefers-color-scheme: light) {
+  .hero {
+    --hero-bg: #eef1f4;
+    --hero-grid: rgba(0, 0, 0, 0.05);
+    --hero-chip-bg: rgba(255, 255, 255, 0.66);
+    --hero-chip-line: rgba(0, 0, 0, 0.14);
+    --hero-text: rgba(0, 0, 0, 0.88);
+    --hero-text-dim: rgba(0, 0, 0, 0.52);
+  }
+  /* 顶栏从「压暗渐隐」翻成「提亮渐隐」：浅色地图上的深色「收起」需要一层浅底 */
+  .shead {
+    background: linear-gradient(rgba(247, 248, 250, 0.78), rgba(247, 248, 250, 0));
+  }
+  /* 署名小字：浅色药丸底 + 深字；两处小字的白描边也一起翻 */
+  .osm-attr {
+    background: rgba(255, 255, 255, 0.66);
+  }
+  .sb-label,
+  .osm-attr {
+    text-shadow: 0 1px 2px rgba(255, 255, 255, 0.85);
+  }
+}
 </style>
