@@ -10,6 +10,12 @@
  * 但 30km 以上的纵向跨度里 Mercator 的尺度漂移会让轨迹与底图错开几十米。
  * 轨迹本身已经用 haversine 单独记账，这里的投影只负责「画在哪」。
  *
+ * 选级策略：宁可多取一级（瓦片被缩小），也不让瓦片被拉伸 —— 栅格瓦片
+ * 放大是底图「模糊」的唯一来源。屏幕是 HiDPI（devicePixelRatio > 1）时
+ * 再往上取 log2(dpr) 级，让每个瓦片在**设备像素**里也不超过原生 256px。
+ * 代价是瓦片数量随 dpr 增加，所以用 OSM_MAX_TILES 兜底：超预算先去掉
+ * 视口外的一圈余量，再逐级回退（大窗口上牺牲一点清晰度换请求数）。
+ *
  * OSM 使用政策：只取当前视口及一圈余量内的瓦片，最大 19 级，
  * 不做批量下载/预取；跨会话复用交给 WebView 的 HTTP 缓存。
  */
@@ -20,8 +26,21 @@ export const OSM_TILE_SIZE = 256
 export const OSM_MAX_ZOOM = 19
 /** 再低就没有跑步场景可读的细节，且世界像素/瓦片数会失控 */
 export const OSM_MIN_ZOOM = 2
-/** 单帧最多铺多少块：超过就降一级（宁可略糊，也不一次打出上百个请求） */
-const OSM_MAX_TILES = 64
+/**
+ * 单帧最多铺多少块。
+ *
+ * 从前是 64：1440 宽屏在 z18 就需要 ~60 块，一旦超过就整级回退，
+ * 底图以 2 倍拉伸显示（用户看到的「模糊」）。现在按「先去掉余量、
+ * 再逐级回退」的顺序兜底，正常窗口不会因为预算而降级。
+ */
+export const OSM_MAX_TILES = 320
+/** 垫图层（换级期间铺在下面的上一张图）的最大块数；更细的一级是当前级的 4 倍，超了就放弃垫图 */
+export const OSM_MAX_BACKDROP_TILES = 320
+/**
+ * 允许的最大拉伸：选定级别后瓦片在设备像素里最多放大 20%。
+ * 留一点余量是为了避免「刚好在整数边界」时为了 2% 的模糊多取一整级（块数 ×4）。
+ */
+const OSM_MAX_STRETCH = 1.2
 
 const EARTH_RADIUS_M = 6_378_137
 const WORLD_M = 2 * Math.PI * EARTH_RADIUS_M
@@ -59,6 +78,11 @@ export interface OsmTile {
   top: number
   /** 瓦片边长（局部米坐标；屏幕边长 = size × cam.scale） */
   size: number
+  /**
+   * 是否落在可见窗口内（余量圈为 false）。
+   * 浏览器按 fetchpriority 先取可见块：换级后画面中心先清晰，边缘后补。
+   */
+  visible: boolean
 }
 
 /**
@@ -133,19 +157,38 @@ export function projectLocal(origin: OsmOrigin, p: { lat: number; lon: number })
   }
 }
 
-/** 当前相机缩放（CSS px / 局部米）应取哪一级瓦片：让每块瓦片约 256 CSS px */
-export function osmZoomForScale(scale: number, lat: number): number {
+/**
+ * 当前相机缩放（CSS px / 局部米）应取哪一级瓦片。
+ *
+ * `dpr` 是设备的 devicePixelRatio：屏幕是 1.5×/2× 时，一块 256px 的瓦片
+ * 铺满 256 CSS px 会被放大到 384/512 设备像素 —— 这就是「底图总是糊的」。
+ * 每级瓦片像素密度翻倍，所以往上取 log2(dpr) 级刚好让设备像素比 ≤1。
+ */
+export function osmZoomForScale(scale: number, lat: number, dpr = 1): number {
   if (!(scale > 0)) return OSM_MIN_ZOOM
   const cosLat = Math.cos((clampLat(lat) * Math.PI) / 180)
   const ideal = Math.log2((scale * WORLD_M * cosLat) / OSM_TILE_SIZE)
-  return clamp(Math.round(ideal), OSM_MIN_ZOOM, OSM_MAX_ZOOM)
+  const boost = Math.log2(clamp(dpr, 1, 2))
+  // 允许 OSM_MAX_STRETCH 的余量，避免贴着整数边界时白白多取一级
+  const z = Math.ceil(ideal + boost - Math.log2(OSM_MAX_STRETCH) - 1e-6)
+  return clamp(z, OSM_MIN_ZOOM, OSM_MAX_ZOOM)
 }
 
 /**
- * 算出一个整数级下、当前视口（含一圈瓦片余量）覆盖的瓦片。
- * `origin` 必须是轨迹首点 —— 与 RunPage 的局部坐标系同一个原点。
+ * 算出一个整数级下、当前视口覆盖的瓦片。
+ *
+ * `ring` 是视口外多铺几圈余量（手势拖动时新瓦片已就位，不露黑边）；
+ * 预算紧张时调用方会传 0，只铺可见范围。`origin` 必须是轨迹首点 ——
+ * 与 RunPage 的局部坐标系同一个原点。
  */
-function tilesAtZoom(origin: OsmOrigin, cam: OsmCam, viewport: OsmViewport, z: number): OsmTile[] {  const n = 2 ** z
+function tilesAtZoom(
+  origin: OsmOrigin,
+  cam: OsmCam,
+  viewport: OsmViewport,
+  z: number,
+  ring: number,
+): OsmTile[] {
+  const n = 2 ** z
   const worldPx = OSM_TILE_SIZE * n
   const cosLat = localMercatorCos(origin)
   /** 一个瓦片像素对应多少局部米 */
@@ -186,11 +229,16 @@ function tilesAtZoom(origin: OsmOrigin, cam: OsmCam, viewport: OsmViewport, z: n
     if (py > maxPxY) maxPxY = py
   }
 
-  // 四周多铺一圈：手势拖动时新瓦片已经在画面外就位，不会露出黑边
-  const tx0 = Math.floor(minPxX / OSM_TILE_SIZE) - 1
-  const tx1 = Math.floor(maxPxX / OSM_TILE_SIZE) + 1
-  const ty0 = Math.max(0, Math.floor(minPxY / OSM_TILE_SIZE) - 1)
-  const ty1 = Math.min(n - 1, Math.floor(maxPxY / OSM_TILE_SIZE) + 1)
+  // 可见范围（不含余量）：换级时用它给瓦片排优先级
+  const vx0 = Math.floor(minPxX / OSM_TILE_SIZE)
+  const vx1 = Math.floor(maxPxX / OSM_TILE_SIZE)
+  const vy0 = Math.max(0, Math.floor(minPxY / OSM_TILE_SIZE))
+  const vy1 = Math.min(n - 1, Math.floor(maxPxY / OSM_TILE_SIZE))
+
+  const tx0 = vx0 - ring
+  const tx1 = vx1 + ring
+  const ty0 = Math.max(0, vy0 - ring)
+  const ty1 = Math.min(n - 1, vy1 + ring)
 
   const tiles: OsmTile[] = []
   for (let ty = ty0; ty <= ty1; ty += 1) {
@@ -204,36 +252,52 @@ function tilesAtZoom(origin: OsmOrigin, cam: OsmCam, viewport: OsmViewport, z: n
         left: (tx * OSM_TILE_SIZE - originPxX) * mPerPx,
         top: (ty * OSM_TILE_SIZE - originPxY) * mPerPx,
         size: OSM_TILE_SIZE * mPerPx,
+        visible: tx >= vx0 && tx <= vx1 && ty >= vy0 && ty <= vy1,
       })
     }
   }
   return tiles
 }
 
-/**
- * 指定级别的瓦片（供缩放切换时保留「上一级」垫图）。
- * 与 osmTilesForView 同一个相机、同一个局部坐标系。
- */
-export function osmTilesAtZoom(
-  origin: OsmOrigin,
-  cam: OsmCam,
-  viewport: OsmViewport,
-  z: number,
-): OsmTile[] {
-  return tilesAtZoom(origin, cam, viewport, clamp(Math.round(z), OSM_MIN_ZOOM, OSM_MAX_ZOOM))
+export interface OsmFrameOptions {
+  /** devicePixelRatio；默认 1 */
+  dpr?: number
+  /**
+   * 强制级别（为空时按当前相机与 dpr 自动选级）。
+   * 调用方已经决定要显示哪一级时传（例如换级期间保持锁定）。
+   */
+  zoom?: number | null
+  /**
+   * 视口外预取圈数，默认 1。捏合手势中传 0：视口每帧都在变，
+   * 预取的边缘瓦片大概率不会落在最终视口里，白占带宽。
+   */
+  ring?: 0 | 1
 }
 
 /**
  * 当前相机下应显示的 OSM 瓦片。
- * 瓦片数量超过上限时降一级（瓦片边长 ×2、数量 ÷4），保护低端机的内存与网络。
+ *
+ * 选级永远从「不拉伸」的级别开始；瓦片数量超过上限时先去掉视口外的余量，
+ * 仍然超就逐级回退 —— 大窗口上宁可略糊，也不一次打出上千个请求。
  */
-export function osmTilesForView(origin: OsmOrigin, cam: OsmCam, viewport: OsmViewport): OsmTile[] {
+export function osmTilesForView(
+  origin: OsmOrigin,
+  cam: OsmCam,
+  viewport: OsmViewport,
+  options: OsmFrameOptions = {},
+): OsmTile[] {
   if (!(cam.scale > 0) || !(viewport.width > 0) || !(viewport.winH > 0)) return []
-  const want = osmZoomForScale(cam.scale, origin.lat)
-  let tiles: OsmTile[] = []
-  for (let z = want; z >= OSM_MIN_ZOOM; z -= 1) {
-    tiles = tilesAtZoom(origin, cam, viewport, z)
-    if (tiles.length <= OSM_MAX_TILES) return tiles
+  const wanted = options.zoom ?? osmZoomForScale(cam.scale, origin.lat, options.dpr ?? 1)
+  const z0 = clamp(Math.round(wanted), OSM_MIN_ZOOM, OSM_MAX_ZOOM)
+  const ring = options.ring ?? 1
+  for (let z = z0; z >= OSM_MIN_ZOOM; z -= 1) {
+    if (ring > 0) {
+      const withRing = tilesAtZoom(origin, cam, viewport, z, 1)
+      if (withRing.length <= OSM_MAX_TILES) return withRing
+    }
+    const cover = tilesAtZoom(origin, cam, viewport, z, 0)
+    if (cover.length <= OSM_MAX_TILES) return cover
   }
-  return tiles
+  // 极端视口（超宽 8K 等）：至少铺满可见范围，不再加余量
+  return tilesAtZoom(origin, cam, viewport, OSM_MIN_ZOOM, 0)
 }

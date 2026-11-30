@@ -766,6 +766,8 @@ const view = computed(() => {
 const heroEl = ref<HTMLElement | null>(null)
 /** 顶栏：画布窗口的上沿 —— 测量时只读它的下边界 */
 const sheadEl = ref<HTMLElement | null>(null)
+/** 双指捏合进行中：底图层据此暂停视口外预取（手势里视口每帧都在变） */
+const pinching = ref(false)
 const pointers = new Map<number, { x: number; y: number }>()
 type Gesture =
   | { kind: 'pan'; startCam: Cam; startPt: { x: number; y: number } }
@@ -890,6 +892,7 @@ function onMapDown(e: PointerEvent): void {
   if (pointers.size === 1) {
     gesture = { kind: 'pan', startCam: camNow(), startPt: pt }
   } else if (pointers.size === 2) {
+    pinching.value = true
     const [a, b] = [...pointers.values()]
     gesture = {
       kind: 'pinch',
@@ -938,6 +941,8 @@ function onMapMove(e: PointerEvent): void {
 
 function onMapUp(e: PointerEvent): void {
   pointers.delete(e.pointerId)
+  // 只剩一指（或全抬起）= 捏合结束：底图恢复视口外的余量预取
+  if (pointers.size < 2) pinching.value = false
   if (pointers.size === 1 && gesture?.kind === 'pinch') {
     // 双指抬成一指 → 无缝转为平移
     const [pt] = [...pointers.values()]
@@ -1201,6 +1206,7 @@ function bumpKm(delta: number): void {
         :origin="mapOrigin"
         :cam="view.cam"
         :viewport="mapViewport"
+        :pinching="pinching"
         @ready-change="mapReady = $event"
       />
 
