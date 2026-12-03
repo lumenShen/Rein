@@ -177,59 +177,6 @@ fn kind_label(kind: &str) -> &'static str {
     }
 }
 
-fn source_label(source: &str) -> &'static str {
-    match source {
-        "todo" => "日程与附件",
-        "todo_attachment" => "待办附件",
-        "workout" => "运动记录",
-        "plan" => "训练课程",
-        "meal" => "饮食记录",
-        "body_metric" => "体测数据",
-        "food" => "自建食物",
-        "program" => "健康方案",
-        "program_meal" => "方案菜单",
-        "voice_memo" => "语音纪要",
-        "chat" => "对话",
-        "chat_message" => "历史聊天",
-        "chat_attachment" => "对话附件",
-        "memory" => "长期记忆",
-        "note" => "笔记",
-        _ => "其他",
-    }
-}
-
-fn memory_type_label(memory_type: &str) -> &'static str {
-    match memory_type {
-        "preference" => "偏好",
-        "constraint" => "约束",
-        "event" => "事件",
-        "entity" => "实体",
-        "profile" => "画像",
-        "pattern" => "规律",
-        _ => "记忆",
-    }
-}
-
-fn mode_label(mode: &str) -> &'static str {
-    match mode {
-        "local" => "本地模型",
-        "cloud" => "云端",
-        _ => "关键词",
-    }
-}
-
-fn human_bytes(bytes: i64) -> String {
-    if bytes >= 1024 * 1024 * 1024 {
-        format!("{:.2} GB", bytes as f64 / 1073741824.0)
-    } else if bytes >= 1024 * 1024 {
-        format!("{:.1} MB", bytes as f64 / 1048576.0)
-    } else if bytes >= 1024 {
-        format!("{} KB", bytes / 1024)
-    } else {
-        format!("{bytes} B")
-    }
-}
-
 fn bool_value(value: &Value) -> bool {
     value
         .as_bool()
@@ -292,7 +239,7 @@ fn load_providers(conn: &Connection) -> Result<Vec<Value>> {
             "还没有目录：进去拉一次模型列表".to_string()
         } else {
             let mut entries = counts.into_iter().collect::<Vec<_>>();
-            entries.sort_by(|a, b| b.1.cmp(&a.1));
+            entries.sort_by_key(|entry| std::cmp::Reverse(entry.1));
             entries
                 .into_iter()
                 .map(|(kind, count)| format!("{count} {}", kind_label(&kind)))
@@ -971,7 +918,7 @@ fn native_tool_defs() -> Vec<LlmToolDef> {
     .collect()
 }
 
-fn required_string<'a>(args: &'a Value, key: &str) -> Result<String> {
+fn required_string(args: &Value, key: &str) -> Result<String> {
     args.get(key)
         .and_then(Value::as_str)
         .map(str::trim)
@@ -1809,13 +1756,13 @@ impl NativeStore {
             }
         };
         tx.commit()?;
-        Ok(query_one_json(
+        query_one_json(
             &conn,
             "SELECT id,name,provider,base_url,model_id AS modelId,is_default AS isDefault,
                     CASE WHEN api_key<>'' THEN 1 ELSE 0 END AS hasApiKey
              FROM ai_models WHERE id=?1",
             [saved_id],
-        )?)
+        )
     }
 
     pub fn native_provider_save(&self, input: Value) -> Result<Value> {
@@ -1884,13 +1831,13 @@ impl NativeStore {
                 conn.last_insert_rowid()
             }
         };
-        Ok(query_one_json(
+        query_one_json(
             &conn,
             "SELECT id,adapter,name,base_url,api_style AS apiStyle,
                     CASE WHEN api_key<>'' THEN 1 ELSE 0 END AS hasApiKey
              FROM ai_providers WHERE id=?1",
             [saved_id],
-        )?)
+        )
     }
 
     pub fn native_provider_delete(&self, id: i64) -> Result<Value> {
@@ -2427,12 +2374,12 @@ impl NativeStore {
         let slots = profile
             .preferred_time_slots
             .as_ref()
-            .map(|value| serde_json::to_string(value))
+            .map(serde_json::to_string)
             .transpose()?;
         let restrictions = profile
             .diet_restrictions
             .as_ref()
-            .map(|value| serde_json::to_string(value))
+            .map(serde_json::to_string)
             .transpose()?;
         conn.execute(
             "UPDATE profile SET nickname=?1,sex=?2,birthday=?3,height_cm=?4,weight_kg=?5,

@@ -518,7 +518,7 @@ pub(crate) fn shell_state(state: &AppState, date: &str) -> Result<Value> {
     let enabled_features: Vec<&str> = FEATURES
         .iter()
         .filter(|(id, _, _, parent, _)| {
-            raw_enabled.contains(*id) && parent.is_none_or(|p| raw_enabled.contains(p))
+            raw_enabled.contains(*id) && parent.map_or(true, |p| raw_enabled.contains(p))
         })
         .map(|(id, _, _, _, _)| *id)
         .collect();
@@ -703,6 +703,8 @@ pub(crate) fn shell_state(state: &AppState, date: &str) -> Result<Value> {
     }))
 }
 
+type UpdateCandidate = (String, String, String, Option<String>, Option<u64>, bool);
+
 impl crate::native::NativeStore {
     pub fn settings_set_feature(&self, id: String, enabled: bool, date: String) -> Result<Value> {
         if !FEATURES.iter().any(|(feature, _, _, _, _)| feature == &id) {
@@ -878,7 +880,7 @@ impl crate::native::NativeStore {
         let current = env!("CARGO_PKG_VERSION").to_string();
         let platform = update::platform_key();
         let mut reports = Vec::new();
-        let mut best: Option<(String, String, String, Option<String>, Option<u64>, bool)> = None;
+        let mut best: Option<UpdateCandidate> = None;
         for source in settings.active_sources() {
             let started = std::time::Instant::now();
             let result = fetch_manifest(&source.url, settings.allow_http);
@@ -995,7 +997,6 @@ impl crate::native::NativeStore {
     }
 
     pub fn settings_pair_poll(&self) -> Result<Value> {
-        use base64::Engine as _;
         let conn = self.state.db.lock();
         let me = identity::ensure(&conn)?;
         let code = crate::db::meta_get(&conn, "pair_code").unwrap_or_default();

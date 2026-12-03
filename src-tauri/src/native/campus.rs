@@ -23,15 +23,13 @@ static PENDING_LOGIN: Mutex<Option<(String, CookieJar)>> = Mutex::new(None);
 struct AccountCredentials {
     id: i64,
     base_url: String,
-    login_name: String,
-    password: Option<String>,
     cookies: Option<String>,
     student_id: Option<String>,
 }
 
 fn account_credentials(conn: &Connection) -> Result<Option<AccountCredentials>> {
     let mut statement = conn.prepare(
-        "SELECT id, base_url, login_name, password, cookies, student_id \
+        "SELECT id, base_url, cookies, student_id \
          FROM campus_accounts WHERE active = 1 ORDER BY updated_at DESC LIMIT 1",
     )?;
     let mut rows = statement.query([])?;
@@ -41,10 +39,8 @@ fn account_credentials(conn: &Connection) -> Result<Option<AccountCredentials>> 
     Ok(Some(AccountCredentials {
         id: row.get(0)?,
         base_url: row.get(1)?,
-        login_name: row.get(2)?,
-        password: row.get(3)?,
-        cookies: row.get(4)?,
-        student_id: row.get(5)?,
+        cookies: row.get(2)?,
+        student_id: row.get(3)?,
     }))
 }
 
@@ -156,7 +152,7 @@ pub(crate) fn load(state: &AppState, date: &str) -> Result<Value> {
         "years": holiday_years,
     });
     let audit = rescue::recent(&conn, 500)?;
-    let mut hub = GrabHub::default();
+    let hub = GrabHub::default();
     let enabled = crate::db::meta_get(&conn, grab::ENABLED_KEY).as_deref() == Some("1");
     hub.set_enabled_flag(enabled);
     let grab_state = grab::snapshot(&conn, &hub)?;
@@ -543,7 +539,7 @@ impl crate::native::NativeStore {
             .as_deref()
             .and_then(|value| value.parse::<i64>().ok())
             .ok_or_else(|| ReinError::Message("缺少学生标识，请先同步一次课表".into()))?;
-        let mut session = Session::new(
+        let session = Session::new(
             &account.base_url,
             CookieJar::from_json(account.cookies.as_deref()),
         );

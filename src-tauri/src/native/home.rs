@@ -176,7 +176,7 @@ fn load_metrics(conn: &Connection, limit: i64) -> Result<Vec<BodyMetric>> {
 fn load_foods(conn: &Connection) -> Result<Vec<Value>> {
     let sql = format!("SELECT {FOOD_COLS} FROM foods ORDER BY id");
     let mut stmt = conn.prepare(&sql)?;
-    let mut rows = stmt.query_map([], |row| {
+    let rows = stmt.query_map([], |row| {
         Ok(json!({
             "id": row.get::<_, i64>(0)?,
             "name": row.get::<_, String>(1)?,
@@ -225,13 +225,11 @@ fn load_foods(conn: &Connection) -> Result<Vec<Value>> {
 }
 
 fn load_meals(conn: &Connection, from: &str, to: &str) -> Result<Vec<Value>> {
-    let sql = format!(
-        "SELECT ml.id, ml.food_id, ml.date, ml.meal_type, ml.quantity_mode, ml.grams, ml.units, \
+    let sql = "SELECT ml.id, ml.food_id, ml.date, ml.meal_type, ml.quantity_mode, ml.grams, ml.units, \
          ml.unit_name, ml.source, ml.note, ml.created_at, f.name, f.category, f.kcal \
          FROM meal_logs ml JOIN foods f ON f.id = ml.food_id \
-         WHERE ml.date BETWEEN ?1 AND ?2 ORDER BY ml.date, ml.created_at, ml.id"
-    );
-    let mut stmt = conn.prepare(&sql)?;
+         WHERE ml.date BETWEEN ?1 AND ?2 ORDER BY ml.date, ml.created_at, ml.id";
+    let mut stmt = conn.prepare(sql)?;
     let rows = stmt.query_map([from, to], |row| {
         let kcal = row.get::<_, f64>(13)? * row.get::<_, f64>(5)? / 100.0;
         Ok(json!({
@@ -674,7 +672,7 @@ fn build_home(
         events.push(json!({
             "key": format!("ledger-{}", entry["id"]), "min": local_minute(s(entry, "createdAt")),
             "label": ledger_label(s(entry, "category")), "sub": entry["note"].as_str().unwrap_or(if income { "收入" } else { "支出" }),
-            "value": format!("{}{}¥{}", if income { "+" } else { "-" }, if income { "" } else { "" }, cents_text(i(entry, "amountCents"))),
+            "value": format!("{}¥{}", if income { "+" } else { "-" }, cents_text(i(entry, "amountCents"))),
             "color": if income { "success" } else { "ledger" }, "icon": "ledger", "done": false, "planned": false,
         }));
     }
@@ -719,8 +717,8 @@ fn build_home(
 fn local_minute(raw: &str) -> Option<i64> {
     let parsed = chrono::DateTime::parse_from_rfc3339(raw)
         .map(|value| value.naive_local())
-        .or_else(|_| NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S").map(|value| value))
-        .or_else(|_| NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S").map(|value| value))
+        .or_else(|_| NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S"))
+        .or_else(|_| NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S"))
         .ok()?;
     Some(parsed.hour() as i64 * 60 + parsed.minute() as i64)
 }
@@ -803,9 +801,7 @@ fn weight_alert(
     let mut points: Vec<(NaiveDate, f64)> = metrics
         .iter()
         .filter_map(|metric| {
-            metric
-                .weight_kg
-                .and_then(|weight| parse_date(&metric.date).ok().map(|date| (date, weight)))
+            parse_date(&metric.date).ok().zip(metric.weight_kg)
         })
         .collect();
     points.sort_by_key(|point| point.0);
@@ -1431,7 +1427,7 @@ fn add_shopping_item(
     if label.is_empty() {
         return;
     }
-    let key = if let Some(grams) = grams {
+    let key = if grams.is_some() {
         if let Some(id) = food_id.filter(|id| *id > 0) {
             format!("f:{id}")
         } else {
@@ -1481,7 +1477,6 @@ fn calc_targets(
     height: f64,
     weight: f64,
     activity: &str,
-    goal: &str,
     delta: f64,
     protein_per_kg: f64,
 ) -> Value {
@@ -1522,7 +1517,6 @@ fn profile_calc(profile: &crate::modules::nutrition::models::Profile) -> Option<
         profile.height_cm?,
         profile.weight_kg?,
         &profile.activity_level,
-        &profile.goal,
         match profile.goal.as_str() {
             "cut" => -400.0,
             "bulk" => 300.0,
@@ -1574,11 +1568,13 @@ fn write_calc_params(conn: &Connection, params: &Value) -> Result<()> {
     Ok(())
 }
 
+type SavedCalcParams = (Option<String>, Option<i64>, Option<f64>, Option<f64>, String, String, Option<String>);
+
 fn load_calc_params(
     conn: &Connection,
     profile: &crate::modules::nutrition::models::Profile,
 ) -> Result<Value> {
-    let saved: Option<(Option<String>, Option<i64>, Option<f64>, Option<f64>, String, String, Option<String>)> = conn
+    let saved: Option<SavedCalcParams> = conn
         .query_row("SELECT sex, age, height_cm, weight_kg, activity_level, goal, saved_at FROM calc_params WHERE id = 1", [], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?))
         })
@@ -1592,7 +1588,7 @@ fn load_calc_params(
         }
     }
     Ok(json!({
-        "sex": profile.sex, "age": profile.birthday.as_deref().and_then(|date| parse_date(date).ok()).map(|date| ((chrono::Local::now().date_naive() - date).num_days() / 365)),
+        "sex": profile.sex, "age": profile.birthday.as_deref().and_then(|date| parse_date(date).ok()).map(|date| (chrono::Local::now().date_naive() - date).num_days() / 365),
         "heightCm": profile.height_cm, "weightKg": profile.weight_kg,
         "activityLevel": profile.activity_level, "goal": profile.goal, "savedAt": null,
     }))
@@ -1752,11 +1748,10 @@ fn build_program_drafts(conn: &Connection, date: &str, setup: &Value) -> Result<
         let target = if let Some(body) = &body {
             calc_targets(
                 s(body, "sex"),
-                i(body, "age") as i64,
+                i(body, "age"),
                 body["heightCm"].as_f64().unwrap_or(0.0),
                 body["weightKg"].as_f64().unwrap_or(0.0),
                 &profile.activity_level,
-                &profile.goal,
                 delta,
                 protein,
             )
@@ -1766,7 +1761,7 @@ fn build_program_drafts(conn: &Connection, date: &str, setup: &Value) -> Result<
         let mut plan_days = Vec::new();
         if body.is_some() {
             for index in 0..28i64 {
-                let course_id = template[(phase as usize + index as usize) % 7];
+                let course_id = template[(phase + index as usize) % 7];
                 let course =
                     course_id.and_then(|id| courses.iter().find(|course| s(course, "id") == id));
                 let rest = course.is_none();
@@ -2063,15 +2058,15 @@ fn schedule_todos(
     let start_min = profile
         .preferred_time_slots
         .as_ref()
-        .and_then(|slots| {
+        .map(|slots| {
             if slots.iter().any(|slot| slot == "evening") {
-                Some(18 * 60)
+                18 * 60
             } else if slots.iter().any(|slot| slot == "noon") {
-                Some(12 * 60)
+                12 * 60
             } else if slots.iter().any(|slot| slot == "morning") {
-                Some(6 * 60 + 30)
+                6 * 60 + 30
             } else {
-                Some(18 * 60)
+                18 * 60
             }
         })
         .unwrap_or(18 * 60);
@@ -2425,7 +2420,6 @@ impl NativeStore {
             f(&body, "heightCm"),
             f(&body, "weightKg"),
             &profile.activity_level,
-            &profile.goal,
             kcal_delta.clamp(-800.0, 600.0),
             protein_per_kg.clamp(1.0, 2.4),
         );

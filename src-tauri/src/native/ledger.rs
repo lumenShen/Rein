@@ -108,7 +108,7 @@ impl crate::native::NativeStore {
                 ],
             )?;
         }
-        Ok(self.route_data("/ledger", &date)?)
+        self.route_data("/ledger", &date)
     }
 
     pub fn ledger_update(
@@ -134,7 +134,7 @@ impl crate::native::NativeStore {
                 return Err(ReinError::coded("ledger_not_found", "流水不存在或已被删除"));
             }
         }
-        Ok(self.route_data("/ledger", &date)?)
+        self.route_data("/ledger", &date)
     }
 
     pub fn ledger_delete(&self, id: i64, date: String) -> Result<serde_json::Value> {
@@ -142,7 +142,7 @@ impl crate::native::NativeStore {
             let conn = self.state.db.lock();
             conn.execute("DELETE FROM ledger_entries WHERE id = ?1", [id])?;
         }
-        Ok(self.route_data("/ledger", &date)?)
+        self.route_data("/ledger", &date)
     }
 
     pub fn ledger_set_budget(
@@ -161,6 +161,6 @@ impl crate::native::NativeStore {
                 rusqlite::params![monthly_budget_cents, chrono::Utc::now().to_rfc3339()],
             )?;
         }
-        Ok(self.route_data("/ledger", &date)?)
+        self.route_data("/ledger", &date)
     }
 }

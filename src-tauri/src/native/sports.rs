@@ -506,7 +506,7 @@ impl NativeStore {
         if !duration_min.is_finite() || duration_min <= 0.0 || duration_min > 1440.0 {
             return Err(ReinError::Message("时长应在 0–1440 分钟之间".into()));
         }
-        if !kcal.is_finite() || kcal < 0.0 || kcal > 10000.0 {
+        if !kcal.is_finite() || !(0.0..=10000.0).contains(&kcal) {
             return Err(ReinError::Message("消耗应在 0–10000 大卡之间".into()));
         }
         let effort = optional_integer(&workout, "effort").filter(|value| (1..=5).contains(value));
