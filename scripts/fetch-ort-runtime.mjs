@@ -41,18 +41,22 @@ const TARGETS = {
   'win-x64': {
     archive: WINDOWS_ORT_PACKAGE,
     want: 'onnxruntime.dll',
+    // NuGet 包同时带 win-arm64 / win-x64，必须按目标架构取，不能递归找第一个同名文件
+    path: 'runtimes/win-x64/native/onnxruntime.dll',
     dest: join(winOut, 'win-x64', 'onnxruntime.dll'),
     label: 'Windows x64',
   },
   'win-arm64': {
     archive: WINDOWS_ORT_PACKAGE,
     want: 'onnxruntime.dll',
+    path: 'runtimes/win-arm64/native/onnxruntime.dll',
     dest: join(winOut, 'win-arm64', 'onnxruntime.dll'),
     label: 'Windows ARM64',
   },
   'android-arm64': {
     archive: `https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/${ANDROID_ORT_VERSION}/onnxruntime-android-${ANDROID_ORT_VERSION}.aar`,
     want: 'libonnxruntime.so',
+    path: 'jni/arm64-v8a/libonnxruntime.so',
     dest: join(androidOut, 'libonnxruntime.so'),
     label: 'Android arm64-v8a',
   },
@@ -186,8 +190,8 @@ async function fetchOne(key) {
       if (ex2.status !== 0) throw new Error(`解压失败：${(ex.stderr || ex2.stderr || '').toString().slice(0, 200)}`)
     }
 
-    const found = findFile(work, t.want)
-    if (!found) throw new Error(`压缩包内找不到 ${t.want}`)
+    const found = t.path ? join(work, t.path) : findFile(work, t.want)
+    if (!found || !existsSync(found)) throw new Error(`压缩包内找不到 ${t.path ?? t.want}`)
 
     mkdirSync(dirname(dest), { recursive: true })
     const part = `${dest}.part`
