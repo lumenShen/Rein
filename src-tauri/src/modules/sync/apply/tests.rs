@@ -236,6 +236,9 @@ fn conflict_is_archived() {
     // A 先改（hlc 小），B 后改（hlc 大）
     a.conn.execute("UPDATE todos SET title = 'A 的版本' WHERE id = 1", []).unwrap();
     a.touch("todos", 1, 'u');
+    // HLC 按墙钟毫秒取，同一毫秒内先后改会由随机设备 id 决定胜负。
+    // 跨过毫秒边界，确保 B 的版本确实更新。
+    std::thread::sleep(std::time::Duration::from_millis(5));
     let b_rowid = b.int("SELECT rowid FROM todos");
     b.conn
         .execute("UPDATE todos SET title = 'B 的版本' WHERE rowid = ?1", [b_rowid])
