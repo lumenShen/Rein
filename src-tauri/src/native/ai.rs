@@ -2315,12 +2315,20 @@ impl NativeStore {
         Ok(json!({ "path": target, "fileId": id, "bytes": bytes.len() }))
     }
 
+    #[cfg(target_os = "windows")]
     pub fn native_import_file_dialog(&self) -> Result<Value> {
         let path = rfd::FileDialog::new()
             .set_title("选择要导入 Rein 的文件")
             .pick_file()
             .ok_or_else(|| ReinError::Message("已取消选择文件".into()))?;
         self.native_import_file(&path.to_string_lossy())
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn native_import_file_dialog(&self) -> Result<Value> {
+        Err(ReinError::Message(
+            "当前平台暂不支持系统文件选择器".into(),
+        ))
     }
 
     pub fn native_profile_save(&self, patch: Value) -> Result<Value> {
