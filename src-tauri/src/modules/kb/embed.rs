@@ -150,8 +150,7 @@ pub struct LocalEmbedder {
 impl LocalEmbedder {
     /// 按注册表加载一个本地模型。未下载的模型在这里报「先下载」的可操作错误。
     pub fn new(data_dir: &Path, model: &'static LocalModel) -> Result<Self> {
-        ensure_ort(data_dir)?;
-
+        // 先确认模型文件在不在：缺文件要报「先下载」，不能先因为运行库没装而报加载失败。
         let tokenizer_path = embed_models::tokenizer_path(data_dir, model.id);
         if !tokenizer_path.is_file() {
             return Err(ReinError::Message(format!(
@@ -160,6 +159,16 @@ impl LocalEmbedder {
                 tokenizer_path.display()
             )));
         }
+        let model_path = embed_models::onnx_path(data_dir, model.id);
+        if !model_path.is_file() {
+            return Err(ReinError::Message(format!(
+                "本地模型「{}」尚未下载（缺 {}），先到知识库设置里下载",
+                model.label,
+                model_path.display()
+            )));
+        }
+        ensure_ort(data_dir)?;
+
         let mut tokenizer = Tokenizer::from_file(&tokenizer_path)
             .map_err(|e| ReinError::Message(format!("加载分词器失败（{}）：{e}", tokenizer_path.display())))?;
         tokenizer
@@ -175,14 +184,6 @@ impl LocalEmbedder {
             .map_err(|e| ReinError::Message(format!("配置图优化失败：{e}")))?
             .with_intra_threads(INTRA_THREADS)
             .map_err(|e| ReinError::Message(format!("配置线程数失败：{e}")))?;
-        let model_path = embed_models::onnx_path(data_dir, model.id);
-        if !model_path.is_file() {
-            return Err(ReinError::Message(format!(
-                "本地模型「{}」尚未下载（缺 {}），先到知识库设置里下载",
-                model.label,
-                model_path.display()
-            )));
-        }
         let session = session
             .commit_from_file(&model_path)
             .map_err(|e| ReinError::Message(format!("加载嵌入模型失败（{}）：{e}", model_path.display())))?;
