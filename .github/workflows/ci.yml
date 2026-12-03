@@ -55,10 +55,11 @@ jobs:
           node --input-type=module -e "import { generateKeypair } from './scripts/release/lib.mjs'; generateKeypair({ keyPath: 'src-tauri/keys/rein-update.key', password: process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD })"
       - name: 端到端自测
         if: env.HAS_SIGNING_KEY == 'true'
-        env:
-          # 用生成的一次性密钥文件签名；CLI 不允许 -f 与环境私钥并存
-          TAURI_SIGNING_PRIVATE_KEY: ''
-        run: node scripts/release/e2e.mjs
+        run: |
+          # 用生成的一次性密钥文件签名；CLI 只要看到环境私钥（哪怕是空串）
+          # 就会与 -f 冲突，所以必须在 shell 里真正 unset。
+          unset TAURI_SIGNING_PRIVATE_KEY
+          node scripts/release/e2e.mjs
       - name: 未配置签名密钥时的降级检查
         if: env.HAS_SIGNING_KEY != 'true'
         run: |
