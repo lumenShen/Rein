@@ -42,7 +42,12 @@ jobs:
         with:
           node-version: 22
       # 服务端零依赖，自测会把「签名发布 → 拉清单 → 验签 → 下载 → 篡改必拒」整条跑一遍。
-      # 它需要更新私钥来签测试包，所以只在 Secrets 存在时跑；否则退化为语法检查。
+      # 它需要一对可签可验的密钥；发布私钥与公钥文件都不入库，CI 里用同一个口令
+      # 生成一次性密钥，真实私钥仍然只在 Release 流水线的签名步骤使用。
+      - name: 生成一次性签名密钥
+        if: env.TAURI_SIGNING_PRIVATE_KEY != ''
+        run: |
+          node --input-type=module -e "import { generateKeypair } from './scripts/release/lib.mjs'; generateKeypair({ keyPath: 'src-tauri/keys/rein-update.key', password: process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD })"
       - name: 端到端自测
         if: env.TAURI_SIGNING_PRIVATE_KEY != ''
         run: node scripts/release/e2e.mjs
