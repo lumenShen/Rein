@@ -41,6 +41,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # tauri signer / 发布工具都从 node_modules 解析 CLI
+      - run: npm ci
       # 服务端零依赖，自测会把「签名发布 → 拉清单 → 验签 → 下载 → 篡改必拒」整条跑一遍。
       # 它需要一对可签可验的密钥；发布私钥与公钥文件都不入库，CI 里用同一个口令
       # 生成一次性密钥，真实私钥仍然只在 Release 流水线的签名步骤使用。
