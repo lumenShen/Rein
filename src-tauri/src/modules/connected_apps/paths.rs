@@ -142,17 +142,15 @@ pub(crate) fn root_contains(root: &Path, candidate: &Path) -> bool {
 
 /// 元数据是否指向符号链接 / Windows 重解析点（junction、mount point…）。
 pub(crate) fn is_link_like(meta: &std::fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
+    #[cfg(not(target_os = "windows"))]
+    {
+        meta.file_type().is_symlink()
     }
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::fs::MetadataExt;
-        if attributes_are_reparse_point(meta.file_attributes()) {
-            return true;
-        }
+        meta.file_type().is_symlink() || attributes_are_reparse_point(meta.file_attributes())
     }
-    false
 }
 
 /// 纯函数，便于在任意平台验证 Windows 属性位判断。
@@ -275,6 +273,7 @@ pub(crate) fn dir_writable(path: &Path) -> bool {
 /// - 新根包含旧根 → 用新根替换旧根；
 /// - 新根被旧根包含 → no-op（已覆盖）；
 /// - 超过上限 → `Err`（调用方转成中文错误）。
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) fn merge_local_roots(
     existing: &[String],
     new_root: &str,
@@ -374,6 +373,7 @@ pub(crate) fn stored_local_roots(app: &AppHandle) -> Vec<String> {
     store::local_roots(&conn)
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn persist_local_roots(app: &AppHandle, roots: &[String]) -> Result<()> {
     let json = serde_json::to_string(roots)?;
     let state = app.state::<AppState>();
@@ -397,6 +397,7 @@ fn display_path(path: &Path) -> String {
 }
 
 /// 校验并持久化 rfd 选择器返回的文件夹；返回展示用绝对路径。
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) fn add_local_root(app: &AppHandle, picked: &Path) -> Result<String> {
     let canon = picked.canonicalize().map_err(io_error)?;
     if !canon.is_dir() {

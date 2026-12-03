@@ -416,20 +416,19 @@ pub(crate) fn delete(root: &Path, path: &str) -> Result<Value> {
     if paths::is_link_like(&meta) {
         return Err(deny("拒绝删除符号链接 / 重解析点"));
     }
-    let kind;
-    if meta.is_file() {
+    let kind = if meta.is_file() {
         std::fs::remove_file(&target).map_err(io_error)?;
-        kind = "file";
+        "file"
     } else if meta.is_dir() {
         let mut entries = std::fs::read_dir(&target).map_err(io_error)?;
         if entries.next().is_some() {
             return Err(not_empty("文件夹非空；请先清空后再删除"));
         }
         std::fs::remove_dir(&target).map_err(io_error)?;
-        kind = "dir";
+        "dir"
     } else {
         return Err(bad_request("目标不是普通文件或文件夹"));
-    }
+    };
     Ok(json!({
         "path": path.replace('\\', "/"),
         "deleted": true,

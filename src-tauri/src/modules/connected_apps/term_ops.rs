@@ -990,6 +990,7 @@ const ENV_WHITELIST: &[&str] = &[
 ];
 
 fn apply_env(command: &mut Command) {
+    #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
     let mut vars = collect_whitelisted(std::env::vars());
 
     // Windows PowerShell 不一定在用户 PATH 里（尤其被精简过的 PATH）。把它补到
@@ -1105,7 +1106,7 @@ fn kill_pid_tree(pid: u32) -> bool {
         .unwrap_or(false)
 }
 
-/// Unix 直接调用 libc `kill(2)`：负数 pid = 进程组。
+// Unix 直接调用 libc `kill(2)`：负数 pid = 进程组。
 #[cfg(unix)]
 extern "C" {
     fn kill(pid: i32, signal: i32) -> i32;
