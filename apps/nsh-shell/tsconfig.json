@@ -1,11 +1,4 @@
 {
-  "compilerOptions": {
-    "target": "ES2022",
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "jsx": "preserve",
-    "strict": true,
-    "noEmit": true
-  },
-  "include": ["src"]
+  "extends": "./.nsh/tsconfig.json",
+  "include": ["App.tsx", "src/**/*.ts", "src/**/*.tsx"]
 }

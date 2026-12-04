@@ -1,25 +1,35 @@
-// NSH 绑定待 M0 验证后接入。
-// 本文件只渲染图标：不 import 任何 NSH 模块，不含业务规则或数据访问。
-// 路径数据见 ../icons，viewBox 统一 24×24，描边 1.7。
+// 图标：NSH 没有 SVG 组件，路径数据用 Canvas + Path2D 绘制（框架文档推荐的写法）。
+// Path2D 在模块作用域只建一次，避免每次渲染重新解析路径。
+
+import { Canvas, Path2D } from "nsh";
+import { ICONS } from "../icons";
+import type { IconName } from "../icons";
+
+const PATHS = Object.fromEntries(
+  Object.entries(ICONS).map(([name, d]) => [name, new Path2D(d)]),
+) as Record<IconName, Path2D>;
 
 export interface IconProps {
-  readonly path: string;
-  readonly className?: string;
+  readonly name: IconName;
+  readonly size?: number;
+  readonly color: string;
+  /** 24 点网格上的描边宽度；「更多」的三个点要加粗才看得清 */
+  readonly strokeWidth?: number;
 }
 
 export function Icon(props: IconProps) {
+  const size = props.size ?? 16;
   return (
-    <svg
-      className={props.className}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.7}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d={props.path} />
-    </svg>
+    <Canvas
+      style={{ width: size, height: size, flexShrink: 0 }}
+      draw={(cx) => {
+        cx.scale(size / 24, size / 24);
+        cx.lineWidth = props.strokeWidth ?? 1.7;
+        cx.lineCap = "round";
+        cx.lineJoin = "round";
+        cx.strokeStyle = props.color;
+        cx.stroke(PATHS[props.name]);
+      }}
+    />
   );
 }

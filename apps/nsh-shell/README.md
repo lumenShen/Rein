@@ -1,12 +1,12 @@
 # @rein/nsh-shell（NSH 主壳骨架）
 
-状态：**骨架、未验证**。当前**未接入 NSH，不可构建、未通过类型检查**。仓库没有安装任何 NSH／UI 框架依赖，`package.json` 的 `scripts` 为空是刻意为之，不代表存在可执行的开发、构建或测试命令。
+状态：**已接入 NSH，Windows 桌面可运行**。壳用 NSH 0.8.0（9a8afff）的 TSX 重写，`nsh build` / `nsh check` 通过，`nsh run` 在 Windows 上开出原生窗口并逐屏验收过。仓库仍然不提交 NSH 工具链与版本锁定，`package.json` 的 `scripts` 为空是刻意为之：构建、类型检查与运行都走 `nsh` CLI。
 
 ## 职责
 
 - **日程主轴**：承载今日/周视图的展示骨架，按统一时间投影渲染日程条目；具体布局、时区和重复规则由领域层与 Host API 提供，壳不做二次计算。
 - **路由**：维护壳级路由出口（`src/routes.tsx`），把 NSH 路由结果映射到日程、AI、插件错误视图；路由表格式、参数解析和深链协议待 M0 验证。
-- **主题**：提供 CSS 变量基线（`src/theme.css`），覆盖颜色、间距、日程时间轴网格；暗色主题、窗口透明与桌面挂件样式待三端验证。
+- **主题**：`src/theme.ts` 提供调色板与度量（NSH 没有 CSS 文件，样式只能走 `class` / `style`），按 `colorScheme()` 在浅色与深色之间切换；窗口透明与桌面挂件样式待三端验证。
 - **插件容器**：为签名 TSX 插件提供挂载点、错误视图和生命周期外壳；插件的安装、启用、授权、卸载由 `rein-plugin-host` 与原生宿主负责，壳不自行判定四态（installed/enabled/entitled/supported）。
 - **Host API 类型边界**：`src/host/client.ts` 只声明调用、投递和订阅的类型形状，传输实现与权限校验由宿主承担。
 
@@ -22,11 +22,12 @@
 
 | 项目 | 状态 |
 |---|---|
-| NSH 精确版本／工具链哈希 | 未锁定 |
-| 依赖安装 | 未进行 |
-| 构建 | 不可构建（无构建脚本、无 NSH 依赖） |
-| 类型检查 | 未通过（JSX 运行时与节点类型未锁定） |
-| 三端渲染 | 未验证 |
+| NSH 精确版本／工具链哈希 | 未锁定（本轮在本地用 0.8.0 / 9a8afff 验证，未写入仓库） |
+| 依赖安装 | 无 npm 依赖；NSH 工具链为本地安装，未入库 |
+| 构建 | `nsh build App.tsx` 通过 |
+| 类型检查 | `nsh check` 通过 |
+| Windows 渲染 | 已验证（原生窗口 + 逐屏截图，见下） |
+| macOS / Linux / Android / Web 渲染 | 未验证 |
 | 签名插件加载 | 未验证 |
 
 ## M0 验证清单
@@ -57,21 +58,23 @@
 ```text
 apps/nsh-shell/
 ├── README.md
-├── package.json          # 私有包，scripts 为空
-├── tsconfig.json         # strict + jsx preserve + noEmit
+├── package.json          # 私有包，scripts 为空（构建走 nsh CLI）
+├── nsh.json              # NSH 应用清单（名称 / id / 版本）
+├── tsconfig.json         # extends ./.nsh/tsconfig.json（由 nsh 生成）
+├── App.tsx               # 入口：声明窗口、持有演示状态、接快捷键
 ├── prototype/
 │   └── shell.html        # 独立原型（演示数据，未接 Host API）
 └── src/
-    ├── app.tsx           # 壳布局：桌面三栏 + 手机悬浮式（纯展示）
+    ├── app.tsx           # 壳布局：桌面三栏 + 窄窗口悬浮式
     ├── routes.tsx        # 路由出口：5 个视图 + 插件错误兜底
     ├── view.ts           # 壳的视图模型类型（不含业务规则）
     ├── toolbar.ts        # 每视图工具栏的纯布局规则
     ├── nav.ts            # Tab Bar 容量与收纳规则（主胶囊固定 5 槽）
     ├── timeline.ts       # 时间轴像素换算
     ├── highlight.ts      # 历史搜索关键词分段
-    ├── icons.ts          # 图标路径数据
-    ├── slot.ts           # JSX 节点槽位类型（NSH 锁定后替换）
-    ├── theme.css         # 原型真实 token + 组件样式（rein- 前缀）
+    ├── icons.ts          # 图标路径数据（Canvas + Path2D 绘制）
+    ├── theme.ts          # 调色板与度量（浅 / 深按 colorScheme() 切换）
+    ├── demo.tsx          # 演示数据与投影（真实实现里由宿主提供）
     ├── components/
     │   ├── Rail.tsx
     │   ├── Toolbar.tsx
@@ -79,7 +82,6 @@ apps/nsh-shell/
     │   ├── TabBar.tsx    # TabBar + MorePanel
     │   ├── AiDock.tsx
     │   ├── Panels.tsx    # HistPanel + Inspector
-    │   ├── WindowControls.tsx
     │   └── Icon.tsx
     ├── host/
     │   └── client.ts     # HostApiClient 类型声明，无传输实现
@@ -89,10 +91,11 @@ apps/nsh-shell/
         ├── TimerPage.tsx
         ├── PluginsPage.tsx
         ├── SettingsPage.tsx
-        └── PluginErrorView.tsx
+        ├── PluginErrorView.tsx
+        └── DemoPlaceholder.tsx  # 演示标签占位页（验证 Tab Bar 收纳）
 ```
 
-所有 TSX 文件顶部均标注“NSH 绑定待 M0 验证后接入”，当前不 import 任何 NSH 模块。
+`src` 里的纯逻辑模块（`nav` / `toolbar` / `timeline` / `highlight` / `view` / `icons`）不 import 任何 NSH 模块，可以直接用 Node 断言；`theme.ts` 只依赖 `colorScheme()`。
 
 ## 设计基线
 
@@ -100,15 +103,51 @@ apps/nsh-shell/
 - UI 规范：[docs/design/shell-ui-spec.md](../../docs/design/shell-ui-spec.md)——桌面三栏与手机悬浮式的度量、色值、Tab Bar 容量与收纳、AI 单一会话流与常驻输入框。
 - 落地时以该规范为准；NSH 版本、工具链哈希与三端构建依赖在 M0 锁定后再写入构建清单。
 
-## 本轮落地的校验方式与边界
+## 运行方式
 
-`src` 仍**不可构建、未通过类型检查**（JSX 运行时与节点类型未锁定），因此本轮只做了可执行的机械校验，不等同于 M0 验证：
+需要本地安装 NSH 0.8.0 工具链（未入库）。在本目录执行：
 
-| 校验 | 手段 | 覆盖 |
-|---|---|---|
-| token 与度量 | 脚本逐项比对 `theme.css` 与原型的 `:root` / 深色 token | 浅 50 项、深 39 项、6 项关键度量 |
-| 纯逻辑 | Node 直接导入 `nav.ts` / `timeline.ts` / `highlight.ts` / `toolbar.ts` 断言 | Tab Bar 容量、时间轴换算、关键词分段、每视图工具栏规则 |
-| 类名覆盖 | 扫描 TSX 的 `className` 与 `theme.css` 选择器 | 用到的类名全部有定义 |
-| 组件渲染 | bun 转译 + 极简 `h()` 渲染器输出 HTML 做结构断言 | 壳、五页、Tab Bar 收纳、常驻输入、历史搜索、详情浮层 |
+```bash
+nsh build App.tsx          # 打包 + 字节码
+nsh check                  # TypeScript 类型检查
+nsh run App.tsx --window-size 1280x820
+```
 
-未验证：真实框架下的渲染与交互、三端窗口/安全区、输入法与焦点、原生窗口控件。原型侧的真实指针验收（无头 Edge CDP）见 `prototype/shell.html` 的实现，不覆盖 `src`。
+快捷键：Ctrl/⌘+B 折叠侧栏，Ctrl/⌘+1..7 切视图，Esc 依次收起收纳面板 / 历史搜索 / 详情浮层，Ctrl/⌘+Shift+T 追加或撤掉演示标签（5 / 6 / 7 个标签，用来验证 Tab Bar 容量与收纳）。
+
+### 独立可执行目录
+
+`nsh package --target windows` 会先联网安装 `windows-linker` 组件（用来把图标嵌进 runner）。该组件装不上时，可以直接用工具链自带的预编译 runner 手工组装，产物同样能脱离工具链独立运行：
+
+```
+<输出目录>/Rein.exe          # 复制 nsh/nsh/runtime/windows/nsh-windows-app.exe
+<输出目录>/nsh/app.json      # 以下三个来自 .nsh/out（nsh build 的产物）
+<输出目录>/nsh/bundle.js
+<输出目录>/nsh/bundle.nshc
+```
+
+runner 按** exe 所在目录**下的 `nsh/` 找 bundle，与当前工作目录无关。手工组装缺少 linker 一步，exe 用默认图标、也没有 `.zip` 与 MSIX 产物。
+
+## 本轮已验证（Windows 桌面）
+
+验收手段：`nsh run` 开原生窗口，用 PrintWindow 逐屏抓图（截图与脚本是本机临时产物，未入库）。窗口在 150% DPI 下运行，抓图脚本已按物理像素对齐。
+
+| 项 | 结果 |
+|---|---|
+| 桌面三栏 | 侧栏 216 / 列表 300 / 内容自适应；折叠侧栏、徽标、账号行到位 |
+| 每视图工具栏 | 日程 / AI / 番茄钟 / 插件 / 设置五套控件均按规范渲染；工具栏为平台原生窗口控件让出 `titleBar().right` |
+| 五个页面 | 日程时间轴（含冲突、建议、当前时间线）、AI 单一会话流、番茄钟环形、插件四态与 Host API 演示、设置四类分区 |
+| Tab Bar 容量 | 5 个标签全直出；6 / 7 个标签时前 4 个直出 + 「更多」键；收纳面板右对齐「更多」键、底边落在输入框之上 |
+| 窄窗口（≤820） | 列表屏 ↔ 详情屏、悬浮导航键、状态栏、Tab Bar、Home 指示条、常驻输入框 |
+| 深色主题 | `setColorScheme` 后全部颜色跟随切换 |
+| 快捷键 | Ctrl+1..5、Ctrl+B、Ctrl+Shift+T 均生效 |
+| 独立可执行目录 | `Rein.exe` + `nsh/` bundle 脱离工具链运行，窗口标题与默认尺寸正确，换工作目录启动正常 |
+
+## 仍未验证 / 已知缺口
+
+- **指针交互**：本轮环境里合成的鼠标事件与 UI Automation 都到不了应用（键盘可以），因此点击、悬停、拖拽、滚动只做了代码层核对，没有真实指针验收。
+- **输入与焦点**：常驻输入框的聚焦跳转、历史搜索的即时过滤与跳回高亮、输入法顶起都未在真实输入下验证。
+- **动效**：悬浮键、Tab Bar、收纳面板仍是瞬时出现，没有 iOS 27 的缩放淡入与可打断过渡。
+- **三端**：macOS / Linux / Android / Web 未渲染；Windows 也只验证了单窗口，未验证多显示器与 DPI 切换。
+- **宿主边界**：全部为 `src/demo.tsx` 的演示数据，未接 Host API、插件宿主与 Rust 领域层。
+- **打包**：`nsh package --target windows` 未执行（`windows-linker` 组件下载超时），只按上面的方式手工组装出可独立运行的目录并验证过；图标嵌入、`.zip` 与 MSIX 产物都没有。

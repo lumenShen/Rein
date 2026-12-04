@@ -1,6 +1,10 @@
-// NSH 绑定待 M0 验证后接入。
-// 本文件只渲染宿主提供的插件视图模型：不 import 任何 NSH 模块，
-// 不执行插件代码、不判定四态、不缓存授权结果；四态与已授予能力都由宿主传入。
+// 插件页：四态展示 + 能力清单 + Host API 鉴权演示。
+// 只渲染宿主传入的视图模型：四态、已授予能力与调用日志都由宿主判定与投影，
+// 壳不执行插件代码、不判定四态、不缓存授权结果；点击只把动作上抛。
+
+import { Text, View } from "nsh";
+import type { ViewStyle } from "nsh";
+import { METRICS, palette } from "../theme";
 
 export type PluginStateKey = "installed" | "enabled" | "entitled" | "supported";
 
@@ -43,69 +47,264 @@ export interface PluginsPageProps {
   readonly footnote?: string;
   readonly onToggleState: (pluginId: string, key: "enabled" | "entitled") => void;
   readonly onHostApiCall?: (id: string) => void;
+  /** 窄窗口：卡片变玻璃材质，标题/徽标/按钮放大 */
+  readonly narrow?: boolean;
+}
+
+const GLASS_BLUR = "saturate(180%) blur(24px)";
+/** 原型 --font-mono；Windows 上会落到 Cascadia Mono / monospace。 */
+const MONO_FONT = '"SF Mono", ui-monospace, "Cascadia Mono", "Noto Sans Mono", monospace';
+
+/** `.rein-card`：桌面是淡填充 + 0.5px 描边；窄窗口换成玻璃材质卡片。 */
+function cardStyle(narrow: boolean): ViewStyle {
+  const c = palette();
+  return narrow
+    ? {
+        padding: 14,
+        borderRadius: 16,
+        backgroundColor: c.glassBg,
+        boxShadow: c.hairlineShadow,
+        backdropFilter: GLASS_BLUR,
+      }
+    : {
+        padding: 12,
+        borderRadius: METRICS.radiusCard,
+        backgroundColor: c.fill1,
+        boxShadow: `0 0 0 0.5px ${c.separator}`,
+      };
+}
+
+/** `.rein-btn`（本页面只有默认变体）。 */
+function buttonStyle(narrow: boolean): ViewStyle {
+  const c = palette();
+  return {
+    height: narrow ? 44 : 28,
+    paddingLeft: narrow ? 16 : 12,
+    paddingRight: narrow ? 16 : 12,
+    gap: 6,
+    borderRadius: narrow ? 22 : METRICS.radiusCtl,
+    backgroundColor: c.ctlBg,
+    boxShadow: c.ctlShadow,
+  };
+}
+
+/** `.rein-badge[data-tone]`：活跃 = accent，未激活 = warn。 */
+function badgeStyle(active: boolean, narrow: boolean): ViewStyle {
+  const c = palette();
+  return {
+    height: narrow ? 22 : 16,
+    paddingLeft: narrow ? 9 : 6,
+    paddingRight: narrow ? 9 : 6,
+    borderRadius: 999,
+    flexShrink: 0,
+    backgroundColor: active ? c.accentSoft : c.warningSoft,
+  };
 }
 
 /** 插件页：四态展示 + 能力清单 + Host API 鉴权演示。 */
 export function PluginsPage(props: PluginsPageProps) {
-  const { detail } = props;
+  const narrow = () => props.narrow === true;
+  const detail = () => props.detail;
+
   return (
-    <section className="rein-page" data-page="plugins" data-active="true" aria-label="插件">
-      <div className="rein-card">
-        <div className="rein-card__head">
-          <h2>
-            {detail.name}{" "}
-            <span className="rein-muted rein-small">
-              {detail.id} · v{detail.version}
-            </span>
-          </h2>
-          <span className="rein-badge" data-tone={detail.active ? "accent" : "warn"}>
-            {detail.active ? "活跃" : "未激活"}
-          </span>
-        </div>
-        <div className="rein-states">
-          {detail.states.map((state) => (
-            <span className="rein-state" data-on={state.on} key={state.key}>
-              {state.label} {state.on ? "✓" : "✕"}
-            </span>
-          ))}
-        </div>
-        <div className="rein-caps">
-          {detail.capabilities.map((capability) => (
-            <span className="rein-cap" data-granted={capability.granted} key={capability.label}>
-              {capability.label}
-            </span>
-          ))}
-        </div>
-        <div className="rein-btnrow" style={{ marginTop: "12px" }}>
-          <button type="button" className="rein-btn" onClick={() => props.onToggleState(detail.id, "enabled")}>
-            {detail.states.find((state) => state.key === "enabled")?.on ? "停用" : "启用"}
-          </button>
-          <button type="button" className="rein-btn" onClick={() => props.onToggleState(detail.id, "entitled")}>
-            {detail.states.find((state) => state.key === "entitled")?.on ? "撤销账号授权" : "授予账号授权"}
-          </button>
-        </div>
-      </div>
+    <View
+      class="flex-col"
+      accessibilityLabel="插件"
+      style={{ width: "100%", maxWidth: 880, alignSelf: "center", gap: narrow() ? 12 : 14 }}
+    >
+      <View style={cardStyle(narrow())}>
+        <View class="flex-row items-center justify-between" style={{ gap: 8, marginBottom: 8 }}>
+          <Text
+            style={{
+              color: palette().label1,
+              fontSize: narrow() ? 15 : 13,
+              fontWeight: 600,
+              flexShrink: 1,
+              minWidth: 0,
+            }}
+          >
+            {detail().name}{" "}
+            <Text style={{ color: palette().label2, fontSize: 11 }}>
+              {`${detail().id} · v${detail().version}`}
+            </Text>
+          </Text>
+          <View class="flex-row items-center" style={badgeStyle(detail().active, narrow())}>
+            <Text
+              style={{
+                color: detail().active ? palette().accent : palette().warning,
+                fontSize: narrow() ? 12 : 10,
+              }}
+            >
+              {detail().active ? "活跃" : "未激活"}
+            </Text>
+          </View>
+        </View>
 
-      {props.hostApiDemo ? (
-        <div className="rein-card">
-          <div className="rein-card__head">
-            <h2>{props.hostApiDemo.title}</h2>
-            <span className="rein-muted rein-small">{props.hostApiDemo.note}</span>
-          </div>
-          <div className="rein-btnrow">
-            {props.hostApiDemo.calls.map((call) => (
-              <button key={call.id} type="button" className="rein-btn" onClick={() => props.onHostApiCall?.(call.id)}>
-                {call.label}
-              </button>
-            ))}
-          </div>
-          <div className="rein-log" style={{ marginTop: "8px" }}>
-            {props.hostApiDemo.log}
-          </div>
-        </div>
-      ) : null}
+        <View
+          class="flex-row"
+          style={{ flexWrap: "wrap", gap: 4, marginTop: 8, marginBottom: 8 }}
+        >
+          <Each of={detail().states} key={(state) => state.key}>
+            {(state) => (
+              <View
+                style={{
+                  paddingLeft: 8,
+                  paddingRight: 8,
+                  paddingTop: 2,
+                  paddingBottom: 2,
+                  borderRadius: 6,
+                  backgroundColor: state().on ? palette().successSoft : palette().dangerSoft,
+                }}
+              >
+                <Text
+                  style={{
+                    color: state().on ? palette().success : palette().danger,
+                    fontSize: 11,
+                  }}
+                >
+                  {`${state().label} ${state().on ? "✓" : "✕"}`}
+                </Text>
+              </View>
+            )}
+          </Each>
+        </View>
 
-      {props.footnote ? <p className="rein-muted rein-small">{props.footnote}</p> : null}
-    </section>
+        <View class="flex-row" style={{ flexWrap: "wrap", gap: 4 }}>
+          <Each of={detail().capabilities} key={(capability) => capability.label}>
+            {(capability) => (
+              <View
+                style={{
+                  paddingLeft: 7,
+                  paddingRight: 7,
+                  paddingTop: 2,
+                  paddingBottom: 2,
+                  borderRadius: 6,
+                  backgroundColor: palette().fill3,
+                  opacity: capability().granted ? 1 : 0.5,
+                }}
+              >
+                <Text
+                  style={{
+                    color: palette().label2,
+                    fontSize: 11,
+                    fontFamily: MONO_FONT,
+                    textDecorationLine: capability().granted ? "none" : "line-through",
+                  }}
+                >
+                  {capability().label}
+                </Text>
+              </View>
+            )}
+          </Each>
+        </View>
+
+        <View class="flex-row" style={{ flexWrap: "wrap", gap: 8, marginTop: 12 }}>
+          <View
+            role="button"
+            accessibilityLabel={detail().states.find((state) => state.key === "enabled")?.on ? "停用" : "启用"}
+            onPress={() => props.onToggleState(detail().id, "enabled")}
+            class="flex-row items-center justify-center"
+            style={buttonStyle(narrow())}
+            hoverStyle={{ backgroundColor: palette().fill2 }}
+          >
+            <Text style={{ color: palette().label1, fontSize: narrow() ? 15 : 12 }}>
+              {detail().states.find((state) => state.key === "enabled")?.on ? "停用" : "启用"}
+            </Text>
+          </View>
+          <View
+            role="button"
+            accessibilityLabel={
+              detail().states.find((state) => state.key === "entitled")?.on ? "撤销账号授权" : "授予账号授权"
+            }
+            onPress={() => props.onToggleState(detail().id, "entitled")}
+            class="flex-row items-center justify-center"
+            style={buttonStyle(narrow())}
+            hoverStyle={{ backgroundColor: palette().fill2 }}
+          >
+            <Text style={{ color: palette().label1, fontSize: narrow() ? 15 : 12 }}>
+              {detail().states.find((state) => state.key === "entitled")?.on ? "撤销账号授权" : "授予账号授权"}
+            </Text>
+          </View>
+        </View>
+      </View>
+
+      <If when={props.hostApiDemo}>
+        {(demo) => (
+          <View style={cardStyle(narrow())}>
+            <View class="flex-row items-center justify-between" style={{ gap: 8, marginBottom: 8 }}>
+              <Text
+                style={{
+                  color: palette().label1,
+                  fontSize: narrow() ? 15 : 13,
+                  fontWeight: 600,
+                  flexShrink: 1,
+                  minWidth: 0,
+                }}
+              >
+                {demo().title}
+              </Text>
+              <Text style={{ color: palette().label2, fontSize: 11, flexShrink: 0 }}>
+                {demo().note}
+              </Text>
+            </View>
+            <View class="flex-row" style={{ flexWrap: "wrap", gap: 8 }}>
+              <Each of={demo().calls} key={(call) => call.id}>
+                {(call) => (
+                  <View
+                    role="button"
+                    accessibilityLabel={call().label}
+                    onPress={() => props.onHostApiCall?.(call().id)}
+                    class="flex-row items-center justify-center"
+                    style={buttonStyle(narrow())}
+                    hoverStyle={{ backgroundColor: palette().fill2 }}
+                  >
+                    <Text style={{ color: palette().label1, fontSize: narrow() ? 15 : 12 }}>
+                      {call().label}
+                    </Text>
+                  </View>
+                )}
+              </Each>
+            </View>
+            <View
+              style={{
+                marginTop: 8,
+                paddingLeft: 10,
+                paddingRight: 10,
+                paddingTop: 8,
+                paddingBottom: 8,
+                borderRadius: 8,
+                backgroundColor: palette().fill3,
+              }}
+            >
+              <View class="flex-col" style={{ gap: 2 }}>
+                <Each of={String(demo().log).split("\n")}>
+                  {(line) => (
+                    <Text style={{ color: palette().label1, fontSize: 11, fontFamily: MONO_FONT }}>
+                      {line()}
+                    </Text>
+                  )}
+                </Each>
+              </View>
+            </View>
+          </View>
+        )}
+      </If>
+
+      <If when={props.footnote}>
+        {(footnote) => (
+          <Text
+            // 原型里这是段落元素，保留 UA 默认的 1em（11px）上下外边距
+            style={{
+              color: palette().label2,
+              fontSize: 11,
+              marginTop: 11,
+              marginBottom: 11,
+            }}
+          >
+            {footnote()}
+          </Text>
+        )}
+      </If>
+    </View>
   );
 }

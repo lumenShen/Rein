@@ -1,6 +1,10 @@
-// NSH 绑定待 M0 验证后接入。
-// 本文件只渲染宿主提供的设置视图模型：不 import 任何 NSH 模块，
-// 不做鉴权、不访问本地库、不执行任何设置副作用；点击只把动作上抛。
+// 设置页：账号与设备、同步状态、数据与安全、外观与窗口。
+// 只渲染宿主传入的设置视图模型：不做鉴权、不访问本地库、不执行任何设置副作用；
+// 点击只把动作与分段选择上抛。
+
+import { Text, View } from "nsh";
+import type { ViewStyle } from "nsh";
+import { METRICS, palette } from "../theme";
 
 export interface SettingsDeviceView {
   readonly id: string;
@@ -64,133 +68,395 @@ export interface SettingsPageProps {
   readonly sections: readonly SettingsSectionView[];
   readonly onAction: (id: string) => void;
   readonly onChoice: (sectionTitle: string, id: string) => void;
+  /** 窄窗口：卡片变玻璃材质，标题/按钮/分段控件放大，设备状态胶囊隐藏 */
+  readonly narrow?: boolean;
 }
 
+type DevicesSectionView = Extract<SettingsSectionView, { kind: "devices" }>;
+type KeyValuesSectionView = Extract<SettingsSectionView, { kind: "keyValues" }>;
+type ActionsSectionView = Extract<SettingsSectionView, { kind: "actions" }>;
+type ChoiceSectionView = Extract<SettingsSectionView, { kind: "choice" }>;
+
+const GLASS_BLUR = "saturate(180%) blur(24px)";
+/** 原型 --font-mono；Windows 上会落到 Cascadia Mono / monospace。 */
+const MONO_FONT = '"SF Mono", ui-monospace, "Cascadia Mono", "Noto Sans Mono", monospace';
+
+/** `.rein-card`：桌面是淡填充 + 0.5px 描边；窄窗口换成玻璃材质卡片。 */
+function cardStyle(narrow: boolean): ViewStyle {
+  const c = palette();
+  return narrow
+    ? {
+        padding: 14,
+        borderRadius: 16,
+        backgroundColor: c.glassBg,
+        boxShadow: c.hairlineShadow,
+        backdropFilter: GLASS_BLUR,
+      }
+    : {
+        padding: 12,
+        borderRadius: METRICS.radiusCard,
+        backgroundColor: c.fill1,
+        boxShadow: `0 0 0 0.5px ${c.separator}`,
+      };
+}
+
+/** `.rein-btn`（本页面只有默认变体）。 */
+function buttonStyle(narrow: boolean): ViewStyle {
+  const c = palette();
+  return {
+    height: narrow ? 44 : 28,
+    paddingLeft: narrow ? 16 : 12,
+    paddingRight: narrow ? 16 : 12,
+    gap: 6,
+    borderRadius: narrow ? 22 : METRICS.radiusCtl,
+    backgroundColor: c.ctlBg,
+    boxShadow: c.ctlShadow,
+  };
+}
+
+/** `.rein-card__head`：h2 标题 + 右侧弱化备注。 */
+function CardHead(props: {
+  readonly title: string;
+  readonly note?: string;
+  readonly narrow: boolean;
+}) {
+  return (
+    <View class="flex-row items-center justify-between" style={{ gap: 8, marginBottom: 8 }}>
+      <Text
+        style={{
+          color: palette().label1,
+          fontSize: props.narrow ? 15 : 13,
+          fontWeight: 600,
+          flexShrink: 1,
+          minWidth: 0,
+        }}
+      >
+        {props.title}
+      </Text>
+      {props.note ? (
+        <Text style={{ color: palette().label2, fontSize: 11, flexShrink: 0 }}>{props.note}</Text>
+      ) : null}
+    </View>
+  );
+}
+
+/** 卡片底部脚注（原型 `margin: 10px 0 0`）。 */
+function CardFootnote(props: { readonly text?: string }) {
+  return (
+    <If when={props.text}>
+      {(text) => (
+        <Text style={{ color: palette().label2, fontSize: 11, marginTop: 10 }}>{text()}</Text>
+      )}
+    </If>
+  );
+}
+
+function DevicesCard(props: {
+  readonly section: () => DevicesSectionView;
+  readonly narrow: boolean;
+}) {
+  const section = () => props.section();
+  return (
+    <View style={cardStyle(props.narrow)}>
+      <CardHead title={section().title} note={section().note} narrow={props.narrow} />
+      <Each of={section().devices} key={(device) => device.id}>
+        {(device, index) => {
+          const last = () => index() === section().devices.length - 1;
+          return (
+            <View
+              class="flex-row justify-between"
+              style={{
+                gap: 8,
+                paddingTop: 8,
+                paddingBottom: 8,
+                borderBottomWidth: last() ? 0 : 1,
+                borderBottomColor: palette().separator,
+              }}
+            >
+              <View class="flex-col" style={{ minWidth: 0 }}>
+                <Text style={{ color: palette().label1, fontSize: 13 }}>
+                  <Text style={{ fontWeight: 700 }}>{device().name}</Text>{" "}
+                  <Text style={{ color: palette().label2, fontSize: 11 }}>
+                    {`· ${device().platformLabel}`}
+                  </Text>
+                </Text>
+                <Text style={{ color: palette().label2, fontSize: 11 }}>{device().capsLabel}</Text>
+              </View>
+              {/* 窄容器下状态胶囊整颗隐藏 */}
+              {props.narrow ? null : (
+                <View
+                  class="flex-row items-center"
+                  style={{
+                    height: 22,
+                    gap: 6,
+                    paddingLeft: 9,
+                    paddingRight: 9,
+                    borderRadius: 11,
+                    flexShrink: 0,
+                    backgroundColor: device().online ? palette().fill3 : palette().warningSoft,
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 7,
+                      height: 7,
+                      borderRadius: 4,
+                      backgroundColor: device().online ? palette().success : palette().warning,
+                    }}
+                  />
+                  <Text
+                    style={{
+                      color: device().online ? palette().label2 : palette().warning,
+                      fontSize: 11,
+                    }}
+                  >
+                    {device().online ? "在线" : "离线"}
+                  </Text>
+                </View>
+              )}
+            </View>
+          );
+        }}
+      </Each>
+    </View>
+  );
+}
+
+function KeyValuesCard(props: {
+  readonly section: () => KeyValuesSectionView;
+  readonly narrow: boolean;
+}) {
+  const section = () => props.section();
+  const fontSize = () => (props.narrow ? 13 : 12);
+  return (
+    <View style={cardStyle(props.narrow)}>
+      <CardHead title={section().title} note={section().note} narrow={props.narrow} />
+      {/* `.rein-kv`：auto + 1fr 两列网格，dt / dd 必须是同一行的两个直接网格单元，
+          所以这里用 map 铺平（不经过 Each 的行包装），值换行时各行仍能对齐。 */}
+      <View
+        style={{
+          display: "grid",
+          gridTemplateColumns: "auto 1fr",
+          columnGap: 14,
+          rowGap: 6,
+        }}
+      >
+        {section().rows.map((row) => [
+          <Text style={{ color: palette().label2, fontSize: fontSize() }}>{row.key}</Text>,
+          <Text style={{ color: palette().label1, fontSize: fontSize(), fontFamily: MONO_FONT }}>
+            {row.value}
+          </Text>,
+        ])}
+      </View>
+      <CardFootnote text={section().footnote} />
+    </View>
+  );
+}
+
+function ActionsCard(props: {
+  readonly section: () => ActionsSectionView;
+  readonly narrow: boolean;
+  readonly onAction: (id: string) => void;
+}) {
+  const section = () => props.section();
+  return (
+    <View style={cardStyle(props.narrow)}>
+      <CardHead title={section().title} note={section().note} narrow={props.narrow} />
+      <View class="flex-row" style={{ flexWrap: "wrap", gap: 8 }}>
+        <Each of={section().actions} key={(action) => action.id}>
+          {(action) => (
+            <View
+              role="button"
+              accessibilityLabel={action().label}
+              accessibilityState={{ disabled: action().disabled === true }}
+              disabled={action().disabled === true}
+              onPress={() => props.onAction(action().id)}
+              class="flex-row items-center justify-center"
+              style={buttonStyle(props.narrow)}
+              hoverStyle={{ backgroundColor: palette().fill2 }}
+              disabledStyle={{ opacity: 0.4 }}
+            >
+              <Text style={{ color: palette().label1, fontSize: props.narrow ? 15 : 12 }}>
+                {action().label}
+              </Text>
+            </View>
+          )}
+        </Each>
+      </View>
+      <CardFootnote text={section().footnote} />
+    </View>
+  );
+}
+
+/** `.rein-seg`：与工具栏分段控件同一套视觉（桌面 ctl-bg 浮起，窄窗口玻璃胶囊）。 */
+function ChoiceCard(props: {
+  readonly section: () => ChoiceSectionView;
+  readonly narrow: boolean;
+  readonly onChoice: (sectionTitle: string, id: string) => void;
+}) {
+  const section = () => props.section();
+  return (
+    <View style={cardStyle(props.narrow)}>
+      <CardHead title={section().title} note={section().note} narrow={props.narrow} />
+      <View class="flex-row items-center" style={{ flexWrap: "wrap", gap: 12 }}>
+        <View
+          class="flex-row items-center"
+          role="group"
+          accessibilityLabel={section().ariaLabel}
+          style={
+            props.narrow
+              ? {
+                  height: METRICS.navKey,
+                  padding: 4,
+                  borderRadius: METRICS.navKeyRadius,
+                  gap: 2,
+                  backgroundColor: palette().glassBg,
+                  boxShadow: palette().glassShadow,
+                  backdropFilter: GLASS_BLUR,
+                }
+              : {
+                  padding: METRICS.segPad,
+                  borderRadius: METRICS.segRadius,
+                  gap: 2,
+                  backgroundColor: palette().fill3,
+                }
+          }
+        >
+          <Each of={section().items} key={(item) => item.id}>
+            {(item) => (
+              <View
+                role="button"
+                accessibilityLabel={item().label}
+                accessibilityState={{ pressed: item().pressed === true }}
+                onPress={() => props.onChoice(section().title, item().id)}
+                class="items-center justify-center"
+                style={
+                  props.narrow
+                    ? {
+                        height: 40,
+                        paddingLeft: 14,
+                        paddingRight: 14,
+                        borderRadius: 20,
+                        backgroundColor: item().pressed ? palette().iosSel : "transparent",
+                      }
+                    : {
+                        height: METRICS.segBtnH,
+                        paddingLeft: 10,
+                        paddingRight: 10,
+                        borderRadius: METRICS.segBtnRadius,
+                        backgroundColor: item().pressed ? palette().ctlBg : "transparent",
+                        ...(item().pressed ? { boxShadow: palette().ctlShadow } : {}),
+                      }
+                }
+                hoverStyle={{ opacity: 0.85 }}
+              >
+                <Text
+                  style={{
+                    fontSize: props.narrow ? 14 : METRICS.tbFont,
+                    fontWeight: item().pressed ? (props.narrow ? 600 : 500) : 400,
+                    color: props.narrow || item().pressed ? palette().label1 : palette().label2,
+                  }}
+                >
+                  {item().label}
+                </Text>
+              </View>
+            )}
+          </Each>
+        </View>
+        {section().currentLabel ? (
+          <Text style={{ color: palette().label2, fontSize: 11 }}>{section().currentLabel}</Text>
+        ) : null}
+      </View>
+      <CardFootnote text={section().footnote} />
+    </View>
+  );
+}
+
+function asDevices(section: SettingsSectionView): DevicesSectionView | null {
+  return section.kind === "devices" ? section : null;
+}
+
+function asKeyValues(section: SettingsSectionView): KeyValuesSectionView | null {
+  return section.kind === "keyValues" ? section : null;
+}
+
+function asActions(section: SettingsSectionView): ActionsSectionView | null {
+  return section.kind === "actions" ? section : null;
+}
+
+function asChoice(section: SettingsSectionView): ChoiceSectionView | null {
+  return section.kind === "choice" ? section : null;
+}
+
+/** 一个分区：按 kind 选一种卡片；四种卡片互斥，同时只会渲染一张。 */
 function SettingsSection(props: {
-  readonly section: SettingsSectionView;
+  readonly section: () => SettingsSectionView;
+  readonly narrow: boolean;
   readonly onAction: (id: string) => void;
   readonly onChoice: (sectionTitle: string, id: string) => void;
 }) {
-  const { section } = props;
-  if (section.kind === "devices") {
-    return (
-      <div className="rein-card">
-        <div className="rein-card__head">
-          <h2>{section.title}</h2>
-          {section.note ? <span className="rein-muted rein-small">{section.note}</span> : null}
-        </div>
-        {section.devices.map((device) => (
-          <div className="rein-device" key={device.id}>
-            <span>
-              <b>{device.name}</b> <span className="rein-muted rein-small">· {device.platformLabel}</span>
-              <div className="rein-muted rein-small">{device.capsLabel}</div>
-            </span>
-            <span className="rein-pill" data-state={device.online ? "online" : "offline"}>
-              <i />
-              {device.online ? "在线" : "离线"}
-            </span>
-          </div>
-        ))}
-      </div>
-    );
-  }
-  if (section.kind === "keyValues") {
-    return (
-      <div className="rein-card">
-        <div className="rein-card__head">
-          <h2>{section.title}</h2>
-          {section.note ? <span className="rein-muted rein-small">{section.note}</span> : null}
-        </div>
-        <dl className="rein-kv">
-          {section.rows.map((row) => (
-            <div key={row.key} style={{ display: "contents" }}>
-              <dt>{row.key}</dt>
-              <dd>{row.value}</dd>
-            </div>
-          ))}
-        </dl>
-        {section.footnote ? (
-          <p className="rein-muted rein-small" style={{ margin: "10px 0 0" }}>
-            {section.footnote}
-          </p>
-        ) : null}
-      </div>
-    );
-  }
-  if (section.kind === "actions") {
-    return (
-      <div className="rein-card">
-        <div className="rein-card__head">
-          <h2>{section.title}</h2>
-          {section.note ? <span className="rein-muted rein-small">{section.note}</span> : null}
-        </div>
-        <div className="rein-btnrow">
-          {section.actions.map((action) => (
-            <button
-              key={action.id}
-              type="button"
-              className="rein-btn"
-              disabled={action.disabled}
-              onClick={() => props.onAction(action.id)}
-            >
-              {action.label}
-            </button>
-          ))}
-        </div>
-        {section.footnote ? (
-          <p className="rein-muted rein-small" style={{ margin: "10px 0 0" }}>
-            {section.footnote}
-          </p>
-        ) : null}
-      </div>
-    );
-  }
+  const section = () => props.section();
   return (
-    <div className="rein-card">
-      <div className="rein-card__head">
-        <h2>{section.title}</h2>
-        {section.note ? <span className="rein-muted rein-small">{section.note}</span> : null}
-      </div>
-      <div className="rein-btnrow" style={{ alignItems: "center", gap: "12px" }}>
-        <div className="rein-seg" role="group" aria-label={section.ariaLabel}>
-          {section.items.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              aria-pressed={item.pressed}
-              onClick={() => props.onChoice(section.title, item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-        {section.currentLabel ? <span className="rein-muted rein-small">{section.currentLabel}</span> : null}
-      </div>
-      {section.footnote ? (
-        <p className="rein-muted rein-small" style={{ margin: "10px 0 0" }}>
-          {section.footnote}
-        </p>
-      ) : null}
-    </div>
+    <View class="flex-col">
+      <If when={asDevices(section())}>
+        {(devices) => <DevicesCard section={devices} narrow={props.narrow} />}
+      </If>
+      <If when={asKeyValues(section())}>
+        {(keyValues) => <KeyValuesCard section={keyValues} narrow={props.narrow} />}
+      </If>
+      <If when={asActions(section())}>
+        {(actions) => (
+          <ActionsCard section={actions} narrow={props.narrow} onAction={props.onAction} />
+        )}
+      </If>
+      <If when={asChoice(section())}>
+        {(choice) => (
+          <ChoiceCard section={choice} narrow={props.narrow} onChoice={props.onChoice} />
+        )}
+      </If>
+    </View>
   );
 }
 
 /** 设置页：账号与设备、同步状态、数据与安全、外观与窗口。 */
 export function SettingsPage(props: SettingsPageProps) {
+  const narrow = () => props.narrow === true;
+
   return (
-    <section className="rein-page" data-page="settings" data-active="true" aria-label="设置">
-      <div className="rein-page-head">
-        <h1>{props.title}</h1>
-        {props.note ? <span className="rein-muted rein-small">{props.note}</span> : null}
-      </div>
-      {props.sections.map((section, index) => (
-        <SettingsSection
-          key={`${section.title}-${index}`}
-          section={section}
-          onAction={props.onAction}
-          onChoice={props.onChoice}
-        />
-      ))}
-    </section>
+    <View
+      class="flex-col"
+      accessibilityLabel="设置"
+      style={{ width: "100%", maxWidth: 880, alignSelf: "center", gap: narrow() ? 12 : 14 }}
+    >
+      <View
+        class={narrow() ? "flex-col items-start" : "flex-row items-baseline justify-between"}
+        style={{ gap: narrow() ? 2 : 8, flexWrap: narrow() ? "nowrap" : "wrap" }}
+      >
+        <Text
+          style={{
+            color: palette().label1,
+            fontSize: narrow() ? 22 : 20,
+            fontWeight: narrow() ? 700 : 600,
+            letterSpacing: 0.2,
+          }}
+        >
+          {props.title}
+        </Text>
+        {props.note ? (
+          <Text style={{ color: palette().label2, fontSize: 11 }}>{props.note}</Text>
+        ) : null}
+      </View>
+
+      <Each of={props.sections} key={(section, index) => `${section.title}-${index}`}>
+        {(section) => (
+          <SettingsSection
+            section={section}
+            narrow={narrow()}
+            onAction={props.onAction}
+            onChoice={props.onChoice}
+          />
+        )}
+      </Each>
+    </View>
   );
 }

@@ -9,7 +9,7 @@
 | 参考实现 | `apps/nsh-shell/prototype/shell.html`（独立单文件，不依赖仓库其它文件） |
 | 数据 | 全部为演示数据，未接 Host API、未接 Rust 领域层 |
 | 验收方式 | 无头 Edge + CDP 真实指针事件（脚本与截图为本机临时产物，未入库） |
-| 落地目标 | `apps/nsh-shell/src`（当前 NSH 未接入、不可构建，落地时以本规范为准） |
+| 落地目标 | `apps/nsh-shell`（NSH 0.8.0 TSX，已可构建与运行；落地时以本规范为准） |
 
 ## 1. 设计语言
 
@@ -148,10 +148,28 @@
 
 - 悬浮导航键、Tab Bar、收纳面板都是**瞬时出现**，没有 iOS 27 的缩放淡入与可打断过渡。
 - 手机端用固定 370px 宽的手机框演示，未验证真机安全区、动态岛、输入法顶起与旋转。
-- 桌面窗口控件是 CSS 模拟，未接原生窗口与多显示器 DPI。
 - 全部为演示数据，未接 Host API、插件宿主与 Rust 领域层。
-- 真实指针验收只在无头 Edge 上做过，不等同实体设备验收。
+- 原型的真实指针验收只在无头 Edge 上做过；NSH 侧目前只验证到键盘与渲染，指针交互未验收。
+- 桌面窗口控件在 NSH 侧由平台绘制（Windows 右上角原生三键），不再由壳自绘；macOS / Linux 的控件位置未验证。
 
 ## 9. 与真实实现的边界
 
-`apps/nsh-shell/src` 目前是未接入 NSH 的骨架（不可构建、类型检查未通过）。落地时以本规范为 UI 基线，NSH 版本、工具链哈希与三端构建依赖在 M0 锁定后再写入构建清单。
+`apps/nsh-shell` 已用 NSH 0.8.0 的 TSX 重写并可运行（`nsh build` / `nsh check` 通过，Windows 原生窗口逐屏验收）。本规范仍是 UI 基线，但 NSH 与 Web 的能力差异导致以下偏离：
+
+| 规范/原型写法 | NSH 侧实现 |
+|---|---|
+| CSS 文件 + CSS 变量 | `src/theme.ts` 的调色板与度量，按 `colorScheme()` 切换浅/深 |
+| `@container shell (max-width:820px)` | `windowSize().width <= 820`（NSH 不支持容器查询） |
+| 三栏 CSS Grid（grid-template-areas） | flex 行 + 列（NSH 的 grid 不支持 areas） |
+| `color-mix(in srgb, …)` | `withAlpha(hex, alpha)` 预先算好 |
+| `::before` / `::after` 伪元素 | 显式子视图 |
+| 时间轴 `repeating-linear-gradient` 网格线 | 每小时一条 1px 视图 |
+| 列表里的周条（桌面端） | 周条只渲染在日程页（`weekDays`），列表栏不再重复 |
+| 图标 SVG | `Canvas` + `Path2D`（NSH 没有 SVG 组件） |
+| 窗口控件 CSS 模拟 | 平台原生控件，工具栏按 `titleBar().right` 让位 |
+| 页面 `width:100%` 自适应 | Scroll 的内容宽度不受视口约束，必须用 `windowSize().width - 左栏宽` 显式给出，否则页面会溢出到窗口右缘 |
+| 默认 `box-sizing: content-box` | `width:"100%"` 与 padding 同时出现时必须显式 `boxSizing:"border-box"` |
+| 默认 `flex-shrink: 1` | NSH 默认不收缩，工具栏各段需显式 `flexShrink` / `minWidth` / `overflow:"hidden"` 才不会被平台控件挤出 |
+| 组件体内读调色板 | 组件体内的读取不参与响应式追踪，必须写成 `const c = () => palette()` 并在 JSX/style 里以 `c()` 调用，深浅色才会切换 |
+
+NSH 版本、工具链哈希与三端构建依赖仍待 M0 锁定后再写入构建清单。

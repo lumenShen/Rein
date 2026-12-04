@@ -2,6 +2,7 @@
 // 本文件只声明壳的视图模型类型：不 import 任何 NSH 模块，不含业务规则或数据访问。
 // 壳只按这些结构渲染并把交互回调上抛；数据投影与权限判断由宿主负责。
 
+import type { IconName } from "./icons";
 import type { ShellNavItem } from "./nav";
 
 export type ShellPlatform = "macos" | "windows" | "linux";
@@ -32,7 +33,7 @@ export type ToolbarButtonVariant = "plain" | "primary" | "back";
 export interface ToolbarButtonView {
   readonly id: string;
   readonly label?: string;
-  readonly icon?: string;
+  readonly icon?: IconName;
   readonly variant?: ToolbarButtonVariant;
   readonly pressed?: boolean;
   readonly disabled?: boolean;
@@ -85,7 +86,7 @@ export interface ListRowView {
   readonly meta?: string;
   /** 预设行把时间/备注放在标题之后；日程行放在标题之前 */
   readonly metaLast?: boolean;
-  readonly icon?: string;
+  readonly icon?: IconName;
   readonly swatchSource?: string;
   readonly dotOn?: boolean;
   readonly badges?: readonly { readonly label: string; readonly tone?: "danger" | "accent" | "warn" }[];

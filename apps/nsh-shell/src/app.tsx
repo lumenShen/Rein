@@ -1,17 +1,18 @@
-// NSH 绑定待 M0 验证后接入。
-// 本文件只包含纯展示的壳布局：不 import 任何 NSH 模块，不含业务规则或数据访问。
+// 应用壳：桌面三栏（导航 / 列表 / 主内容）+ 每视图工具栏；
+// 窄窗口下切到「列表屏 ↔ 详情屏」与悬浮式 Tab Bar、常驻 AI 输入框。
 // 壳按视图模型渲染并把交互上抛；数据投影、权限判断与路由解析由宿主/适配层负责。
 
+import { Canvas, Scroll, Text, View, signal, windowSize } from "nsh";
+import type { JSX } from "nsh";
 import { Rail } from "./components/Rail";
 import { Toolbar } from "./components/Toolbar";
 import { ListPane } from "./components/ListPane";
 import { TabBar, MorePanel } from "./components/TabBar";
 import { AiDock } from "./components/AiDock";
 import { HistPanel, Inspector } from "./components/Panels";
-import { WindowControls } from "./components/WindowControls";
 import { buildToolbarView } from "./toolbar";
 import type { ToolbarInput } from "./toolbar";
-import type { SlotNode } from "./slot";
+import { METRICS, NARROW_BREAK, palette } from "./theme";
 import type {
   AiDockView,
   HistPanelView,
@@ -22,8 +23,6 @@ import type {
   RailGroupView,
   ShellPageId,
   ShellPane,
-  ShellPlatform,
-  ShellTheme,
   SyncView,
   TabBarView,
 } from "./view";
@@ -48,9 +47,8 @@ export interface ShellActions {
 }
 
 export interface AppShellProps {
-  readonly theme: ShellTheme;
-  readonly platform: ShellPlatform;
-  readonly page: ShellPageId;
+  /** 壳级路由标识：五个真实视图或演示标签 id */
+  readonly page: ShellPageId | (string & {});
   readonly pane: ShellPane;
   readonly railCollapsed: boolean;
   readonly statusTimeLabel: string;
@@ -67,114 +65,264 @@ export interface AppShellProps {
   readonly dock: AiDockView;
   readonly hist: HistPanelView;
   readonly inspector?: InspectorView;
-  readonly inspectorContent?: SlotNode;
+  readonly inspectorContent?: JSX.Element;
   readonly actions: ShellActions;
   /** 当前路由页面（由 RoutesView 产出） */
-  readonly children?: SlotNode;
+  readonly children?: JSX.Element;
 }
 
-/**
- * 应用壳：桌面三栏（导航 / 列表 / 主内容）+ 每视图工具栏；
- * 窄容器下切到「列表屏 ↔ 详情屏」与悬浮式 Tab Bar、常驻 AI 输入框。
- */
+/** 手机状态栏右侧的信号 / Wi-Fi / 电量图标（16×11 网格，用 Canvas 画）。 */
+function StatusIcons() {
+  const c = () => palette();
+  return (
+    <Canvas
+      style={{ width: 58, height: 11 }}
+      draw={(cx) => {
+        cx.fillStyle = c().label1;
+        for (let i = 0; i < 4; i += 1) {
+          cx.fillRect(i * 4, 11 - 4 - i * 2.2, 2.5, 4 + i * 2.2);
+        }
+        cx.strokeStyle = c().label1;
+        cx.lineWidth = 1.2;
+        cx.lineCap = "round";
+        cx.beginPath();
+        cx.arc(27, 10.5, 1.3, 0, Math.PI * 2);
+        cx.stroke();
+        cx.beginPath();
+        cx.arc(27, 10.5, 4.2, Math.PI * 1.25, Math.PI * 1.75);
+        cx.stroke();
+        cx.beginPath();
+        cx.arc(27, 10.5, 7.4, Math.PI * 1.25, Math.PI * 1.75);
+        cx.stroke();
+        cx.lineWidth = 1;
+        cx.strokeRect(41.5, 0.5, 12, 10);
+        cx.fillRect(43, 2, 9, 7);
+        cx.fillRect(54, 3.5, 1.5, 4);
+      }}
+    />
+  );
+}
+
 export function AppShell(props: AppShellProps) {
-  const toolbarView = { ...buildToolbarView(props.toolbar), sync: props.sync };
-  const windowControls = <WindowControls platform={props.platform} />;
+  const c = () => palette();
+  /** 常驻输入区布局后的高度：收纳面板的底边要落在它之上 8px */
+  const dockHeight = signal(56);
+  const narrow = () => windowSize().width <= NARROW_BREAK;
+  const toolbarView = () => ({ ...buildToolbarView(props.toolbar), sync: props.sync });
+  const showList = () => props.page !== "ai";
+  const leftInset = () =>
+    (props.railCollapsed ? METRICS.railCollapsedW : METRICS.railW) + (showList() ? METRICS.listW : 0);
+  /** 主内容列宽度：Scroll 的内容宽度不受视口约束，必须显式给出；窄屏下 rail/list 不占位 */
+  const contentWidth = () =>
+    Math.max(0, windowSize().width - (narrow() ? 0 : leftInset()));
+
+  const content = () => (
+    <View
+      class="flex-col"
+      style={{ flexGrow: 1, minWidth: 0, minHeight: 0, backgroundColor: c().winBg }}
+    >
+      <Toolbar
+        view={toolbarView()}
+        availableWidth={contentWidth()}
+        narrow={narrow()}
+        onAction={props.actions.onToolbarAction}
+        onSegment={props.actions.onToolbarSegment}
+        onSearchChange={props.actions.onSearchChange}
+      />
+      {props.offlineBanner ? (
+        <View
+          style={{
+            marginTop: 10,
+            marginLeft: narrow() ? 16 : 20,
+            marginRight: narrow() ? 16 : 20,
+            paddingLeft: 12,
+            paddingRight: 12,
+            paddingTop: 8,
+            paddingBottom: 8,
+            borderRadius: 8,
+            backgroundColor: c().warningSoft,
+          }}
+        >
+          <Text style={{ color: c().warning, fontSize: 12 }}>{props.offlineBanner}</Text>
+        </View>
+      ) : null}
+      {props.page === "ai" ? (
+        props.children
+      ) : (
+        <Scroll class="flex-1">
+          <View
+            style={
+              narrow()
+                ? {
+                    width: contentWidth(),
+                    boxSizing: "border-box",
+                    paddingLeft: 16,
+                    paddingRight: 16,
+                    paddingTop: 104,
+                    paddingBottom: 96,
+                  }
+                : {
+                    width: contentWidth(),
+                    boxSizing: "border-box",
+                    paddingLeft: 20,
+                    paddingRight: 20,
+                    paddingTop: 16,
+                    paddingBottom: 20,
+                  }
+            }
+          >
+            {props.children}
+          </View>
+        </Scroll>
+      )}
+      <HistPanel
+        view={props.hist}
+        narrow={narrow()}
+        onQueryChange={props.actions.onHistQueryChange}
+        onJump={props.actions.onHistJump}
+        onClose={props.actions.onCloseHist}
+      />
+      {props.inspector ? (
+        <Inspector
+          view={props.inspector}
+          narrow={narrow()}
+          onClose={props.actions.onCloseInspector}
+        >
+          {props.inspectorContent}
+        </Inspector>
+      ) : null}
+    </View>
+  );
 
   return (
-    <div className="rein-shell-frame" data-rein-theme={props.theme}>
-      <div
-        className="rein-shell"
-        data-platform={props.platform}
-        data-page={props.page}
-        data-pane={props.pane}
-        data-rail={props.railCollapsed ? "collapsed" : "expanded"}
-      >
-        <div className="rein-statusbar" aria-hidden="true">
-          <span>{props.statusTimeLabel}</span>
-          <span className="rein-statusbar__icons">
-            <svg viewBox="0 0 16 11" fill="currentColor">
-              <rect x="0" y="7" width="2.5" height="4" rx=".6" />
-              <rect x="4" y="5" width="2.5" height="6" rx=".6" />
-              <rect x="8" y="2.5" width="2.5" height="8.5" rx=".6" />
-              <rect x="12" y="0" width="2.5" height="11" rx=".6" />
-            </svg>
-            <svg viewBox="0 0 16 11" fill="currentColor">
-              <path d="M8 9.2a1.3 1.3 0 100 2.6 1.3 1.3 0 000-2.6zm-3-2.1a4.4 4.4 0 016 0l.9-.9a5.7 5.7 0 00-7.8 0zm-2.3-2.3a7.7 7.7 0 0110.6 0l.9-.9a9 9 0 00-12.4 0z" />
-            </svg>
-            <svg viewBox="0 0 16 11" fill="none" stroke="currentColor">
-              <rect x=".5" y=".5" width="12" height="10" rx="3" />
-              <rect x="2" y="2" width="9" height="7" rx="1.6" fill="currentColor" stroke="none" />
-              <rect x="14" y="3.5" width="1.5" height="4" rx=".7" fill="currentColor" stroke="none" />
-            </svg>
-          </span>
-        </div>
+    <View
+      class="flex-1 flex-col"
+      style={{
+        backgroundColor: narrow() ? undefined : c().winBg,
+        backgroundImage: narrow() ? c().iosBg : undefined,
+      }}
+    >
+      {narrow() ? (
+        <View
+          class="flex-row items-center justify-between"
+          style={{
+            height: METRICS.statusBarH,
+            paddingLeft: 28,
+            paddingRight: 22,
+          }}
+        >
+          <Text style={{ color: c().label1, fontSize: 14, fontWeight: 600 }}>
+            {props.statusTimeLabel}
+          </Text>
+          <StatusIcons />
+        </View>
+      ) : null}
 
-        <Toolbar
-          view={toolbarView}
-          onAction={props.actions.onToolbarAction}
-          onSegment={props.actions.onToolbarSegment}
-          onSearchChange={props.actions.onSearchChange}
-          windowControls={props.platform === "macos" ? undefined : <div className="rein-wc-bar">{windowControls}</div>}
-        />
-
-        <Rail
-          groups={props.navGroups}
-          activeId={props.page}
-          account={props.account}
-          collapsed={props.railCollapsed}
-          onToggleCollapsed={props.actions.onToggleRail}
-          onNavigate={props.actions.onNavigate}
-          windowControls={props.platform === "macos" ? <div className="rein-wc-rail">{windowControls}</div> : undefined}
-        />
-
-        <ListPane
-          view={props.list}
-          searchQuery={props.searchQuery}
-          onSearchChange={props.actions.onSearchChange}
-          onRow={props.actions.onListRow}
-        />
-
-        <section className="rein-content" aria-label="主内容">
-          {props.offlineBanner ? <div className="rein-banner">{props.offlineBanner}</div> : null}
-          <main className="rein-main">{props.children}</main>
-          <HistPanel
-            view={props.hist}
-            onQueryChange={props.actions.onHistQueryChange}
-            onJump={props.actions.onHistJump}
-            onClose={props.actions.onCloseHist}
+      <View class="flex-row" style={{ flexGrow: 1, minHeight: 0 }}>
+        {narrow() ? null : (
+          <Rail
+            groups={props.navGroups}
+            activeId={props.page}
+            account={props.account}
+            collapsed={props.railCollapsed}
+            onToggleCollapsed={props.actions.onToggleRail}
+            onNavigate={props.actions.onNavigate}
           />
-          {props.inspector ? (
-            <Inspector view={props.inspector} onClose={props.actions.onCloseInspector}>
-              {props.inspectorContent}
-            </Inspector>
-          ) : null}
-        </section>
+        )}
+        {narrow()
+          ? props.pane === "list"
+            ? (
+              <View class="flex-col" style={{ flexGrow: 1, minWidth: 0, minHeight: 0 }}>
+                <Toolbar
+                  view={toolbarView()}
+                  availableWidth={windowSize().width}
+                  narrow
+                  onAction={props.actions.onToolbarAction}
+                  onSegment={props.actions.onToolbarSegment}
+                  onSearchChange={props.actions.onSearchChange}
+                />
+                <ListPane
+                  view={props.list}
+                  searchQuery={props.searchQuery}
+                  narrow
+                  onSearchChange={props.actions.onSearchChange}
+                  onRow={props.actions.onListRow}
+                />
+              </View>
+            )
+            : null
+          : showList()
+            ? (
+              <ListPane
+                view={props.list}
+                searchQuery={props.searchQuery}
+                narrow={false}
+                onSearchChange={props.actions.onSearchChange}
+                onRow={props.actions.onListRow}
+              />
+            )
+            : null}
+        {narrow() && props.pane === "list" ? null : content()}
+      </View>
 
-        <AiDock
-          view={props.dock}
-          onChange={props.actions.onComposerChange}
-          onSubmit={props.actions.onComposerSubmit}
-          onFocus={props.actions.onComposerFocus}
-          onStop={props.actions.onStopRun}
-        />
+      <AiDock
+        view={props.dock}
+        narrow={narrow()}
+        leftInset={leftInset()}
+        onChange={props.actions.onComposerChange}
+        onSubmit={props.actions.onComposerSubmit}
+        onFocus={props.actions.onComposerFocus}
+        onStop={props.actions.onStopRun}
+        onDockHeight={(height) => dockHeight.set(height)}
+      />
 
+      {narrow() ? (
         <TabBar
           view={props.tabbar}
           moreOpen={props.moreOpen}
+          showSearchKey={props.page !== "ai"}
           onNavigate={props.actions.onNavigate}
           onToggleMore={props.actions.onToggleMore}
           onToggleSearch={props.actions.onToggleMobileSearch}
         />
+      ) : null}
+      {narrow() ? (
         <MorePanel
           items={props.tabbar.items}
           activeId={props.page}
           open={props.moreOpen}
+          dockHeight={dockHeight()}
+          rightInset={
+            METRICS.tabMarginX + (props.page === "ai" ? 0 : METRICS.tabGap + METRICS.tabKey) + 6
+          }
           onNavigate={props.actions.onNavigate}
+          onClose={props.actions.onToggleMore}
         />
+      ) : null}
 
-        <div className="rein-homebar" aria-hidden="true" />
-      </div>
-    </div>
+      {narrow() ? (
+        <View
+          class="items-center"
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            bottom: 4,
+            zIndex: 7,
+            pointerEvents: "none",
+          }}
+        >
+          <View
+            style={{
+              width: 134,
+              height: 5,
+              borderRadius: 3,
+              backgroundColor: c().label1,
+              opacity: 0.85,
+            }}
+          />
+        </View>
+      ) : null}
+    </View>
   );
 }

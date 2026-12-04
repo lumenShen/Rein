@@ -17,6 +17,9 @@
 *.key
 secrets/
 
+# NSH 工具链生成物（类型、tsconfig 与打包输出，每次 nsh build / run 重新生成）
+.nsh/
+
 # Node / 前端构建
 node_modules/
 dist/

@@ -1,91 +1,287 @@
-// NSH 绑定待 M0 验证后接入。
-// 本文件只渲染左二栏列表：不 import 任何 NSH 模块，不含业务规则、权限判断或数据访问。
+// 左二栏：当前视图的列表（邮箱式）。桌面端常驻，手机端作为列表屏。
 // 行数据、徽标与选中态都由宿主投影后传入。
 
+import { Scroll, Text, View } from "nsh";
+import { Input } from "nsh/base";
 import { Icon } from "./Icon";
-import { ICONS } from "../icons";
-import type { SlotNode } from "../slot";
+import { METRICS, palette, sourceColor } from "../theme";
 import type { ListRowView, ListView } from "../view";
 
 export interface ListPaneProps {
   readonly view: ListView;
   readonly searchQuery: string;
+  /** 窄窗口：行变玻璃材质卡片，列表头隐藏 */
+  readonly narrow: boolean;
   readonly onSearchChange: (value: string) => void;
   readonly onRow: (row: ListRowView) => void;
 }
 
-function ListRow(props: { readonly row: ListRowView; readonly onPress: (row: ListRowView) => void }) {
-  const { row } = props;
-  const meta = row.meta ? <span className="rein-row__meta">{row.meta}</span> : null;
+const GLASS_BLUR = "saturate(180%) blur(24px)";
+
+function badgeTone(row: ListRowView, label: string, fallback: string): string {
+  const tone = row.badges?.find((badge) => badge.label === label)?.tone;
+  if (tone === "danger") return "danger";
+  if (tone === "accent") return "accent";
+  if (tone === "warn") return "warn";
+  return fallback;
+}
+
+function ListRow(props: {
+  readonly row: () => ListRowView;
+  readonly narrow: boolean;
+  readonly onPress: (row: ListRowView) => void;
+}) {
+  const c = () => palette();
+  const row = () => props.row();
+  const selected = () => row().selected === true;
+  const disabled = () => row().disabled === true;
+  const narrow = () => props.narrow;
+
+  const fg = () => (selected() && !narrow() ? c().accentContrast : c().label1);
+  const muted = () => (selected() && !narrow() ? c().onAccentMuted : c().label2);
+
+  const meta = () =>
+    row().meta ? (
+      <Text style={{ color: muted(), fontSize: narrow() ? 13 : 11, flexShrink: 0 }}>{row().meta}</Text>
+    ) : null;
+
   return (
-    <button
-      type="button"
-      className="rein-row"
-      data-row-kind={row.kind}
-      data-src={row.swatchSource}
-      aria-selected={row.selected}
-      disabled={row.disabled}
-      onClick={() => props.onPress(row)}
+    <View
+      role="button"
+      accessibilityState={{ selected: selected(), disabled: disabled() }}
+      disabled={disabled()}
+      onPress={() => props.onPress(row())}
+      class={narrow() ? "flex-row items-center" : "flex-row items-start"}
+      style={
+        narrow()
+          ? {
+              minHeight: METRICS.rowMinHNarrow,
+              gap: 12,
+              paddingLeft: 14,
+              paddingRight: 14,
+              paddingTop: 10,
+              paddingBottom: 10,
+              borderRadius: METRICS.rowRadiusNarrow,
+              backgroundColor: selected() ? c().iosSel : c().glassBg,
+              boxShadow: c().hairlineShadow,
+              backdropFilter: GLASS_BLUR,
+              opacity: disabled() ? 0.45 : 1,
+            }
+          : {
+              gap: 8,
+              paddingLeft: 10,
+              paddingRight: 10,
+              paddingTop: 7,
+              paddingBottom: 7,
+              borderRadius: METRICS.radiusRow,
+              backgroundColor: selected() ? c().accent : "transparent",
+              opacity: disabled() ? 0.45 : 1,
+            }
+      }
+      hoverStyle={{ backgroundColor: selected() ? (narrow() ? c().iosSel : c().accent) : narrow() ? c().iosSel : c().fill3 }}
     >
-      {row.icon ? <Icon path={row.icon} className="rein-row__icon" /> : null}
-      {row.dotOn === undefined ? null : <span className="rein-dot" data-on={row.dotOn} />}
-      {row.swatchSource ? <span className="rein-swatch" /> : null}
-      {row.metaLast ? null : meta}
-      <span className="rein-row__main">
-        <span className="rein-row__title">{row.title}</span>
-        {row.sub ? <span className="rein-row__sub">{row.sub}</span> : null}
-      </span>
-      {row.metaLast ? meta : null}
-      {row.badges?.map((badge) => (
-        <span className="rein-badge" data-tone={badge.tone} key={badge.label}>
-          {badge.label}
-        </span>
-      ))}
-    </button>
+      {row().icon ? (
+        <View style={{ marginTop: narrow() ? 0 : 2 }}>
+          <Icon
+            name={row().icon!}
+            size={narrow() ? 20 : 16}
+            color={selected() && !narrow() ? "#ffffff" : c().accent}
+          />
+        </View>
+      ) : null}
+      {row().dotOn === undefined ? null : (
+        <View
+          style={{
+            width: narrow() ? 8 : 7,
+            height: narrow() ? 8 : 7,
+            borderRadius: 4,
+            marginTop: narrow() ? 0 : 6,
+            backgroundColor:
+              selected() && !narrow() ? "#ffffff" : row().dotOn ? c().success : c().label3,
+          }}
+        />
+      )}
+      {row().swatchSource ? (
+        <View
+          style={{
+            width: narrow() ? 8 : 6,
+            height: narrow() ? 8 : 6,
+            borderRadius: 4,
+            marginTop: narrow() ? 0 : 6,
+            backgroundColor:
+              selected() && !narrow() ? "#ffffff" : sourceColor(row().swatchSource!, c()),
+          }}
+        />
+      ) : null}
+      {row().metaLast ? null : meta()}
+
+      <View class="flex-col" style={{ flexGrow: 1, flexShrink: 1, minWidth: 0, gap: 1 }}>
+        <Text
+          class="truncate"
+          style={{ color: fg(), fontSize: narrow() ? 15 : 13, fontWeight: 500 }}
+        >
+          {row().title}
+        </Text>
+        {row().sub ? (
+          <Text
+            class={narrow() ? "line-clamp-2" : "truncate"}
+            style={{ color: muted(), fontSize: narrow() ? 13 : 11 }}
+          >
+            {row().sub}
+          </Text>
+        ) : null}
+      </View>
+
+      {row().metaLast ? meta() : null}
+      <Each of={row().badges}>
+        {(badge) => {
+          const tone = () => badgeTone(row(), badge().label, "");
+          const colors = () => {
+            if (selected() && !narrow()) return { bg: c().onAccentBadge, fg: "#ffffff" };
+            if (tone() === "danger") return { bg: c().dangerSoft, fg: c().danger };
+            if (tone() === "accent") return { bg: c().accentSoft, fg: c().accent };
+            if (tone() === "warn") return { bg: c().warningSoft, fg: c().warning };
+            return { bg: c().fill4, fg: c().label2 };
+          };
+          return (
+            <View
+              class="flex-row items-center"
+              style={{
+                height: narrow() ? 22 : 16,
+                paddingLeft: narrow() ? 9 : 6,
+                paddingRight: narrow() ? 9 : 6,
+                borderRadius: 999,
+                backgroundColor: colors().bg,
+              }}
+            >
+              <Text style={{ color: colors().fg, fontSize: narrow() ? 12 : 10 }}>{badge().label}</Text>
+            </View>
+          );
+        }}
+      </Each>
+      {narrow() && row().kind !== "preset" ? (
+        <View style={{ opacity: selected() ? 0.8 : 0.28 }}>
+          <Icon name="chevR" size={13} color={fg()} strokeWidth={2} />
+        </View>
+      ) : null}
+    </View>
   );
 }
 
-/** 左二栏：当前视图的列表（邮箱式）。桌面端常驻，手机端作为列表屏。 */
+/** 左二栏列表。 */
 export function ListPane(props: ListPaneProps) {
-  const { view } = props;
-  const hasRows = view.sections.some((section) => section.rows.length > 0);
-  /* 分组标题与行必须是 .rein-list__body 的直接子节点：包一层 div 会丢掉行间距 */
-  const nodes: SlotNode[] = [];
-  view.sections.forEach((section, index) => {
-    if (section.title) {
-      nodes.push(
-        <div className="rein-list__section" key={`section-${section.title}-${index}`}>
-          {section.title}
-        </div>,
-      );
-    }
-    section.rows.forEach((row) => {
-      nodes.push(<ListRow key={row.id} row={row} onPress={props.onRow} />);
-    });
-  });
+  const c = () => palette();
+  const narrow = () => props.narrow;
+  const hasRows = () => props.view.sections.some((section) => section.rows.length > 0);
 
   return (
-    <section className="rein-list" aria-label="列表">
-      <header className="rein-list__head">
-        <span className="rein-list__title">{view.title}</span>
-        {view.count ? <span className="rein-list__count">{view.count}</span> : null}
-        <span className="rein-list__tools">
-          {view.searchPlaceholder ? (
-            <label className="rein-search rein-list-search">
-              <Icon path={ICONS.search} />
-              <input
-                value={props.searchQuery}
-                placeholder={view.searchPlaceholder}
-                aria-label={view.searchPlaceholder}
-                onChange={(event) => props.onSearchChange(event.target.value)}
-              />
-            </label>
+    <View
+      class="flex-col"
+      accessibilityLabel="列表"
+      style={
+        narrow()
+          ? { flexGrow: 1, minWidth: 0 }
+          : {
+              width: METRICS.listW,
+              backgroundColor: c().listBg,
+              borderRightWidth: 1,
+              borderRightColor: c().separator,
+            }
+      }
+    >
+      {narrow() ? null : (
+        <View
+          class="flex-row items-center"
+          style={{ height: METRICS.headH, gap: 8, paddingLeft: 12, paddingRight: 12 }}
+        >
+          <Text style={{ color: c().label1, fontSize: 15, fontWeight: 600 }}>{props.view.title}</Text>
+          {props.view.count ? (
+            <Text style={{ color: c().label2, fontSize: 11 }}>{props.view.count}</Text>
           ) : null}
-        </span>
-      </header>
-      <div className="rein-list__body">
-        {hasRows ? nodes : <div className="rein-empty">{view.emptyHint ?? "没有内容。"}</div>}
-      </div>
-    </section>
+          <View class="flex-row items-center justify-end" style={{ flexGrow: 1, minWidth: 0 }}>
+            {props.view.searchPlaceholder ? (
+              <View
+                class="flex-row items-center"
+                style={{
+                  height: METRICS.searchH,
+                  width: 190,
+                  minWidth: 0,
+                  gap: 6,
+                  paddingLeft: 8,
+                  paddingRight: 8,
+                  borderRadius: METRICS.searchRadius,
+                  backgroundColor: c().fill3,
+                }}
+              >
+                <Icon name="search" size={13} color={c().label2} />
+                <Input
+                  class="flex-1"
+                  style={{
+                    height: METRICS.searchH,
+                    fontSize: METRICS.tbFont,
+                    color: c().label1,
+                    backgroundColor: "transparent",
+                  }}
+                  value={props.searchQuery}
+                  placeholder={props.view.searchPlaceholder}
+                  accessibilityLabel={props.view.searchPlaceholder}
+                  onChange={({ value }) => props.onSearchChange(value)}
+                />
+              </View>
+            ) : null}
+          </View>
+        </View>
+      )}
+
+      <Scroll class="flex-1">
+        <View
+          class="flex-col"
+          style={
+            narrow()
+              ? { gap: 8, paddingLeft: 16, paddingRight: 16, paddingTop: 104, paddingBottom: 96 }
+              : { gap: 2, paddingLeft: 8, paddingRight: 8, paddingBottom: 12 }
+          }
+        >
+          <If when={hasRows()} else={<Text style={{ color: c().label2, fontSize: narrow() ? 13 : 12, textAlign: "center", paddingTop: 32, paddingBottom: 32 }}>{props.view.emptyHint ?? "没有内容。"}</Text>}>
+            <Each of={props.view.sections}>
+              {(section) => (
+                <View class="flex-col" style={{ gap: narrow() ? 8 : 2 }}>
+                  {section().title ? (
+                    <Text
+                      style={
+                        narrow()
+                          ? {
+                              color: c().label2,
+                              fontSize: 13,
+                              fontWeight: 600,
+                              paddingLeft: 4,
+                              paddingRight: 4,
+                              paddingTop: 14,
+                              paddingBottom: 2,
+                            }
+                          : {
+                              color: c().label3,
+                              fontSize: 11,
+                              fontWeight: 600,
+                              paddingLeft: 8,
+                              paddingRight: 8,
+                              paddingTop: 10,
+                              paddingBottom: 4,
+                            }
+                      }
+                    >
+                      {section().title}
+                    </Text>
+                  ) : null}
+                  <Each of={section().rows}>
+                    {(row) => <ListRow row={row} narrow={narrow()} onPress={props.onRow} />}
+                  </Each>
+                </View>
+              )}
+            </Each>
+          </If>
+        </View>
+      </Scroll>
+    </View>
   );
 }

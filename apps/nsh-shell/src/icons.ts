@@ -27,6 +27,8 @@ export const ICONS = {
   lock: "M7 11V8a5 5 0 0110 0v3M5 11h14v9H5z",
   palette: "M12 3a9 9 0 100 18c1.5 0 2-1 2-2 0-1.5-1-2-1-3 0-1 1-2 2.5-2H17a4 4 0 004-4c0-4-4-7-9-7z",
   more: "M5.5 12h.01M12 12h.01M18.5 12h.01",
+  grid: "M4 5h16v14H4zM4 10h16M4 15h16M10 5v14",
+  bowl: "M4 11h16a8 8 0 01-16 0zM9 4c0 1.6 1 2.2 1 3.6M14 4c0 1.6 1 2.2 1 3.6",
 } as const;
 
 export type IconName = keyof typeof ICONS;

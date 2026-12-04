@@ -1,12 +1,11 @@
-// NSH 绑定待 M0 验证后接入。
-// 本文件只渲染左一栏导航：不 import 任何 NSH 模块，不含业务规则、权限判断或数据访问。
+// 左一栏：主导航。折叠后只剩图标（品牌文字、导航文字、徽标与账号文案隐藏）。
 // 视图项、徽标与账号文案都由宿主投影后传入。
 
+import { Scroll, Text, View } from "nsh";
+import { titleBar } from "nsh/desktop";
 import { Icon } from "./Icon";
-import { ICONS } from "../icons";
-import type { ShellNavItem } from "../nav";
+import { METRICS, palette } from "../theme";
 import type { RailAccountView, RailGroupView } from "../view";
-import type { SlotNode } from "../slot";
 
 export interface RailProps {
   readonly groups: readonly RailGroupView[];
@@ -15,59 +14,190 @@ export interface RailProps {
   readonly collapsed: boolean;
   readonly onToggleCollapsed: () => void;
   readonly onNavigate: (id: string) => void;
-  /** macOS 平台时由壳放入窗口控件 */
-  readonly windowControls?: SlotNode;
 }
 
-/** 左一栏：主导航。折叠后只剩图标（品牌文字、导航文字、徽标与账号文案隐藏）。 */
 export function Rail(props: RailProps) {
+  const c = () => palette();
+  const collapsed = props.collapsed;
   return (
-    <aside className="rein-rail" aria-label="主导航">
-      <header className="rein-rail__head">
-        {props.windowControls}
-        <button
-          className="rein-tb-btn"
-          aria-label="折叠或展开侧栏"
-          title="折叠 / 展开侧栏（⌘B）"
-          onClick={props.onToggleCollapsed}
+    <View
+      class="flex-col"
+      accessibilityLabel="主导航"
+      style={{
+        width: collapsed ? METRICS.railCollapsedW : METRICS.railW,
+        backgroundColor: c().sidebarBg,
+        borderRightWidth: 1,
+        borderRightColor: c().separator,
+        backdropFilter: "saturate(180%) blur(20px)",
+      }}
+    >
+      <View
+        class={collapsed ? "flex-row items-center justify-center" : "flex-row items-center"}
+        style={{
+          height: METRICS.headH,
+          paddingLeft: collapsed ? 4 : 12 + titleBar().left,
+          paddingRight: collapsed ? 4 : 8,
+        }}
+        desktop={{ windowDrag: true }}
+      >
+        <View
+          role="button"
+          accessibilityLabel="折叠或展开侧栏"
+          tooltip="折叠 / 展开侧栏（Ctrl+B）"
+          onPress={props.onToggleCollapsed}
+          class="items-center justify-center"
+          style={{ width: 30, height: 30, borderRadius: METRICS.radiusCtl }}
+          hoverStyle={{ backgroundColor: c().fill3 }}
+          activeStyle={{ backgroundColor: c().fill4 }}
         >
-          <Icon path={ICONS.sidebar} />
-        </button>
-      </header>
-      <div className="rein-rail__body">
-        <div className="rein-brand">
-          <span className="rein-mark">R</span>
-          <span>Rein</span>
-        </div>
-        <nav className="rein-nav" aria-label="工作区">
-          {props.groups.map((group) => (
-            <div className="rein-nav-group" key={group.title}>
-              <div className="rein-nav-group__title">{group.title}</div>
-              {group.items.map((item) => (
-                <button
-                  key={item.id}
-                  data-nav={item.id}
-                  aria-current={props.activeId === item.id ? "page" : undefined}
-                  title={item.label}
-                  onClick={() => props.onNavigate(item.id)}
-                >
-                  <Icon path={item.icon} />
-                  <span className="rein-label">{item.label}</span>
-                  {item.badgeLabel ? <span className="rein-count">{item.badgeLabel}</span> : null}
-                  {item.live ? <span className="rein-live" title="运行中" /> : null}
-                </button>
-              ))}
-            </div>
-          ))}
-        </nav>
-        <button className="rein-account" aria-label="账号">
-          <span className="rein-avatar">{props.account.avatarLabel}</span>
-          <span className="rein-account__text">
-            <div className="rein-account__name">{props.account.nameLabel}</div>
-            <div className="rein-muted rein-small">{props.account.subLabel}</div>
-          </span>
-        </button>
-      </div>
-    </aside>
+          <Icon name="sidebar" size={16} color={c().label1} />
+        </View>
+      </View>
+
+      <Scroll class="flex-1">
+        <View
+          class="flex-col"
+          style={{
+            minHeight: "100%",
+            paddingLeft: collapsed ? 6 : 8,
+            paddingRight: collapsed ? 6 : 8,
+            paddingBottom: 10,
+          }}
+        >
+          <View
+            class={collapsed ? "flex-row items-center justify-center" : "flex-row items-center"}
+            style={{ gap: 8, paddingLeft: collapsed ? 0 : 8, paddingTop: 2 }}
+          >
+            <View
+              class="items-center justify-center"
+              style={{
+                width: 22,
+                height: 22,
+                borderRadius: 6,
+                backgroundImage: "linear-gradient(160deg,#4aa3ff,#0078f0)",
+                boxShadow: "0 1px 2px rgba(0,0,0,0.2)",
+              }}
+            >
+              <Text style={{ color: "#ffffff", fontSize: 12, fontWeight: 700 }}>R</Text>
+            </View>
+            {collapsed ? null : (
+              <Text style={{ color: c().label1, fontSize: 15, fontWeight: 600 }}>Rein</Text>
+            )}
+          </View>
+
+          <View class="flex-col" style={{ gap: 14, marginTop: 14 }}>
+            <Each of={props.groups}>
+              {(group) => (
+                <View class="flex-col" style={{ gap: 1 }}>
+                  {collapsed ? null : (
+                    <Text
+                      style={{
+                        color: c().label3,
+                        fontSize: 11,
+                        fontWeight: 600,
+                        paddingLeft: 8,
+                        paddingBottom: 4,
+                      }}
+                    >
+                      {group().title}
+                    </Text>
+                  )}
+                  <Each of={group().items}>
+                    {(item) => {
+                      const active = () => props.activeId === item().id;
+                      return (
+                        <View
+                          role="button"
+                          accessibilityLabel={item().label}
+                          accessibilityState={{ selected: active() }}
+                          tooltip={item().label}
+                          onPress={() => props.onNavigate(item().id)}
+                          class={collapsed ? "flex-row items-center justify-center" : "flex-row items-center"}
+                          style={{
+                            height: METRICS.rowH,
+                            gap: 8,
+                            paddingLeft: collapsed ? 0 : 8,
+                            paddingRight: collapsed ? 0 : 8,
+                            borderRadius: METRICS.radiusRow,
+                            backgroundColor: active() ? c().fillSel : "transparent",
+                          }}
+                          hoverStyle={{ backgroundColor: active() ? c().fillSel : c().fill3 }}
+                        >
+                          <Icon name={item().icon} size={18} color={c().accent} />
+                          {collapsed ? null : (
+                            <Text
+                              style={{
+                                color: c().label1,
+                                fontSize: 13,
+                                fontWeight: active() ? 500 : 400,
+                              }}
+                            >
+                              {item().label}
+                            </Text>
+                          )}
+                          {collapsed || !item().badgeLabel ? null : (
+                            <Text style={{ color: c().label2, fontSize: 11, marginLeft: "auto" }}>
+                              {item().badgeLabel}
+                            </Text>
+                          )}
+                          {collapsed || !item().live ? null : (
+                            <View
+                              style={{
+                                width: 7,
+                                height: 7,
+                                borderRadius: 4,
+                                marginLeft: "auto",
+                                backgroundColor: c().success,
+                              }}
+                            />
+                          )}
+                        </View>
+                      );
+                    }}
+                  </Each>
+                </View>
+              )}
+            </Each>
+          </View>
+
+          <View
+            role="button"
+            accessibilityLabel="账号"
+            class={collapsed ? "flex-row items-center justify-center" : "flex-row items-center"}
+            style={{
+              marginTop: "auto",
+              gap: 8,
+              padding: 8,
+              borderRadius: METRICS.radiusRow,
+            }}
+            hoverStyle={{ backgroundColor: c().fill3 }}
+          >
+            <View
+              class="items-center justify-center"
+              style={{
+                width: 26,
+                height: 26,
+                borderRadius: 13,
+                backgroundImage: "linear-gradient(160deg,#8fb8ff,#0078f0)",
+              }}
+            >
+              <Text style={{ color: "#ffffff", fontSize: 11, fontWeight: 600 }}>
+                {props.account.avatarLabel}
+              </Text>
+            </View>
+            {collapsed ? null : (
+              <View class="flex-col" style={{ minWidth: 0 }}>
+                <Text class="truncate" style={{ color: c().label1, fontSize: 12 }}>
+                  {props.account.nameLabel}
+                </Text>
+                <Text class="truncate" style={{ color: c().label2, fontSize: 11 }}>
+                  {props.account.subLabel}
+                </Text>
+              </View>
+            )}
+          </View>
+        </View>
+      </Scroll>
+    </View>
   );
 }

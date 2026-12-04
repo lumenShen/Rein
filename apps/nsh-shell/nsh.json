@@ -1,0 +1,7 @@
+{
+  "name": "Rein",
+  "id": "com.rein.shell",
+  "version": "0.1.0",
+  "build": 1,
+  "nsh": ">=0.8"
+}
