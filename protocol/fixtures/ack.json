@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "type": "ack",
+  "op_id": "op_0190f0e0-0000-7000-8000-000000000003",
+  "status": "accepted",
+  "server_ts": 1796340000123,
+  "stream_id": "timer:main",
+  "seq": 42,
+  "revision": 19
+}

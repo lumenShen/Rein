@@ -1,0 +1,72 @@
+[workspace]
+resolver = "3"
+members = [
+  # 应用入口
+  "apps/server",
+  # 核心（自上而下：应用服务 → 领域/协议 → 存储接口）
+  "crates/domain",
+  "crates/protocol",
+  "crates/storage",
+  "crates/storage-sqlite",
+  "crates/client-core",
+  "crates/client-sync",
+  "crates/plugin-host",
+  "crates/agent-core",
+  "crates/server-core",
+  "crates/server-sync",
+  # 平台适配（薄层，不承载领域规则）
+  "crates/windows-integration",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+# 内部 crate
+rein-domain = { path = "crates/domain" }
+rein-protocol = { path = "crates/protocol" }
+rein-storage = { path = "crates/storage" }
+rein-storage-sqlite = { path = "crates/storage-sqlite" }
+rein-client-core = { path = "crates/client-core" }
+rein-client-sync = { path = "crates/client-sync" }
+rein-plugin-host = { path = "crates/plugin-host" }
+rein-agent-core = { path = "crates/agent-core" }
+rein-server-core = { path = "crates/server-core" }
+rein-server-sync = { path = "crates/server-sync" }
+rein-windows-integration = { path = "crates/windows-integration" }
+
+# 第三方（版本集中管理，成员一律 workspace = true）
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+uuid = { version = "1.29", features = ["v7", "serde"] }
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time", "net"] }
+axum = { version = "0.8", features = ["ws"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.7", features = ["trace"] }
+http-body-util = "0.1"
+rusqlite = { version = "0.43", features = ["bundled"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+manual_let_else = "warn"
+needless_pass_by_value = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

@@ -1,0 +1,9 @@
+# Rust 工具链策略：
+# - 本地开发跟随 stable（避免固定日期构建与 rustup 同步冲突）；
+# - 最低支持版本由根 Cargo.toml 的 `rust-version` 声明；
+# - CI 通过 `dtolnay/rust-toolchain@1.96.0` 固定精确版本（见 .github/workflows/ci.yml）。
+# 升级工具链必须单独提交，并同时更新 CI 与 rust-version。
+[toolchain]
+channel = "stable"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

@@ -1,0 +1,1602 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rein 应用壳原型（演示数据）</title>
+<style>
+/*
+ * 独立原型，不依赖仓库其它文件。
+ * 度量与色值取自 docs/design/Apple macOS 27 UI Kit.sketch 与 Apple iOS 27 UI Kit.sketch：
+ *   - 侧栏：行高 32、选中行 = 11% 黑/白、圆角 8、图标 18–20（Kit 侧栏宽 256，此处取 216 以便三栏）
+ *   - 标题栏 + 工具栏：统一高度 52；工具栏按钮 30–32，控件圆角 6
+ *   - 窗口控件：macOS 14px 圆点 + 9px 间距；Panel 10px 圆点
+ *   - Label：0.85 / 0.50 / 0.25 / 0.10（浅），0.96 / 0.55 / 0.25 / 0.10（深）
+ *   - Fill：0.02 / 0.03 / 0.05 / 0.07 / 0.15（浅），0.02 / 0.03 / 0.05 / 0.08 / 0.14（深）
+ *   - 系统色：Blue #0078f0（浅）/ #0a99ff（深），Red #f52f32 / #ff4245，Green #26bf4d / #30d158，Orange #ff8d28 / #ff9230
+ *   - 窗口底：内容 #ffffff / #1e1e1e，侧栏材质 #fafafa·80% / #0c0c0c·85%
+ *   - iOS Tab Bar：选中项蓝色 + 半透明材质；Sheet 顶部圆角
+ * 这些是原型近似值，不是最终设计规范；真实三端仍以 M0 验证为准。
+ */
+:root{
+  color-scheme:light dark;
+  --font-sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Segoe UI Variable Text","Segoe UI","Noto Sans SC",system-ui,sans-serif;
+  --font-mono:"SF Mono",ui-monospace,"Cascadia Mono","Noto Sans Mono",monospace;
+
+  --label-1:rgba(0,0,0,.85); --label-2:rgba(0,0,0,.50); --label-3:rgba(0,0,0,.25); --label-4:rgba(0,0,0,.10);
+  --fill-1:rgba(0,0,0,.02); --fill-2:rgba(0,0,0,.03); --fill-3:rgba(0,0,0,.05); --fill-4:rgba(0,0,0,.07); --fill-5:rgba(0,0,0,.15);
+  --fill-sel:rgba(0,0,0,.11);
+  --separator:rgba(0,0,0,.10);
+  --accent:#0078f0; --accent-contrast:#fff; --accent-soft:rgba(0,120,240,.12);
+  --danger:#f52f32; --warning:#ff8d28; --success:#26bf4d;
+  --danger-soft:rgba(245,47,50,.12); --warning-soft:rgba(255,141,40,.14); --success-soft:rgba(38,191,77,.14);
+  --win-bg:#ffffff; --sidebar-bg:rgba(250,250,250,.80); --list-bg:rgba(246,246,246,.86);
+  --src-timetable:#0078f0; --src-agenda:#6155f5; --src-fitness:#26bf4d; --src-nutrition:#ff8d28;
+  --ctl-bg:#ffffff; --ctl-shadow:0 0 0 .5px rgba(0,0,0,.12),0 1px 2px rgba(0,0,0,.12);
+  --win-shadow:0 0 0 .5px rgba(0,0,0,.22),0 26px 70px rgba(0,0,0,.30);
+  --wall:radial-gradient(120% 90% at 20% 0%,#cfe1ff 0%,#e9d9ff 42%,#f6e7d8 100%);
+
+  --rail-w:216px; --list-w:300px; --head-h:52px;
+  --row-h:32px; --radius-row:8px; --radius-ctl:6px; --radius-win:12px;
+  --agenda-hour-height:56px; --agenda-time-column:64px;
+  --agenda-grid-line:rgba(0,0,0,.08); --agenda-grid-line-strong:rgba(0,0,0,.14);
+
+  /* iOS 27 悬浮式导航的材质（取自 Apple iOS 27 UI Kit）：
+     强调色 #0088ff；选中底 #787880 a=.16；玻璃 = #f8f8f8 a=.20 + 描边 #000 a=.25；
+     悬浮阴影 0 8px 15px rgba(0,0,0,.02)；独立圆键另有 #d9d9d9 外发光 */
+  --ios-accent:#0088ff;
+  --ios-sel:rgba(120,120,128,.16);
+  --glass-bg:rgba(248,248,248,.72);
+  --glass-hairline:rgba(0,0,0,.10);
+  --glass-shadow:0 0 0 .5px rgba(0,0,0,.10),0 8px 15px rgba(0,0,0,.06);
+  --glass-key-shadow:0 0 0 .5px rgba(0,0,0,.10),0 8px 18px rgba(0,0,0,.10);
+  --ios-bg:linear-gradient(180deg,#eaf3ff 0%,#f4f6fb 38%,#fbf5ef 100%);
+}
+[data-theme="dark"]{
+  color-scheme:dark;
+  --label-1:rgba(255,255,255,.96); --label-2:rgba(255,255,255,.55); --label-3:rgba(255,255,255,.25); --label-4:rgba(255,255,255,.10);
+  --fill-1:rgba(255,255,255,.02); --fill-2:rgba(255,255,255,.03); --fill-3:rgba(255,255,255,.05); --fill-4:rgba(255,255,255,.08); --fill-5:rgba(255,255,255,.14);
+  --fill-sel:rgba(255,255,255,.11);
+  --separator:rgba(255,255,255,.10);
+  --accent:#0a99ff; --accent-contrast:#fff; --accent-soft:rgba(10,153,255,.20);
+  --danger:#ff4245; --warning:#ff9230; --success:#30d158;
+  --danger-soft:rgba(255,66,69,.18); --warning-soft:rgba(255,146,48,.18); --success-soft:rgba(48,209,88,.18);
+  --win-bg:#1e1e1e; --sidebar-bg:rgba(12,12,12,.85); --list-bg:rgba(22,22,22,.86);
+  --src-timetable:#0a99ff; --src-agenda:#7163ff; --src-fitness:#30d158; --src-nutrition:#ff9230;
+  --ctl-bg:#2c2c2c; --ctl-shadow:0 0 0 .5px rgba(255,255,255,.10),0 1px 2px rgba(0,0,0,.4);
+  --win-shadow:0 0 0 .5px rgba(255,255,255,.14),0 26px 70px rgba(0,0,0,.55);
+  --wall:radial-gradient(120% 90% at 20% 0%,#1b2a4a 0%,#2a2145 45%,#2f2622 100%);
+  --agenda-grid-line:rgba(255,255,255,.08); --agenda-grid-line-strong:rgba(255,255,255,.14);
+
+  --ios-accent:#0091ff;
+  --ios-sel:rgba(153,153,153,.24);
+  --glass-bg:rgba(44,44,46,.72);
+  --glass-hairline:rgba(255,255,255,.12);
+  --glass-shadow:0 0 0 .5px rgba(0,0,0,.5),0 8px 15px rgba(0,0,0,.32);
+  --glass-key-shadow:0 0 0 .5px rgba(0,0,0,.5),0 8px 18px rgba(0,0,0,.40);
+  --ios-bg:linear-gradient(180deg,#16233b 0%,#1a1d27 40%,#231f1c 100%);
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden;
+  background:var(--win-bg);color:var(--label-1);font-family:var(--font-sans);font-size:13px;line-height:1.45;
+  -webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
+:disabled{cursor:not-allowed}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+svg{display:block}
+.muted{color:var(--label-2)}
+.small{font-size:11px}
+.mono{font-family:var(--font-mono)}
+
+/* ── 原型工具条（不属于产品壳） ── */
+.proto{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:8px 14px;background:#0f1115;color:#e5e7eb;font-size:12px;flex:none}
+.proto b{font-weight:600}
+.proto .tag{padding:2px 8px;border-radius:999px;background:#262a33;color:#b9c0cc}
+.proto .seg{display:flex;border:1px solid #3a404c;border-radius:8px;overflow:hidden}
+.proto .seg button{padding:4px 10px;color:#e5e7eb}
+.proto .seg button[aria-pressed="true"]{background:#0a84ff;color:#fff}
+.proto .spacer{flex:1}
+.proto label{display:flex;align-items:center;gap:6px}
+
+/* ── 舞台：桌面铺满并留出窗口边距；手机用容器查询模拟 ── */
+.stage{position:relative;flex:1;min-height:0;container-type:inline-size;container-name:shell;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;padding:14px;background:var(--wall)}
+.stage[data-view="phone"]{flex:none;height:calc(100dvh - 52px);margin:12px auto;width:390px;padding:0;
+  border:10px solid #0b0c0f;border-radius:44px;overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.35);background:var(--win-bg)}
+
+/* 桌面：工具栏只占主内容列，与左一栏/左二栏的标题区等高对齐 */
+.window{position:relative;display:grid;grid-template-columns:var(--rail-w) var(--list-w) minmax(0,1fr);
+  grid-template-rows:auto auto minmax(0,1fr);
+  grid-template-areas:
+    "status status status"
+    "rail list toolbar"
+    "rail list content";
+  width:100%;height:100%;min-height:0;overflow:hidden;background:var(--win-bg);
+  border-radius:var(--radius-win);box-shadow:var(--win-shadow);transition:grid-template-columns .18s ease}
+.window[data-rail="collapsed"]{--rail-w:64px}
+/* AI 只有一个会话面：左二栏没有列表可放，让会话占满列表 + 内容两列 */
+.window[data-page="ai"]{--list-w:0px}
+.window[data-page="ai"] .list{display:none}
+.statusbar{grid-area:status}
+.toolbar{grid-area:toolbar}
+.rail{grid-area:rail}
+.list{grid-area:list}
+.content{grid-area:content}
+
+/* ── 左一栏：主导航（macOS 侧栏材质） ── */
+.rail{display:flex;flex-direction:column;min-height:0;background:var(--sidebar-bg);border-right:1px solid var(--separator);
+  -webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px)}
+.rail__head,.list__head,.toolbar{height:var(--head-h);flex:none;display:flex;align-items:center;gap:8px}
+.rail__head{padding:0 8px 0 12px}
+.rail__body{flex:1;min-height:0;overflow:auto;padding:0 8px 10px;display:flex;flex-direction:column;gap:14px}
+.brand{display:flex;align-items:center;gap:8px;padding:2px 8px 0;font-size:15px;font-weight:600;letter-spacing:.2px}
+.brand .mark{width:22px;height:22px;border-radius:6px;background:linear-gradient(160deg,#4aa3ff,#0078f0);color:#fff;
+  display:grid;place-items:center;font-size:12px;font-weight:700;flex:none;box-shadow:0 1px 2px rgba(0,0,0,.2)}
+.nav-group{display:flex;flex-direction:column;gap:1px}
+.nav-group__title{padding:0 8px 4px;font-size:11px;font-weight:600;color:var(--label-3);letter-spacing:.3px}
+.nav button{display:flex;align-items:center;gap:8px;width:100%;height:var(--row-h);padding:0 8px;border-radius:var(--radius-row);
+  color:var(--label-1);text-align:left}
+.nav button:hover{background:var(--fill-3)}
+.nav button[aria-current="page"]{background:var(--fill-sel);font-weight:500}
+.nav svg{width:18px;height:18px;flex:none;color:var(--accent)}
+.nav .count{margin-left:auto;font-size:11px;color:var(--label-2);font-variant-numeric:tabular-nums}
+.nav .live{margin-left:auto;width:7px;height:7px;border-radius:50%;background:var(--success)}
+.account{margin-top:auto;display:flex;align-items:center;gap:8px;padding:8px;border-radius:var(--radius-row);text-align:left}
+.account:hover{background:var(--fill-3)}
+.avatar{width:26px;height:26px;border-radius:50%;background:linear-gradient(160deg,#8fb8ff,#0078f0);color:#fff;
+  display:grid;place-items:center;font-size:11px;font-weight:600;flex:none}
+.account__text{min-width:0}
+.account__name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}
+.window[data-rail="collapsed"] .rail__body{padding:0 6px 10px;align-items:center}
+.window[data-rail="collapsed"] .nav-group,.window[data-rail="collapsed"] .nav button{width:100%}
+.window[data-rail="collapsed"] .nav button{justify-content:center;padding:0}
+.window[data-rail="collapsed"] .label,
+.window[data-rail="collapsed"] .nav-group__title,
+.window[data-rail="collapsed"] .count,
+.window[data-rail="collapsed"] .account__text,
+.window[data-rail="collapsed"] .brand span{display:none}
+.window[data-rail="collapsed"] .rail__head{justify-content:center;padding:0 4px}
+.window[data-rail="collapsed"] .brand{justify-content:center;padding:2px 0 0}
+
+/* ── 左二栏：列表（邮箱式） ── */
+.list{display:flex;flex-direction:column;min-height:0;background:var(--list-bg);border-right:1px solid var(--separator)}
+.list__head{padding:0 12px}
+.list__title{font-size:15px;font-weight:600;white-space:nowrap}
+.list__count{font-size:11px;color:var(--label-2);font-variant-numeric:tabular-nums;white-space:nowrap}
+#listTools{flex:1 1 auto;min-width:0;display:flex;align-items:center;justify-content:flex-end;gap:6px}
+.list__body{flex:1;min-height:0;overflow:auto;padding:0 8px 12px;display:flex;flex-direction:column;gap:2px}
+.list__section{padding:10px 8px 4px;font-size:11px;font-weight:600;color:var(--label-3);letter-spacing:.3px}
+.row{display:flex;align-items:flex-start;gap:8px;width:100%;padding:7px 10px;border-radius:var(--radius-row);text-align:left}
+.row:hover{background:var(--fill-3)}
+.row[aria-selected="true"],.row[aria-selected="true"]:hover{background:var(--accent);color:var(--accent-contrast)}
+.row__main{min-width:0;flex:1;display:flex;flex-direction:column;gap:1px}
+.row__title{font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row__sub{font-size:11px;color:var(--label-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row__meta{font-size:11px;color:var(--label-2);white-space:nowrap;font-variant-numeric:tabular-nums}
+.row[aria-selected="true"] .row__sub,.row[aria-selected="true"] .row__meta{color:rgba(255,255,255,.82)}
+.row__icon{width:16px;height:16px;flex:none;margin-top:2px;color:var(--accent)}
+.row[aria-selected="true"] .row__icon{color:#fff}
+.dot{width:7px;height:7px;border-radius:50%;flex:none;margin-top:6px;background:var(--label-3)}
+.dot[data-on="true"]{background:var(--success)}
+.row[aria-selected="true"] .dot{background:#fff}
+.badge{font-size:10px;line-height:16px;padding:0 6px;border-radius:999px;background:var(--fill-4);color:var(--label-2);white-space:nowrap}
+.badge[data-tone="danger"]{background:var(--danger-soft);color:var(--danger)}
+.badge[data-tone="accent"]{background:var(--accent-soft);color:var(--accent)}
+.badge[data-tone="warn"]{background:var(--warning-soft);color:var(--warning)}
+.row[aria-selected="true"] .badge{background:rgba(255,255,255,.22);color:#fff}
+.week{display:flex;gap:3px;padding:2px 4px 8px}
+.week button{flex:1;display:flex;flex-direction:column;align-items:center;gap:1px;padding:5px 0 4px;border-radius:7px;color:var(--label-1)}
+.week button:hover{background:var(--fill-3)}
+.week .dow{font-size:10px;color:var(--label-2)}
+.week .num{font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+.week .mark{width:4px;height:4px;border-radius:50%;background:var(--accent)}
+.week .mark[data-has="false"]{visibility:hidden}
+.week button[aria-pressed="true"]{background:var(--accent);color:#fff}
+.week button[aria-pressed="true"] .dow{color:rgba(255,255,255,.85)}
+.week button[aria-pressed="true"] .mark{background:#fff}
+.empty{padding:22px 12px;text-align:center;color:var(--label-2);font-size:12px}
+
+/* ── 主内容区：工具栏 + 内容 ── */
+.content{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--win-bg)}
+.toolbar{padding:0 12px;border-bottom:1px solid var(--separator)}
+.toolbar__title{flex:1 1 auto;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.toolbar__tools{flex:0 1 auto;display:flex;align-items:center;gap:8px;min-width:0}
+.tbgroup{display:flex;align-items:center;gap:2px;flex:none}
+.tb-btn{flex:none;height:30px;min-width:30px;padding:0 7px;border-radius:var(--radius-ctl);display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  color:var(--label-1);white-space:nowrap;font-size:12px}
+.tb-btn:hover:not(:disabled){background:var(--fill-3)}
+.tb-btn:active:not(:disabled){background:var(--fill-4)}
+.tb-btn:disabled{opacity:.4}
+.tb-btn[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent)}
+.tb-btn svg{width:15px;height:15px}
+.tb-btn--primary{background:var(--accent);color:var(--accent-contrast);padding:0 10px;font-weight:500}
+.tb-btn--back{display:none}
+.tb-btn--primary:hover:not(:disabled){background:color-mix(in srgb,var(--accent) 88%,#000)}
+.tb-btn--primary:active:not(:disabled){background:color-mix(in srgb,var(--accent) 78%,#000)}
+.seg{display:inline-flex;gap:2px;padding:2px;border-radius:8px;background:var(--fill-3)}
+.seg button{height:24px;padding:0 10px;border-radius:6px;font-size:12px;color:var(--label-2)}
+.seg button:hover:not(:disabled){color:var(--label-1)}
+.seg button[aria-pressed="true"]{background:var(--ctl-bg);color:var(--label-1);box-shadow:var(--ctl-shadow);font-weight:500}
+.seg button:disabled{opacity:.4}
+.search{display:flex;align-items:center;gap:6px;height:30px;flex:0 1 190px;min-width:90px;padding:0 8px;border-radius:8px;background:var(--fill-3);color:var(--label-2)}
+.list-search{display:flex;min-width:0;flex:0 1 190px}
+.tb-search{display:none}
+.search svg{width:13px;height:13px;flex:none}
+.search input{flex:1;min-width:0;border:0;background:none;color:var(--label-1);font:inherit;font-size:12px;outline:none}
+.search input::placeholder{color:var(--label-2)}
+.pill{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 9px;border-radius:999px;background:var(--fill-3);font-size:11px;color:var(--label-2);white-space:nowrap}
+.pill i{width:7px;height:7px;border-radius:50%;background:var(--success)}
+.pill[data-state="offline"]{background:var(--warning-soft);color:var(--warning)}
+.pill[data-state="offline"] i{background:var(--warning)}
+.pill[data-state="syncing"]{background:var(--accent-soft);color:var(--accent)}
+.pill[data-state="syncing"] i{background:var(--accent)}
+.pill[data-streaming="true"]{background:var(--accent-soft);color:var(--accent)}
+.pill[data-streaming="true"] i{background:var(--accent)}
+.banner{margin:10px 20px 0;padding:8px 12px;border-radius:8px;background:var(--warning-soft);color:var(--warning);font-size:12px}
+.main{flex:1;min-height:0;overflow:auto;padding:16px 20px 20px}
+.page{display:none;flex-direction:column;gap:14px;max-width:880px;margin:0 auto}
+.page[data-active="true"]{display:flex}
+.page[data-page="ai"]{height:100%;max-width:none}
+.page h1{margin:0;font-size:20px;font-weight:600;letter-spacing:.2px}
+.page h2{margin:0;font-size:13px;font-weight:600}
+.page-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.card{background:var(--fill-1);border-radius:10px;box-shadow:0 0 0 .5px var(--separator);padding:12px}
+.card__head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 12px;border-radius:var(--radius-ctl);
+  background:var(--ctl-bg);box-shadow:var(--ctl-shadow);font-size:12px}
+.btn:hover:not(:disabled){background:var(--fill-2)}
+.btn[data-variant="primary"]{background:var(--accent);color:var(--accent-contrast);box-shadow:none;font-weight:500}
+.btn[data-variant="ghost"]{background:none;box-shadow:none;color:var(--label-2)}
+.btn[data-variant="ghost"]:hover{background:var(--fill-3);color:var(--label-1)}
+.btn:disabled{opacity:.4}
+.btn svg{width:14px;height:14px}
+.btnrow{display:flex;flex-wrap:wrap;gap:8px}
+
+/* 时间轴 */
+.tl{display:grid;grid-template-columns:var(--agenda-time-column) minmax(0,1fr);border-radius:10px;background:var(--win-bg);
+  box-shadow:0 0 0 .5px var(--separator);overflow:hidden;padding-top:10px}
+.tl__hours{position:relative;border-right:1px solid var(--agenda-grid-line-strong)}
+.tl__hours span{position:absolute;left:0;right:10px;text-align:right;font-family:var(--font-mono);font-size:10px;color:var(--label-3);transform:translateY(-6px)}
+.tl__grid{position:relative;background-image:repeating-linear-gradient(to bottom,transparent 0,transparent calc(var(--agenda-hour-height) - 1px),var(--agenda-grid-line) calc(var(--agenda-hour-height) - 1px),var(--agenda-grid-line) var(--agenda-hour-height))}
+/* 条目：按来源着色（Apple Calendar 的日历色思路），颜色取自 Kit 的系统色 */
+.item[data-src="rein.timetable"],.row[data-src="rein.timetable"],.badge[data-src="rein.timetable"]{--c:var(--src-timetable)}
+.item[data-src="rein.agenda"],.row[data-src="rein.agenda"],.badge[data-src="rein.agenda"]{--c:var(--src-agenda)}
+.item[data-src="rein.fitness"],.row[data-src="rein.fitness"],.badge[data-src="rein.fitness"]{--c:var(--src-fitness)}
+.item[data-src="rein.nutrition"],.row[data-src="rein.nutrition"],.badge[data-src="rein.nutrition"]{--c:var(--src-nutrition)}
+.item{position:absolute;display:flex;flex-direction:column;gap:2px;padding:5px 9px 5px 11px;overflow:hidden;text-align:left;
+  border-radius:7px;background:color-mix(in srgb,var(--c,var(--accent)) 12%,transparent);
+  box-shadow:inset 3px 0 0 var(--c,var(--accent)),inset 0 0 0 .5px color-mix(in srgb,var(--c,var(--accent)) 28%,transparent);
+  transition:background-color .12s ease,box-shadow .12s ease}
+.item:hover{background:color-mix(in srgb,var(--c,var(--accent)) 18%,transparent)}
+.item__head{display:flex;align-items:baseline;gap:8px;min-width:0}
+.item .t{flex:1 1 auto;min-width:0;font-weight:600;font-size:12px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .time{flex:none;font-size:10.5px;color:var(--label-2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.item__meta{display:flex;align-items:center;gap:6px;min-width:0;font-size:10.5px;color:var(--label-2)}
+.item__meta .src{display:inline-flex;align-items:center;gap:4px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item__meta .src::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--c);flex:none}
+.item[data-selected="true"]{background:color-mix(in srgb,var(--c,var(--accent)) 20%,transparent);box-shadow:inset 3px 0 0 var(--c,var(--accent)),0 0 0 2px var(--c,var(--accent))}
+/* AI 建议：虚线描边 + 淡填充，表示尚未确认 */
+.item[data-status="proposed"]{background:color-mix(in srgb,var(--c,var(--accent)) 6%,transparent);border:1px dashed color-mix(in srgb,var(--c,var(--accent)) 55%,transparent);
+  box-shadow:inset 3px 0 0 var(--c,var(--accent))}
+.item[data-status="proposed"][data-selected="true"]{box-shadow:inset 3px 0 0 var(--c,var(--accent)),0 0 0 2px var(--c,var(--accent))}
+/* 提醒：中性底 + 淡化色条，与正式日程区分 */
+.item[data-kind="reminder"]{background:var(--fill-2);box-shadow:inset 3px 0 0 color-mix(in srgb,var(--c,var(--accent)) 50%,transparent),inset 0 0 0 .5px var(--separator)}
+.item[data-kind="reminder"][data-selected="true"]{box-shadow:inset 3px 0 0 var(--c,var(--accent)),0 0 0 2px var(--c,var(--accent))}
+/* 短条目（<45 分钟）：单行排布 */
+.item[data-compact="true"]{flex-direction:row;align-items:center;gap:8px;padding-top:0;padding-bottom:0}
+.item[data-compact="true"] .item__head{flex:1 1 auto;align-items:center}
+.item .flag{flex:none;padding:0 5px;border-radius:4px;font-size:9px;line-height:14px;font-weight:600;white-space:nowrap}
+.item .flag[data-tone="danger"]{background:var(--danger);color:#fff}
+.item .flag[data-tone="accent"]{background:var(--c,var(--accent));color:#fff}
+.item__meta .flag{margin-left:auto}
+.swatch{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--c,var(--accent));flex:none}
+.row .swatch{margin-top:6px}
+.row[aria-selected="true"] .swatch{background:#fff}
+.badge .swatch{margin-right:5px;vertical-align:middle}
+.now{position:absolute;left:0;right:0;height:2px;background:var(--danger)}
+.now::before{content:"";position:absolute;left:-4px;top:-3px;width:8px;height:8px;border-radius:50%;background:var(--danger)}
+
+/* 番茄钟 */
+.ring{width:200px;height:200px;margin:6px auto;display:block}
+.ring circle{fill:none;stroke-width:7}
+.ring .track{stroke:var(--fill-4)}
+.ring .prog{stroke:var(--accent);stroke-linecap:round;transform:rotate(-90deg);transform-origin:50% 50%}
+.ring text{fill:var(--label-1);font-size:26px;font-weight:600;text-anchor:middle;font-variant-numeric:tabular-nums}
+.ring .sub{fill:var(--label-2);font-size:10px;font-weight:500}
+.dots{display:flex;gap:6px;justify-content:center}
+.dots i{width:7px;height:7px;border-radius:50%;background:var(--fill-5)}
+.dots i[data-on="true"]{background:var(--accent)}
+
+/* ── AI：单一超长会话流（微信 / Telegram 式），不做会话切换 ── */
+.page[data-page="ai"]{padding-bottom:76px;align-items:stretch}
+.page[data-page="ai"] .msgs{width:100%;max-width:760px;margin:0 auto}
+.msgs{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:2px;padding:2px 2px 4px}
+.day{align-self:center;margin:12px 0 8px;padding:2px 10px;border-radius:999px;background:var(--fill-3);
+  font-size:11px;color:var(--label-2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.msg{position:relative;max-width:min(72%,580px);padding:7px 12px 6px;border-radius:18px;background:var(--fill-3);
+  box-shadow:0 0 0 .5px var(--separator);white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.5}
+.msg + .msg{margin-top:2px}
+.msg + .day{margin-top:14px}
+.msg[data-role="assistant"]{align-self:flex-start;border-bottom-left-radius:6px}
+.msg[data-role="user"]{align-self:flex-end;background:var(--accent);color:var(--accent-contrast);box-shadow:none;
+  border-bottom-right-radius:6px}
+/* 同一侧连续消息：靠内侧的角收平，形成分组（Telegram 的分组圆角） */
+.msg[data-tail="false"]{border-bottom-left-radius:18px;border-bottom-right-radius:18px}
+.msg__time{display:block;margin-top:2px;font-size:10px;line-height:1.2;text-align:right;color:var(--label-3);
+  font-variant-numeric:tabular-nums}
+.msg[data-role="user"] .msg__time{color:rgba(255,255,255,.72)}
+.msg[data-stopped="true"] .msg__time{color:var(--warning)}
+.caret{display:inline-block;width:6px;height:13px;margin-left:2px;vertical-align:-2px;border-radius:1px;
+  background:currentColor;animation:caret 1s steps(2,end) infinite}
+@keyframes caret{50%{opacity:0}}
+.msg--hit{animation:hit 1.4s ease}
+@keyframes hit{0%,40%{box-shadow:0 0 0 3px var(--accent)}100%{box-shadow:0 0 0 0 transparent}}
+
+/* 常驻输入：停在窗口底部，AI 页时就是会话的输入框，其余页点一下就跳进会话 */
+.aidock{position:absolute;left:calc(var(--rail-w) + var(--list-w));right:0;bottom:0;z-index:6;
+  display:flex;flex-direction:column;align-items:center;gap:8px;padding:26px 20px 16px;pointer-events:none}
+.aidock[hidden]{display:none}
+.aidock::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
+  background:linear-gradient(180deg,transparent,var(--win-bg) 58%)}
+.aidock > *{width:100%;max-width:760px;pointer-events:auto}
+.streambar{display:flex;align-items:center;gap:8px;padding:4px 6px 4px 12px;border-radius:999px;align-self:center;
+  width:auto;max-width:max-content;background:var(--accent-soft);color:var(--accent);font-size:11px}
+.streambar[hidden]{display:none}
+.streambar .btn{height:24px;padding:0 10px;border-radius:999px;font-size:11px;background:var(--win-bg);box-shadow:var(--ctl-shadow)}
+.composer{display:flex;align-items:center;gap:6px;padding:5px 5px 5px 12px;border-radius:26px;background:var(--win-bg);
+  box-shadow:0 0 0 .5px rgba(0,0,0,.14),0 10px 26px rgba(0,0,0,.14)}
+.composer:focus-within{box-shadow:0 0 0 1.5px var(--accent),0 10px 26px rgba(0,0,0,.16)}
+.composer__lead{flex:none;display:grid;place-items:center;width:20px;height:20px;color:var(--accent)}
+.composer__lead svg{width:18px;height:18px}
+.composer input{flex:1;min-width:0;height:34px;padding:0 4px;border:0;background:none;color:var(--label-1);font:inherit;outline:none}
+.composer input::placeholder{color:var(--label-2)}
+.composer .btn{height:36px;min-width:36px;padding:0 13px;border-radius:18px;flex:none}
+.composer .btn[data-variant="primary"]{padding:0 14px}
+.composer .btn svg{width:16px;height:16px}
+
+/* 历史记录搜索：覆盖会话区，输入即时过滤，点结果跳回原文 */
+.hist{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;gap:10px;
+  padding:14px 20px 90px;background:color-mix(in srgb,var(--win-bg) 94%,transparent);
+  -webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px)}
+.hist[hidden]{display:none}
+.hist__search{flex:0 0 auto;width:100%;height:36px;border-radius:10px}
+.hist__meta{flex:none;font-size:11px;color:var(--label-2)}
+.hist__list{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:2px;margin:0 -6px}
+.hit{display:flex;flex-direction:column;gap:3px;width:100%;padding:8px 10px;border-radius:8px;text-align:left}
+.hit:hover{background:var(--fill-3)}
+.hit__head{display:flex;align-items:baseline;gap:8px;font-size:11px;color:var(--label-2)}
+.hit__role{padding:0 6px;border-radius:999px;background:var(--fill-3);color:var(--label-2);font-size:10px;line-height:16px}
+.hit__role[data-role="user"]{background:var(--accent-soft);color:var(--accent)}
+.hit__text{font-size:12px;color:var(--label-1);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.hit mark{background:color-mix(in srgb,var(--warning) 40%,transparent);color:inherit;border-radius:2px}
+
+/* 插件 / 设置 */
+.states{display:flex;flex-wrap:wrap;gap:4px;margin:8px 0}
+.state{padding:2px 8px;border-radius:6px;font-size:11px;background:var(--fill-3);color:var(--label-2)}
+.state[data-on="true"]{background:var(--success-soft);color:var(--success)}
+.state[data-on="false"]{background:var(--danger-soft);color:var(--danger)}
+.caps{display:flex;flex-wrap:wrap;gap:4px}
+.cap{padding:2px 7px;border-radius:6px;font-size:11px;background:var(--fill-3);font-family:var(--font-mono);color:var(--label-2)}
+.cap[data-granted="false"]{opacity:.5;text-decoration:line-through}
+.log{font-family:var(--font-mono);font-size:11px;padding:8px 10px;border-radius:8px;background:var(--fill-3);white-space:pre-wrap;overflow-wrap:anywhere}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:12px;margin:0}
+.kv dt{color:var(--label-2)}
+.kv dd{margin:0;font-family:var(--font-mono);overflow-wrap:anywhere}
+.device{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--separator)}
+.device:last-child{border-bottom:0}
+
+/* 详情浮层（桌面右下；窄容器变底部卡片） */
+.inspector{position:absolute;right:16px;bottom:16px;z-index:5;width:min(340px,calc(100% - 32px));padding:14px;
+  border-radius:12px;background:var(--win-bg);box-shadow:0 0 0 .5px rgba(0,0,0,.18),0 14px 38px rgba(0,0,0,.26);
+  display:flex;flex-direction:column;gap:10px}
+.inspector[hidden]{display:none}
+.inspector__head{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
+.inspector h2{font-size:14px;margin:0}
+
+/* ── 窗口控件：按平台 ── */
+.wc{display:flex;align-items:center;flex:none}
+/* macOS：14px 圆点 + 9px 间距，位于左一栏标题区 */
+.wc--macos{gap:9px;margin-right:4px}
+.wc-mac{position:relative;width:14px;height:14px;border-radius:50%;
+  box-shadow:inset 0 0 0 .5px rgba(0,0,0,.16),inset 0 1px 1px rgba(255,255,255,.55),inset 0 -2px 3px rgba(0,0,0,.12)}
+.wc-mac::before{content:"";position:absolute;inset:0;border-radius:50%;opacity:0;background:no-repeat center/8px 8px}
+.wc--macos:hover .wc-mac::before{opacity:.75}
+.wc-mac--close{background:#fa9891}
+.wc-mac--min{background:#ffda66}
+.wc-mac--max{background:#ade392}
+.wc-mac--close::before{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath d='M1.5 1.5l5 5M6.5 1.5l-5 5' stroke='%23000' stroke-width='1.1' stroke-linecap='round'/%3E%3C/svg%3E")}
+.wc-mac--min::before{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath d='M1.2 4h5.6' stroke='%23000' stroke-width='1.1' stroke-linecap='round'/%3E%3C/svg%3E")}
+.wc-mac--max::before{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath d='M1.2 4h5.6M4 1.2v5.6' stroke='%23000' stroke-width='1.1' stroke-linecap='round'/%3E%3C/svg%3E")}
+[data-theme="dark"] .wc-mac--close{background:#f06e6a}
+[data-theme="dark"] .wc-mac--min{background:#ffcd30}
+[data-theme="dark"] .wc-mac--max{background:#58c73b}
+[data-theme="dark"] .wc-mac{box-shadow:inset 0 0 0 .5px rgba(0,0,0,.35),inset 0 1px 1px rgba(255,255,255,.25),inset 0 -2px 3px rgba(0,0,0,.25)}
+/* Windows：右上角 46×32 文字按钮，关闭键红色悬停 */
+.wc--windows{align-self:flex-start;height:32px;margin-right:-12px}
+.wc-win{width:46px;height:32px;display:grid;place-items:center;color:var(--label-1)}
+.wc-win svg{width:10px;height:10px}
+.wc-win:hover{background:var(--fill-4)}
+.wc-win--close:hover{background:#c42b1c;color:#fff}
+/* Linux（GNOME）：右上角 26px 圆形按钮 */
+.wc--gnome{gap:6px;margin-left:2px}
+.wc-gnome{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--fill-3);color:var(--label-1)}
+.wc-gnome svg{width:12px;height:12px}
+.wc-gnome:hover{background:var(--fill-5)}
+.wc-gnome--close:hover{background:var(--danger);color:#fff}
+/* 手机：状态栏 + Home 指示条，无窗口控件 */
+.statusbar,.homebar{display:none}
+
+/* ── 底部标签栏：iOS 27 悬浮式（Kit：总高 62，tab 65×54，主胶囊 + 独立 62×62 圆键，间隙 8） ── */
+.tabbar{display:none;flex:none;align-items:center;gap:8px;padding:8px 12px calc(10px + env(safe-area-inset-bottom));
+  pointer-events:none}
+.tabbar__main{flex:1 1 auto;min-width:0;display:flex;align-items:center;height:62px;padding:4px 6px;border-radius:31px;
+  background:var(--glass-bg);box-shadow:var(--glass-shadow);pointer-events:auto;
+  -webkit-backdrop-filter:saturate(180%) blur(24px);backdrop-filter:saturate(180%) blur(24px)}
+.tabbar__main button{flex:1 1 0;min-width:0;height:54px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+  border-radius:27px;font-size:10px;color:var(--label-1)}
+.tabbar__main button[aria-current="page"]{background:var(--ios-sel)}
+.tabbar__main svg{width:24px;height:24px}
+.tabbar__key{flex:none;width:62px;height:62px;display:grid;place-items:center;border-radius:50%;
+  background:var(--glass-bg);box-shadow:var(--glass-key-shadow);color:var(--label-1);pointer-events:auto;
+  -webkit-backdrop-filter:saturate(180%) blur(24px);backdrop-filter:saturate(180%) blur(24px)}
+.tabbar__key svg{width:22px;height:22px}
+.tabbar__key[aria-pressed="true"]{background:var(--ios-sel)}
+.mobile-only{display:none}
+
+/* ── 手机 / 窄容器布局 ──
+ * 度量取自 Apple iOS 27 UI Kit：Tab Bar 402×99（单个 tab 66×54）、列表行 52、
+ * 导航栏按钮 44×44、Sheet 顶栏 70。
+ * 窄容器下左一栏与左二栏合并为「列表屏 → 详情屏」的 iOS 推送式导航。 */
+@container shell (max-width:820px){
+  /* 悬浮式：导航键浮在内容之上，不再有通栏标题栏 */
+  .window{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);
+    grid-template-areas:"status" "pane";border-radius:0;box-shadow:none;background:var(--ios-bg)}
+  .window > *{min-width:0}
+  .rail{display:none}
+  /* 窗格切换：列表屏 ↔ 详情屏，两个窗格共用 pane 区域 */
+  .window .statusbar{grid-area:status}
+  .window .list,.window .content{grid-area:pane}
+  .window[data-pane="list"] .content{display:none}
+  .window[data-pane="content"] .list{display:none}
+  /* 悬浮层不占网格：Tab Bar 与 Home 指示条绝对定位在窗口底部 */
+  .window .tabbar,.window .homebar{position:absolute}
+  #wcRail,#wcBar{display:none}
+  .stage[data-view="desktop"]{padding:0}
+  .stage[data-view="desktop"] .window{border-radius:0}
+  .stage[data-view="phone"] .window{flex:1 1 auto;height:auto;min-height:0}
+  .tabbar{display:flex;position:absolute;left:0;right:0;bottom:0;z-index:6}
+  .mobile-only{display:block}
+  .mobile-only.week{display:flex;gap:2px;padding:2px 0 4px}
+  .desktop-only{display:none}
+
+  /* 状态栏 + Home 指示条 */
+  .statusbar{display:flex;align-items:center;justify-content:space-between;height:44px;padding:0 22px 0 28px;flex:none;
+    font-size:14px;font-weight:600;color:var(--label-1)}
+  .statusbar__icons{display:flex;align-items:center;gap:5px}
+  .statusbar__icons svg{width:16px;height:11px}
+  .homebar{display:block;position:absolute;left:50%;bottom:4px;z-index:7;width:134px;height:5px;margin-left:-67px;
+    border-radius:3px;background:var(--label-1);opacity:.85;pointer-events:none}
+
+  /* 导航键：悬浮的独立圆键 / 胶囊，浮在内容之上 */
+  .toolbar{position:absolute;left:0;right:0;top:44px;z-index:5;height:auto;padding:8px 16px 0;gap:10px;
+    background:none;border-bottom:0;pointer-events:none}
+  .toolbar > *{pointer-events:auto}
+  .toolbar__title{flex:1 1 auto;min-width:0;font-size:17px;font-weight:600;text-align:center;color:var(--label-1)}
+  .toolbar__tools{flex:0 0 auto;min-width:0;gap:8px}
+  .tbgroup{flex:0 0 auto;gap:8px}
+  /* 圆键：48×48，玻璃材质 */
+  .tb-btn{height:48px;min-width:48px;padding:0 12px;border-radius:24px;gap:6px;font-size:15px;font-weight:500;
+    background:var(--glass-bg);box-shadow:var(--glass-shadow);color:var(--label-1);
+    -webkit-backdrop-filter:saturate(180%) blur(24px);backdrop-filter:saturate(180%) blur(24px)}
+  .tb-btn:hover:not(:disabled),.tb-btn:active:not(:disabled){background:var(--ios-sel)}
+  .tb-btn svg{width:19px;height:19px}
+  .tb-btn span{display:none}
+  .tb-btn:disabled{opacity:.45}
+  /* 返回：iOS 27 的「‹ 标签」胶囊 */
+  .tb-btn--back{display:inline-flex;padding:0 16px 0 10px;gap:3px;color:var(--ios-accent)}
+  .tb-btn--back span{display:inline}
+  .tb-btn--back svg{width:17px;height:17px;stroke-width:2.4}
+  /* 主操作：强调色文字胶囊，不用实心块 */
+  .tb-btn--primary{background:var(--glass-bg);color:var(--ios-accent);box-shadow:var(--glass-shadow);padding:0 14px}
+  .tb-btn--primary:disabled{color:var(--label-3);opacity:1}
+  /* 搜索：独立圆键；展开后变成整行胶囊搜索条 */
+  .tb-search{display:flex;flex:0 0 auto;width:48px;height:48px;min-width:0;padding:0;border-radius:50%;
+    justify-content:center;background:var(--glass-bg);box-shadow:var(--glass-shadow);
+    -webkit-backdrop-filter:saturate(180%) blur(24px);backdrop-filter:saturate(180%) blur(24px)}
+  .tb-search svg{width:19px;height:19px;color:var(--label-1)}
+  .tb-search input{display:none}
+  .tb-search--open{width:auto;flex:1 1 auto;padding:0 6px 0 14px;gap:8px;border-radius:24px}
+  .tb-search--open input{display:block;flex:1 1 auto;min-width:0;height:44px;font-size:15px}
+  .tb-search--open .tb-btn{height:36px;min-width:36px;box-shadow:none;background:none}
+  .list-search{display:none}
+  .seg{flex:none;height:48px;padding:4px;border-radius:24px;background:var(--glass-bg);box-shadow:var(--glass-shadow);
+    -webkit-backdrop-filter:saturate(180%) blur(24px);backdrop-filter:saturate(180%) blur(24px)}
+  .seg button{height:40px;padding:0 14px;border-radius:20px;font-size:14px;color:var(--label-1)}
+  .seg button[aria-pressed="true"]{background:var(--ios-sel);box-shadow:none;color:var(--label-1);font-weight:600}
+  .pill{display:none}
+
+  /* 列表屏：iOS 分组列表（行高 52 + 右侧披露箭头） */
+  .list{border-right:0;background:none}
+  .list__head{display:none}
+  .list__body{padding:60px 16px 96px;gap:8px}
+  .list__section{padding:14px 4px 2px;font-size:13px;font-weight:600;color:var(--label-2);letter-spacing:0}
+  .row{min-height:52px;padding:10px 14px;gap:12px;align-items:center;border-radius:16px;
+    background:var(--glass-bg);box-shadow:var(--glass-hairline) 0 0 0 .5px;
+    -webkit-backdrop-filter:saturate(180%) blur(24px);backdrop-filter:saturate(180%) blur(24px)}
+  .row__title{font-size:15px}
+  .row__sub{font-size:13px;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  .row__meta{font-size:13px}
+  .row__icon{width:20px;height:20px}
+  .row .swatch{margin-top:0;width:8px;height:8px}
+  .row .dot{margin-top:0;width:8px;height:8px}
+  .row[data-thread]::after,.row[data-plugin]::after,.row[data-setting]::after{
+    content:"";flex:none;width:8px;height:13px;background:currentColor;opacity:.28;
+    -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 13'%3E%3Cpath d='M1.5 1.5l5 5-5 5' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat;
+    mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 13'%3E%3Cpath d='M1.5 1.5l5 5-5 5' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat}
+  .row[aria-selected="true"]{background:var(--ios-sel)}
+  .row[aria-selected="true"]::after{opacity:.8}
+  .empty{padding:32px 12px;font-size:13px}
+
+  /* 内容区：顶部留出悬浮导航键的空间，底部留出悬浮 Tab Bar 的空间 */
+  .main{padding:60px 16px 96px}
+  .page{gap:12px}
+  .page h1{font-size:22px;font-weight:700}
+  .page h2{font-size:15px}
+  .page-head{align-items:flex-start;flex-direction:column;gap:2px}
+  .page-head .muted{white-space:normal}
+  .card{padding:14px;border-radius:16px;background:var(--glass-bg);
+    box-shadow:var(--glass-hairline) 0 0 0 .5px;
+    -webkit-backdrop-filter:saturate(180%) blur(24px);backdrop-filter:saturate(180%) blur(24px)}
+  .btn{height:44px;padding:0 16px;border-radius:22px;font-size:15px}
+  .btn svg{width:16px;height:16px}
+  .chips{gap:8px}
+  .badge{font-size:12px;line-height:22px;padding:0 9px}
+
+  /* 时间轴：小时高度保持 56（与 JS 一致），只收窄时间列 */
+  .tl{--agenda-time-column:52px;background:var(--glass-bg);border-radius:16px}
+  .tl__hours span{right:8px}
+  .item{padding:6px 10px 6px 12px}
+  .item .t{font-size:13px}
+  .item .time,.item__meta{font-size:11px}
+
+  /* AI：单一会话流 + 常驻输入框（浮在 Tab Bar 之上） */
+  .page[data-page="ai"]{padding-bottom:72px}
+  .msg{max-width:84%;font-size:14px;padding:8px 14px 7px;border-radius:20px;background:var(--glass-bg);
+    box-shadow:var(--glass-hairline) 0 0 0 .5px;
+    -webkit-backdrop-filter:saturate(180%) blur(24px);backdrop-filter:saturate(180%) blur(24px)}
+  .msg[data-tail="false"]{border-bottom-left-radius:20px;border-bottom-right-radius:20px}
+  .msg[data-role="user"]{background:var(--ios-accent);box-shadow:none}
+  .msg__time{font-size:10.5px;margin-top:3px}
+  .day{font-size:12px;padding:3px 11px}
+  .msgs{gap:2px;padding-bottom:2px}
+  .aidock{left:0;right:0;bottom:calc(86px + env(safe-area-inset-bottom));padding:0 12px;gap:6px}
+  .aidock::before{display:none}
+  .aidock > *{max-width:none}
+  .streambar{align-self:center;font-size:12px}
+  .composer{padding:6px 6px 6px 14px;border-radius:30px;gap:6px;background:var(--glass-bg);box-shadow:var(--glass-shadow);
+    -webkit-backdrop-filter:saturate(180%) blur(24px);backdrop-filter:saturate(180%) blur(24px)}
+  .composer__lead{width:22px;height:22px}
+  .composer__lead svg{width:20px;height:20px}
+  .composer input{height:44px;padding:0 4px;font-size:15px}
+  .composer .btn{height:44px;min-width:44px;padding:0;border-radius:50%;background:var(--ios-sel);box-shadow:none;color:var(--label-1)}
+  .composer .btn[data-variant="primary"]{background:var(--ios-accent);color:#fff;padding:0}
+  .composer .btn:disabled{opacity:.35}
+  .composer .btn svg{width:19px;height:19px}
+  /* 会话页自己带历史搜索，Tab Bar 的通用搜索键不再重复出现 */
+  .window[data-page="ai"] .tabbar__key{display:none}
+  .window[data-page="ai"] .tabbar__main{flex:1 1 auto}
+  .hist{padding:14px 16px 170px}
+  .hist__search{height:44px;border-radius:22px}
+  .hist__list{margin:0 -10px}
+  .hit{padding:10px 12px;border-radius:14px}
+  .hit__text{font-size:13px}
+
+  /* 番茄钟 */
+  .ring{width:210px;height:210px}
+  .dots i{width:8px;height:8px}
+
+  /* 详情：底部 Sheet（带 grabber） */
+  .inspector{left:8px;right:8px;bottom:8px;width:auto;max-height:72%;overflow:auto;padding:8px 16px 20px;
+    border-radius:26px;background:var(--glass-bg);
+    box-shadow:var(--glass-key-shadow);
+    -webkit-backdrop-filter:saturate(180%) blur(30px);backdrop-filter:saturate(180%) blur(30px)}
+  .inspector::before{content:"";display:block;width:36px;height:5px;margin:0 auto 10px;border-radius:3px;background:var(--fill-5)}
+  .inspector h2{font-size:17px}
+  .kv{font-size:13px}
+}
+@container shell (max-width:420px){
+  .toolbar .hide-xs{display:none}
+}
+
+@media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+</style>
+</head>
+<body>
+
+<div class="proto" role="group" aria-label="原型工具条">
+  <b>Rein 应用壳原型</b>
+  <span class="tag">演示数据 · 未接入 Host API</span>
+  <span class="spacer"></span>
+  <label>视图
+    <span class="seg" id="viewSeg">
+      <button data-view="desktop" aria-pressed="true">电脑</button>
+      <button data-view="phone" aria-pressed="false">手机</button>
+    </span>
+  </label>
+  <label>窗口控件
+    <span class="seg" id="platSeg">
+      <button data-plat="macos" aria-pressed="false">macOS</button>
+      <button data-plat="windows" aria-pressed="false">Windows</button>
+      <button data-plat="linux" aria-pressed="false">Linux</button>
+    </span>
+  </label>
+  <label>主题
+    <span class="seg" id="themeSeg">
+      <button data-theme="light" aria-pressed="false">浅</button>
+      <button data-theme="dark" aria-pressed="false">深</button>
+    </span>
+  </label>
+  <label><input type="checkbox" id="offline"> 模拟离线</label>
+</div>
+
+<div class="stage" id="stage" data-view="desktop" data-platform="macos">
+  <div class="window" id="window" data-rail="expanded">
+
+    <!-- 手机端：状态栏 + 导航栏（窗口级，列表屏/详情屏共用） -->
+    <div class="statusbar" aria-hidden="true">
+      <span id="statusTime">9:41</span>
+      <span class="statusbar__icons">
+        <svg viewBox="0 0 16 11" fill="currentColor"><rect x="0" y="7" width="2.5" height="4" rx=".6"/><rect x="4" y="5" width="2.5" height="6" rx=".6"/><rect x="8" y="2.5" width="2.5" height="8.5" rx=".6"/><rect x="12" y="0" width="2.5" height="11" rx=".6"/></svg>
+        <svg viewBox="0 0 16 11" fill="currentColor"><path d="M8 9.2a1.3 1.3 0 100 2.6 1.3 1.3 0 000-2.6zm-3-2.1a4.4 4.4 0 016 0l.9-.9a5.7 5.7 0 00-7.8 0zm-2.3-2.3a7.7 7.7 0 0110.6 0l.9-.9a9 9 0 00-12.4 0z"/></svg>
+        <svg viewBox="0 0 16 11" fill="none" stroke="currentColor"><rect x=".5" y=".5" width="12" height="10" rx="3"/><rect x="2" y="2" width="9" height="7" rx="1.6" fill="currentColor" stroke="none"/><rect x="14" y="3.5" width="1.5" height="4" rx=".7" fill="currentColor" stroke="none"/></svg>
+      </span>
+    </div>
+    <header class="toolbar" id="toolbar">
+      <div class="tbgroup" id="tbLead"></div>
+      <div class="toolbar__title" id="tbTitle"></div>
+      <div class="toolbar__tools" id="tbTools"></div>
+      <div id="wcBar"></div>
+    </header>
+
+    <!-- 左一栏：主导航 -->
+    <aside class="rail" aria-label="主导航">
+      <header class="rail__head">
+        <div id="wcRail"></div>
+        <button class="tb-btn" id="toggleRail" aria-label="折叠或展开侧栏" title="折叠 / 展开侧栏（⌘B）"></button>
+      </header>
+      <div class="rail__body">
+        <div class="brand"><span class="mark">R</span><span>Rein</span></div>
+        <nav class="nav" id="nav" aria-label="工作区"></nav>
+        <button class="account" aria-label="账号">
+          <span class="avatar">林</span>
+          <span class="account__text">
+            <div class="account__name">林晓 · acc_0190…0001</div>
+            <div class="muted small">3 台设备在线</div>
+          </span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- 左二栏：当前视图的列表 -->
+    <section class="list" id="listPane" aria-label="列表">
+      <header class="list__head">
+        <span class="list__title" id="listTitle"></span>
+        <span class="list__count" id="listCount"></span>
+        <span id="listTools"></span>
+      </header>
+      <div class="list__body" id="listBody"></div>
+    </section>
+
+    <!-- 主内容区 -->
+    <section class="content" aria-label="主内容">
+      <div class="banner" id="offlineBanner" hidden>离线：本地乐观写入已生效，<b id="pendingCount">2</b> 条操作在 outbox 等待重连后按原 op_id 重发。</div>
+
+      <main class="main" id="main">
+        <!-- 日程 -->
+        <section class="page" data-page="agenda" aria-label="日程">
+          <div class="mobile-only card" id="mobileWidgets"></div>
+          <div class="mobile-only week" id="days" role="group" aria-label="本周"></div>
+          <div class="page-head">
+            <h1 id="agendaTitle">今日日程</h1>
+            <span class="muted small" id="tzLabel">UTC+08:00 · Asia/Shanghai</span>
+          </div>
+          <div class="chips" id="chips"></div>
+          <div id="timelineWrap"></div>
+          <p class="muted small" style="margin:0">日程只保存统一时间投影；课程、训练、饮食等详情仍由来源插件拥有。</p>
+        </section>
+
+        <!-- AI：单一超长会话流，没有会话列表 -->
+        <section class="page" data-page="ai" aria-label="AI">
+          <div class="msgs" id="msgs" role="log" aria-label="AI 会话历史"></div>
+        </section>
+
+        <!-- 番茄钟 -->
+        <section class="page" data-page="timer" aria-label="番茄钟">
+          <div class="page-head"><h1>番茄钟</h1><span class="muted small">同步时间锚点与语义命令，不同步每一帧剩余时间</span></div>
+          <div class="card" id="timerCard"></div>
+          <p class="muted small" style="margin:0">显示用本地单调时钟；换设备后按 endsAt 锚点重新计算剩余时间。</p>
+        </section>
+
+        <!-- 插件 -->
+        <section class="page" data-page="plugins" aria-label="插件">
+          <div id="pluginDetail"></div>
+          <div class="card">
+            <div class="card__head"><h2>Host API 鉴权演示</h2><span class="muted small">每次调用重新检查</span></div>
+            <div class="btnrow">
+              <button class="btn" data-call="fitness.add_workout" data-plugin="rein.fitness">fitness.add_workout（已授权）</button>
+              <button class="btn" data-call="fitness.add_workout" data-plugin="rein.timetable">用课表插件越权调用</button>
+              <button class="btn" data-call="agenda.write" data-plugin="rein.nutrition">撤销后调用 agenda.write</button>
+            </div>
+            <div class="log" id="hostLog" style="margin-top:8px">点击上方按钮查看宿主返回。</div>
+          </div>
+        </section>
+
+        <!-- 设置 -->
+        <section class="page" data-page="settings" aria-label="设置">
+          <div id="settingsBody"></div>
+        </section>
+      </main>
+
+      <aside class="hist" id="hist" aria-label="历史记录搜索" hidden>
+        <label class="search hist__search">
+          <span id="histIcon"></span>
+          <input id="histInput" placeholder="搜索全部历史消息" aria-label="搜索全部历史消息" autocomplete="off">
+          <button class="tb-btn" type="button" data-act="closeHist" aria-label="关闭搜索" style="height:26px;min-width:26px"></button>
+        </label>
+        <div class="hist__meta" id="histMeta"></div>
+        <div class="hist__list" id="histList"></div>
+      </aside>
+
+      <aside class="inspector" id="inspector" aria-label="详情" hidden></aside>
+    </section>
+
+    <!-- 常驻 AI 输入：任何视图都在；AI 页时就是会话输入框，其余视图点一下跳进会话 -->
+    <div class="aidock" id="aiDock">
+      <div class="streambar" id="streamBar" hidden>
+        <span id="streamText">正在生成…</span>
+        <button class="btn" type="button" id="stopBtn">停止</button>
+      </div>
+      <form class="composer" id="composer" autocomplete="off">
+        <span class="composer__lead" id="composerLead" aria-hidden="true"></span>
+        <input id="composerInput" placeholder="问 Rein，或让它安排今天…" aria-label="给 AI 发消息">
+        <button class="btn" data-variant="primary" type="submit" id="sendBtn" aria-label="发送" title="发送"></button>
+      </form>
+    </div>
+
+    <nav class="tabbar" id="tabbar" aria-label="主导航">
+      <div class="tabbar__main" id="tabbarMain"></div>
+      <button class="tabbar__key" id="tabbarKey" aria-pressed="false" aria-label="搜索"></button>
+    </nav>
+    <div class="homebar" aria-hidden="true"></div>
+  </div>
+</div>
+
+<script>
+(() => {
+"use strict";
+/* ───────── 演示数据（静态，未接 Rust / Host API） ───────── */
+const HOUR_START = 6, HOUR_END = 22, HOUR_H = 56;
+const I = {
+  calendar: "M4 5h16v14H4zM4 9h16M8 3v4M16 3v4",
+  chat: "M4 5h16v11H9l-5 4z",
+  timer: "M12 7v5l3 2M9 2h6M12 21a8 8 0 100-16 8 8 0 000 16z",
+  plugin: "M10 3h4v3h3a2 2 0 012 2v3h-3v4h-3v-4h-2v4H8v-4H5V8a2 2 0 012-2h3z",
+  gear: "M12 8a4 4 0 100 8 4 4 0 000-8zM4 12h2M18 12h2M12 4v2M12 18v2",
+  sidebar: "M4 5h16v14H4zM9 5v14",
+  chevL: "M15 5l-7 7 7 7", chevR: "M9 5l7 7-7 7",
+  plus: "M12 5v14M5 12h14",
+  search: "M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-4-4",
+  history: "M12 8v4.5l3 1.8M3 12a9 9 0 1 0 2.6-6.4M3 4v5h5",
+  send: "M12 19V6M6 12l6-6 6 6",
+  spark: "M12 3.5l1.7 4.9 4.8 1.6-4.8 1.6L12 16.5l-1.7-4.9L5.5 10l4.8-1.6z",
+  play: "M8 5v14l11-7z", pause: "M9 5v14M15 5v14",
+  skip: "M6 5v14l8-7zM18 5v14", reset: "M4 12a8 8 0 108-8M4 4v5h5",
+  x: "M6 6l12 12M18 6L6 18", stop: "M7 7h10v10H7z",
+  user: "M12 12a4 4 0 100-8 4 4 0 000 8zM4 20c1.5-4 5-5 8-5s6.5 1 8 5",
+  sync: "M4 12a8 8 0 0114-5M20 12a8 8 0 01-14 5M18 3v4h-4M6 21v-4h4",
+  lock: "M7 11V8a5 5 0 0110 0v3M5 11h14v9H5z",
+  palette: "M12 3a9 9 0 100 18c1.5 0 2-1 2-2 0-1.5-1-2-1-3 0-1 1-2 2.5-2H17a4 4 0 004-4c0-4-4-7-9-7z",
+};
+const NAV_GROUPS = [
+  { title: "工作区", items: [
+    { id: "agenda", label: "日程", short: "日程", icon: I.calendar },
+    { id: "ai", label: "AI", short: "AI", icon: I.chat },
+    { id: "timer", label: "番茄钟", short: "番茄", icon: I.timer },
+  ] },
+  { title: "系统", items: [
+    { id: "plugins", label: "插件", short: "插件", icon: I.plugin },
+    { id: "settings", label: "设置", short: "设置", icon: I.gear },
+  ] },
+];
+const NAV = NAV_GROUPS.flatMap((g) => g.items);
+const PRESETS = [
+  { id: "classic", name: "经典 25 / 5", focus: 25, short: 5, long: 15, cycles: 4, note: "默认配置" },
+  { id: "deep", name: "深度 50 / 10", focus: 50, short: 10, long: 30, cycles: 3, note: "长任务" },
+  { id: "sprint", name: "冲刺 15 / 3", focus: 15, short: 3, long: 10, cycles: 4, note: "碎片时间" },
+];
+const SETTINGS = [
+  { id: "account", label: "账号与设备", icon: I.user, note: "一条连接只绑定一个账号 + 一台设备" },
+  { id: "sync", label: "同步状态", icon: I.sync, note: "每流独立 seq / cursor" },
+  { id: "data", label: "数据与安全", icon: I.lock, note: "原型未实现" },
+  { id: "appearance", label: "外观与窗口", icon: I.palette, note: "主题与窗口控件平台" },
+];
+const MODE_LABEL = { focus: "专注", short_break: "短休息", long_break: "长休息" };
+const state = {
+  page: "agenda", dayOffset: 0, offline: false, pending: 2,
+  platform: detectPlatform(), q: "",
+  /* 手机端搜索键（Tab Bar 右侧独立圆键）展开的搜索条 */
+  mobileSearch: false,
+  /* 手机端窗格：list = 左二栏列表屏，content = 主内容屏；桌面端始终显示两者 */
+  pane: "content",
+  sel: { agenda: null, timer: "classic", plugins: "rein.fitness", settings: "account" },
+  pluginFilter: "all",
+  timer: { status: "idle", mode: "focus", cycle: 0, endsAt: null, remaining: 25 * 60000,
+           cfg: { focus: 25, short: 5, long: 15, cycles: 4 } },
+  timerLog: [
+    { at: "13:00", title: "算法作业（专注块）", mode: "focus", min: 25 },
+    { at: "10:05", title: "英语口语", mode: "focus", min: 25 },
+    { at: "09:35", title: "短休息", mode: "short_break", min: 5 },
+  ],
+  /* AI 只有一个会话：messages 即全部历史，不做会话列表、不做重命名。
+     day 是相对今天的偏移（0 今天 / -1 昨天），渲染时换算成日期分隔。 */
+  ai: {
+    run: null, turn: 0, stick: true, hist: false, histQ: "",
+    cfg: { memory: true, resume: true, notify: false },
+    messages: [
+      { day: -2, at: "19:02", role: "user", text: "明天第一节是数据结构，帮我留出 8 点前的时间。" },
+      { day: -2, at: "19:02", role: "assistant", text: "明天 08:30 数据结构（第 3 周）已确认，07:40–08:10 给你留了一段空档，按「到教室 10 分钟」算的。" },
+      { day: -2, at: "19:05", role: "user", text: "顺便提醒我今晚把算法作业推完。" },
+      { day: -2, at: "19:05", role: "assistant", text: "已加一条 19:30 提醒（proposed）。「推完」我按 90 分钟专注块理解，要我直接生成专注块吗？" },
+      { day: -2, at: "19:06", role: "user", text: "生成吧。" },
+      { day: -2, at: "19:06", role: "assistant", text: "已生成 19:30–21:00「算法作业（专注块）」，确认后写入日程。" },
+      { day: -1, at: "08:12", role: "user", text: "早，今天有什么要提前处理的？" },
+      { day: -1, at: "08:12", role: "assistant", text: "三件事：① 13:00 算法作业专注块和 14:00 组会有 10 分钟重叠，建议提前到 12:30 或缩到 50 分钟；② 健身计划今天该练下肢；③ 晚餐记录昨天缺了一天。" },
+      { day: -1, at: "08:15", role: "user", text: "专注块缩到 50 分钟。" },
+      { day: -1, at: "08:15", role: "assistant", text: "改好了：12:30–13:20，冲突已消除。" },
+      { day: -1, at: "12:41", role: "user", text: "午餐吃的是食堂二楼的牛肉面，记一下。" },
+      { day: -1, at: "12:41", role: "assistant", text: "已记录午餐：牛肉面（估算 620 kcal，蛋白质 28g）。营养插件负责估算，我只负责把这条投影到时间轴。" },
+      { day: -1, at: "17:48", role: "user", text: "训练完有点累，明天别排太满。" },
+      { day: -1, at: "17:48", role: "assistant", text: "记下了：明天上午只保留课表，其余空着。训练负荷会写进健身插件的建议里。" },
+      { day: 0, at: "09:03", role: "user", text: "帮我看下周四下午的组会和训练。" },
+      { day: 0, at: "09:03", role: "assistant", text: "组会 14:00–15:00，训练 15:30–16:30，没有重叠；但两者之间只有 30 分钟，含洗澡会紧。要我把训练挪到 16:00 吗？" },
+      { day: 0, at: "09:04", role: "user", text: "挪。" },
+      { day: 0, at: "09:04", role: "assistant", text: "训练已挪到 16:00–17:00（待确认）。" },
+      { day: 0, at: "13:58", role: "user", text: "下午的空档排一下，想留一小时健身。" },
+      { day: 0, at: "13:58", role: "assistant", text: "16:00–17:00 健身（来自 rein.fitness），并把「算法作业」顺延到 19:00。建议以 proposed 写入，等你确认。" },
+      { day: 0, at: "14:02", role: "user", text: "先别写，我自己看看。" },
+      { day: 0, at: "14:02", role: "assistant", text: "好，两条建议都停在 proposed，不会进你的日程。" },
+      { day: 0, at: "14:20", role: "user", text: "番茄钟今天已经几轮了？" },
+      { day: 0, at: "14:20", role: "assistant", text: "两轮专注，共 50 分钟，最近一轮 13:00 结束。按你的节奏，下一轮建议放在 20:00 之后。" },
+    ],
+  },
+  plugins: [
+    { id: "rein.timetable", name: "课表", version: "2.0.0", installed: true, enabled: true, entitled: true, supported: true,
+      caps: ["agenda.project", "timetable.read", "timetable.write"], granted: ["agenda.project", "timetable.read", "timetable.write"] },
+    { id: "rein.nutrition", name: "营养", version: "2.0.0", installed: true, enabled: true, entitled: true, supported: true,
+      caps: ["agenda.project", "nutrition.read", "nutrition.write"], granted: ["agenda.project", "nutrition.read", "nutrition.write"] },
+    { id: "rein.fitness", name: "健身", version: "2.0.0", installed: true, enabled: true, entitled: true, supported: true,
+      caps: ["agenda.project", "fitness.read", "fitness.write", "notification.schedule"], granted: ["agenda.project", "fitness.read", "fitness.write", "notification.schedule"] },
+    { id: "rein.ai-chat", name: "AI 助手", version: "2.0.0", installed: true, enabled: true, entitled: true, supported: true,
+      caps: ["ai.chat", "ai.memory.read"], granted: ["ai.chat"] },
+  ],
+  devices: [
+    { name: "Windows 台式机", platform: "windows", online: true, caps: "windows.app.launch · windows.screen.capture" },
+    { name: "Pixel 8", platform: "android", online: true, caps: "overlay.bubble · notification.post" },
+    { name: "Chrome · 笔记本", platform: "web", online: false, caps: "无本机控制能力（走在线设备代理）" },
+  ],
+  cursors: [ ["agenda:acc_0190…0001", 128], ["conv:conv_0190…0004", 41], ["run:run_0190…000a", 0], ["timer:main", "rev 18"] ],
+};
+
+/* 生成 7 天日程样例：今天 / 明天有数据，其余为空态 */
+const base = new Date(); base.setHours(0, 0, 0, 0);
+const mk = (d, h, m, len, title, source, extra = {}) => ({
+  id: `${d}-${h}${m}-${title}`, day: d, start: h * 60 + m, end: h * 60 + m + len,
+  title, source, kind: "event", status: "confirmed", ...extra,
+});
+const items = [
+  mk(0, 8, 30, 90, "数据结构 · 第 3 周", "rein.timetable", { kind: "occurrence", route: "/timetable/course/42", col: 0, cols: 1 }),
+  mk(0, 10, 0, 60, "英语口语", "rein.timetable", { kind: "occurrence", route: "/timetable/course/17", col: 0, cols: 1 }),
+  mk(0, 13, 0, 120, "算法作业（专注块）", "rein.agenda", { col: 0, cols: 1 }),
+  mk(0, 14, 0, 60, "组会", "rein.agenda", { col: 1, cols: 2, conflict: true }),
+  mk(0, 16, 0, 60, "健身：下肢训练", "rein.fitness", { status: "proposed", col: 0, cols: 1, route: "/fitness/plan/9" }),
+  mk(0, 18, 30, 45, "记录晚餐", "rein.nutrition", { kind: "reminder", col: 0, cols: 1 }),
+  mk(0, 20, 0, 60, "英语听力 30 分钟", "rein.timetable", { kind: "reminder", col: 0, cols: 1 }),
+  mk(1, 9, 0, 90, "操作系统 · 单周", "rein.timetable", { kind: "occurrence", col: 0, cols: 1 }),
+  mk(1, 14, 0, 60, "营养周计划复盘", "rein.nutrition", { col: 0, cols: 1 }),
+  mk(1, 19, 0, 60, "长跑 5km", "rein.fitness", { col: 0, cols: 1 }),
+];
+
+/* ───────── 工具 ───────── */
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmt = (min) => `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+const dayDate = (off) => new Date(base.getTime() + off * 86400000);
+const DOW = ["日", "一", "二", "三", "四", "五", "六"];
+const icon = (d, cls = "") => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+const hit = (q) => !state.q || q.toLowerCase().includes(state.q.toLowerCase());
+function detectPlatform() {
+  const ua = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || "";
+  if (/win/i.test(ua)) return "windows";
+  if (/linux|android|cros/i.test(ua)) return "linux";
+  return "macos";
+}
+const PLATFORM_LABEL = { macos: "macOS", windows: "Windows", linux: "Linux（GNOME）" };
+/* 来源插件的展示名与日历色；颜色由 CSS 的 --src-* 提供 */
+const SOURCE = {
+  "rein.timetable": { label: "课表" },
+  "rein.agenda": { label: "日程" },
+  "rein.fitness": { label: "健身" },
+  "rein.nutrition": { label: "营养" },
+};
+const srcLabel = (id) => (SOURCE[id] ? SOURCE[id].label : id);
+
+/* ───────── 窗口控件（按平台） ───────── */
+const WC = {
+  macos: `<div class="wc wc--macos" role="group" aria-label="窗口控件（macOS）">
+    <button class="wc-mac wc-mac--close" aria-label="关闭" title="关闭"></button>
+    <button class="wc-mac wc-mac--min" aria-label="最小化" title="最小化"></button>
+    <button class="wc-mac wc-mac--max" aria-label="全屏" title="全屏"></button></div>`,
+  windows: `<div class="wc wc--windows" role="group" aria-label="窗口控件（Windows）">
+    <button class="wc-win" aria-label="最小化" title="最小化"><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1"><path d="M0 5h10"/></svg></button>
+    <button class="wc-win" aria-label="最大化" title="最大化"><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1"><rect x=".5" y=".5" width="9" height="9" rx="1"/></svg></button>
+    <button class="wc-win wc-win--close" aria-label="关闭" title="关闭"><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1"><path d="M0 0l10 10M10 0L0 10"/></svg></button></div>`,
+  linux: `<div class="wc wc--gnome" role="group" aria-label="窗口控件（Linux）">
+    <button class="wc-gnome" aria-label="最小化" title="最小化"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><path d="M2.5 6h7"/></svg></button>
+    <button class="wc-gnome" aria-label="最大化" title="最大化"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="2.5" y="2.5" width="7" height="7" rx="1.2"/></svg></button>
+    <button class="wc-gnome wc-gnome--close" aria-label="关闭" title="关闭"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><path d="M3 3l6 6M9 3l-6 6"/></svg></button></div>`,
+};
+function renderChrome() {
+  const p = state.platform;
+  $("#stage").dataset.platform = p;
+  $("#wcRail").innerHTML = p === "macos" ? WC.macos : "";
+  $("#wcBar").innerHTML = p === "macos" ? "" : WC[p];
+  $("#toggleRail").innerHTML = icon(I.sidebar);
+  $("#toggleRail").style.marginLeft = p === "macos" ? "auto" : "";
+  $("#platSeg").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.plat === p)));
+  const now = new Date();
+  $("#statusTime").textContent = `${now.getHours()}:${String(now.getMinutes()).padStart(2, "0")}`;
+  $("#window").dataset.pane = state.pane;
+  $("#window").dataset.page = state.page;
+}
+
+/* ───────── 左一栏：导航 ───────── */
+const isActive = (p) => p.installed && p.enabled && p.entitled && p.supported;
+function navBadge(id) {
+  if (id === "agenda") { const n = items.filter((it) => it.day === 0 && it.conflict).length; return n ? `<span class="count">${n} 冲突</span>` : ""; }
+  if (id === "plugins") { const n = state.plugins.filter((p) => !isActive(p)).length; return n ? `<span class="count">${n} 未激活</span>` : ""; }
+  if (id === "timer" && state.timer.status === "running") return `<span class="live" title="运行中"></span>`;
+  return "";
+}
+function renderNav() {
+  $("#nav").innerHTML = NAV_GROUPS.map((g) => `<div class="nav-group"><div class="nav-group__title">${g.title}</div>${
+    g.items.map((n) => `<button data-nav="${n.id}" ${state.page === n.id ? 'aria-current="page"' : ""} title="${n.label}">${icon(n.icon)}<span class="label">${n.label}</span>${navBadge(n.id)}</button>`).join("")}</div>`).join("");
+  $("#tabbarMain").innerHTML = NAV.map((n) => `<button data-nav="${n.id}" ${state.page === n.id ? 'aria-current="page"' : ""}>${icon(n.icon)}<span>${n.short}</span></button>`).join("");
+  $("#tabbarKey").innerHTML = icon(I.search);
+  $("#tabbarKey").setAttribute("aria-pressed", String(!!state.mobileSearch));
+  document.querySelectorAll(".page").forEach((p) => { p.dataset.active = String(p.dataset.page === state.page); });
+}
+function setPage(id) {
+  if (state.page === id) return;
+  state.page = id; state.q = ""; $("#inspector").hidden = true;
+  state.ai.hist = false; state.mobileSearch = false;
+  /* 手机端：AI 只有一个会话面，切过去直接落在会话屏；其余视图先落在列表屏 */
+  state.pane = id === "ai" ? "content" : "list";
+  renderAll();
+}
+
+/* ───────── 手机端窗格切换 ───────── */
+function setPane(p) {
+  state.pane = p;
+  renderChrome(); renderToolbar();
+}
+
+/* ───────── 左二栏：列表 ───────── */
+function weekHtml() {
+  return Array.from({ length: 7 }, (_, i) => {
+    const off = i - 1, d = dayDate(off), has = items.some((it) => it.day === off);
+    return `<button data-day="${off}" aria-pressed="${state.dayOffset === off}" aria-label="${d.getMonth() + 1}月${d.getDate()}日"><span class="dow">${off === 0 ? "今天" : "周" + DOW[d.getDay()]}</span><span class="num">${d.getDate()}</span><span class="mark" data-has="${has}"></span></button>`;
+  }).join("");
+}
+const dayItems = () => items.filter((it) => it.day === state.dayOffset).sort((a, b) => a.start - b.start);
+function renderList() {
+  const page = state.page;
+  let title = "", count = "", tools = "", body = "";
+  const listSearch = (ph) => searchField(ph, "list-search");
+  if (page === "agenda") {
+    const list = dayItems().filter((it) => hit(it.title + it.source));
+    title = "日程"; count = `${list.length} 项`;
+    tools = listSearch("搜索日程");
+    body = `<div class="week" role="group" aria-label="本周">${weekHtml()}</div>`;
+    if (!list.length) body += `<div class="empty">${state.q ? "没有匹配的日程。" : "这一天没有安排。"}</div>`;
+    else {
+      const groups = [["上午", 0, 720], ["下午", 720, 1080], ["晚上", 1080, 1440]];
+      body += groups.map(([name, from, to]) => {
+        const rows = list.filter((it) => it.start >= from && it.start < to);
+        if (!rows.length) return "";
+        return `<div class="list__section">${name}</div>` + rows.map((it) => `<button class="row" data-item="${esc(it.id)}" data-src="${esc(it.source)}" aria-selected="${state.sel.agenda === it.id}">
+          <span class="row__meta">${fmt(it.start)}</span>
+          <span class="swatch"></span>
+          <span class="row__main"><span class="row__title">${esc(it.title)}</span>
+            <span class="row__sub">${it.end - it.start} 分钟 · ${esc(srcLabel(it.source))}</span></span>
+          ${it.conflict ? '<span class="badge" data-tone="danger">冲突</span>' : ""}
+          ${it.status === "proposed" ? '<span class="badge" data-tone="accent">建议</span>' : ""}
+        </button>`).join("");
+      }).join("");
+    }
+  } else if (page === "ai") {
+    /* AI 没有会话列表：左二栏整个收起，会话占满两列（见 .window[data-page="ai"]） */
+    title = "AI"; count = "";
+  } else if (page === "timer") {
+    const presets = PRESETS.filter((p) => hit(p.name));
+    const log = state.timerLog.filter((l) => hit(l.title));
+    title = "番茄钟"; count = `今日 ${state.timerLog.filter((l) => l.mode === "focus").length} 轮`;
+    tools = listSearch("搜索预设");
+    body = `<div class="list__section">预设</div>` + (presets.length ? presets.map((p) => `<button class="row" data-preset="${p.id}" aria-selected="${state.sel.timer === p.id}">
+        <span class="row__main"><span class="row__title">${esc(p.name)}</span><span class="row__sub">${p.cycles} 轮 · 长休 ${p.long} 分钟</span></span>
+        <span class="row__meta">${esc(p.note)}</span></button>`).join("") : `<div class="empty">没有匹配的预设。</div>`)
+      + `<div class="list__section">今日记录</div>` + (log.length ? log.map((l) => `<div class="row" aria-selected="false">
+        <span class="row__meta">${l.at}</span><span class="row__main"><span class="row__title">${esc(l.title)}</span>
+        <span class="row__sub">${MODE_LABEL[l.mode]} · ${l.min} 分钟</span></span></div>`).join("") : `<div class="empty">暂无记录。</div>`);
+  } else if (page === "plugins") {
+    const list = state.plugins.filter((p) => hit(p.name + p.id))
+      .filter((p) => state.pluginFilter === "all" || (state.pluginFilter === "active") === isActive(p));
+    title = "插件"; count = `${list.length} / ${state.plugins.length}`;
+    tools = listSearch("搜索插件") + `<button class="tb-btn" disabled title="原型未实现">${icon(I.plus)}</button>`;
+    body = list.length ? list.map((p) => `<button class="row" data-plugin="${p.id}" aria-selected="${state.sel.plugins === p.id}">
+        <span class="dot" data-on="${isActive(p)}"></span>
+        <span class="row__main"><span class="row__title">${esc(p.name)}</span><span class="row__sub">${esc(p.id)} · v${p.version}</span></span>
+        <span class="badge" data-tone="${isActive(p) ? "accent" : "warn"}">${isActive(p) ? "活跃" : "未激活"}</span></button>`).join("")
+      : `<div class="empty">没有匹配的插件。</div>`;
+  } else if (page === "settings") {
+    const list = SETTINGS.filter((s) => hit(s.label));
+    title = "设置"; count = "";
+    tools = listSearch("搜索设置");
+    body = list.length ? list.map((s) => `<button class="row" data-setting="${s.id}" aria-selected="${state.sel.settings === s.id}">
+        ${icon(s.icon, "row__icon")}<span class="row__main"><span class="row__title">${esc(s.label)}</span><span class="row__sub">${esc(s.note)}</span></span></button>`).join("")
+      : `<div class="empty">没有匹配的设置项。</div>`;
+  }
+  $("#listTitle").textContent = title;
+  $("#listCount").textContent = count;
+  $("#listTools").innerHTML = tools;
+  $("#listBody").innerHTML = body;
+}
+
+/* ───────── 顶栏：每个视图不同的工具 ───────── */
+const searchField = (ph, cls = "tb-search") => `<label class="search ${cls}">${icon(I.search)}<input id="searchInput" value="${esc(state.q)}" placeholder="${ph}" aria-label="${ph}"></label>`;
+/* 手机端：列表屏显示视图名 + 搜索；详情屏显示返回键 + 标题 */
+function renderToolbar() {
+  const d = dayDate(state.dayOffset), page = state.page;
+  /* 以窗口实际宽度判断是否窄容器，避免手机/桌面切换时残留状态 */
+  const narrow = $("#window").clientWidth <= 820;
+  /* 桌面端始终两栏并列，pane 无意义；窄容器才区分列表屏 / 详情屏 */
+  const listMode = narrow && state.pane === "list";
+  let lead = "", title = "", tools = "";
+  /* 悬浮式导航键：列表屏 = 标题胶囊；详情屏 = 返回胶囊 + 标题 + 动作圆键 */
+  if (listMode) {
+    title = NAV.find((n) => n.id === page).label;
+  } else if (page === "agenda") {
+    lead = `<button class="tb-btn" data-act="prevDay" aria-label="前一天">${icon(I.chevL)}</button>
+      <button class="tb-btn" data-act="today">今天</button>
+      <button class="tb-btn" data-act="nextDay" aria-label="后一天">${icon(I.chevR)}</button>`;
+    title = `${d.getMonth() + 1}月${d.getDate()}日 周${DOW[d.getDay()]}`;
+    tools = `<div class="seg" role="group" aria-label="时间尺度">
+        <button aria-pressed="true">日</button><button disabled title="原型未实现">周</button><button disabled title="原型未实现">月</button></div>
+      ${searchField("搜索日程")}
+      <button class="tb-btn tb-btn--primary" disabled title="原型未实现">${icon(I.plus)}<span>新建日程</span></button>`;
+  } else if (page === "ai") {
+    /* 顶部只有两个入口：左设置、右历史记录搜索。没有会话切换。 */
+    title = "AI";
+    lead = `<button class="tb-btn" data-act="aiSettings" aria-label="AI 设置" title="AI 设置">${icon(I.gear)}<span>设置</span></button>`;
+    tools = `<button class="tb-btn" data-act="aiHistory" aria-pressed="${state.ai.hist}" aria-label="历史记录搜索" title="历史记录搜索">${icon(I.history)}<span>历史</span></button>`;
+  } else if (page === "timer") {
+    const t = state.timer;
+    title = MODE_LABEL[t.mode];
+    tools = `<span class="pill hide-xs"><i></i>rev 18 · 锚点同步</span>
+      <button class="tb-btn tb-btn--primary" data-timer="${t.status === "running" ? "pause" : t.status === "paused" ? "resume" : "start"}">
+        ${icon(t.status === "running" ? I.pause : I.play)}<span>${t.status === "running" ? "暂停" : t.status === "paused" ? "继续" : "开始专注"}</span></button>
+      <button class="tb-btn" data-timer="skip" ${t.status === "idle" ? "disabled" : ""} title="跳过阶段">${icon(I.skip)}<span>跳过</span></button>
+      <button class="tb-btn" data-timer="reset" ${t.status === "idle" ? "disabled" : ""} title="重置">${icon(I.reset)}<span>重置</span></button>`;
+  } else if (page === "plugins") {
+    const p = state.plugins.find((x) => x.id === state.sel.plugins) || state.plugins[0];
+    title = p ? `${p.name} · v${p.version}` : "插件";
+    lead = `<div class="seg" role="group" aria-label="筛选">
+        <button data-filter="all" aria-pressed="${state.pluginFilter === "all"}">全部</button>
+        <button data-filter="active" aria-pressed="${state.pluginFilter === "active"}">活跃</button>
+        <button data-filter="inactive" aria-pressed="${state.pluginFilter === "inactive"}">未激活</button></div>`;
+    tools = `${searchField("搜索插件")}
+      <button class="tb-btn tb-btn--primary" disabled title="原型未实现">${icon(I.plus)}<span>安装插件</span></button>`;
+  } else if (page === "settings") {
+    const s = SETTINGS.find((x) => x.id === state.sel.settings) || SETTINGS[0];
+    title = s.label;
+    tools = searchField("搜索设置");
+  }
+  /* 详情屏：返回胶囊（桌面不生成；AI 是会话根，也不需要返回） */
+  const back = listMode || !narrow || page === "ai" ? "" : `<button class="tb-btn tb-btn--back" data-act="backToList">${icon(I.chevL)}<span>${esc(NAV.find((n) => n.id === page).label)}</span></button>`;
+  if (narrow) {
+    /* 手机端：搜索统一收进 Tab Bar 右侧的独立圆键；导航键只留返回 + 每视图 1–2 个动作 */
+    tools = tools.replace(/<label class="search tb-search">[\s\S]*?<\/label>/, "");
+    if (listMode) { tools = ""; }
+    else if (page === "agenda") { lead = ""; tools = `<button class="tb-btn tb-btn--primary" disabled title="原型未实现">${icon(I.plus)}</button>`; }
+    else if (page === "ai") { tools = `<button class="tb-btn" data-act="aiHistory" aria-pressed="${state.ai.hist}" aria-label="历史记录搜索">${icon(I.history)}</button>`; }
+    else if (page === "plugins") { lead = ""; tools = `<button class="tb-btn tb-btn--primary" disabled title="原型未实现">${icon(I.plus)}</button>`; }
+    else if (page === "settings") { tools = ""; }
+    else if (page === "timer") {
+      tools = `<button class="tb-btn tb-btn--primary" data-timer="${state.timer.status === "running" ? "pause" : state.timer.status === "paused" ? "resume" : "start"}">${icon(state.timer.status === "running" ? I.pause : I.play)}</button>
+        <button class="tb-btn" data-timer="reset" ${state.timer.status === "idle" ? "disabled" : ""} aria-label="重置">${icon(I.reset)}</button>`;
+    }
+    /* 展开搜索条：Tab Bar 搜索键按下时显示在导航行 */
+    if (state.mobileSearch) {
+      const ph = page === "agenda" ? "搜索日程" : page === "ai" ? "搜索会话" : page === "timer" ? "搜索预设" : page === "plugins" ? "搜索插件" : "搜索设置";
+      lead = back;
+      title = "";
+      tools = `<label class="search tb-search tb-search--open">${icon(I.search)}<input id="searchInput" value="${esc(state.q)}" placeholder="${ph}" aria-label="${ph}">
+        <button class="tb-btn" data-act="closeSearch" aria-label="关闭搜索">${icon(I.x)}</button></label>`;
+    }
+  }
+  $("#tbLead").innerHTML = back + lead;
+  $("#tbTitle").textContent = title;
+  $("#tbTools").innerHTML = `<span class="pill hide-xs" id="syncPill" data-state="online"><i></i><span id="syncText">已同步</span></span>` + tools;
+}
+
+/* ───────── 同步状态 ───────── */
+function renderTop() {
+  const pill = $("#syncPill"); if (!pill) return;
+  pill.dataset.state = state.offline ? "offline" : (state.pending ? "syncing" : "online");
+  $("#syncText").textContent = state.offline ? `离线 · 待同步 ${state.pending}` : (state.pending ? `同步中 ${state.pending}` : "已同步");
+  $("#offlineBanner").hidden = !state.offline;
+  $("#pendingCount").textContent = state.pending;
+}
+
+/* ───────── 日程 ───────── */
+function renderAgenda() {
+  $("#days").innerHTML = weekHtml();
+  const d = dayDate(state.dayOffset);
+  $("#agendaTitle").textContent = state.dayOffset === 0 ? "今日日程" : `${d.getMonth() + 1}月${d.getDate()}日日程`;
+  const list = dayItems();
+  const focus = list.filter((it) => it.title.includes("专注")).reduce((s, it) => s + (it.end - it.start), 0);
+  const conflicts = list.filter((it) => it.conflict).length;
+  const proposed = list.filter((it) => it.status === "proposed").length;
+  const present = [...new Set(list.map((it) => it.source))];
+  $("#chips").innerHTML = [
+    `<span class="badge">${list.length} 项</span>`,
+    present.map((s) => `<span class="badge" data-src="${esc(s)}"><span class="swatch"></span>${esc(srcLabel(s))}</span>`).join(""),
+    `<span class="badge" data-tone="accent">专注 ${Math.round(focus / 60 * 10) / 10}h</span>`,
+    conflicts ? `<span class="badge" data-tone="danger">冲突 ${conflicts}</span>` : "",
+    proposed ? `<span class="badge" data-tone="accent">AI 建议 ${proposed}</span>` : "",
+    state.offline ? `<span class="badge" data-tone="warn">本地缓存</span>` : "",
+  ].join("");
+
+  if (!list.length) { $("#timelineWrap").innerHTML = `<div class="empty">这一天没有安排。日程可由插件投影或手动创建。</div>`; return; }
+  const hours = Array.from({ length: HOUR_END - HOUR_START + 1 }, (_, i) => `<span style="top:${i * HOUR_H}px">${String(HOUR_START + i).padStart(2, "0")}:00</span>`).join("");
+  const height = (HOUR_END - HOUR_START) * HOUR_H;
+  const blocks = list.map((it) => {
+    const top = (it.start - HOUR_START * 60) / 60 * HOUR_H;
+    const len = it.end - it.start;
+    const h = Math.max(30, len / 60 * HOUR_H - 2);
+    const w = 100 / (it.cols || 1), left = (it.col || 0) * w;
+    const compact = h < 44;
+    const flags = `${it.conflict ? '<span class="flag" data-tone="danger">冲突</span>' : ""}${it.status === "proposed" ? '<span class="flag" data-tone="accent">建议</span>' : ""}`;
+    const time = `<span class="time">${fmt(it.start)}–${fmt(it.end)}</span>`;
+    return `<button class="item" data-item="${esc(it.id)}" data-src="${esc(it.source)}" data-status="${it.status}" data-kind="${it.kind}"
+      ${compact ? 'data-compact="true"' : ""} ${it.conflict ? 'data-conflict="true"' : ""} ${state.sel.agenda === it.id ? 'data-selected="true"' : ""}
+      style="top:${top}px;height:${h}px;left:calc(${left}% + 4px);width:calc(${w}% - 8px)"
+      aria-label="${esc(it.title)} ${fmt(it.start)} 到 ${fmt(it.end)}，来源 ${esc(srcLabel(it.source))}">
+      <span class="item__head"><span class="t">${esc(it.title)}</span>${compact ? flags : ""}${time}</span>
+      ${compact ? "" : `<span class="item__meta"><span class="src">${esc(srcLabel(it.source))}</span>${flags}</span>`}</button>`;
+  }).join("");
+  const now = new Date(), nowMin = now.getHours() * 60 + now.getMinutes();
+  const showNow = state.dayOffset === 0 && nowMin >= HOUR_START * 60 && nowMin <= HOUR_END * 60;
+  $("#timelineWrap").innerHTML = `<div class="tl"><div class="tl__hours" style="height:${height}px">${hours}</div>
+    <div class="tl__grid" style="height:${height}px">${blocks}${showNow ? `<div class="now" style="top:${(nowMin - HOUR_START * 60) / 60 * HOUR_H}px"></div>` : ""}</div></div>`;
+}
+function openDetail(it) {
+  if (!it) return;
+  state.sel.agenda = it.id;
+  const box = $("#inspector");
+  box.innerHTML = `
+    <div class="inspector__head">
+      <div><h2>${esc(it.title)}</h2><div class="muted small">${fmt(it.start)}–${fmt(it.end)} · 来源 <span class="row" data-src="${esc(it.source)}" style="display:inline;padding:0"><span class="swatch" style="margin-right:4px;margin-top:0"></span>${esc(srcLabel(it.source))}</span></div></div>
+      <button class="tb-btn" data-act="closeDetail" aria-label="关闭">${icon(I.x)}</button>
+    </div>
+    <dl class="kv">
+      <dt>状态</dt><dd>${it.status === "proposed" ? "proposed（AI 建议，待确认）" : "confirmed"}</dd>
+      <dt>类型</dt><dd>${esc(it.kind)}</dd>
+      <dt>投影键</dt><dd>${esc(it.source)}|${esc(it.id)}</dd>
+      <dt>跳转路由</dt><dd>${esc(it.route || "—")}</dd>
+    </dl>
+    ${it.conflict ? `<div class="log">与「组会」时间重叠。冲突检测属于调度服务，壳只展示结果。</div>` : ""}
+    ${it.status === "proposed" ? `<div class="btnrow"><button class="btn" data-variant="primary" data-item-act="accept" data-id="${esc(it.id)}">接受</button><button class="btn" data-item-act="dismiss" data-id="${esc(it.id)}">忽略</button></div>` : ""}
+    <p class="muted small" style="margin:0">详情数据属于来源插件；日程只存展示与调度所需的投影。</p>`;
+  box.hidden = false;
+  renderChrome(); renderToolbar(); renderList(); renderAgenda();
+}
+function closeDetail() { $("#inspector").hidden = true; state.sel.agenda = null; renderList(); renderAgenda(); }
+
+/* ───────── 番茄钟（本地演示：锚点 + 单调显示） ───────── */
+const phaseMs = (mode) => state.timer.cfg[mode === "focus" ? "focus" : mode === "short_break" ? "short" : "long"] * 60000;
+function timerCommand(cmd) {
+  const t = state.timer, now = Date.now();
+  if (cmd === "start") { t.mode = "focus"; t.cycle = 0; t.status = "running"; t.endsAt = now + phaseMs("focus"); }
+  if (cmd === "pause" && t.status === "running") { t.remaining = Math.max(0, t.endsAt - now); t.status = "paused"; t.endsAt = null; }
+  if (cmd === "resume" && t.status === "paused") { t.status = "running"; t.endsAt = now + t.remaining; }
+  if (cmd === "reset") { t.status = "idle"; t.mode = "focus"; t.cycle = 0; t.remaining = phaseMs("focus"); t.endsAt = null; }
+  if (cmd === "skip") {
+    if (t.mode === "focus") { t.cycle += 1; t.mode = t.cycle % t.cfg.cycles === 0 ? "long_break" : "short_break"; }
+    else t.mode = "focus";
+    t.status = "running"; t.endsAt = now + phaseMs(t.mode);
+  }
+  if (state.offline) state.pending++;
+  renderTimer(); renderToolbar(); renderTop(); renderNav();
+}
+const remainingMs = () => { const t = state.timer; return t.status === "running" ? Math.max(0, t.endsAt - Date.now()) : (t.status === "paused" ? t.remaining : phaseMs(t.mode)); };
+const mmss = (ms) => `${String(Math.floor(ms / 60000)).padStart(2, "0")}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
+function ringHtml(ms, total) {
+  const C = 2 * Math.PI * 54, pct = total ? Math.max(0, Math.min(1, ms / total)) : 0;
+  return `<svg class="ring" viewBox="0 0 120 120" role="img" aria-label="剩余 ${mmss(ms)}">
+    <circle class="track" cx="60" cy="60" r="54"/><circle class="prog" cx="60" cy="60" r="54" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - pct)}"/>
+    <text x="60" y="60">${mmss(ms)}</text><text class="sub" x="60" y="76">${MODE_LABEL[state.timer.mode]} · 第 ${state.timer.cycle + 1} 轮</text></svg>`;
+}
+function renderTimer() {
+  const t = state.timer, ms = remainingMs(), total = phaseMs(t.mode);
+  const dots = Array.from({ length: t.cfg.cycles }, (_, i) => `<i data-on="${i < t.cycle % t.cfg.cycles}"></i>`).join("");
+  const btns = t.status === "idle" ? `<button class="btn" data-variant="primary" data-timer="start">开始专注</button>`
+    : t.status === "running" ? `<button class="btn" data-variant="primary" data-timer="pause">暂停</button><button class="btn" data-timer="skip">跳过阶段</button>`
+    : `<button class="btn" data-variant="primary" data-timer="resume">继续</button><button class="btn" data-timer="reset">重置</button>`;
+  $("#timerCard").innerHTML = `${ringHtml(ms, total)}<div class="dots" aria-hidden="true">${dots}</div>
+    <div class="btnrow" style="justify-content:center;margin-top:12px">${btns}</div>
+    <p class="muted small" style="margin:10px 0 0;text-align:center">配置：专注 ${t.cfg.focus} / 短休 ${t.cfg.short} / 长休 ${t.cfg.long} 分钟 · ${t.cfg.cycles} 轮</p>`;
+  $("#mobileWidgets").innerHTML = `<div class="card__head"><h2>番茄钟 · ${MODE_LABEL[t.mode]}</h2><span class="muted small">${t.status === "running" ? "运行中" : t.status === "paused" ? "已暂停" : "空闲"}</span></div>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px"><strong class="mono" style="font-size:22px">${mmss(ms)}</strong>
+    <div class="btnrow">${btns}</div></div>`;
+}
+setInterval(() => { if (state.timer.status === "running") renderTimer(); }, 250);
+
+/* ───────── AI：单一超长会话流（无会话切换，本地模拟服务端 Run） ───────── */
+const aiPlugin = () => state.plugins.find((p) => p.id === "rein.ai-chat");
+const aiEnabled = () => { const p = aiPlugin(); return !!p && isActive(p); };
+const nowHM = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+function dayLabel(off) {
+  if (off === 0) return "今天";
+  if (off === -1) return "昨天";
+  const d = dayDate(off);
+  return `${d.getMonth() + 1}月${d.getDate()}日 周${DOW[d.getDay()]}`;
+}
+const REPLIES = [
+  "看了下你今天的安排：16:00–17:00 是空的，可以放健身，19:00 之后的专注块不受影响。要我按这个写进去吗？",
+  "记下了。这条先停在 proposed，你确认之后才进日程；来源仍归对应插件，壳只存投影。",
+  "番茄钟今天两轮、共 50 分钟。按你之前的节奏，下一轮放到 20:00 之后更稳，要我加条提醒吗？",
+];
+function renderDock() {
+  const on = aiEnabled();
+  $("#aiDock").hidden = !on;
+  $("#streamBar").hidden = !(on && state.ai.run);
+  if (state.ai.run) $("#streamText").textContent = `正在生成 · ${state.ai.run.id}`;
+  $("#sendBtn").disabled = !!state.ai.run;
+}
+function renderAi() {
+  const ai = state.ai, box = $("#msgs");
+  if (!aiEnabled()) {
+    box.innerHTML = `<div class="empty">AI 助手未激活。到「插件 › AI 助手」重新授予账号授权，这里和底部输入框会一起恢复。</div>`;
+    renderDock(); return;
+  }
+  let html = "", lastDay = null;
+  ai.messages.forEach((m, i) => {
+    if (m.day !== lastDay) { html += `<div class="day">${dayLabel(m.day)}</div>`; lastDay = m.day; }
+    const next = ai.messages[i + 1];
+    /* 同侧连续消息收平内侧圆角，形成一组；换人/换天才出现尾巴 */
+    const tail = !next || next.role !== m.role || next.day !== m.day;
+    html += `<div class="msg" id="msg-${i}" data-role="${m.role}" data-tail="${tail}"${m.stopped ? ' data-stopped="true"' : ""}>${esc(m.text)}${m.streaming ? '<span class="caret"></span>' : ""}<span class="msg__time">${esc(m.at)}${m.stopped ? " · 已停止" : ""}</span></div>`;
+  });
+  box.innerHTML = html || `<div class="empty">还没有消息。直接在下面说一句。</div>`;
+  if (ai.stick) box.scrollTop = box.scrollHeight;
+  renderDock();
+}
+/* 历史记录搜索：在唯一会话流里定位，不按会话分页 */
+const markHit = (text, q) => {
+  const s = esc(text);
+  if (!q) return s;
+  const needle = esc(q.toLowerCase()), at = s.toLowerCase().indexOf(needle);
+  if (at < 0) return s;
+  return `${s.slice(0, at)}<mark>${s.slice(at, at + needle.length)}</mark>${s.slice(at + needle.length)}`;
+};
+function renderHist() {
+  const ai = state.ai;
+  $("#hist").hidden = !ai.hist;
+  if (!ai.hist) return;
+  const q = ai.histQ.trim().toLowerCase();
+  const rows = ai.messages.map((m, i) => ({ m, i })).filter(({ m }) => !q || m.text.toLowerCase().includes(q));
+  $("#histMeta").textContent = q ? `${rows.length} 条匹配 · 全部 ${ai.messages.length} 条` : `全部 ${ai.messages.length} 条消息 · 输入关键词过滤`;
+  $("#histList").innerHTML = rows.length ? rows.map(({ m, i }) => `<button class="hit" data-jump="${i}">
+      <span class="hit__head"><span class="hit__role" data-role="${m.role}">${m.role === "user" ? "你" : "Rein"}</span><span>${dayLabel(m.day)} ${esc(m.at)}</span></span>
+      <span class="hit__text">${markHit(m.text, q)}</span></button>`).join("")
+    : `<div class="empty">没有匹配的消息。</div>`;
+  $("#histList").scrollTop = 0;
+}
+function jumpTo(i) {
+  state.ai.hist = false; state.ai.stick = false;
+  renderHist(); renderAi(); renderToolbar();
+  const el = document.getElementById(`msg-${i}`);
+  if (!el) return;
+  el.scrollIntoView({ block: "center" });
+  el.classList.add("msg--hit");
+  setTimeout(() => el.classList.remove("msg--hit"), 1600);
+}
+function openAiSettings() {
+  const c = state.ai.cfg;
+  const row = (k, label, note) => `<div class="device"><span><b>${label}</b><div class="muted small">${note}</div></span>
+    <button class="btn" data-ai-cfg="${k}" data-variant="${c[k] ? "primary" : "ghost"}">${c[k] ? "开" : "关"}</button></div>`;
+  const box = $("#inspector");
+  box.innerHTML = `<div class="inspector__head">
+      <div><h2>AI 助手</h2><div class="muted small">单会话 · 记忆与跨端续接</div></div>
+      <button class="tb-btn" data-act="closeDetail" aria-label="关闭">${icon(I.x)}</button></div>
+    ${row("memory", "长记忆", "允许把偏好与常做的安排写进记忆")}
+    ${row("resume", "跨端续接", "换设备后接着看当前这轮回答")}
+    ${row("notify", "完成通知", "长回答结束时推送到当前设备")}
+    <p class="muted small" style="margin:0">只有一条会话：不做会话列表、不重命名。历史用顶部的搜索定位。</p>`;
+  box.hidden = false;
+}
+function send(text) {
+  if (!text || state.ai.run || !aiEnabled()) return;
+  const ai = state.ai;
+  ai.messages.push({ day: 0, at: nowHM(), role: "user", text });
+  ai.turn += 1;
+  const reply = REPLIES[(ai.turn - 1) % REPLIES.length];
+  const msg = { day: 0, at: nowHM(), role: "assistant", text: "", streaming: true };
+  ai.messages.push(msg);
+  ai.stick = true;
+  ai.run = { id: `run_0190…${String(10 + ai.turn).padStart(2, "0")}`, i: 0, timer: null, reply };
+  renderAi();
+  ai.run.timer = setInterval(() => {
+    const r = ai.run; if (!r) return;
+    r.i = Math.min(reply.length, r.i + 2);
+    msg.text = reply.slice(0, r.i);
+    if (r.i >= reply.length) { clearInterval(r.timer); msg.streaming = false; ai.run = null; }
+    renderAi();
+    if (state.ai.hist) renderHist();
+  }, 45);
+}
+function cancelRun() {
+  const ai = state.ai; if (!ai.run) return;
+  clearInterval(ai.run.timer);
+  const last = ai.messages[ai.messages.length - 1];
+  last.streaming = false; last.stopped = true;
+  ai.run = null; renderAi();
+}
+$("#composer").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const i = $("#composerInput");
+  send(i.value.trim());
+  i.value = ""; i.focus();
+});
+$("#stopBtn").onclick = cancelRun;
+$("#msgs").addEventListener("scroll", () => {
+  const b = $("#msgs");
+  state.ai.stick = b.scrollHeight - b.scrollTop - b.clientHeight < 48;
+});
+/* 常驻输入：点一下就进入会话并聚焦。页面本身不重建这个输入框，焦点不会丢。 */
+$("#composerInput").addEventListener("focus", () => {
+  if (!aiEnabled()) return;
+  if (state.page !== "ai") setPage("ai");
+  else if (state.pane !== "content") setPane("content");
+});
+$("#aiDock").addEventListener("click", (e) => {
+  if (e.target.closest("button")) return;
+  $("#composerInput").focus();
+});
+
+/* ───────── 插件 ───────── */
+const HOST_APIS = { "agenda.project": "agenda.project", "agenda.write": "agenda.write", "fitness.add_workout": "fitness.write", "notification.request": "notification.schedule" };
+function renderPlugins() {
+  const p = state.plugins.find((x) => x.id === state.sel.plugins) || state.plugins[0];
+  const st = [["installed", "已安装"], ["enabled", "已启用"], ["entitled", "账号已授权"], ["supported", "平台支持"]];
+  $("#pluginDetail").innerHTML = `<div class="card">
+      <div class="card__head"><h2>${esc(p.name)} <span class="muted small">${esc(p.id)} · v${p.version}</span></h2>
+        <span class="badge" data-tone="${isActive(p) ? "accent" : "warn"}">${isActive(p) ? "活跃" : "未激活"}</span></div>
+      <div class="states">${st.map(([k, label]) => `<span class="state" data-on="${p[k]}">${label} ${p[k] ? "✓" : "✕"}</span>`).join("")}</div>
+      <div class="caps">${p.caps.map((c) => `<span class="cap" data-granted="${p.granted.includes(c)}">${c}</span>`).join("")}</div>
+      <div class="btnrow" style="margin-top:12px">
+        <button class="btn" data-toggle="enabled" data-plugin="${p.id}">${p.enabled ? "停用" : "启用"}</button>
+        <button class="btn" data-toggle="entitled" data-plugin="${p.id}">${p.entitled ? "撤销账号授权" : "授予账号授权"}</button>
+      </div>
+      <p class="muted small" style="margin:10px 0 0">已安装 / 已启用 / 账号已授权 / 当前平台支持 是四个独立状态，只有全部满足才活跃。</p>
+    </div>`;
+}
+
+/* ───────── 设置 ───────── */
+function renderSettings() {
+  const s = SETTINGS.find((x) => x.id === state.sel.settings) || SETTINGS[0];
+  let body = "";
+  if (s.id === "account") {
+    body = `<div class="card"><div class="card__head"><h2>设备</h2><span class="muted small">${esc(s.note)}</span></div>
+      ${state.devices.map((d) => `<div class="device"><span><b>${esc(d.name)}</b> <span class="muted small">· ${esc(d.platform)}</span>
+        <div class="muted small">${esc(d.caps)}</div></span>
+        <span class="pill" data-state="${d.online ? "online" : "offline"}"><i></i>${d.online ? "在线" : "离线"}</span></div>`).join("")}</div>`;
+  } else if (s.id === "sync") {
+    body = `<div class="card"><div class="card__head"><h2>游标</h2><span class="muted small">${esc(s.note)}</span></div>
+      <dl class="kv">${state.cursors.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>
+      <p class="muted small" style="margin:10px 0 0">outbox 待同步 ${state.pending} 条；重连后按原 op_id 重发，重复投递由服务端幂等去重。</p></div>`;
+  } else if (s.id === "data") {
+    body = `<div class="card"><div class="card__head"><h2>数据与安全</h2><span class="muted small">原型未实现</span></div>
+      <div class="btnrow"><button class="btn" disabled>导出日程与会话</button><button class="btn" disabled>备份与恢复</button><button class="btn" disabled>撤销设备</button></div>
+      <p class="muted small" style="margin:10px 0 0">本原型没有真实认证：账号来自本地演示数据，禁止当作可用服务。</p></div>`;
+  } else if (s.id === "appearance") {
+    const theme = document.documentElement.dataset.theme || "light";
+    body = `<div class="card"><div class="card__head"><h2>主题</h2></div>
+      <div class="btnrow" style="align-items:center;gap:12px">
+        <div class="seg" role="group" aria-label="主题"><button data-theme-pick="light" aria-pressed="${theme === "light"}">浅色</button><button data-theme-pick="dark" aria-pressed="${theme === "dark"}">深色</button></div>
+      </div></div>
+      <div class="card"><div class="card__head"><h2>窗口控件</h2><span class="muted small">原型内模拟，真实平台由原生宿主提供</span></div>
+      <div class="btnrow" style="align-items:center;gap:12px">
+        <div class="seg" role="group" aria-label="窗口控件平台">
+          <button data-plat-pick="macos" aria-pressed="${state.platform === "macos"}">macOS</button>
+          <button data-plat-pick="windows" aria-pressed="${state.platform === "windows"}">Windows</button>
+          <button data-plat-pick="linux" aria-pressed="${state.platform === "linux"}">Linux</button></div>
+        <span class="muted small">当前：${PLATFORM_LABEL[state.platform]}</span>
+      </div>
+      <p class="muted small" style="margin:10px 0 0">macOS：左上角 14px 圆点；Windows：右上角 46×32 文字按钮；Linux：右上角圆形按钮；手机端不显示窗口控件。</p></div>`;
+  }
+  $("#settingsBody").innerHTML = `<div class="page-head"><h1>${esc(s.label)}</h1><span class="muted small">${esc(s.note)}</span></div>` + body;
+}
+
+/* ───────── 事件 ───────── */
+document.addEventListener("click", (e) => {
+  const nav = e.target.closest("[data-nav]");
+  if (nav) {
+    const id = nav.dataset.nav;
+    if (state.page !== id) { setPage(id); return; }
+    /* AI 没有列表屏：再点一次 = 回到最新消息并聚焦输入框 */
+    if (id === "ai") {
+      const box = $("#msgs");
+      state.ai.stick = true; box.scrollTop = box.scrollHeight;
+      $("#composerInput").focus(); return;
+    }
+    /* 点当前标签 → 回到列表屏（iOS 标签栏的「回到根」行为） */
+    if (state.pane === "content") setPane("list");
+    return;
+  }
+  const day = e.target.closest("[data-day]");
+  if (day) { state.dayOffset = Number(day.dataset.day); state.sel.agenda = null; $("#inspector").hidden = true; renderAll(); return; }
+  const it = e.target.closest("[data-item]");
+  if (it) {
+    /* 列表行 → 详情屏 + 底部 Sheet；时间轴块 → 只弹 Sheet */
+    if (it.classList.contains("row")) state.pane = "content";
+    openDetail(items.find((x) => x.id === it.dataset.item)); return;
+  }
+  const itemAct = e.target.closest("[data-item-act]");
+  if (itemAct) {
+    const item = items.find((x) => x.id === itemAct.dataset.id);
+    if (itemAct.dataset.itemAct === "accept") { item.status = "confirmed"; if (state.offline) state.pending++; }
+    if (itemAct.dataset.itemAct === "dismiss") { items.splice(items.indexOf(item), 1); }
+    $("#inspector").hidden = true; state.sel.agenda = null; renderAll(); return;
+  }
+  const act = e.target.closest("[data-act]");
+  if (act) {
+    const a = act.dataset.act;
+    if (a === "closeDetail") { closeDetail(); return; }
+    if (a === "backToList") { setPane("list"); return; }
+    if (a === "closeSearch") { state.mobileSearch = false; state.q = ""; renderAll(); return; }
+    if (a === "aiSettings") { openAiSettings(); renderToolbar(); return; }
+    if (a === "aiHistory") {
+      state.ai.hist = !state.ai.hist;
+      if (!state.ai.hist) state.ai.histQ = "";
+      renderToolbar(); renderHist();
+      if (state.ai.hist) { const i = $("#histInput"); if (i) i.focus(); }
+      return;
+    }
+    if (a === "closeHist") { state.ai.hist = false; state.ai.histQ = ""; renderToolbar(); renderHist(); return; }
+    if (a === "prevDay" || a === "nextDay" || a === "today") {
+      state.dayOffset += a === "prevDay" ? -1 : a === "nextDay" ? 1 : -state.dayOffset;
+      state.sel.agenda = null; $("#inspector").hidden = true; renderAll(); return;
+    }
+    return;
+  }
+  const jump = e.target.closest("[data-jump]");
+  if (jump) { jumpTo(Number(jump.dataset.jump)); return; }
+  const aiCfg = e.target.closest("[data-ai-cfg]");
+  if (aiCfg) { const k = aiCfg.dataset.aiCfg; state.ai.cfg[k] = !state.ai.cfg[k]; openAiSettings(); return; }
+  const preset = e.target.closest("[data-preset]");
+  if (preset) {
+    const p = PRESETS.find((x) => x.id === preset.dataset.preset);
+    state.sel.timer = p.id; state.timer.cfg = { focus: p.focus, short: p.short, long: p.long, cycles: p.cycles };
+    state.timer.status = "idle"; state.timer.mode = "focus"; state.timer.cycle = 0; state.timer.endsAt = null;
+    state.timer.remaining = phaseMs("focus");
+    state.pane = "content"; renderAll(); return;
+  }
+  const timer = e.target.closest("[data-timer]");
+  if (timer) { timerCommand(timer.dataset.timer); return; }
+  const filter = e.target.closest("[data-filter]");
+  if (filter) { state.pluginFilter = filter.dataset.filter; renderToolbar(); renderList(); return; }
+  const plug = e.target.closest("button.row[data-plugin]");
+  if (plug) { state.sel.plugins = plug.dataset.plugin; state.pane = "content"; renderAll(); return; }
+  const setting = e.target.closest("[data-setting]");
+  if (setting) { state.sel.settings = setting.dataset.setting; state.pane = "content"; renderAll(); return; }
+  const toggle = e.target.closest("[data-toggle]");
+  if (toggle) {
+    const p = state.plugins.find((x) => x.id === toggle.dataset.plugin);
+    const k = toggle.dataset.toggle;
+    p[k] = !p[k];
+    if (k === "entitled") p.granted = p.entitled ? p.caps.slice() : [];
+    renderAll(); return;
+  }
+  const call = e.target.closest("[data-call]");
+  if (call) {
+    const p = state.plugins.find((x) => x.id === call.dataset.plugin);
+    const need = HOST_APIS[call.dataset.call];
+    const log = $("#hostLog");
+    if (!isActive(p)) { log.textContent = `PERMISSION_DENIED  插件未激活（installed/enabled/entitled/supported 未同时满足）`; return; }
+    if (!p.granted.includes(need)) { log.textContent = `PERMISSION_DENIED  ${p.id} 未获授 ${need}，调用被宿主拒绝（未写入任何数据）`; return; }
+    if (state.offline) { state.pending++; log.textContent = `ACCEPTED（本地） ${call.dataset.call} 已乐观写入，outbox 待同步 ${state.pending} 条`; }
+    else log.textContent = `ACCEPTED  ${call.dataset.call} · capability=${need} · 2000ms 内返回`;
+    renderTop(); return;
+  }
+  const tp = e.target.closest("[data-theme-pick]");
+  if (tp) { setTheme(tp.dataset.themePick); renderSettings(); return; }
+  const pp = e.target.closest("[data-plat-pick]");
+  if (pp) { state.platform = pp.dataset.platPick; renderChrome(); renderSettings(); return; }
+  /* Tab Bar 右侧独立搜索键：展开 / 收起搜索条 */
+  if (e.target.closest("#tabbarKey")) {
+    state.mobileSearch = !state.mobileSearch;
+    if (!state.mobileSearch) state.q = "";
+    renderAll();
+    if (state.mobileSearch) { const i = $("#searchInput"); if (i) i.focus(); }
+    return;
+  }
+});
+document.addEventListener("input", (e) => {
+  if (e.target.id === "searchInput") { state.q = e.target.value; renderList(); }
+  if (e.target.id === "histInput") { state.ai.histQ = e.target.value; renderHist(); }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if (state.ai.hist) { state.ai.hist = false; state.ai.histQ = ""; renderToolbar(); renderHist(); return; }
+    if (!$("#inspector").hidden) { closeDetail(); return; }
+  }
+  if (!(e.metaKey || e.ctrlKey)) return;
+  if (e.key.toLowerCase() === "b") { e.preventDefault(); toggleRail(); }
+  const n = Number(e.key);
+  if (n >= 1 && n <= NAV.length) { e.preventDefault(); setPage(NAV[n - 1].id); }
+});
+function toggleRail() {
+  const w = $("#window");
+  w.dataset.rail = w.dataset.rail === "collapsed" ? "expanded" : "collapsed";
+}
+$("#toggleRail").onclick = toggleRail;
+
+/* ───────── 原型工具条 ───────── */
+$("#viewSeg").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-view]"); if (!b) return;
+  $("#stage").dataset.view = b.dataset.view;
+  $("#viewSeg").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  /* 回到电脑视图时复位到内容屏，避免窄容器残留列表屏状态 */
+  if (b.dataset.view === "desktop") state.pane = "content";
+  renderAll();
+});
+$("#platSeg").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-plat]"); if (!b) return;
+  state.platform = b.dataset.plat; renderChrome(); renderSettings();
+});
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  $("#themeSeg").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.theme === t)));
+}
+$("#themeSeg").addEventListener("click", (e) => { const b = e.target.closest("[data-theme]"); if (b) { setTheme(b.dataset.theme); renderSettings(); } });
+$("#offline").addEventListener("change", (e) => { state.offline = e.target.checked; renderAll(); });
+
+function renderAll() {
+  renderChrome(); renderNav(); renderToolbar(); renderTop(); renderList();
+  renderAgenda(); renderAi(); renderTimer(); renderPlugins(); renderSettings();
+  renderHist();
+}
+/* 常驻输入框与历史面板里的固定图标只注入一次，避免每次重绘丢焦点 */
+$("#composerLead").innerHTML = icon(I.spark);
+$("#sendBtn").innerHTML = icon(I.send);
+$("#histIcon").innerHTML = icon(I.search);
+$(".hist__search [data-act='closeHist']").innerHTML = icon(I.x);
+setTheme(matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+renderAll();
+})();
+</script>
+</body>
+</html>

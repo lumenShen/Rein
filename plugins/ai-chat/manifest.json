@@ -1,0 +1,20 @@
+{
+  "id": "rein.ai-chat",
+  "version": "2.0.0",
+  "host_api": 1,
+  "min_app_version": "2.0.0",
+  "entry": "ui/App.tsx",
+  "platforms": ["web", "windows", "android"],
+  "capabilities": [
+    "ai.chat",
+    "ai.memory.read"
+  ],
+  "routes": [
+    {
+      "path": "/ai",
+      "platforms": ["web", "windows", "android"]
+    }
+  ],
+  "sync_streams": ["ai_chat"],
+  "migration_version": 1
+}

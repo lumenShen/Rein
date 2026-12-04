@@ -1,0 +1,78 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://rein.dev/protocol/json-schema/event-envelope.json",
+  "title": "Rein EventEnvelope",
+  "description": "服务端 event 帧的事件信封（规范 4.2）。seq 只由服务端按 stream 分配，从 1 开始。客户端必须忽略未知字段。",
+  "type": "object",
+  "required": [
+    "v",
+    "account_id",
+    "channel",
+    "stream_id",
+    "seq",
+    "kind",
+    "server_ts",
+    "payload"
+  ],
+  "properties": {
+    "v": {
+      "type": "integer",
+      "const": 1,
+      "default": 1
+    },
+    "account_id": {
+      "type": "string",
+      "pattern": "^acc_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "channel": {
+      "$ref": "#/definitions/stream_id"
+    },
+    "stream_id": {
+      "$ref": "#/definitions/stream_id"
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "kind": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 96,
+      "pattern": "^[a-z0-9._-]+$"
+    },
+    "op_id": {
+      "type": "string",
+      "pattern": "^op_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "actor_device_id": {
+      "type": "string",
+      "pattern": "^dev_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "causation_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "correlation_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "server_ts": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "payload": {
+      "type": "object"
+    }
+  },
+  "additionalProperties": true,
+  "definitions": {
+    "stream_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9:_.-]+$"
+    }
+  }
+}

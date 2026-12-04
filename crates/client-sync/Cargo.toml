@@ -1,0 +1,17 @@
+[package]
+name = "rein-client-sync"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "连接状态机、退避重连、订阅恢复与待同步队列调度"
+
+[dependencies]
+rein-domain = { workspace = true }
+rein-protocol = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[lints]
+workspace = true

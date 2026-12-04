@@ -1,0 +1,8 @@
+{
+  "type": "error",
+  "code": "RATE_LIMITED",
+  "message": "请求过于频繁，请稍后再试",
+  "retryable": true,
+  "request_id": "req_0190f0e0-0000-7000-8000-000000000007",
+  "retry_after_ms": 1500
+}

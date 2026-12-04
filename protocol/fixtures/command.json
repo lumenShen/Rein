@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "type": "command",
+  "op_id": "op_0190f0e0-0000-7000-8000-000000000003",
+  "stream_id": "timer:main",
+  "kind": "timer.start",
+  "expected_revision": 18,
+  "correlation_id": "req_0190f0e0-0000-7000-8000-000000000007",
+  "payload": {
+    "mode": "focus"
+  }
+}

@@ -1,0 +1,361 @@
+/*
+ * Rein NSH 主题骨架（未验证）。
+ * 变量名、对比度和时间轴尺寸均为占位，待 M0 三端（Web / Windows / Android）
+ * 真实验证后调整；不得把这里的值当作最终设计规范。
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* 颜色 */
+  --rein-color-bg: #f4f5f7;
+  --rein-color-surface: #ffffff;
+  --rein-color-surface-muted: #eceef2;
+  --rein-color-text: #1b1f24;
+  --rein-color-text-muted: #5b6470;
+  --rein-color-border: #d8dce3;
+  --rein-color-accent: #2f6fed;
+  --rein-color-accent-contrast: #ffffff;
+  --rein-color-danger: #b42318;
+  --rein-color-warning: #9a6700;
+  --rein-color-success: #1f7a4d;
+  --rein-color-focus: #7aa7ff;
+
+  /* 间距 */
+  --rein-space-1: 4px;
+  --rein-space-2: 8px;
+  --rein-space-3: 12px;
+  --rein-space-4: 16px;
+  --rein-space-5: 24px;
+  --rein-space-6: 32px;
+
+  /* 圆角与字体 */
+  --rein-radius-sm: 6px;
+  --rein-radius-md: 10px;
+  --rein-radius-lg: 16px;
+  --rein-font-sans: system-ui, -apple-system, "Segoe UI", "Noto Sans SC", sans-serif;
+  --rein-font-mono: ui-monospace, "Cascadia Mono", "Noto Sans Mono", monospace;
+  --rein-font-size-sm: 12px;
+  --rein-font-size-md: 14px;
+  --rein-font-size-lg: 18px;
+  --rein-font-size-xl: 24px;
+
+  /* 日程时间轴网格 */
+  --rein-agenda-hour-height: 56px;
+  --rein-agenda-time-column: 76px;
+  --rein-agenda-day-min-width: 720px;
+  --rein-agenda-grid-line: rgba(27, 31, 36, 0.12);
+  --rein-agenda-grid-line-strong: rgba(27, 31, 36, 0.24);
+  --rein-agenda-item-bg: #e8f0ff;
+  --rein-agenda-item-border: #2f6fed;
+}
+
+[data-rein-theme="dark"] {
+  color-scheme: dark;
+
+  --rein-color-bg: #121418;
+  --rein-color-surface: #1b1e24;
+  --rein-color-surface-muted: #242830;
+  --rein-color-text: #eef1f5;
+  --rein-color-text-muted: #a8b0bd;
+  --rein-color-border: #343a45;
+  --rein-color-accent: #7aa7ff;
+  --rein-color-accent-contrast: #0b1220;
+  --rein-color-danger: #ff8a80;
+  --rein-color-warning: #f2c14e;
+  --rein-color-success: #6fcf97;
+  --rein-color-focus: #b7ccff;
+
+  --rein-agenda-grid-line: rgba(238, 241, 245, 0.12);
+  --rein-agenda-grid-line-strong: rgba(238, 241, 245, 0.24);
+  --rein-agenda-item-bg: #1e2d47;
+  --rein-agenda-item-border: #7aa7ff;
+}
+
+/* 壳布局 */
+.rein-shell {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  min-height: 100vh;
+  background: var(--rein-color-bg);
+  color: var(--rein-color-text);
+  font-family: var(--rein-font-sans);
+  font-size: var(--rein-font-size-md);
+}
+
+.rein-shell__header {
+  display: flex;
+  align-items: center;
+  gap: var(--rein-space-4);
+  padding: var(--rein-space-3) var(--rein-space-5);
+  border-bottom: 1px solid var(--rein-color-border);
+  background: var(--rein-color-surface);
+}
+
+.rein-shell__brand {
+  font-size: var(--rein-font-size-lg);
+  font-weight: 600;
+}
+
+.rein-shell__nav-list {
+  display: flex;
+  gap: var(--rein-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rein-shell__nav-item {
+  padding: var(--rein-space-1) var(--rein-space-3);
+  border-radius: var(--rein-radius-sm);
+  color: var(--rein-color-text-muted);
+}
+
+.rein-shell__nav-item[data-active="true"] {
+  background: var(--rein-color-surface-muted);
+  color: var(--rein-color-text);
+}
+
+.rein-shell__status {
+  display: flex;
+  gap: var(--rein-space-3);
+  margin-left: auto;
+  color: var(--rein-color-text-muted);
+  font-size: var(--rein-font-size-sm);
+}
+
+.rein-shell__main {
+  min-height: 0;
+  overflow: auto;
+  padding: var(--rein-space-5);
+}
+
+.rein-shell__footer {
+  padding: var(--rein-space-2) var(--rein-space-5);
+  border-top: 1px solid var(--rein-color-border);
+  color: var(--rein-color-text-muted);
+  font-size: var(--rein-font-size-sm);
+}
+
+/* 通用页面 */
+.rein-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rein-space-4);
+  max-width: 960px;
+  margin: 0 auto;
+}
+
+.rein-page__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--rein-space-4);
+}
+
+.rein-page__title {
+  margin: 0;
+  font-size: var(--rein-font-size-xl);
+  font-weight: 600;
+}
+
+.rein-page__subtitle {
+  margin: var(--rein-space-1) 0 0;
+  color: var(--rein-color-text-muted);
+  font-size: var(--rein-font-size-sm);
+}
+
+.rein-page__notice,
+.rein-page__empty {
+  margin: 0;
+  padding: var(--rein-space-3);
+  border: 1px solid var(--rein-color-border);
+  border-radius: var(--rein-radius-md);
+  background: var(--rein-color-surface);
+  color: var(--rein-color-text-muted);
+}
+
+/* 日程时间轴：按小时重复的背景线，条目由宿主投影后平铺展示 */
+.rein-agenda__summary {
+  margin: 0;
+  color: var(--rein-color-text-muted);
+}
+
+.rein-agenda__timeline {
+  display: grid;
+  grid-template-columns: var(--rein-agenda-time-column) minmax(0, 1fr);
+  gap: var(--rein-space-1) 0;
+  min-width: var(--rein-agenda-day-min-width);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--rein-color-border);
+  border-radius: var(--rein-radius-md);
+  background-color: var(--rein-color-surface);
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent calc(var(--rein-agenda-hour-height) - 1px),
+    var(--rein-agenda-grid-line) calc(var(--rein-agenda-hour-height) - 1px),
+    var(--rein-agenda-grid-line) var(--rein-agenda-hour-height)
+  );
+  background-position: 0 0;
+}
+
+.rein-agenda__item {
+  display: contents;
+}
+
+.rein-agenda__time {
+  padding: var(--rein-space-2) var(--rein-space-3);
+  border-right: 1px solid var(--rein-agenda-grid-line-strong);
+  color: var(--rein-color-text-muted);
+  font-family: var(--rein-font-mono);
+  font-size: var(--rein-font-size-sm);
+  white-space: nowrap;
+}
+
+.rein-agenda__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rein-space-1);
+  margin: var(--rein-space-2) var(--rein-space-3);
+  padding: var(--rein-space-2) var(--rein-space-3);
+  border-left: 3px solid var(--rein-agenda-item-border);
+  border-radius: var(--rein-radius-sm);
+  background: var(--rein-agenda-item-bg);
+}
+
+.rein-agenda__item[data-kind="reminder"] .rein-agenda__body {
+  border-left-style: dashed;
+}
+
+.rein-agenda__item-title {
+  font-weight: 600;
+}
+
+.rein-agenda__meta {
+  color: var(--rein-color-text-muted);
+  font-size: var(--rein-font-size-sm);
+}
+
+/* AI 会话 */
+.rein-ai__run-status {
+  margin: 0;
+  padding: var(--rein-space-1) var(--rein-space-3);
+  border: 1px solid var(--rein-color-border);
+  border-radius: 999px;
+  color: var(--rein-color-text-muted);
+  font-size: var(--rein-font-size-sm);
+}
+
+.rein-ai__run-status[data-streaming="true"] {
+  color: var(--rein-color-accent);
+  border-color: var(--rein-color-accent);
+}
+
+.rein-ai__messages {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rein-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rein-ai__message {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rein-space-1);
+  padding: var(--rein-space-3);
+  border: 1px solid var(--rein-color-border);
+  border-radius: var(--rein-radius-md);
+  background: var(--rein-color-surface);
+}
+
+.rein-ai__message[data-role="user"] {
+  background: var(--rein-color-surface-muted);
+}
+
+.rein-ai__role,
+.rein-ai__message-status {
+  color: var(--rein-color-text-muted);
+  font-size: var(--rein-font-size-sm);
+}
+
+.rein-ai__text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rein-ai__composer {
+  padding: var(--rein-space-3);
+  border: 1px dashed var(--rein-color-border);
+  border-radius: var(--rein-radius-md);
+  color: var(--rein-color-text-muted);
+}
+
+/* 插件错误 */
+.rein-plugin-error {
+  border: 1px solid var(--rein-color-danger);
+  border-radius: var(--rein-radius-lg);
+  padding: var(--rein-space-5);
+  background: var(--rein-color-surface);
+}
+
+.rein-plugin-error__reason {
+  margin: 0;
+  color: var(--rein-color-danger);
+}
+
+.rein-plugin-error__detail {
+  margin: 0;
+  padding: var(--rein-space-3);
+  overflow: auto;
+  border-radius: var(--rein-radius-sm);
+  background: var(--rein-color-surface-muted);
+  font-family: var(--rein-font-mono);
+  font-size: var(--rein-font-size-sm);
+  white-space: pre-wrap;
+}
+
+.rein-plugin-error__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--rein-space-3);
+}
+
+.rein-plugin-error__retry {
+  padding: var(--rein-space-2) var(--rein-space-4);
+  border: 1px solid var(--rein-color-accent);
+  border-radius: var(--rein-radius-sm);
+  background: var(--rein-color-accent);
+  color: var(--rein-color-accent-contrast);
+  font: inherit;
+  cursor: pointer;
+}
+
+.rein-plugin-error__retry:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.rein-plugin-error__hint {
+  color: var(--rein-color-text-muted);
+  font-size: var(--rein-font-size-sm);
+}
+
+:focus-visible {
+  outline: 2px solid var(--rein-color-focus);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

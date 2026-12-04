@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "type": "hello",
+  "device_id": "dev_0190f0e0-0000-7000-8000-000000000002",
+  "client_version": "2.0.0",
+  "protocol_version": 1,
+  "requested_account_id": "acc_0190f0e0-0000-7000-8000-000000000001",
+  "known_capability_version": 7,
+  "future_field": "ignored"
+}

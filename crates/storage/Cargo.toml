@@ -1,0 +1,18 @@
+[package]
+name = "rein-storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Repository 接口与通用存储错误，不绑定具体数据库引擎"
+
+[dependencies]
+rein-domain = { workspace = true }
+rein-protocol = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

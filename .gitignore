@@ -1,0 +1,46 @@
+# Rust
+/target/
+**/*.rs.bk
+*.pdb
+
+# 本地数据与运行时产物（不上传任何用户数据）
+/app-data/
+*.db
+*.db-shm
+*.db-wal
+
+# 本地配置与密钥
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# Node / 前端构建
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Android / Gradle
+.gradle/
+local.properties
+*.apk
+*.aab
+
+# 编辑器与系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 日志
+*.log
+/logs/
+
+# 设计源文件：Apple UI Kit 体积大（数百 MB）且属第三方资产，只在本地保留
+docs/design/*.sketch
+
+# 本机会话导出与验证临时产物
+.effibuddy/
+.tmp-verify/

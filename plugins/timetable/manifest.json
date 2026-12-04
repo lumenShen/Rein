@@ -1,0 +1,21 @@
+{
+  "id": "rein.timetable",
+  "version": "2.0.0",
+  "host_api": 1,
+  "min_app_version": "2.0.0",
+  "entry": "ui/App.tsx",
+  "platforms": ["web", "windows", "android"],
+  "capabilities": [
+    "agenda.project",
+    "timetable.read",
+    "timetable.write"
+  ],
+  "routes": [
+    {
+      "path": "/timetable",
+      "platforms": ["web", "windows", "android"]
+    }
+  ],
+  "sync_streams": ["timetable"],
+  "migration_version": 1
+}

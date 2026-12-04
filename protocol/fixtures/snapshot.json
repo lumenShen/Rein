@@ -1,0 +1,25 @@
+{
+  "v": 1,
+  "type": "snapshot",
+  "channel": "timer:main",
+  "kind": "doc",
+  "revision": 18,
+  "cursor": 91,
+  "payload": {
+    "doc_id": "timer:main",
+    "revision": 18,
+    "status": "running",
+    "mode": "focus",
+    "config": {
+      "focus_ms": 1500000,
+      "short_break_ms": 300000,
+      "long_break_ms": 900000,
+      "cycles_before_long_break": 4
+    },
+    "cycle_index": 2,
+    "started_at_server_ms": 1796340000000,
+    "ends_at_server_ms": 1796341500000,
+    "remaining_ms_on_pause": null,
+    "updated_by": "dev_0190f0e0-0000-7000-8000-000000000002"
+  }
+}

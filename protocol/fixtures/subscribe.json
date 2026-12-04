@@ -1,0 +1,22 @@
+{
+  "v": 1,
+  "type": "subscribe",
+  "request_id": "sub_0190f0e0-0000-7000-8000-000000000010",
+  "subscriptions": [
+    {
+      "channel": "timer:main",
+      "kind": "doc",
+      "revision": 18
+    },
+    {
+      "channel": "conv:conv_0190f0e0-0000-7000-8000-000000000004",
+      "kind": "log",
+      "cursor": 130
+    },
+    {
+      "channel": "run:run_0190f0e0-0000-7000-8000-000000000005",
+      "kind": "run",
+      "cursor": 481
+    }
+  ]
+}

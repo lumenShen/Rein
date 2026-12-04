@@ -1,0 +1,22 @@
+{
+  "id": "rein.fitness",
+  "version": "2.0.0",
+  "host_api": 1,
+  "min_app_version": "2.0.0",
+  "entry": "ui/App.tsx",
+  "platforms": ["web", "windows", "android"],
+  "capabilities": [
+    "agenda.project",
+    "fitness.read",
+    "fitness.write",
+    "notification.schedule"
+  ],
+  "routes": [
+    {
+      "path": "/fitness",
+      "platforms": ["web", "windows", "android"]
+    }
+  ],
+  "sync_streams": ["fitness"],
+  "migration_version": 1
+}

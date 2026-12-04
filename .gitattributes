@@ -1,0 +1,8 @@
+# 默认：交给 Git 自动检测文本，并统一为 LF，避免 Windows 工作区把 CRLF 带进提交。
+* text=auto eol=lf
+
+# Rust 源码：强制 LF，与 rustfmt.toml 的 newline_style = "Unix" 保持一致。
+*.rs text eol=lf
+
+# PowerShell 脚本：Windows 原生工具链按 CRLF 处理更稳妥。
+*.ps1 text eol=crlf

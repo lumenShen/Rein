@@ -1,0 +1,60 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://rein.dev/protocol/json-schema/error.json",
+  "title": "Rein ServerError",
+  "description": "服务端 error 帧的安全错误（规范 6.2）。message 不得包含 SQL、堆栈、内部路径或其他账号资源是否存在的信息。新增 code 必须先登记到 docs/protocol。",
+  "type": "object",
+  "required": ["code", "message", "retryable"],
+  "properties": {
+    "type": {
+      "type": "string",
+      "const": "error"
+    },
+    "code": {
+      "type": "string",
+      "enum": [
+        "AUTH_EXPIRED",
+        "DEVICE_REVOKED",
+        "ACCOUNT_MISMATCH",
+        "PERMISSION_DENIED",
+        "FEATURE_DISABLED",
+        "PLUGIN_INCOMPATIBLE",
+        "CAPABILITY_REVOKED",
+        "RATE_LIMITED",
+        "DUPLICATE_OP",
+        "REVISION_CONFLICT",
+        "SEQUENCE_GAP",
+        "RESYNC_REQUIRED",
+        "SNAPSHOT_EXPIRED",
+        "RUN_NOT_ACTIVE",
+        "RUN_INTERRUPTED",
+        "DEVICE_OFFLINE",
+        "APPROVAL_REQUIRED",
+        "APPROVAL_EXPIRED",
+        "ACTION_DENIED",
+        "PAYLOAD_TOO_LARGE",
+        "INTERNAL_RETRYABLE",
+        "PROTOCOL_UPGRADE_REQUIRED",
+        "PROTOCOL_INVALID_FRAME"
+      ]
+    },
+    "message": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "retryable": {
+      "type": "boolean"
+    },
+    "request_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "retry_after_ms": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "additionalProperties": true
+}

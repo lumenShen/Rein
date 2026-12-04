@@ -1,0 +1,22 @@
+[package]
+name = "rein-client-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "客户端应用服务：乐观写入、outbox、cursor、权威事件应用"
+
+[dependencies]
+rein-domain = { workspace = true }
+rein-protocol = { workspace = true }
+rein-storage = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+rein-storage-sqlite = { workspace = true }
+
+[lints]
+workspace = true
