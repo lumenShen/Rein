@@ -59,6 +59,8 @@ apps/nsh-shell/
 ├── README.md
 ├── package.json          # 私有包，scripts 为空
 ├── tsconfig.json         # strict + jsx preserve + noEmit
+├── prototype/
+│   └── shell.html        # 独立原型（演示数据，未接 Host API）
 └── src/
     ├── app.tsx           # 壳布局（纯展示）
     ├── routes.tsx        # 路由出口（纯展示）
@@ -72,3 +74,9 @@ apps/nsh-shell/
 ```
 
 所有 TSX 文件顶部均标注“NSH 绑定待 M0 验证后接入”，当前不 import 任何 NSH 模块。
+
+## 设计基线
+
+- 原型：`prototype/shell.html`（单文件，不依赖仓库其它文件，演示数据）。
+- UI 规范：[docs/design/shell-ui-spec.md](../../docs/design/shell-ui-spec.md)——桌面三栏与手机悬浮式的度量、色值、Tab Bar 容量与收纳、AI 单一会话流与常驻输入框。
+- 落地时以该规范为准；NSH 版本、工具链哈希与三端构建依赖在 M0 锁定后再写入构建清单。

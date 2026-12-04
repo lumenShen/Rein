@@ -443,6 +443,9 @@ svg{display:block}
   -webkit-backdrop-filter:saturate(180%) blur(24px);backdrop-filter:saturate(180%) blur(24px)}
 .tabbar__key svg{width:22px;height:22px}
 .tabbar__key[aria-pressed="true"]{background:var(--ios-sel)}
+/* 「更多」键的省略号：三个圆点用更粗的描边才看得清 */
+.tabbar__main svg.dots{stroke-width:3}
+.more{display:none}
 .mobile-only{display:none}
 
 /* ── 手机 / 窄容器布局 ──
@@ -467,6 +470,17 @@ svg{display:block}
   .stage[data-view="desktop"] .window{border-radius:0}
   .stage[data-view="phone"] .window{flex:1 1 auto;height:auto;min-height:0}
   .tabbar{display:flex;position:absolute;left:0;right:0;bottom:0;z-index:6}
+  /* 收纳面板：浮在 Tab Bar 之上，右对齐到「更多」键；行高 52 与列表行一致 */
+  .more{display:block;position:absolute;right:12px;bottom:calc(86px + env(safe-area-inset-bottom));z-index:8;
+    width:min(240px,calc(100% - 24px));max-height:calc(100% - 200px);overflow:auto;padding:6px;border-radius:26px;
+    background:var(--glass-bg);box-shadow:var(--glass-key-shadow);
+    -webkit-backdrop-filter:saturate(180%) blur(30px);backdrop-filter:saturate(180%) blur(30px)}
+  .more[hidden]{display:none}
+  .more__list{display:flex;flex-direction:column;gap:2px}
+  .more__item{display:flex;align-items:center;gap:12px;width:100%;height:52px;padding:0 14px;border-radius:20px;
+    font-size:15px;color:var(--label-1)}
+  .more__item[aria-current="page"]{background:var(--ios-sel)}
+  .more__item svg{width:22px;height:22px}
   .mobile-only{display:block}
   .mobile-only.week{display:flex;gap:2px;padding:2px 0 4px}
   .desktop-only{display:none}
@@ -632,6 +646,13 @@ svg{display:block}
       <button data-plat="linux" aria-pressed="false">Linux</button>
     </span>
   </label>
+  <label>标签
+    <span class="seg" id="tabSeg">
+      <button data-tabs="0" aria-pressed="true">5</button>
+      <button data-tabs="1" aria-pressed="false">6</button>
+      <button data-tabs="2" aria-pressed="false">7</button>
+    </span>
+  </label>
   <label>主题
     <span class="seg" id="themeSeg">
       <button data-theme="light" aria-pressed="false">浅</button>
@@ -769,6 +790,10 @@ svg{display:block}
       <div class="tabbar__main" id="tabbarMain"></div>
       <button class="tabbar__key" id="tabbarKey" aria-pressed="false" aria-label="搜索"></button>
     </nav>
+    <!-- 收纳面板：Tab Bar 主胶囊放不下时，多余标签收在这里 -->
+    <div class="more" id="morePanel" role="menu" aria-label="更多标签" hidden>
+      <div class="more__list" id="moreList"></div>
+    </div>
     <div class="homebar" aria-hidden="true"></div>
   </div>
 </div>
@@ -798,6 +823,9 @@ const I = {
   sync: "M4 12a8 8 0 0114-5M20 12a8 8 0 01-14 5M18 3v4h-4M6 21v-4h4",
   lock: "M7 11V8a5 5 0 0110 0v3M5 11h14v9H5z",
   palette: "M12 3a9 9 0 100 18c1.5 0 2-1 2-2 0-1.5-1-2-1-3 0-1 1-2 2.5-2H17a4 4 0 004-4c0-4-4-7-9-7z",
+  more: "M5.5 12h.01M12 12h.01M18.5 12h.01",
+  grid: "M4 5h16v14H4zM4 10h16M4 15h16M10 5v14",
+  bowl: "M4 11h16a8 8 0 01-16 0zM9 4c0 1.6 1 2.2 1 3.6M14 4c0 1.6 1 2.2 1 3.6",
 };
 const NAV_GROUPS = [
   { title: "工作区", items: [
@@ -811,6 +839,13 @@ const NAV_GROUPS = [
   ] },
 ];
 const NAV = NAV_GROUPS.flatMap((g) => g.items);
+/* 演示用：插件标签占位。原型工具条可切 5 / 6 / 7 个标签，用来验证 Tab Bar 容量与收纳 */
+const DEMO_TABS = [
+  { id: "demo-timetable", label: "课表", short: "课表", icon: I.grid },
+  { id: "demo-nutrition", label: "营养", short: "营养", icon: I.bowl },
+];
+const navItems = () => NAV.concat(state.demoTabs);
+const navLabel = (id) => (navItems().find((n) => n.id === id) || {}).label || "";
 const PRESETS = [
   { id: "classic", name: "经典 25 / 5", focus: 25, short: 5, long: 15, cycles: 4, note: "默认配置" },
   { id: "deep", name: "深度 50 / 10", focus: 50, short: 10, long: 30, cycles: 3, note: "长任务" },
@@ -828,6 +863,10 @@ const state = {
   platform: detectPlatform(), q: "",
   /* 手机端搜索键（Tab Bar 右侧独立圆键）展开的搜索条 */
   mobileSearch: false,
+  /* Tab Bar 收纳面板是否展开 */
+  more: false,
+  /* 演示用追加的插件标签（原型工具条「标签」可切 5 / 6 / 7 个） */
+  demoTabs: [],
   /* 手机端窗格：list = 左二栏列表屏，content = 主内容屏；桌面端始终显示两者 */
   pane: "content",
   sel: { agenda: null, timer: "classic", plugins: "rein.fitness", settings: "account" },
@@ -970,17 +1009,48 @@ function navBadge(id) {
   return "";
 }
 function renderNav() {
-  $("#nav").innerHTML = NAV_GROUPS.map((g) => `<div class="nav-group"><div class="nav-group__title">${g.title}</div>${
+  const groups = state.demoTabs.length ? NAV_GROUPS.concat([{ title: "演示标签", items: state.demoTabs }]) : NAV_GROUPS;
+  $("#nav").innerHTML = groups.map((g) => `<div class="nav-group"><div class="nav-group__title">${g.title}</div>${
     g.items.map((n) => `<button data-nav="${n.id}" ${state.page === n.id ? 'aria-current="page"' : ""} title="${n.label}">${icon(n.icon)}<span class="label">${n.label}</span>${navBadge(n.id)}</button>`).join("")}</div>`).join("");
-  $("#tabbarMain").innerHTML = NAV.map((n) => `<button data-nav="${n.id}" ${state.page === n.id ? 'aria-current="page"' : ""}>${icon(n.icon)}<span>${n.short}</span></button>`).join("");
+  renderTabbar();
+  document.querySelectorAll(".page").forEach((p) => { p.dataset.active = String(p.dataset.page === state.page); });
+}
+/* Tab Bar 容量：主胶囊固定 5 个槽位（390 宽下每槽 ≥52px，图标 24 + 10px 文字）。
+   标签 ≤5 全部直出；>5 时前 4 个直出，其余收进末尾的「更多」键，「更多」占第 5 槽。 */
+const TAB_SLOTS = 5;
+function tabSplit() {
+  const items = navItems();
+  return items.length <= TAB_SLOTS
+    ? { direct: items, more: [] }
+    : { direct: items.slice(0, TAB_SLOTS - 1), more: items.slice(TAB_SLOTS - 1) };
+}
+/* 收纳面板定位：右边缘对齐「更多」键，底边落在 Tab Bar / 常驻输入框之上 8px（两者都不遮挡） */
+function placeMore() {
+  const key = $("#tabbarMain [data-more]"), panel = $("#morePanel");
+  if (!key || !panel) return;
+  const w = $("#window").getBoundingClientRect(), k = key.getBoundingClientRect();
+  const dock = $("#aiDock");
+  const base = dock.hidden ? $("#tabbar").getBoundingClientRect().top : dock.getBoundingClientRect().top;
+  panel.style.right = `${Math.max(12, Math.round(w.right - k.right))}px`;
+  panel.style.bottom = `${Math.round(w.bottom - base + 8)}px`;
+}
+function renderTabbar() {
+  const { direct, more } = tabSplit();
+  const cur = more.find((n) => n.id === state.page);
+  $("#tabbarMain").innerHTML = direct.map((n) => `<button data-nav="${n.id}" ${state.page === n.id ? 'aria-current="page"' : ""}>${icon(n.icon)}<span>${n.short}</span></button>`).join("")
+    + (more.length ? `<button data-more aria-expanded="${state.more}" ${cur ? 'aria-current="page"' : ""} aria-label="${cur ? cur.label : "更多标签"}">${cur ? icon(cur.icon) : icon(I.more, "dots")}<span>${cur ? esc(cur.short) : "更多"}</span></button>` : "");
+  const open = state.more && more.length > 0;
+  $("#morePanel").hidden = !open;
+  if (open) $("#moreList").innerHTML = more.map((n) => `<button class="more__item" data-nav="${n.id}" ${state.page === n.id ? 'aria-current="page"' : ""}>${icon(n.icon)}<span>${esc(n.label)}</span></button>`).join("");
+  /* 面板右边缘对齐「更多」键的右边缘（搜索键隐藏时键会更靠右，所以每次重绘都重算） */
+  placeMore();
   $("#tabbarKey").innerHTML = icon(I.search);
   $("#tabbarKey").setAttribute("aria-pressed", String(!!state.mobileSearch));
-  document.querySelectorAll(".page").forEach((p) => { p.dataset.active = String(p.dataset.page === state.page); });
 }
 function setPage(id) {
   if (state.page === id) return;
   state.page = id; state.q = ""; $("#inspector").hidden = true;
-  state.ai.hist = false; state.mobileSearch = false;
+  state.ai.hist = false; state.mobileSearch = false; state.more = false;
   /* 手机端：AI 只有一个会话面，切过去直接落在会话屏；其余视图先落在列表屏 */
   state.pane = id === "ai" ? "content" : "list";
   renderAll();
@@ -1056,6 +1126,9 @@ function renderList() {
     body = list.length ? list.map((s) => `<button class="row" data-setting="${s.id}" aria-selected="${state.sel.settings === s.id}">
         ${icon(s.icon, "row__icon")}<span class="row__main"><span class="row__title">${esc(s.label)}</span><span class="row__sub">${esc(s.note)}</span></span></button>`).join("")
       : `<div class="empty">没有匹配的设置项。</div>`;
+  } else if (state.demoTabs.some((n) => n.id === page)) {
+    title = navLabel(page); count = "演示";
+    body = `<div class="empty">演示标签：插件标签占位，用来验证 Tab Bar 容量与收纳。</div>`;
   }
   $("#listTitle").textContent = title;
   $("#listCount").textContent = count;
@@ -1075,7 +1148,7 @@ function renderToolbar() {
   let lead = "", title = "", tools = "";
   /* 悬浮式导航键：列表屏 = 标题胶囊；详情屏 = 返回胶囊 + 标题 + 动作圆键 */
   if (listMode) {
-    title = NAV.find((n) => n.id === page).label;
+    title = navLabel(page);
   } else if (page === "agenda") {
     lead = `<button class="tb-btn" data-act="prevDay" aria-label="前一天">${icon(I.chevL)}</button>
       <button class="tb-btn" data-act="today">今天</button>
@@ -1111,9 +1184,11 @@ function renderToolbar() {
     const s = SETTINGS.find((x) => x.id === state.sel.settings) || SETTINGS[0];
     title = s.label;
     tools = searchField("搜索设置");
+  } else if (state.demoTabs.some((n) => n.id === page)) {
+    title = navLabel(page);
   }
   /* 详情屏：返回胶囊（桌面不生成；AI 是会话根，也不需要返回） */
-  const back = listMode || !narrow || page === "ai" ? "" : `<button class="tb-btn tb-btn--back" data-act="backToList">${icon(I.chevL)}<span>${esc(NAV.find((n) => n.id === page).label)}</span></button>`;
+  const back = listMode || !narrow || page === "ai" ? "" : `<button class="tb-btn tb-btn--back" data-act="backToList">${icon(I.chevL)}<span>${esc(navLabel(page))}</span></button>`;
   if (narrow) {
     /* 手机端：搜索统一收进 Tab Bar 右侧的独立圆键；导航键只留返回 + 每视图 1–2 个动作 */
     tools = tools.replace(/<label class="search tb-search">[\s\S]*?<\/label>/, "");
@@ -1274,6 +1349,7 @@ function renderDock() {
   $("#streamBar").hidden = !(on && state.ai.run);
   if (state.ai.run) $("#streamText").textContent = `正在生成 · ${state.ai.run.id}`;
   $("#sendBtn").disabled = !!state.ai.run;
+  placeMore();
 }
 function renderAi() {
   const ai = state.ai, box = $("#msgs");
@@ -1442,9 +1518,13 @@ function renderSettings() {
 
 /* ───────── 事件 ───────── */
 document.addEventListener("click", (e) => {
+  /* 收纳面板：点面板外收起 */
+  if (state.more && !e.target.closest("#morePanel") && !e.target.closest("[data-more]")) { state.more = false; renderTabbar(); }
+  if (e.target.closest("[data-more]")) { state.more = !state.more; renderTabbar(); return; }
   const nav = e.target.closest("[data-nav]");
   if (nav) {
     const id = nav.dataset.nav;
+    if (state.more) { state.more = false; renderTabbar(); }
     if (state.page !== id) { setPage(id); return; }
     /* AI 没有列表屏：再点一次 = 回到最新消息并聚焦输入框 */
     if (id === "ai") {
@@ -1550,13 +1630,14 @@ document.addEventListener("input", (e) => {
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
+    if (state.more) { state.more = false; renderTabbar(); return; }
     if (state.ai.hist) { state.ai.hist = false; state.ai.histQ = ""; renderToolbar(); renderHist(); return; }
     if (!$("#inspector").hidden) { closeDetail(); return; }
   }
   if (!(e.metaKey || e.ctrlKey)) return;
   if (e.key.toLowerCase() === "b") { e.preventDefault(); toggleRail(); }
   const n = Number(e.key);
-  if (n >= 1 && n <= NAV.length) { e.preventDefault(); setPage(NAV[n - 1].id); }
+  if (n >= 1 && n <= navItems().length) { e.preventDefault(); setPage(navItems()[n - 1].id); }
 });
 function toggleRail() {
   const w = $("#window");
@@ -1577,6 +1658,14 @@ $("#platSeg").addEventListener("click", (e) => {
   const b = e.target.closest("[data-plat]"); if (!b) return;
   state.platform = b.dataset.plat; renderChrome(); renderSettings();
 });
+$("#tabSeg").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-tabs]"); if (!b) return;
+  state.demoTabs = DEMO_TABS.slice(0, Number(b.dataset.tabs));
+  if (!navItems().some((n) => n.id === state.page)) state.page = "agenda";
+  state.more = false;
+  $("#tabSeg").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  renderAll();
+});
 function setTheme(t) {
   document.documentElement.dataset.theme = t;
   $("#themeSeg").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.theme === t)));
@@ -1584,7 +1673,22 @@ function setTheme(t) {
 $("#themeSeg").addEventListener("click", (e) => { const b = e.target.closest("[data-theme]"); if (b) { setTheme(b.dataset.theme); renderSettings(); } });
 $("#offline").addEventListener("change", (e) => { state.offline = e.target.checked; renderAll(); });
 
+/* ───────── 演示标签的占位页（按 state.demoTabs 增删页面节点） ───────── */
+function syncDemoPages() {
+  const main = $("#main");
+  main.querySelectorAll(".page[data-demo]").forEach((p) => { if (!state.demoTabs.some((n) => n.id === p.dataset.page)) p.remove(); });
+  state.demoTabs.forEach((n) => {
+    if (main.querySelector(`.page[data-page="${n.id}"]`)) return;
+    const s = document.createElement("section");
+    s.className = "page"; s.dataset.page = n.id; s.dataset.demo = "true"; s.setAttribute("aria-label", n.label);
+    s.innerHTML = `<div class="card"><div class="card__head"><h2>${esc(n.label)}</h2><span class="muted small">演示标签 · 插件标签占位</span></div>
+      <p class="muted small" style="margin:0">只用来验证 Tab Bar 容量：标签超过 5 个时前 4 个直出，其余收进「更多」键。</p></div>`;
+    main.appendChild(s);
+  });
+}
+
 function renderAll() {
+  syncDemoPages();
   renderChrome(); renderNav(); renderToolbar(); renderTop(); renderList();
   renderAgenda(); renderAi(); renderTimer(); renderPlugins(); renderSettings();
   renderHist();
