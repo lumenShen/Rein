@@ -62,14 +62,33 @@ apps/nsh-shell/
 ├── prototype/
 │   └── shell.html        # 独立原型（演示数据，未接 Host API）
 └── src/
-    ├── app.tsx           # 壳布局（纯展示）
-    ├── routes.tsx        # 路由出口（纯展示）
-    ├── theme.css         # CSS 变量与时间轴网格
+    ├── app.tsx           # 壳布局：桌面三栏 + 手机悬浮式（纯展示）
+    ├── routes.tsx        # 路由出口：5 个视图 + 插件错误兜底
+    ├── view.ts           # 壳的视图模型类型（不含业务规则）
+    ├── toolbar.ts        # 每视图工具栏的纯布局规则
+    ├── nav.ts            # Tab Bar 容量与收纳规则（主胶囊固定 5 槽）
+    ├── timeline.ts       # 时间轴像素换算
+    ├── highlight.ts      # 历史搜索关键词分段
+    ├── icons.ts          # 图标路径数据
+    ├── slot.ts           # JSX 节点槽位类型（NSH 锁定后替换）
+    ├── theme.css         # 原型真实 token + 组件样式（rein- 前缀）
+    ├── components/
+    │   ├── Rail.tsx
+    │   ├── Toolbar.tsx
+    │   ├── ListPane.tsx
+    │   ├── TabBar.tsx    # TabBar + MorePanel
+    │   ├── AiDock.tsx
+    │   ├── Panels.tsx    # HistPanel + Inspector
+    │   ├── WindowControls.tsx
+    │   └── Icon.tsx
     ├── host/
     │   └── client.ts     # HostApiClient 类型声明，无传输实现
     └── pages/
         ├── AgendaPage.tsx
         ├── AiPage.tsx
+        ├── TimerPage.tsx
+        ├── PluginsPage.tsx
+        ├── SettingsPage.tsx
         └── PluginErrorView.tsx
 ```
 
@@ -80,3 +99,16 @@ apps/nsh-shell/
 - 原型：`prototype/shell.html`（单文件，不依赖仓库其它文件，演示数据）。
 - UI 规范：[docs/design/shell-ui-spec.md](../../docs/design/shell-ui-spec.md)——桌面三栏与手机悬浮式的度量、色值、Tab Bar 容量与收纳、AI 单一会话流与常驻输入框。
 - 落地时以该规范为准；NSH 版本、工具链哈希与三端构建依赖在 M0 锁定后再写入构建清单。
+
+## 本轮落地的校验方式与边界
+
+`src` 仍**不可构建、未通过类型检查**（JSX 运行时与节点类型未锁定），因此本轮只做了可执行的机械校验，不等同于 M0 验证：
+
+| 校验 | 手段 | 覆盖 |
+|---|---|---|
+| token 与度量 | 脚本逐项比对 `theme.css` 与原型的 `:root` / 深色 token | 浅 50 项、深 39 项、6 项关键度量 |
+| 纯逻辑 | Node 直接导入 `nav.ts` / `timeline.ts` / `highlight.ts` / `toolbar.ts` 断言 | Tab Bar 容量、时间轴换算、关键词分段、每视图工具栏规则 |
+| 类名覆盖 | 扫描 TSX 的 `className` 与 `theme.css` 选择器 | 用到的类名全部有定义 |
+| 组件渲染 | bun 转译 + 极简 `h()` 渲染器输出 HTML 做结构断言 | 壳、五页、Tab Bar 收纳、常驻输入、历史搜索、详情浮层 |
+
+未验证：真实框架下的渲染与交互、三端窗口/安全区、输入法与焦点、原生窗口控件。原型侧的真实指针验收（无头 Edge CDP）见 `prototype/shell.html` 的实现，不覆盖 `src`。

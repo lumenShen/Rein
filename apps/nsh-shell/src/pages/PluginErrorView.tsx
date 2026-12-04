@@ -15,30 +15,28 @@ export interface PluginErrorViewProps {
  */
 export function PluginErrorView(props: PluginErrorViewProps) {
   return (
-    <section className="rein-page rein-plugin-error" role="alert">
-      <header className="rein-page__header">
-        <h1 className="rein-page__title">插件不可用</h1>
-        <p className="rein-page__subtitle">{props.pluginLabel}</p>
-      </header>
+    <section className="rein-page" data-page="plugin-error" data-active="true" role="alert">
+      <div className="rein-page-head">
+        <h1>插件不可用</h1>
+        <span className="rein-muted rein-small">{props.pluginLabel}</span>
+      </div>
 
-      <p className="rein-plugin-error__reason">{props.reason}</p>
-
-      {props.detail ? (
-        <pre className="rein-plugin-error__detail">{props.detail}</pre>
-      ) : null}
-
-      <div className="rein-plugin-error__actions">
-        <button
-          type="button"
-          className="rein-plugin-error__retry"
-          disabled={!props.retryable || props.onRetry === undefined}
-          onClick={props.onRetry}
-        >
-          重试
-        </button>
-        <span className="rein-plugin-error__hint">
-          {props.retryable ? "可重试，失败不会影响其他页面。" : "当前错误不可重试，请返回日程。"}
-        </span>
+      <div className="rein-card">
+        <p className="rein-muted">{props.reason}</p>
+        {props.detail ? <pre className="rein-log">{props.detail}</pre> : null}
+        <div className="rein-btnrow">
+          <button
+            type="button"
+            className="rein-btn"
+            disabled={!props.retryable || props.onRetry === undefined}
+            onClick={props.onRetry}
+          >
+            重试
+          </button>
+          <span className="rein-muted rein-small">
+            {props.retryable ? "可重试，失败不会影响其他页面。" : "当前错误不可重试，请返回日程。"}
+          </span>
+        </div>
       </div>
     </section>
   );

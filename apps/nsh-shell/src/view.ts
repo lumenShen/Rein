@@ -1,0 +1,160 @@
+// NSH 绑定待 M0 验证后接入。
+// 本文件只声明壳的视图模型类型：不 import 任何 NSH 模块，不含业务规则或数据访问。
+// 壳只按这些结构渲染并把交互回调上抛；数据投影与权限判断由宿主负责。
+
+import type { ShellNavItem } from "./nav";
+
+export type ShellPlatform = "macos" | "windows" | "linux";
+export type ShellTheme = "light" | "dark";
+export type ShellPageId = "agenda" | "ai" | "timer" | "plugins" | "settings";
+export type ShellPane = "list" | "content";
+
+export interface RailGroupView {
+  readonly title: string;
+  readonly items: readonly ShellNavItem[];
+}
+
+export interface RailAccountView {
+  readonly avatarLabel: string;
+  readonly nameLabel: string;
+  readonly subLabel: string;
+}
+
+export interface SyncView {
+  readonly state: "online" | "syncing" | "offline";
+  readonly label: string;
+}
+
+/* ── 工具栏 ── */
+
+export type ToolbarButtonVariant = "plain" | "primary" | "back";
+
+export interface ToolbarButtonView {
+  readonly id: string;
+  readonly label?: string;
+  readonly icon?: string;
+  readonly variant?: ToolbarButtonVariant;
+  readonly pressed?: boolean;
+  readonly disabled?: boolean;
+  readonly title?: string;
+  readonly ariaLabel?: string;
+}
+
+export interface ToolbarSegmentItemView {
+  readonly id: string;
+  readonly label: string;
+  readonly pressed?: boolean;
+  readonly disabled?: boolean;
+  readonly title?: string;
+}
+
+export interface ToolbarSegmentedView {
+  readonly ariaLabel: string;
+  readonly items: readonly ToolbarSegmentItemView[];
+}
+
+export interface ToolbarSearchView {
+  readonly placeholder: string;
+  readonly value: string;
+  /** 手机端展开成整行搜索条时带关闭键 */
+  readonly open?: boolean;
+}
+
+export interface ToolbarView {
+  readonly lead: readonly ToolbarButtonView[];
+  readonly title: string;
+  /** 左侧分段控件（插件筛选） */
+  readonly leadSegments?: ToolbarSegmentedView;
+  /** 右侧分段控件（日程时间尺度） */
+  readonly toolSegments?: ToolbarSegmentedView;
+  readonly search?: ToolbarSearchView;
+  readonly tools: readonly ToolbarButtonView[];
+  /** 同步状态胶囊，窄容器隐藏 */
+  readonly sync?: SyncView;
+  /** 额外信息胶囊（如番茄钟的锚点说明），窄容器隐藏 */
+  readonly pills?: readonly { readonly label: string }[];
+}
+
+/* ── 左二栏列表 ── */
+
+export interface ListRowView {
+  readonly id: string;
+  readonly kind: "item" | "preset" | "plugin" | "setting";
+  readonly title: string;
+  readonly sub?: string;
+  readonly meta?: string;
+  /** 预设行把时间/备注放在标题之后；日程行放在标题之前 */
+  readonly metaLast?: boolean;
+  readonly icon?: string;
+  readonly swatchSource?: string;
+  readonly dotOn?: boolean;
+  readonly badges?: readonly { readonly label: string; readonly tone?: "danger" | "accent" | "warn" }[];
+  readonly selected?: boolean;
+  readonly disabled?: boolean;
+}
+
+export interface ListSectionView {
+  readonly title?: string;
+  readonly rows: readonly ListRowView[];
+}
+
+export interface ListView {
+  readonly title: string;
+  readonly count?: string;
+  readonly searchPlaceholder?: string;
+  readonly sections: readonly ListSectionView[];
+  readonly emptyHint?: string;
+}
+
+/* ── Tab Bar 与收纳面板 ── */
+
+export interface TabBarView {
+  readonly items: readonly ShellNavItem[];
+  readonly activeId: string;
+  /** 手机端独立搜索圆键的按下态；AI 页由壳隐藏该键 */
+  readonly searchKeyPressed?: boolean;
+  readonly searchKeyLabel: string;
+}
+
+export interface MorePanelView {
+  /** 收纳面板是否展开；面板内容由 Tab Bar 的溢出项推导，不重复携带 */
+  readonly open: boolean;
+}
+
+/* ── 常驻 AI 输入 ── */
+
+export interface AiDockView {
+  /** AI 插件四态全满足才为 true；为 false 时整条输入区隐藏 */
+  readonly enabled: boolean;
+  readonly placeholder: string;
+  readonly value: string;
+  readonly streaming: boolean;
+  readonly streamLabel?: string;
+}
+
+/* ── 历史记录搜索 ── */
+
+export interface HistHitView {
+  readonly id: string;
+  readonly role: "user" | "assistant";
+  readonly roleLabel: string;
+  readonly whenLabel: string;
+  readonly text: string;
+  readonly highlight?: string;
+}
+
+export interface HistPanelView {
+  readonly open: boolean;
+  readonly query: string;
+  readonly meta: string;
+  readonly hits: readonly HistHitView[];
+  readonly emptyHint?: string;
+}
+
+/* ── 详情浮层 ── */
+
+export interface InspectorView {
+  readonly open: boolean;
+  readonly title: string;
+  readonly sub?: string;
+}

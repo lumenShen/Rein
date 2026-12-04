@@ -5,15 +5,25 @@ import { AgendaPage } from "./pages/AgendaPage";
 import type { AgendaPageProps } from "./pages/AgendaPage";
 import { AiPage } from "./pages/AiPage";
 import type { AiPageProps } from "./pages/AiPage";
+import { TimerPage } from "./pages/TimerPage";
+import type { TimerPageProps } from "./pages/TimerPage";
+import { PluginsPage } from "./pages/PluginsPage";
+import type { PluginsPageProps } from "./pages/PluginsPage";
+import { SettingsPage } from "./pages/SettingsPage";
+import type { SettingsPageProps } from "./pages/SettingsPage";
 import { PluginErrorView } from "./pages/PluginErrorView";
 import type { PluginErrorViewProps } from "./pages/PluginErrorView";
+import type { ShellPageId } from "./view";
 
-export type ShellRouteId = "agenda" | "ai" | "plugin-error";
+export type ShellRouteId = ShellPageId | "plugin-error";
 
 export interface RoutesViewProps {
   readonly route: ShellRouteId;
   readonly agenda: AgendaPageProps;
   readonly ai: AiPageProps;
+  readonly timer: TimerPageProps;
+  readonly plugins: PluginsPageProps;
+  readonly settings: SettingsPageProps;
   readonly pluginError: PluginErrorViewProps;
 }
 
@@ -27,6 +37,12 @@ export function RoutesView(props: RoutesViewProps) {
       return <AgendaPage {...props.agenda} />;
     case "ai":
       return <AiPage {...props.ai} />;
+    case "timer":
+      return <TimerPage {...props.timer} />;
+    case "plugins":
+      return <PluginsPage {...props.plugins} />;
+    case "settings":
+      return <SettingsPage {...props.settings} />;
     case "plugin-error":
       return <PluginErrorView {...props.pluginError} />;
     default: {
