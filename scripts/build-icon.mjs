@@ -4,9 +4,11 @@
 //   assets/icon/dist/rein-icon.<preset>.svg             各平台外形变体
 //   assets/icon/dist/android-foreground.svg             Android 自适应图标前景（缩进安全区）
 //   assets/icon/preview.layers.js                       预览页用的内联图层数据
-// 用法：node scripts/build-icon.mjs [--radius=229] [--png] [--sizes=1024,256]
+//   apps/nsh-shell/assets/icon/icon-*.png               壳应用 nsh.json 实际引用的图标（--app）
+// 用法：node scripts/build-icon.mjs [--radius=229] [--png] [--sizes=1024,256] [--app]
 //   --radius 覆盖各预设的外圆角（内层同心圆角随之联动）
-//   --png    需要本机装有 Chrome 或 Edge（无头截图，背景透明）
+//   --png    把 dist 与 layers 里的 SVG 光栅化为 PNG
+//   --app    生成壳应用图标；两者都需要本机装有 Chrome 或 Edge（无头截图，背景透明）
 
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -21,8 +23,11 @@ const layerDir = join(iconDir, "layers");
 const master = readFileSync(join(iconDir, "rein-icon.svg"), "utf8");
 
 const CANVAS = 1024;
-/** Android 自适应图标：108dp 画布、72dp 可见区，内容需缩进中心安全圆。 */
-const ANDROID_SAFE_SCALE = 0.84;
+/**
+ * Android 自适应图标：每层 108dp，遮罩内可见 72dp，画面须落在中心 66dp 的圆内
+ * （约为层宽的 61%，1024 层即半径 312px）。内容最远端距中心 477px，故缩到 0.65。
+ */
+const ANDROID_SAFE_SCALE = 0.65;
 
 /**
  * 平台预设。radius 为母版坐标系（1024）下的外圆角；smoothing 0 = 普通圆弧，1 = Apple 连续圆角。
@@ -241,16 +246,32 @@ function standaloneLayer(group) {
   return `${svgOpen}\n  <title>Rein</title>\n  ${defs}\n  ${group}\n</svg>\n`;
 }
 
+const androidForeground = `${svgOpen}\n  <title>Rein</title>\n  ${defs}\n  <g transform="${centeredScale(ANDROID_SAFE_SCALE)}">\n    ${applyConcentric(content, 229)}\n  </g>\n</svg>\n`;
+
+/**
+ * 壳应用直接消费的图标（apps/nsh-shell/nsh.json 的 icon 字段）。
+ * iOS 与 Web 给满出血方图、由系统裁切（内层圆角仍按 229 的系统圆角同心）；
+ * macOS 按 Apple 规范内缩 824 并带投影；Windows / Linux 平台不裁切，给预裁好的圆角图；
+ * Android 给自适应图标的前景与背景两层。
+ */
+const FULL_BLEED = { shape: "none", radius: 0, smoothing: 0, contentRadius: 229 };
+const APP_ICONS = [
+  ["icon-ios", compose(FULL_BLEED)],
+  ["icon-macos", compose(PRESETS.macos)],
+  ["icon-windows", compose(PRESETS.windows)],
+  ["icon-linux", compose(PRESETS.windows)],
+  ["icon-web", compose(FULL_BLEED)],
+  ["icon-android-foreground", androidForeground],
+  ["icon-android-background", standaloneLayer(background)],
+];
+
 // ---------- 输出 ----------
 
 mkdirSync(layerDir, { recursive: true });
 mkdirSync(distDir, { recursive: true });
 writeFileSync(join(layerDir, "background.svg"), standaloneLayer(background));
 writeFileSync(join(layerDir, "content.svg"), standaloneLayer(content));
-writeFileSync(
-  join(distDir, "android-foreground.svg"),
-  `${svgOpen}\n  <title>Rein</title>\n  ${defs}\n  <g transform="${centeredScale(ANDROID_SAFE_SCALE)}">\n    ${applyConcentric(content, 229)}\n  </g>\n</svg>\n`,
-);
+writeFileSync(join(distDir, "android-foreground.svg"), androidForeground);
 writeFileSync(
   join(iconDir, "preview.layers.js"),
   `// 由 scripts/build-icon.mjs 生成，勿手改\nwindow.REIN_LAYERS = ${JSON.stringify({ defs: defsBody, background, content })};\n`,
@@ -272,8 +293,8 @@ outputs.push(
 // ---------- 可选：PNG 光栅化 ----------
 
 const args = process.argv.slice(2);
-if (args.includes("--png")) {
-  const sizes = (args.find((a) => a.startsWith("--sizes=")) ?? "--sizes=1024").slice(8).split(",").map(Number);
+
+function findBrowser() {
   const browser = [
     process.env.CHROME_PATH,
     "C:/Program Files/Google/Chrome/Application/chrome.exe",
@@ -281,39 +302,61 @@ if (args.includes("--png")) {
     "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
   ].find((p) => p && existsSync(p));
   if (!browser) {
-    console.error("未找到 Chrome / Edge，跳过 PNG；设置 CHROME_PATH 后重试。");
+    console.error("未找到 Chrome / Edge，无法输出 PNG；设置 CHROME_PATH 后重试。");
     process.exit(1);
   }
+  return browser;
+}
+
+function rasterize(browser, profile, svg, png, size) {
+  const page = join(profile, `stage-${size}.html`);
+  writeFileSync(
+    page,
+    `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:transparent}img{display:block;width:${size}px;height:${size}px}</style><img src="${pathToFileURL(svg).href}">`,
+  );
+  const result = spawnSync(
+    browser,
+    [
+      "--headless=new",
+      "--disable-gpu",
+      "--hide-scrollbars",
+      `--user-data-dir=${profile}`,
+      "--default-background-color=00000000",
+      "--force-device-scale-factor=1",
+      `--window-size=${size},${size}`,
+      `--screenshot=${png}`,
+      pathToFileURL(page).href,
+    ],
+    { encoding: "utf8" },
+  );
+  if (result.status !== 0 || !existsSync(png)) {
+    console.error(`PNG 失败：${png}\n${result.stderr ?? ""}`);
+    process.exit(1);
+  }
+}
+
+if (args.includes("--png")) {
+  const sizes = (args.find((a) => a.startsWith("--sizes=")) ?? "--sizes=1024").slice(8).split(",").map(Number);
+  const browser = findBrowser();
   const profile = mkdtempSync(join(tmpdir(), "rein-icon-"));
   for (const svg of outputs) {
-    for (const size of sizes) {
-      const png = svg.replace(/\.svg$/, `.${size}.png`);
-      const page = join(profile, `stage-${size}.html`);
-      writeFileSync(
-        page,
-        `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:transparent}img{display:block;width:${size}px;height:${size}px}</style><img src="${pathToFileURL(svg).href}">`,
-      );
-      const result = spawnSync(
-        browser,
-        [
-          "--headless=new",
-          "--disable-gpu",
-          "--hide-scrollbars",
-          `--user-data-dir=${profile}`,
-          "--default-background-color=00000000",
-          "--force-device-scale-factor=1",
-          `--window-size=${size},${size}`,
-          `--screenshot=${png}`,
-          pathToFileURL(page).href,
-        ],
-        { encoding: "utf8" },
-      );
-      if (result.status !== 0 || !existsSync(png)) {
-        console.error(`PNG 失败：${png}\n${result.stderr ?? ""}`);
-        process.exit(1);
-      }
-    }
+    for (const size of sizes) rasterize(browser, profile, svg, svg.replace(/\.svg$/, `.${size}.png`), size);
   }
+}
+
+// ---------- 可选：壳应用要用的图标（apps/nsh-shell/nsh.json 的 icon 字段） ----------
+
+if (args.includes("--app")) {
+  const appDir = join(root, "apps", "nsh-shell", "assets", "icon");
+  mkdirSync(appDir, { recursive: true });
+  const browser = findBrowser();
+  const profile = mkdtempSync(join(tmpdir(), "rein-icon-app-"));
+  for (const [name, svg] of APP_ICONS) {
+    const source = join(profile, `${name}.svg`);
+    writeFileSync(source, svg);
+    rasterize(browser, profile, source, join(appDir, `${name}.png`), CANVAS);
+  }
+  console.log(`已写入壳应用图标：${APP_ICONS.map(([name]) => name + ".png").join(", ")} → apps/nsh-shell/assets/icon`);
 }
 
 console.log(`已生成 ${outputs.length} 个文件：${outputs.map((f) => f.replace(`${root}/`, "")).join(", ")}`);

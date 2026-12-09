@@ -3,5 +3,16 @@
   "id": "com.rein.shell",
   "version": "0.1.0",
   "build": 1,
-  "nsh": ">=0.8"
+  "nsh": ">=0.8",
+  "icon": {
+    "ios": "assets/icon/icon-ios.png",
+    "macos": "assets/icon/icon-macos.png",
+    "windows": "assets/icon/icon-windows.png",
+    "linux": "assets/icon/icon-linux.png",
+    "web": "assets/icon/icon-web.png",
+    "android": {
+      "foreground": "assets/icon/icon-android-foreground.png",
+      "background": "assets/icon/icon-android-background.png"
+    }
+  }
 }
