@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rein 图标预览</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --panel: #f6f6f7;
+    --ink: rgba(0, 0, 0, 0.85);
+    --ink-2: rgba(0, 0, 0, 0.5);
+    --hair: rgba(0, 0, 0, 0.1);
+    --accent: #0078f0;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    color: var(--ink);
+    background: var(--panel);
+  }
+  header { padding: 20px 24px 0; }
+  h1 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: 0.01em; }
+  header p { margin: 4px 0 0; color: var(--ink-2); }
+  code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
+  main { display: flex; flex-wrap: wrap; gap: 16px; padding: 16px 24px 24px; align-items: flex-start; }
+  .stage-card { flex: 1 1 460px; min-width: 320px; border-radius: 14px; overflow: hidden; box-shadow: 0 0 0 0.5px var(--hair); }
+  .backdrop { display: grid; place-items: center; padding: 28px; transition: background 0.2s; }
+  .backdrop[data-backdrop="light"] { background: #eceef2; }
+  .backdrop[data-backdrop="dark"] { background: #16171a; }
+  .backdrop[data-backdrop="wall"] { background: linear-gradient(135deg, #7fb2ff 0%, #b9a4ff 48%, #ffb69c 100%); }
+  .stage { width: min(100%, 420px); aspect-ratio: 1; display: block; }
+  .sizes { display: flex; align-items: flex-end; gap: 22px; padding: 14px 20px 18px; background: var(--panel); }
+  .sizes figure { margin: 0; display: grid; gap: 6px; justify-items: center; color: var(--ink-2); font-size: 11px; }
+  .sizes svg { display: block; }
+
+  aside { flex: 0 1 320px; min-width: 280px; padding: 16px; border-radius: 14px; background: #fff; box-shadow: 0 0 0 0.5px var(--hair), 0 8px 15px rgba(0, 0, 0, 0.06); }
+  aside h2 { margin: 0 0 8px; font-size: 12px; font-weight: 600; color: var(--ink-2); }
+  aside h2:not(:first-child) { margin-top: 18px; }
+  .presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  button {
+    font: inherit; color: inherit; padding: 7px 8px; border: 0; border-radius: 8px; background: rgba(0, 0, 0, 0.05);
+    cursor: pointer; transition: background 0.15s;
+  }
+  button:hover { background: rgba(0, 0, 0, 0.09); }
+  button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+  label.row { display: grid; grid-template-columns: 76px 1fr 48px; align-items: center; gap: 10px; margin-top: 10px; }
+  label.row output { text-align: right; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .checks { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+  .checks label { display: flex; align-items: center; gap: 6px; }
+  .checks input { accent-color: var(--accent); }
+  .hint { margin: 10px 0 0; color: var(--ink-2); font-size: 12px; }
+
+  .gallery { padding: 0 24px 32px; }
+  .gallery h2 { font-size: 12px; font-weight: 600; color: var(--ink-2); margin: 0 0 10px; }
+  .gallery .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; }
+  .gallery figure { margin: 0; padding: 14px; border-radius: 12px; background: #fff; box-shadow: 0 0 0 0.5px var(--hair); display: grid; gap: 8px; justify-items: center; color: var(--ink-2); font-size: 11px; }
+  .gallery img { width: 112px; height: 112px; display: block; }
+</style>
+
+<header>
+  <h1>Rein 图标预览</h1>
+  <p>母版 <code>rein-icon.svg</code> 是满出血正方形，不含圆角；外形由遮罩决定，内层色块按同心圆角随外圆角联动。参数与 <code>scripts/build-icon.mjs</code> 的预设一致。</p>
+</header>
+
+<main>
+  <div class="stage-card">
+    <div class="backdrop" id="backdrop" data-backdrop="light">
+      <svg class="stage" id="stage" viewBox="0 0 1024 1024" role="img" aria-label="Rein"></svg>
+    </div>
+    <div class="sizes" id="sizes"></div>
+  </div>
+
+  <aside>
+    <h2>平台预设</h2>
+    <div class="presets" id="presets"></div>
+
+    <h2>外形</h2>
+    <label class="row">圆角半径<input id="radius" type="range" min="0" max="512" step="1"><output id="radius-out"></output></label>
+    <label class="row">圆滑度<input id="smoothing" type="range" min="0" max="100" step="1"><output id="smoothing-out"></output></label>
+    <label class="row">内容缩放<input id="scale" type="range" min="50" max="100" step="1"><output id="scale-out"></output></label>
+    <p class="hint">圆滑度 100% 为 Apple 连续圆角（取自 iOS 27 UI Kit 的图标遮罩），0% 为普通圆弧。</p>
+
+    <h2>图层</h2>
+    <div class="checks">
+      <label><input id="show-bg" type="checkbox" checked>背景层</label>
+      <label><input id="show-content" type="checkbox" checked>内容层</label>
+      <label><input id="show-edge" type="checkbox" checked>边缘高光</label>
+      <label><input id="show-shadow" type="checkbox" checked>投影</label>
+    </div>
+
+    <h2>底色</h2>
+    <div class="presets" id="backdrops">
+      <button data-backdrop="light" aria-pressed="true">浅色</button>
+      <button data-backdrop="dark" aria-pressed="false">深色</button>
+      <button data-backdrop="wall" aria-pressed="false">壁纸</button>
+    </div>
+  </aside>
+</main>
+
+<section class="gallery">
+  <h2>已生成的平台变体（assets/icon/dist）</h2>
+  <div class="grid">
+    <figure><img src="dist/rein-icon.ios.svg" alt="iOS"><figcaption>iOS</figcaption></figure>
+    <figure><img src="dist/rein-icon.macos.svg" alt="macOS"><figcaption>macOS</figcaption></figure>
+    <figure><img src="dist/rein-icon.windows.svg" alt="Windows"><figcaption>Windows</figcaption></figure>
+    <figure><img src="dist/rein-icon.square.svg" alt="无裁切"><figcaption>无裁切</figcaption></figure>
+    <figure><img src="dist/rein-icon.android-circle.svg" alt="Android 圆形"><figcaption>Android 圆形</figcaption></figure>
+    <figure><img src="dist/rein-icon.android-squircle.svg" alt="Android 超椭圆"><figcaption>Android 超椭圆</figcaption></figure>
+    <figure><img src="layers/background.svg" alt="背景层"><figcaption>背景层</figcaption></figure>
+    <figure><img src="layers/content.svg" alt="内容层"><figcaption>内容层</figcaption></figure>
+  </div>
+</section>
+
+<script src="preview.layers.js"></script>
+<script>
+// 外形算法与 scripts/build-icon.mjs 保持一致。
+const CANVAS = 1024;
+const PRESETS = {
+  ios: { label: "iOS", shape: "squircle", radius: 229, smoothing: 1, scale: 100, inset: 0, shadow: false },
+  macos: { label: "macOS", shape: "squircle", radius: 229, smoothing: 1, scale: 100, inset: 100, shadow: true },
+  windows: { label: "Windows", shape: "squircle", radius: 184, smoothing: 1, scale: 100, inset: 0, shadow: false },
+  square: { label: "无裁切", shape: "none", radius: 0, smoothing: 0, scale: 100, inset: 0, shadow: false },
+  "android-circle": { label: "Android 圆", shape: "circle", radius: 0, smoothing: 0, scale: 84, inset: 0, shadow: false, contentRadius: 229 },
+  "android-squircle": { label: "Android 方", shape: "squircle", radius: 328, smoothing: 1, scale: 84, inset: 0, shadow: false, contentRadius: 229 },
+};
+
+const APPLE_NOMINAL_RADIUS = 0.2237;
+const APPLE_CORNER_START = [0.31675, 0];
+const APPLE_CORNER = [
+  [0.30462, 0, 0.2925, 0, 0.2805, 0.0001],
+  [0.2703, 0.0001, 0.2601, 0.0002, 0.2499, 0.0005],
+  [0.2276, 0.0008, 0.2054, 0.0028, 0.1834, 0.0064],
+  [0.1614, 0.0101, 0.1401, 0.0172, 0.1202, 0.0272],
+  [0.0802, 0.0476, 0.0476, 0.0802, 0.0272, 0.1201],
+  [0.0172, 0.1401, 0.0101, 0.1614, 0.0064, 0.1834],
+  [0.0028, 0.2054, 0.0008, 0.2276, 0.0005, 0.2499],
+  [0.0003, 0.2601, 0.0001, 0.2702, 0.0001, 0.2805],
+  [0, 0.2925, 0, 0.3046, 0, 0.31675],
+];
+const APPLE_INSET_RATIO = APPLE_CORNER_START[0] / APPLE_NOMINAL_RADIUS;
+const CORNER_STEPS = 48;
+
+function resample(points, count) {
+  const length = [0];
+  for (let i = 1; i < points.length; i++) {
+    length.push(length[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]));
+  }
+  const total = length.at(-1);
+  const out = [];
+  let seg = 1;
+  for (let i = 0; i < count; i++) {
+    const target = (total * i) / (count - 1);
+    while (seg < points.length - 1 && length[seg] < target) seg++;
+    const span = length[seg] - length[seg - 1] || 1;
+    const t = (target - length[seg - 1]) / span;
+    out.push([
+      points[seg - 1][0] + (points[seg][0] - points[seg - 1][0]) * t,
+      points[seg - 1][1] + (points[seg][1] - points[seg - 1][1]) * t,
+    ]);
+  }
+  return out;
+}
+
+function appleCorner(radius) {
+  const k = radius / APPLE_NOMINAL_RADIUS;
+  const dense = [APPLE_CORNER_START];
+  let from = APPLE_CORNER_START;
+  for (const [c1x, c1y, c2x, c2y, px, py] of APPLE_CORNER) {
+    for (let i = 1; i <= 12; i++) {
+      const t = i / 12;
+      const mt = 1 - t;
+      dense.push([
+        mt ** 3 * from[0] + 3 * mt ** 2 * t * c1x + 3 * mt * t ** 2 * c2x + t ** 3 * px,
+        mt ** 3 * from[1] + 3 * mt ** 2 * t * c1y + 3 * mt * t ** 2 * c2y + t ** 3 * py,
+      ]);
+    }
+    from = [px, py];
+  }
+  return resample(dense, CORNER_STEPS).reverse().map(([x, y]) => [x * k, y * k]);
+}
+
+function circularCorner(radius) {
+  const points = [];
+  for (let i = 0; i < CORNER_STEPS; i++) {
+    const theta = Math.PI + (i / (CORNER_STEPS - 1)) * (Math.PI / 2);
+    points.push([radius + radius * Math.cos(theta), radius + radius * Math.sin(theta)]);
+  }
+  return points;
+}
+
+function cornerCurve(radius, smoothing) {
+  const arc = circularCorner(radius);
+  const apple = appleCorner(radius);
+  return arc.map(([x, y], i) => [x + (apple[i][0] - x) * smoothing, y + (apple[i][1] - y) * smoothing]);
+}
+
+function shapePath(state) {
+  const side = CANVAS - state.inset * 2;
+  const x = state.inset;
+  const y = state.inset;
+  if (state.shape === "circle") {
+    const r = side / 2;
+    const cx = x + r;
+    const cy = y + r;
+    return `M${cx} ${cy - r}A${r} ${r} 0 1 1 ${cx} ${cy + r}A${r} ${r} 0 1 1 ${cx} ${cy - r}Z`;
+  }
+  if (state.shape === "none") return `M0 0H${CANVAS}V${CANVAS}H0Z`;
+  const r = Math.max(0, Math.min((state.radius * side) / CANVAS, side / 2 / (1 + (APPLE_INSET_RATIO - 1) * state.smoothing)));
+  if (r === 0) return `M${x} ${y}H${x + side}V${y + side}H${x}Z`;
+  const curve = cornerCurve(r, state.smoothing);
+  const corners = [
+    { map: ([lx, ly]) => [x + lx, y + ly], reverse: false },
+    { map: ([lx, ly]) => [x + side - lx, y + ly], reverse: true },
+    { map: ([lx, ly]) => [x + side - lx, y + side - ly], reverse: false },
+    { map: ([lx, ly]) => [x + lx, y + side - ly], reverse: true },
+  ];
+  const pts = corners.flatMap(({ map, reverse }) => (reverse ? [...curve].reverse() : curve).map(map));
+  const f = (n) => Number(n.toFixed(2));
+  return `M${pts.map(([px, py]) => `${f(px)} ${f(py)}`).join("L")}Z`;
+}
+
+function centeredScale(scale) {
+  const k = scale / 100;
+  return `translate(${CANVAS / 2} ${CANVAS / 2}) scale(${k}) translate(${-CANVAS / 2} ${-CANVAS / 2})`;
+}
+
+const { defs, background, content } = window.REIN_LAYERS;
+
+let uid = 0;
+function createStage(svg) {
+  const id = `s${uid++}`;
+  svg.innerHTML = `
+    <defs>${defs}
+      <clipPath id="${id}-clip"><path d=""/></clipPath>
+      <linearGradient id="${id}-edge" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#fff" stop-opacity="0.6"/>
+        <stop offset="0.45" stop-color="#fff" stop-opacity="0"/>
+        <stop offset="0.55" stop-color="#5b4420" stop-opacity="0"/>
+        <stop offset="1" stop-color="#5b4420" stop-opacity="0.22"/>
+      </linearGradient>
+      <filter id="${id}-drop" x="-20%" y="-20%" width="140%" height="150%" color-interpolation-filters="sRGB">
+        <feGaussianBlur stdDeviation="20"/><feOffset dy="14"/>
+        <feComponentTransfer><feFuncA type="linear" slope="0.3"/></feComponentTransfer>
+      </filter>
+    </defs>
+    <path class="shadow" fill="#000" filter="url(#${id}-drop)"/>
+    <g clip-path="url(#${id}-clip)">
+      <g class="body">
+        <g class="bg">${background}</g>
+        <g class="content-wrap"><g class="content">${content}</g></g>
+      </g>
+    </g>
+    <path class="edge" fill="none" stroke="url(#${id}-edge)" stroke-width="4" clip-path="url(#${id}-clip)"/>`;
+  const q = (sel) => svg.querySelector(sel);
+  const concentric = [...svg.querySelectorAll("[data-concentric]")];
+  return {
+    update(state) {
+      const path = shapePath(state);
+      q(`#${id}-clip path`).setAttribute("d", path);
+      q(".shadow").setAttribute("d", path);
+      q(".shadow").style.display = state.shadow && state.showShadow ? "" : "none";
+      q(".edge").setAttribute("d", path);
+      q(".edge").style.display = state.showEdge && state.shape !== "none" ? "" : "none";
+      q(".bg").style.display = state.showBg ? "" : "none";
+      q(".content").style.display = state.showContent ? "" : "none";
+      q(".body").setAttribute("transform", state.inset ? `translate(${state.inset} ${state.inset}) scale(${(CANVAS - state.inset * 2) / CANVAS})` : "");
+      q(".content-wrap").setAttribute("transform", state.scale === 100 ? "" : centeredScale(state.scale));
+      const outer = state.contentRadius ?? state.radius;
+      for (const el of concentric) el.setAttribute("rx", Math.max(0, outer - Number(el.dataset.concentric)));
+    },
+  };
+}
+
+const state = { shape: "squircle", radius: 229, smoothing: 1, scale: 100, inset: 0, shadow: false, contentRadius: null, showBg: true, showContent: true, showEdge: true, showShadow: true };
+const stages = [createStage(document.getElementById("stage"))];
+const sizes = document.getElementById("sizes");
+for (const size of [128, 64, 32, 16]) {
+  const figure = document.createElement("figure");
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", `0 0 ${CANVAS} ${CANVAS}`);
+  svg.setAttribute("width", size);
+  svg.setAttribute("height", size);
+  figure.append(svg, document.createTextNode(`${size}px`));
+  sizes.append(figure);
+  stages.push(createStage(svg));
+}
+
+const el = (id) => document.getElementById(id);
+function sync() {
+  el("radius").value = state.radius;
+  el("radius-out").textContent = state.radius;
+  el("smoothing").value = Math.round(state.smoothing * 100);
+  el("smoothing-out").textContent = `${Math.round(state.smoothing * 100)}%`;
+  el("scale").value = state.scale;
+  el("scale-out").textContent = `${state.scale}%`;
+  el("show-bg").checked = state.showBg;
+  el("show-content").checked = state.showContent;
+  el("show-edge").checked = state.showEdge;
+  el("show-shadow").checked = state.showShadow;
+  el("radius").disabled = state.shape !== "squircle";
+  el("smoothing").disabled = state.shape !== "squircle";
+  stages.forEach((s) => s.update(state));
+}
+
+const presetBox = el("presets");
+for (const [key, preset] of Object.entries(PRESETS)) {
+  const button = document.createElement("button");
+  button.textContent = preset.label;
+  button.setAttribute("aria-pressed", key === "ios");
+  button.addEventListener("click", () => {
+    Object.assign(state, {
+      shape: preset.shape,
+      radius: preset.radius,
+      smoothing: preset.smoothing,
+      scale: preset.scale,
+      inset: preset.inset,
+      shadow: preset.shadow,
+      contentRadius: preset.contentRadius ?? null,
+    });
+    for (const other of presetBox.children) other.setAttribute("aria-pressed", other === button);
+    sync();
+  });
+  presetBox.append(button);
+}
+
+el("radius").addEventListener("input", (e) => { state.radius = Number(e.target.value); sync(); });
+el("smoothing").addEventListener("input", (e) => { state.smoothing = Number(e.target.value) / 100; sync(); });
+el("scale").addEventListener("input", (e) => { state.scale = Number(e.target.value); sync(); });
+for (const [id, key] of [["show-bg", "showBg"], ["show-content", "showContent"], ["show-edge", "showEdge"], ["show-shadow", "showShadow"]]) {
+  el(id).addEventListener("change", (e) => { state[key] = e.target.checked; sync(); });
+}
+for (const button of el("backdrops").children) {
+  button.addEventListener("click", () => {
+    el("backdrop").dataset.backdrop = button.dataset.backdrop;
+    for (const other of el("backdrops").children) other.setAttribute("aria-pressed", other === button);
+  });
+}
+
+sync();
+</script>
+</html>

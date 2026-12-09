@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="Rein">
+  <title>Rein</title>
+  <defs>
+    <linearGradient id="rein-paper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fefdfb"/>
+      <stop offset="1" stop-color="#f8f4ea"/>
+    </linearGradient>
+    <radialGradient id="rein-vignette" cx="0.5" cy="0.46" r="0.78">
+      <stop offset="0.55" stop-color="#a08a5e" stop-opacity="0"/>
+      <stop offset="1" stop-color="#a08a5e" stop-opacity="0.12"/>
+    </radialGradient>
+    <filter id="rein-paper-texture" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="11" result="fine"/>
+      <feColorMatrix in="fine" type="matrix" values="0 0 0 0 0.36  0 0 0 0 0.29  0 0 0 0 0.18  0.2 0 0 0 -0.095" result="grain"/>
+      <feTurbulence type="fractalNoise" baseFrequency="0.008 0.02" numOctaves="2" seed="5" result="fiber"/>
+      <feColorMatrix in="fiber" type="matrix" values="0 0 0 0 0.44  0 0 0 0 0.35  0 0 0 0 0.2  0.07 0 0 0 -0.025" result="mottle"/>
+      <feMerge>
+        <feMergeNode in="mottle"/>
+        <feMergeNode in="grain"/>
+      </feMerge>
+    </filter>
+
+    <linearGradient id="rein-ink" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#33363e"/>
+      <stop offset="1" stop-color="#1b1d22"/>
+    </linearGradient>
+    <linearGradient id="rein-accent" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffa838"/>
+      <stop offset="1" stop-color="#ff8400"/>
+    </linearGradient>
+    <linearGradient id="rein-sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.18"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+
+    <filter id="rein-shadow" x="-25%" y="-40%" width="150%" height="200%" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="14" result="blur"/>
+      <feOffset in="blur" dy="12" result="offset"/>
+      <feFlood flood-color="#5b4420" flood-opacity="0.26" result="tint"/>
+      <feComposite in="tint" in2="offset" operator="in" result="shadow"/>
+      <feMerge>
+        <feMergeNode in="shadow"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="rein-glow" x="-35%" y="-70%" width="170%" height="260%" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="18" result="blur"/>
+      <feOffset in="blur" dy="14" result="offset"/>
+      <feFlood flood-color="#ff8a00" flood-opacity="0.34" result="tint"/>
+      <feComposite in="tint" in2="offset" operator="in" result="glow"/>
+      <feMerge>
+        <feMergeNode in="glow"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <g id="layer-content">
+    <g filter="url(#rein-shadow)">
+      <rect data-concentric="152" x="152" y="152" width="720" height="200" rx="77" fill="url(#rein-ink)"/>
+      <rect data-concentric="152" x="152" y="672" width="320" height="200" rx="77" fill="url(#rein-ink)" fill-opacity="0.4"/>
+    </g>
+    <g filter="url(#rein-glow)">
+      <rect data-concentric="152" x="152" y="412" width="512" height="200" rx="77" fill="url(#rein-accent)"/>
+      <rect data-concentric="152" x="152" y="412" width="512" height="200" rx="77" fill="url(#rein-sheen)"/>
+    </g>
+  </g>
+</svg>
