@@ -100,17 +100,8 @@
 </main>
 
 <section class="gallery">
-  <h2>已生成的平台变体（assets/icon/dist）</h2>
-  <div class="grid">
-    <figure><img src="dist/rein-icon.ios.svg" alt="iOS"><figcaption>iOS</figcaption></figure>
-    <figure><img src="dist/rein-icon.macos.svg" alt="macOS"><figcaption>macOS</figcaption></figure>
-    <figure><img src="dist/rein-icon.windows.svg" alt="Windows"><figcaption>Windows</figcaption></figure>
-    <figure><img src="dist/rein-icon.square.svg" alt="无裁切"><figcaption>无裁切</figcaption></figure>
-    <figure><img src="dist/rein-icon.android-circle.svg" alt="Android 圆形"><figcaption>Android 圆形</figcaption></figure>
-    <figure><img src="dist/rein-icon.android-squircle.svg" alt="Android 超椭圆"><figcaption>Android 超椭圆</figcaption></figure>
-    <figure><img src="layers/background.svg" alt="背景层"><figcaption>背景层</figcaption></figure>
-    <figure><img src="layers/content.svg" alt="内容层"><figcaption>内容层</figcaption></figure>
-  </div>
+  <h2>各平台预设（与 scripts/build-icon.mjs 输出一致）</h2>
+  <div class="grid" id="presets-gallery"></div>
 </section>
 
 <script src="preview.layers.js"></script>
@@ -288,6 +279,33 @@ for (const size of [128, 64, 32, 16]) {
 }
 
 const el = (id) => document.getElementById(id);
+
+const gallery = el("presets-gallery");
+const SVG_NS = "http://www.w3.org/2000/svg";
+function galleryFigure(label, build) {
+  const figure = document.createElement("figure");
+  figure.append(build(), document.createTextNode(label));
+  gallery.append(figure);
+}
+for (const preset of Object.values(PRESETS)) {
+  galleryFigure(preset.label, () => {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", `0 0 ${CANVAS} ${CANVAS}`);
+    svg.setAttribute("width", 112);
+    svg.setAttribute("height", 112);
+    createStage(svg).update({ ...state, shape: preset.shape, radius: preset.radius, smoothing: preset.smoothing, scale: preset.scale, inset: preset.inset, shadow: preset.shadow, contentRadius: preset.contentRadius ?? null });
+    return svg;
+  });
+}
+for (const [label, src] of [["背景层", "layers/background.svg"], ["内容层", "layers/content.svg"]]) {
+  galleryFigure(label, () => {
+    const img = document.createElement("img");
+    img.src = src;
+    img.alt = label;
+    return img;
+  });
+}
+
 function sync() {
   el("radius").value = state.radius;
   el("radius-out").textContent = state.radius;
