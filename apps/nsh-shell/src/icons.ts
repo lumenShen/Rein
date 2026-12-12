@@ -29,6 +29,16 @@ export const ICONS = {
   more: "M5.5 12h.01M12 12h.01M18.5 12h.01",
   grid: "M4 5h16v14H4zM4 10h16M4 15h16M10 5v14",
   bowl: "M4 11h16a8 8 0 01-16 0zM9 4c0 1.6 1 2.2 1 3.6M14 4c0 1.6 1 2.2 1 3.6",
+  // 哑铃：两侧配重片 + 中间横杠。
+  dumbbell: "M3 9v6M6 7v10M18 7v10M21 9v6M6 12h12",
+  // 心率卡的心形（描边）。
+  heart: "M12 20s-7-4.6-7-9.6A4.2 4.2 0 0112 7.6a4.2 4.2 0 017 2.8C19 15.4 12 20 12 20z",
+  // 完成一组的对勾。
+  check: "M5 12.5l4.5 4.5L19 7.5",
+  // 拖动排序的抓手：六个点。
+  grip: "M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01",
+  // 收起（向下）。
+  chevD: "M6 9l6 6 6-6",
 } as const;
 
 export type IconName = keyof typeof ICONS;

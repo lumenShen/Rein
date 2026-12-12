@@ -11,7 +11,13 @@ export interface SettingsDeviceView {
   readonly name: string;
   readonly platformLabel: string;
   readonly capsLabel: string;
-  readonly online: boolean;
+  /**
+   * 状态文字。服务端没有「在线」字段（只有 `last_seen_at` 与 `revoked_at`，且没有心跳），
+   * 所以这里显示能取证的状态（「已撤销 …」/「最近活动 …」），而不是猜一个在线/离线。
+   */
+  readonly statusLabel: string;
+  /** 状态色调：`ok` 可用、`warn` 已撤销。 */
+  readonly statusTone: "ok" | "warn";
 }
 
 export interface SettingsKeyValueView {
@@ -36,7 +42,16 @@ export type SettingsSectionView =
       readonly kind: "devices";
       readonly title: string;
       readonly note?: string;
+      /** 账号行的可见文字（短形式）；完整 id 在 `accountAriaLabel`。 */
+      readonly accountLabel?: string;
+      readonly accountAriaLabel?: string;
       readonly devices: readonly SettingsDeviceView[];
+      /** 读取失败：显示错误与重试，而不是「暂无设备」。 */
+      readonly error?: string;
+      /** 正在读取：与「已读到，但没有设备」区分。 */
+      readonly loading?: boolean;
+      /** 已读到但为空时的文案。 */
+      readonly emptyHint?: string;
     }
   | {
       readonly kind: "keyValues";
@@ -154,70 +169,140 @@ function CardFootnote(props: { readonly text?: string }) {
 function DevicesCard(props: {
   readonly section: () => DevicesSectionView;
   readonly narrow: boolean;
+  readonly onAction: (id: string) => void;
 }) {
   const section = () => props.section();
+  /** 行间分隔线：最后一行不加。 */
+  const rowStyle = (last: boolean) => ({
+    gap: 8,
+    paddingTop: 8,
+    paddingBottom: 8,
+    borderBottomWidth: last ? 0 : 1,
+    borderBottomColor: palette().separator,
+  });
   return (
     <View style={cardStyle(props.narrow)}>
       <CardHead title={section().title} note={section().note} narrow={props.narrow} />
-      <Each of={section().devices} key={(device) => device.id}>
-        {(device, index) => {
-          const last = () => index() === section().devices.length - 1;
-          return (
-            <View
-              class="flex-row justify-between"
+
+      {/* 账号行：可见文字是短形式，完整 id 放在 accessibilityLabel。
+          服务端没有邮箱字段，所以这里不显示任何邮箱——那是编出来的身份。 */}
+      <If when={section().accountLabel}>
+        {(label) => (
+          <View class="flex-row items-center justify-between" style={rowStyle(true)}>
+            <Text style={{ color: palette().label2, fontSize: 11 }}>账号</Text>
+            <Text
+              accessibilityLabel={section().accountAriaLabel ?? label()}
               style={{
-                gap: 8,
-                paddingTop: 8,
-                paddingBottom: 8,
-                borderBottomWidth: last() ? 0 : 1,
-                borderBottomColor: palette().separator,
+                color: palette().label1,
+                fontSize: props.narrow ? 13 : 12,
+                fontFamily: MONO_FONT,
+                flexShrink: 1,
+                minWidth: 0,
               }}
             >
-              <View class="flex-col" style={{ minWidth: 0 }}>
-                <Text style={{ color: palette().label1, fontSize: 13 }}>
-                  <Text style={{ fontWeight: 700 }}>{device().name}</Text>{" "}
-                  <Text style={{ color: palette().label2, fontSize: 11 }}>
-                    {`· ${device().platformLabel}`}
+              {label()}
+            </Text>
+          </View>
+        )}
+      </If>
+      <View style={{ height: 1, backgroundColor: palette().separator }} />
+
+      {/* 三种「没有设备行」的状态必须分开：读取失败 ≠ 正在读取 ≠ 真的没有设备。 */}
+      <If
+        when={section().error}
+        else={
+          <If
+            when={section().loading}
+            else={
+              <If
+                when={section().devices.length > 0}
+                else={
+                  <Text style={{ color: palette().label2, fontSize: 12, paddingTop: 8 }}>
+                    {section().emptyHint ?? "暂无设备"}
                   </Text>
-                </Text>
-                <Text style={{ color: palette().label2, fontSize: 11 }}>{device().capsLabel}</Text>
-              </View>
-              {/* 窄容器下状态胶囊整颗隐藏 */}
-              {props.narrow ? null : (
-                <View
-                  class="flex-row items-center"
-                  style={{
-                    height: 22,
-                    gap: 6,
-                    paddingLeft: 9,
-                    paddingRight: 9,
-                    borderRadius: 11,
-                    flexShrink: 0,
-                    backgroundColor: device().online ? palette().fill3 : palette().warningSoft,
+                }
+              >
+                <Each of={section().devices} key={(device) => device.id}>
+                  {(device, index) => {
+                    const last = () => index() === section().devices.length - 1;
+                    return (
+                      <View class="flex-row justify-between" style={rowStyle(last())}>
+                        <View class="flex-col" style={{ minWidth: 0 }}>
+                          <Text style={{ color: palette().label1, fontSize: 13 }}>
+                            <Text style={{ fontWeight: 700 }}>{device().name}</Text>{" "}
+                            <Text style={{ color: palette().label2, fontSize: 11 }}>
+                              {`· ${device().platformLabel}`}
+                            </Text>
+                          </Text>
+                          <Text style={{ color: palette().label2, fontSize: 11 }}>{device().capsLabel}</Text>
+                        </View>
+                        {/* 窄容器下状态胶囊整颗隐藏 */}
+                        {props.narrow ? null : (
+                          <View
+                            class="flex-row items-center"
+                            style={{
+                              height: 22,
+                              gap: 6,
+                              paddingLeft: 9,
+                              paddingRight: 9,
+                              borderRadius: 11,
+                              flexShrink: 0,
+                              backgroundColor:
+                                device().statusTone === "ok" ? palette().fill3 : palette().warningSoft,
+                            }}
+                          >
+                            <View
+                              style={{
+                                width: 7,
+                                height: 7,
+                                borderRadius: 4,
+                                backgroundColor:
+                                  device().statusTone === "ok" ? palette().success : palette().warning,
+                              }}
+                            />
+                            <Text
+                              style={{
+                                color:
+                                  device().statusTone === "ok" ? palette().label2 : palette().warning,
+                                fontSize: 11,
+                              }}
+                            >
+                              {device().statusLabel}
+                            </Text>
+                          </View>
+                        )}
+                      </View>
+                    );
                   }}
-                >
-                  <View
-                    style={{
-                      width: 7,
-                      height: 7,
-                      borderRadius: 4,
-                      backgroundColor: device().online ? palette().success : palette().warning,
-                    }}
-                  />
-                  <Text
-                    style={{
-                      color: device().online ? palette().label2 : palette().warning,
-                      fontSize: 11,
-                    }}
-                  >
-                    {device().online ? "在线" : "离线"}
-                  </Text>
-                </View>
-              )}
+                </Each>
+              </If>
+            }
+          >
+            <Text style={{ color: palette().label2, fontSize: 12, paddingTop: 8 }}>
+              正在读取设备列表…
+            </Text>
+          </If>
+        }
+      >
+        {(error) => (
+          <View class="flex-col" style={{ gap: 8, paddingTop: 8 }}>
+            <Text style={{ color: palette().warning, fontSize: 12 }}>{error()}</Text>
+            <Text style={{ color: palette().label2, fontSize: 11 }}>
+              这不代表「没有设备」：请求没有拿到结果。
+            </Text>
+            <View
+              role="button"
+              accessibilityLabel="重试读取设备列表"
+              onPress={() => props.onAction("settings-retry")}
+              class="flex-row items-center justify-center"
+              style={{ alignSelf: "flex-start", ...buttonStyle(props.narrow) }}
+              hoverStyle={{ backgroundColor: palette().fill2 }}
+            >
+              <Text style={{ color: palette().label1, fontSize: props.narrow ? 15 : 12 }}>重试</Text>
             </View>
-          );
-        }}
-      </Each>
+          </View>
+        )}
+      </If>
     </View>
   );
 }
@@ -399,7 +484,9 @@ function SettingsSection(props: {
   return (
     <View class="flex-col">
       <If when={asDevices(section())}>
-        {(devices) => <DevicesCard section={devices} narrow={props.narrow} />}
+        {(devices) => (
+          <DevicesCard section={devices} narrow={props.narrow} onAction={props.onAction} />
+        )}
       </If>
       <If when={asKeyValues(section())}>
         {(keyValues) => <KeyValuesCard section={keyValues} narrow={props.narrow} />}

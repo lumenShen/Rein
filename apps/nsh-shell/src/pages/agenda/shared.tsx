@@ -1,0 +1,184 @@
+// 日程子视图共用的样式与小组件。只依赖 NSH 与壳的 token，不含数据逻辑。
+
+import { Text, View } from "nsh";
+import type { AgendaChipView } from "./types";
+import { METRICS, palette, sourceColor } from "../../theme";
+
+export const GLASS_BLUR = "saturate(180%) blur(24px)";
+
+export const MONO_FONT = "SF Mono, Cascadia Mono, Consolas, monospace";
+
+/** NSH 的长度只接受 `number | \`${number}%\``，把布局换算出的百分比写成字符串。 */
+export function percent(value: number): `${number}%` {
+  return `${value}%` as `${number}%`;
+}
+
+export function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+/** `.rein-card`：桌面是填充底 + 0.5px 描边，窄容器是玻璃材质。 */
+export function cardStyle(narrow: boolean) {
+  const c = palette();
+  return narrow
+    ? {
+        padding: 14,
+        borderRadius: 16,
+        backgroundColor: c.glassBg,
+        boxShadow: c.hairlineShadow,
+        backdropFilter: GLASS_BLUR,
+      }
+    : {
+        padding: 12,
+        borderRadius: METRICS.radiusCard,
+        backgroundColor: c.fill1,
+        boxShadow: `0 0 0 0.5px ${c.separator}`,
+      };
+}
+
+/** `.rein-item .rein-flag`：冲突 / 建议 角标。 */
+export function ItemFlag(props: {
+  readonly tone: "danger" | "accent";
+  readonly color: () => string;
+  readonly label: string;
+  readonly pushRight: boolean;
+}) {
+  const c = () => palette();
+  return (
+    <View
+      class="flex-row items-center"
+      style={{
+        height: 14,
+        paddingLeft: 5,
+        paddingRight: 5,
+        borderRadius: 4,
+        flexShrink: 0,
+        marginLeft: props.pushRight ? "auto" : 0,
+        backgroundColor: props.tone === "danger" ? c().danger : props.color(),
+      }}
+    >
+      <Text style={{ color: "#ffffff", fontSize: 9, fontWeight: 600 }}>{props.label}</Text>
+    </View>
+  );
+}
+
+/** `.rein-badge` + `.rein-swatch`：来源 / 冲突 / 建议 胶囊。 */
+export function AgendaChip(props: {
+  readonly chip: () => AgendaChipView;
+  readonly narrow: () => boolean;
+}) {
+  const c = () => palette();
+  const chip = () => props.chip();
+  const colors = () => {
+    const tone = chip().tone;
+    if (tone === "danger") return { bg: c().dangerSoft, fg: c().danger };
+    if (tone === "accent") return { bg: c().accentSoft, fg: c().accent };
+    if (tone === "warn") return { bg: c().warningSoft, fg: c().warning };
+    return { bg: c().fill4, fg: c().label2 };
+  };
+  return (
+    <View
+      class="flex-row items-center"
+      style={{
+        height: props.narrow() ? 22 : 16,
+        gap: 5,
+        paddingLeft: props.narrow() ? 9 : 6,
+        paddingRight: props.narrow() ? 9 : 6,
+        borderRadius: 999,
+        backgroundColor: colors().bg,
+      }}
+    >
+      {chip().sourceId ? (
+        <View
+          style={{
+            width: 6,
+            height: 6,
+            borderRadius: 3,
+            flexShrink: 0,
+            backgroundColor: sourceColor(chip().sourceId!, c()),
+          }}
+        />
+      ) : null}
+      <Text style={{ color: colors().fg, fontSize: props.narrow() ? 12 : 10 }}>{chip().label}</Text>
+    </View>
+  );
+}
+
+/** 来源小圆点。 */
+export function SourceDot(props: { readonly sourceId: string; readonly size?: number }) {
+  const c = () => palette();
+  const size = props.size ?? 6;
+  return (
+    <View
+      style={{
+        width: size,
+        height: size,
+        borderRadius: size / 2,
+        flexShrink: 0,
+        backgroundColor: sourceColor(props.sourceId, c()),
+      }}
+    />
+  );
+}
+
+/** 空态文案。 */
+export function EmptyHint(props: { readonly text: string; readonly narrow: boolean }) {
+  const c = () => palette();
+  return (
+    <View
+      style={{
+        paddingTop: props.narrow ? 24 : 18,
+        paddingBottom: props.narrow ? 24 : 18,
+        paddingLeft: 12,
+        paddingRight: 12,
+      }}
+    >
+      <Text
+        style={{
+          color: c().label2,
+          fontSize: props.narrow ? 13 : 12,
+          textAlign: "center",
+        }}
+      >
+        {props.text}
+      </Text>
+    </View>
+  );
+}
+
+/** 胶囊按钮：视角与布局切换共用。 */
+export function PillButton(props: {
+  readonly label: string;
+  readonly active: boolean;
+  readonly narrow: boolean;
+  readonly onPress: () => void;
+}) {
+  const c = () => palette();
+  return (
+    <View
+      role="button"
+      accessibilityState={{ pressed: props.active }}
+      onPress={props.onPress}
+      class="items-center justify-center"
+      style={{
+        height: props.narrow ? 28 : 24,
+        paddingLeft: props.narrow ? 11 : 9,
+        paddingRight: props.narrow ? 11 : 9,
+        borderRadius: 999,
+        backgroundColor: props.active ? c().ctlBg : "transparent",
+        boxShadow: props.active ? c().ctlShadow : undefined,
+      }}
+      hoverStyle={{ backgroundColor: props.active ? c().ctlBg : c().fill3 }}
+    >
+      <Text
+        style={{
+          color: props.active ? c().label1 : c().label2,
+          fontSize: props.narrow ? 12 : 11,
+          fontWeight: props.active ? 600 : 400,
+        }}
+      >
+        {props.label}
+      </Text>
+    </View>
+  );
+}

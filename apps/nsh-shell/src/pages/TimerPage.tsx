@@ -10,6 +10,64 @@ import { METRICS, palette } from "../theme";
 export type TimerStatus = "idle" | "running" | "paused";
 export type TimerCommand = "start" | "pause" | "resume" | "skip" | "reset";
 
+/** 计划条里的一段：专注或休息，宽度按**时长**等比（不是按颗数均分）。 */
+export interface TimerPlanSegment {
+  readonly kind: "focus" | "break";
+  /** 长休（`kind === "break"` 时才有意义），只用不同色阶区分。 */
+  readonly long: boolean;
+  /** 占计划条总宽度的百分比。 */
+  readonly widthPercent: number;
+}
+
+/**
+ * 「安排专注」的视图模型（由 `demo/plan.ts` 从 `GET /v1/timer/plan` 投影）。
+ *
+ * 页面不自己算颗数、末颗时长或结束时刻：那套规则在 `rein_domain::focus`，服务端算完
+ * 再传下来。页面只负责把数字排成一句话和一条条。
+ */
+export interface TimerPlanView {
+  /** 智能排程的情形：`ongoing` / `gap` / `fallback`；到点与按颗数为 `null`。 */
+  readonly kind: string | null;
+  /** 情形的中文说明；没有情形时为 `null`。 */
+  readonly kindLabel: string | null;
+  /** 颗数；`0` = 排不出来（可用时间不足一颗末颗）。 */
+  readonly rounds: number;
+  readonly focusMin: number;
+  readonly breakMin: number;
+  /** 末颗被缩短后的分钟数；没有缩短为 `null`。 */
+  readonly lastFocusMin: number | null;
+  /** 预计结束（本地 `HH:mm`）；排不出来时为 `null`。 */
+  readonly endsAtLabel: string | null;
+  /** 目标截止时刻（本地 `HH:mm`）；兜底为 `null`。 */
+  readonly deadlineLabel: string | null;
+  /** 进行中的条目（`ongoing` 才有）。 */
+  readonly chosenTitle: string | null;
+  /** 下一个条目（`gap` 才有）。 */
+  readonly nextTitle: string | null;
+  /** 逐颗明细，例如 `25 + 5 · 25 + 5 · 15`。 */
+  readonly breakdown: string;
+  /** 一句话摘要，例如 `共 3 颗 · 专注 25 · 休息 5 · 末颗 15`。 */
+  readonly summary: string;
+  readonly segments: readonly TimerPlanSegment[];
+}
+
+/** 没有计划时的占位：让渲染路径不必处理 `null`，也不会显示任何假数字。 */
+const EMPTY_PLAN: TimerPlanView = {
+  kind: null,
+  kindLabel: null,
+  rounds: 0,
+  focusMin: 0,
+  breakMin: 0,
+  lastFocusMin: null,
+  endsAtLabel: null,
+  deadlineLabel: null,
+  chosenTitle: null,
+  nextTitle: null,
+  breakdown: "",
+  summary: "",
+  segments: [],
+};
+
 export interface TimerPageProps {
   readonly modeLabel: string;
   readonly status: TimerStatus;
@@ -22,6 +80,8 @@ export interface TimerPageProps {
   readonly cycles: number;
   readonly configLabel: string;
   readonly footnote?: string;
+  /** 「安排专注」预览；`null` / 缺省表示还没拿到计划（不显示假数字）。 */
+  readonly plan?: TimerPlanView | null;
   readonly onCommand: (command: TimerCommand) => void;
   /** 窄窗口（< 820pt）：切到 theme.css 里 @container shell 的手机悬浮式度量 */
   readonly narrow?: boolean;
@@ -73,6 +133,8 @@ function cardStyle(narrow: boolean) {
 export function TimerPage(props: TimerPageProps) {
   const c = () => palette();
   const narrow = () => props.narrow === true;
+  /** 计划视图：缺省用空占位，渲染路径不必每一步都判空（空占位不会显示任何假数字）。 */
+  const plan = (): TimerPlanView => props.plan ?? EMPTY_PLAN;
   const size = () => ringSize(narrow());
   const scale = () => size() / RING_VIEWBOX;
 
@@ -260,6 +322,75 @@ export function TimerPage(props: TimerPageProps) {
           {props.configLabel}
         </Text>
       </View>
+
+      {/*
+        安排专注：排几颗、末颗多长、几点结束。
+
+        只在**空闲**时显示 —— 计时中用户看的是倒计时，把「如果现在开始」排在下面只会分心。
+        数据来自 `GET /v1/timer/plan`，页面不自己算：算一份在这里，就会与服务端排出来的
+        颗数不一致（规则在 `rein_domain::focus`）。
+      */}
+      <If when={props.status === "idle" && plan().rounds > 0}>
+        <View style={cardStyle(narrow())} accessibilityLabel="安排专注">
+          <View class="flex-row items-baseline justify-between">
+            <Text style={{ color: c().label1, fontSize: 13, fontWeight: "600" }}>安排专注</Text>
+            <Text style={{ color: c().label2, fontSize: 11 }}>{plan().summary}</Text>
+          </View>
+
+          {/* 计划条：宽度按时长等比，专注与休息才看得出「这一颗比那颗长多少」。 */}
+          <View
+            class="flex-row items-center"
+            accessibilityElementsHidden
+            style={{ height: 8, marginTop: 10, borderRadius: 4, overflow: "hidden", gap: 2 }}
+          >
+            <Each of={plan().segments}>
+              {(segment) => (
+                <View
+                  style={{
+                    width: `${segment().widthPercent}%`,
+                    height: 8,
+                    backgroundColor: segment().kind === "focus" ? c().accent : c().fill4,
+                    opacity: segment().long ? 0.55 : 1,
+                  }}
+                />
+              )}
+            </Each>
+          </View>
+
+          <View class="flex-row items-center justify-between" style={{ marginTop: 8 }}>
+            <Text style={{ color: c().label2, fontSize: 11, fontVariant: ["tabular-nums"] }}>
+              {plan().breakdown}
+            </Text>
+            <Text style={{ color: c().label2, fontSize: 11, fontVariant: ["tabular-nums"] }}>
+              {plan().endsAtLabel === null ? "" : `预计 ${plan().endsAtLabel} 结束`}
+            </Text>
+          </View>
+
+          <If when={plan().chosenTitle !== null}>
+            <Text style={{ color: c().label1, fontSize: 11, marginTop: 6 }}>
+              {`在做：${plan().chosenTitle ?? ""}`}
+            </Text>
+          </If>
+
+          <If when={plan().nextTitle !== null}>
+            <Text style={{ color: c().label1, fontSize: 11, marginTop: 6 }}>
+              {`接下来：${plan().nextTitle ?? ""}`}
+              {plan().deadlineLabel === null ? "" : `（${plan().deadlineLabel} 收手）`}
+            </Text>
+          </If>
+
+          <If when={plan().kindLabel !== null}>
+            <Text style={{ color: c().label2, fontSize: 11, marginTop: 6 }}>
+              {plan().kindLabel ?? ""}
+            </Text>
+          </If>
+        </View>
+      </If>
+
+      {/* 排不出来时只说一句：不画空条、也不显示「共 0 颗」。 */}
+      <If when={props.status === "idle" && plan().rounds === 0 && plan().summary.length > 0}>
+        <Text style={{ color: c().label2, fontSize: 11 }}>{plan().summary}</Text>
+      </If>
 
       <If when={props.footnote}>
         <Text style={{ color: c().label2, fontSize: 11 }}>{props.footnote}</Text>

@@ -27,6 +27,13 @@ export interface PluginDetailView {
   readonly active: boolean;
   readonly states: readonly PluginStateView[];
   readonly capabilities: readonly PluginCapabilityView[];
+  /**
+   * 这个来源实际产生了什么。
+   *
+   * 删掉假数据后这块是空的，插件页看起来像没做完（用户 2026-12-11 指着空白问）。
+   * 这里的每一项都能从条目本身算出来。
+   */
+  readonly usage: readonly { readonly label: string; readonly value: string }[];
 }
 
 export interface HostApiCallView {
@@ -45,7 +52,13 @@ export interface PluginsPageProps {
   readonly detail: PluginDetailView;
   readonly hostApiDemo?: HostApiDemoView;
   readonly footnote?: string;
-  readonly onToggleState: (pluginId: string, key: "enabled" | "entitled") => void;
+  /**
+   * 可选：没有它就不渲染「启用/停用」「授予/撤销授权」两个按钮。
+   *
+   * 服务端目前没有插件启用状态与授权的持久化，传进来一个空实现的回调
+   * 等于给用户一个点了没反应的按钮——那比不显示更糟。
+   */
+  readonly onToggleState?: (pluginId: string, key: "enabled" | "entitled") => void;
   readonly onHostApiCall?: (id: string) => void;
   /** 窄窗口：卡片变玻璃材质，标题/徽标/按钮放大 */
   readonly narrow?: boolean;
@@ -170,6 +183,24 @@ export function PluginsPage(props: PluginsPageProps) {
         </View>
 
         <View class="flex-row" style={{ flexWrap: "wrap", gap: 4 }}>
+          {detail().usage.length === 0 ? null : (
+            <View class="flex-col" style={{ gap: 6 }}>
+              <Text style={{ color: palette().label3, fontSize: 11 }}>使用情况</Text>
+              <Each of={detail().usage} key={(row) => row.label}>
+                {(row) => (
+                  <View class="flex-row" style={{ gap: 10 }}>
+                    <Text style={{ color: palette().label3, fontSize: 12, width: 72 }}>
+                      {row().label}
+                    </Text>
+                    <Text style={{ color: palette().label1, fontSize: 12, flex: 1 }}>
+                      {row().value}
+                    </Text>
+                  </View>
+                )}
+              </Each>
+            </View>
+          )}
+
           <Each of={detail().capabilities} key={(capability) => capability.label}>
             {(capability) => (
               <View
@@ -198,11 +229,12 @@ export function PluginsPage(props: PluginsPageProps) {
           </Each>
         </View>
 
+      {props.onToggleState ? (
         <View class="flex-row" style={{ flexWrap: "wrap", gap: 8, marginTop: 12 }}>
           <View
             role="button"
             accessibilityLabel={detail().states.find((state) => state.key === "enabled")?.on ? "停用" : "启用"}
-            onPress={() => props.onToggleState(detail().id, "enabled")}
+            onPress={() => props.onToggleState?.(detail().id, "enabled")}
             class="flex-row items-center justify-center"
             style={buttonStyle(narrow())}
             hoverStyle={{ backgroundColor: palette().fill2 }}
@@ -216,7 +248,7 @@ export function PluginsPage(props: PluginsPageProps) {
             accessibilityLabel={
               detail().states.find((state) => state.key === "entitled")?.on ? "撤销账号授权" : "授予账号授权"
             }
-            onPress={() => props.onToggleState(detail().id, "entitled")}
+            onPress={() => props.onToggleState?.(detail().id, "entitled")}
             class="flex-row items-center justify-center"
             style={buttonStyle(narrow())}
             hoverStyle={{ backgroundColor: palette().fill2 }}
@@ -226,6 +258,7 @@ export function PluginsPage(props: PluginsPageProps) {
             </Text>
           </View>
         </View>
+      ) : null}
       </View>
 
       <If when={props.hostApiDemo}>

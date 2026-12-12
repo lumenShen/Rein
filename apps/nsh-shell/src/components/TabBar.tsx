@@ -6,6 +6,7 @@ import { Icon } from "./Icon";
 import { splitTabs, overflowCurrent } from "../nav";
 import type { ShellNavItem } from "../nav";
 import { METRICS, palette } from "../theme";
+import { homeBarSlot } from "../lib/systemBars";
 import type { TabBarView } from "../view";
 
 export interface TabBarProps {
@@ -83,7 +84,8 @@ export function TabBar(props: TabBarProps) {
         position: "absolute",
         left: 0,
         right: 0,
-        bottom: 0,
+        // 让出手势条 / 导航栏：玻璃条压在系统横条上既难看也不好按。
+        bottom: homeBarSlot(),
         zIndex: 6,
         gap: METRICS.tabGap,
         paddingLeft: METRICS.tabMarginX,
@@ -185,7 +187,7 @@ export function MorePanel(props: MorePanelProps) {
         style={{
           position: "absolute",
           right: props.rightInset,
-          bottom: METRICS.tabBarH + props.dockHeight + 8,
+          bottom: METRICS.tabBarH + homeBarSlot() + props.dockHeight + 8,
           zIndex: 8,
           width: METRICS.moreW,
           maxHeight: "70%",

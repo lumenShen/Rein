@@ -2,7 +2,7 @@
 // 窄窗口下切到「列表屏 ↔ 详情屏」与悬浮式 Tab Bar、常驻 AI 输入框。
 // 壳按视图模型渲染并把交互上抛；数据投影、权限判断与路由解析由宿主/适配层负责。
 
-import { Canvas, Scroll, Text, View, signal, windowSize } from "nsh";
+import { Canvas, Scroll, Text, View, computed, signal, windowSize } from "nsh";
 import type { JSX } from "nsh";
 import { Rail } from "./components/Rail";
 import { Toolbar } from "./components/Toolbar";
@@ -13,6 +13,14 @@ import { HistPanel, Inspector } from "./components/Panels";
 import { buildToolbarView } from "./toolbar";
 import type { ToolbarInput } from "./toolbar";
 import { METRICS, NARROW_BREAK, palette } from "./theme";
+import {
+  homeBarSlot,
+  keyboardLift,
+  showsMockHomeBar,
+  showsMockStatusBar,
+  sideInsets,
+  statusBarSlot,
+} from "./lib/systemBars";
 import type {
   AiDockView,
   HistPanelView,
@@ -61,11 +69,21 @@ export interface AppShellProps {
   readonly moreOpen: boolean;
   readonly toolbar: ToolbarInput;
   readonly list: ListView;
+  /** 列表顶部的自定义区块（健身页的肌肉热力图）。 */
+  readonly listHeader?: unknown;
   readonly tabbar: TabBarView;
   readonly dock: AiDockView;
   readonly hist: HistPanelView;
   readonly inspector?: InspectorView;
   readonly inspectorContent?: JSX.Element;
+  /**
+   * 窄屏底部、Tab Bar 之上的一行悬浮操作（目前只给日程放视角切换）。
+   *
+   * 视角切换是日程页最高频的操作：放页面顶部时拇指够不到，所以由壳把它放到
+   * 底部第二行（常驻输入区启用时是第三行）。传 JSX 而不是数据：这一行是页面自己的
+   * 交互，壳只负责把它摆在正确的位置并让出内容区的底部内边距。
+   */
+  readonly bottomBar?: JSX.Element;
   readonly actions: ShellActions;
   /** 当前路由页面（由 RoutesView 产出） */
   readonly children?: JSX.Element;
@@ -107,19 +125,60 @@ export function AppShell(props: AppShellProps) {
   const c = () => palette();
   /** 常驻输入区布局后的高度：收纳面板的底边要落在它之上 8px */
   const dockHeight = signal(56);
-  const narrow = () => windowSize().width <= NARROW_BREAK;
-  const toolbarView = () => ({ ...buildToolbarView(props.toolbar), sync: props.sync });
+  /**
+   * 断点与阈值一律走 `computed`：窗口尺寸每帧都在变，但这些值只在跨过阈值时才变。
+   * 直接读 `windowSize()` 会让所有读它的 getter 每帧重跑——它们创建的元素会被整棵重建，
+   * 拖动窗口边缘时每一帧都在重新挂载页面。
+   */
+  const narrow = computed(() => windowSize().width <= NARROW_BREAK);
   const showList = () => props.page !== "ai";
   const leftInset = () =>
     (props.railCollapsed ? METRICS.railCollapsedW : METRICS.railW) + (showList() ? METRICS.listW : 0);
   /** 主内容列宽度：Scroll 的内容宽度不受视口约束，必须显式给出；窄屏下 rail/list 不占位 */
   const contentWidth = () =>
     Math.max(0, windowSize().width - (narrow() ? 0 : leftInset()));
+  /** 日程工具栏要放 5 个视角分段；默认 1280 窗口下把同步胶囊让给标题。 */
+  const toolbarSync = computed(() =>
+    props.toolbar.page === "agenda" && contentWidth() < 900 ? undefined : props.sync,
+  );
+  const toolbarView = () => ({
+    ...buildToolbarView(props.toolbar),
+    sync: toolbarSync(),
+  });
+  /**
+   * 底部悬浮行的落点：Tab Bar 之上；常驻输入区启用时再让出它的高度与 8px 间距。
+   * 输入区没启用时它就是底部第二行，启用时是第三行——两种都够得着。
+   */
+  const bottomBarInset = () =>
+    METRICS.tabBarH + homeBarSlot() + (props.dock.enabled ? dockHeight() + 8 : 0);
+  /**
+   * 底部叠起来的浮层总高：Tab Bar + 系统手势条让位 + 常驻输入区 + 悬浮行。
+   * 内容区底部内边距按它让位，否则最后一行内容会被压在玻璃条底下——
+   * 输入区启用时原来只让了 96（只算了 Tab Bar），本来就少了一条输入区的高度。
+   */
+  const bottomStackHeight = () =>
+    METRICS.tabBarH +
+    (props.dock.enabled ? dockHeight() : 0) +
+    (props.bottomBar ? METRICS.periodBarH + 8 : 0);
+  /**
+   * 内容区底部内边距：键盘打开时按键盘让位（它盖住的比浮层还多），
+   * 否则按浮层栈让位。少了这一条，点开输入框后最后一行内容就再也滚不出来。
+   */
+  const contentBottomInset = () => Math.max(bottomStackHeight(), keyboardLift()) + 16;
 
-  const content = () => (
+  // 主内容列只创建一次：宽度这类逐帧变化的值走属性表达式（只改样式，不重建子树）。
+  const content = (
     <View
       class="flex-col"
-      style={{ flexGrow: 1, minWidth: 0, minHeight: 0, backgroundColor: c().winBg }}
+      style={{
+        flexGrow: 1,
+        minWidth: 0,
+        minHeight: 0,
+        // 手机：什么都不铺，让窗口渐变直接露出来（原本这里是 `winBg`，渐变的顶色
+        // 只在状态栏那条 44px 里看得见，等于没落地）。
+        // 桌面：铺一层半透明白当「内容面」，渐变透上来但压到不抢戏的强度。
+        backgroundColor: narrow() ? "transparent" : c().contentBg,
+      }}
     >
       <Toolbar
         view={toolbarView()}
@@ -152,15 +211,15 @@ export function AppShell(props: AppShellProps) {
         <Scroll class="flex-1">
           <View
             style={
-              narrow()
-                ? {
-                    width: contentWidth(),
-                    boxSizing: "border-box",
-                    paddingLeft: 16,
-                    paddingRight: 16,
-                    paddingTop: 104,
-                    paddingBottom: 96,
-                  }
+            narrow()
+              ? {
+                  width: contentWidth(),
+                  boxSizing: "border-box",
+                  paddingLeft: 16,
+                  paddingRight: 16,
+                  paddingTop: 104,
+                  paddingBottom: contentBottomInset(),
+                }
                 : {
                     width: contentWidth(),
                     boxSizing: "border-box",
@@ -198,11 +257,21 @@ export function AppShell(props: AppShellProps) {
     <View
       class="flex-1 flex-col"
       style={{
-        backgroundColor: narrow() ? undefined : c().winBg,
-        backgroundImage: narrow() ? c().iosBg : undefined,
+        // 窗口底只有一块渐变：手机用 `appBg`，桌面用同色相加宽一档的 `deskBg`；
+        // 三栏都是叠在它上面的材质，`winBg` 只作渐变不可用时的兜底色。
+        backgroundColor: c().winBg,
+        backgroundImage: narrow() ? c().appBg : c().deskBg,
+        // 横屏挖孔 / 圆角：渐变仍然铺满屏幕，浮层与三栏整体让位。
+        paddingLeft: sideInsets().left,
+        paddingRight: sideInsets().right,
       }}
     >
-      {narrow() ? (
+      {/*
+        状态栏：手机由系统画（真实时钟、信号、电量，图标颜色随外观切换），
+        壳只让出安全区那一条；桌面/网页没有系统状态栏，才自绘原型里的那一条。
+        两者都画就是截图里那种「两个时钟叠在一起」。
+      */}
+      {narrow() && showsMockStatusBar() ? (
         <View
           class="flex-row items-center justify-between"
           style={{
@@ -217,8 +286,18 @@ export function AppShell(props: AppShellProps) {
           <StatusIcons />
         </View>
       ) : null}
+      {/* 系统状态栏的安全区空行：窄屏、宽屏（横屏三栏）都要，否则内容钻到时钟底下。 */}
+      {showsMockStatusBar() ? null : <View style={{ height: statusBarSlot() }} />}
 
-      <View class="flex-row" style={{ flexGrow: 1, minHeight: 0 }}>
+      {/*
+        页面区：整体让出底部手势条 / 导航栏。桌面三栏与窄屏页面都走这里，
+        否则侧栏最下面的账号行、列表最后一张卡会被系统横条压住。
+        铺满屏幕的渐变在根节点上，所以让位不影响沉浸。
+      */}
+      <View
+        class="flex-row"
+        style={{ flexGrow: 1, minHeight: 0, paddingBottom: homeBarSlot() }}
+      >
         {narrow() ? null : (
           <Rail
             groups={props.navGroups}
@@ -245,6 +324,8 @@ export function AppShell(props: AppShellProps) {
                   view={props.list}
                   searchQuery={props.searchQuery}
                   narrow
+                  header={props.listHeader}
+                  narrowBottomInset={contentBottomInset()}
                   onSearchChange={props.actions.onSearchChange}
                   onRow={props.actions.onListRow}
                 />
@@ -257,12 +338,13 @@ export function AppShell(props: AppShellProps) {
                 view={props.list}
                 searchQuery={props.searchQuery}
                 narrow={false}
+                header={props.listHeader}
                 onSearchChange={props.actions.onSearchChange}
                 onRow={props.actions.onListRow}
               />
             )
             : null}
-        {narrow() && props.pane === "list" ? null : content()}
+        {narrow() && props.pane === "list" ? null : content}
       </View>
 
       <AiDock
@@ -275,6 +357,42 @@ export function AppShell(props: AppShellProps) {
         onStop={props.actions.onStopRun}
         onDockHeight={(height) => dockHeight.set(height)}
       />
+
+      {/* 键盘打开时这一行让给输入框：它本来就在底部第三行，抬到键盘上会压住输入区。 */}
+      {narrow() && props.bottomBar && keyboardLift() === 0 ? (
+        <View
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            bottom: bottomBarInset(),
+            zIndex: 6,
+            paddingLeft: METRICS.tabMarginX,
+            paddingRight: METRICS.tabMarginX,
+            pointerEvents: "none",
+          }}
+        >
+          {props.bottomBar}
+        </View>
+      ) : null}
+
+      {/* 底部渐隐：内容滚到下面时先淡出，再从玻璃条上面穿过时不会露出文字与网格。 */}
+      {narrow() ? (
+        <View
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            bottom: 0,
+            // 渐隐要盖到屏幕最底：浮层栈之外再加手势条让位，
+            // 否则手势条那一带会露出没被淡出的内容。
+            height: bottomStackHeight() + homeBarSlot() + 28,
+            zIndex: 5,
+            pointerEvents: "none",
+            backgroundImage: `linear-gradient(180deg, rgba(0,0,0,0) 0%, ${c().appBgEnd} 58%)`,
+          }}
+        />
+      ) : null}
 
       {narrow() ? (
         <TabBar
@@ -300,7 +418,11 @@ export function AppShell(props: AppShellProps) {
         />
       ) : null}
 
-      {narrow() ? (
+      {/*
+        底部横条：手机上有系统手势条，壳不再自绘（画了就是两条）；
+        桌面/网页预览里保留这一条代表 home indicator。
+      */}
+      {narrow() && showsMockHomeBar() ? (
         <View
           class="items-center"
           style={{

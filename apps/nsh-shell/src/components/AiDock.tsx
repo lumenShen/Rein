@@ -5,6 +5,7 @@ import { Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "./Icon";
 import { METRICS, palette } from "../theme";
+import { homeBarSlot, keyboardLift } from "../lib/systemBars";
 import type { AiDockView } from "../view";
 
 export interface AiDockProps {
@@ -39,7 +40,8 @@ export function AiDock(props: AiDockProps) {
                 position: "absolute",
                 left: 0,
                 right: 0,
-                bottom: METRICS.tabBarH,
+                // 键盘打开时贴着键盘顶，否则落在 Tab Bar 之上（并让出手势条）
+                bottom: keyboardLift() > 0 ? keyboardLift() : METRICS.tabBarH + homeBarSlot(),
                 zIndex: 6,
                 gap: 6,
                 paddingLeft: 12,
@@ -50,7 +52,8 @@ export function AiDock(props: AiDockProps) {
                 position: "absolute",
                 left: props.leftInset,
                 right: 0,
-                bottom: 0,
+                // 桌面布局（含手机横屏）也要让出系统横条；键盘打开时贴键盘顶。
+                bottom: Math.max(keyboardLift(), homeBarSlot()),
                 zIndex: 6,
                 gap: 8,
                 paddingLeft: 20,

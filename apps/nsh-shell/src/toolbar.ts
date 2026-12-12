@@ -10,6 +10,7 @@ import type {
   ToolbarSegmentedView,
   ToolbarView,
 } from "./view";
+import type { AgendaScale } from "./pages/agenda/types";
 
 export interface ToolbarInput {
   /** 壳级路由标识；演示标签（课表 / 营养等占位页）不在 ShellPageId 里 */
@@ -19,6 +20,9 @@ export interface ToolbarInput {
   readonly narrow: boolean;
   readonly navLabel: string;
   readonly dateLabel: string;
+  readonly agendaView: AgendaScale;
+  /** 桌面内容列偏窄：视角切换移到页面内，工具栏只留标题与新建。 */
+  readonly agendaCompact: boolean;
   readonly searchQuery: string;
   readonly mobileSearchOpen: boolean;
   readonly aiHistoryOpen: boolean;
@@ -31,6 +35,9 @@ export interface ToolbarInput {
 
 const SEARCH_PLACEHOLDER: Record<ShellPageId, string> = {
   agenda: "搜索日程",
+  fitness: "搜索训练",
+  "fitness-all": "搜索训练",
+  nutrition: "搜索餐次",
   ai: "搜索会话",
   timer: "搜索预设",
   plugins: "搜索插件",
@@ -38,6 +45,7 @@ const SEARCH_PLACEHOLDER: Record<ShellPageId, string> = {
 };
 
 const PROTOTYPE_ONLY = "原型未实现";
+const WRITE_PENDING = "写路径待接入";
 
 function timerPrimary(status: ToolbarInput["timerStatus"]): ToolbarButtonView {
   if (status === "running") return { id: "timer:pause", icon: "pause", label: "暂停", variant: "primary" };
@@ -73,22 +81,45 @@ export function buildToolbarView(input: ToolbarInput): ToolbarView {
   if (listMode) {
     title = input.navLabel;
   } else if (page === "agenda") {
+    const prevLabel =
+      input.agendaView === "week"
+        ? "上一周"
+        : input.agendaView === "month"
+          ? "上个月"
+          : input.agendaView === "browse"
+            ? "往前 10 天"
+            : "前一天";
+    const nextLabel =
+      input.agendaView === "week"
+        ? "下一周"
+        : input.agendaView === "month"
+          ? "下个月"
+          : input.agendaView === "browse"
+            ? "往后 10 天"
+            : "后一天";
     lead = [
-      { id: "prevDay", icon: "chevL", ariaLabel: "前一天" },
+      { id: "prevPeriod", icon: "chevL", ariaLabel: prevLabel, title: prevLabel },
       { id: "today", label: "今天" },
-      { id: "nextDay", icon: "chevR", ariaLabel: "后一天" },
+      { id: "nextPeriod", icon: "chevR", ariaLabel: nextLabel, title: nextLabel },
     ];
     title = input.dateLabel;
-    toolSegments = {
-      ariaLabel: "时间尺度",
-      items: [
-        { id: "scale:day", label: "日", pressed: true },
-        { id: "scale:week", label: "周", disabled: true, title: PROTOTYPE_ONLY },
-        { id: "scale:month", label: "月", disabled: true, title: PROTOTYPE_ONLY },
-      ],
-    };
-    search = { placeholder, value: input.searchQuery };
-    tools = [{ id: "newAgenda", icon: "plus", label: "新建日程", variant: "primary", disabled: true, title: PROTOTYPE_ONLY }];
+    tools = [{ id: "newAgenda", icon: "plus", label: "新建日程", variant: "primary", title: "新建一条日程（写入服务端）" }];
+    if (input.agendaCompact) {
+      /* 中等宽度：页内 PeriodSwitch 承担前后翻页与视角切换。 */
+      lead = [];
+    } else {
+      toolSegments = {
+        ariaLabel: "日程视角",
+        items: [
+          { id: "scale:day", label: "日", pressed: input.agendaView === "day" },
+          { id: "scale:week", label: "周", pressed: input.agendaView === "week" },
+          { id: "scale:month", label: "月", pressed: input.agendaView === "month" },
+          { id: "scale:quadrant", label: "四象限", pressed: input.agendaView === "quadrant" },
+          { id: "scale:browse", label: "浏览", pressed: input.agendaView === "browse" },
+        ],
+      };
+      search = { placeholder, value: input.searchQuery };
+    }
   } else if (page === "ai") {
     /* 顶部只有两个入口：左设置、右历史记录搜索。没有会话切换。 */
     title = "AI";
@@ -127,7 +158,16 @@ export function buildToolbarView(input: ToolbarInput): ToolbarView {
     if (listMode) tools = [];
     else if (page === "agenda") {
       lead = [];
-      tools = [{ id: "newAgenda", icon: "plus", variant: "primary", disabled: true, title: PROTOTYPE_ONLY }];
+      // 窄屏只画图标，所以必须给无障碍名：否则读屏与自动化都认不出这颗加号。
+      tools = [
+        {
+          id: "newAgenda",
+          icon: "plus",
+          variant: "primary",
+          ariaLabel: "新建日程",
+          title: "新建一条日程（写入服务端）",
+        },
+      ];
     } else if (page === "ai") {
       tools = [{ id: "aiHistory", icon: "history", pressed: input.aiHistoryOpen, ariaLabel: "历史记录搜索" }];
     } else if (page === "plugins") {
@@ -144,9 +184,10 @@ export function buildToolbarView(input: ToolbarInput): ToolbarView {
     }
   }
 
-  /* 详情屏返回胶囊：桌面不生成；AI 是会话根，也不需要返回 */
+  /* 详情屏返回胶囊：桌面不生成；AI 是会话根，也不需要返回。
+     窄屏日程同理：它的根屏就是视角页，清单屏只在搜索时出现，没有可返回的父屏。 */
   const back: ToolbarButtonView[] =
-    listMode || !narrow || page === "ai"
+    listMode || !narrow || page === "ai" || page === "agenda"
       ? []
       : [{ id: "backToList", icon: "chevL", label: input.navLabel, variant: "back" }];
 

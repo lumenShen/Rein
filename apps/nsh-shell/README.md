@@ -4,7 +4,7 @@
 
 ## 职责
 
-- **日程主轴**：承载今日/周视图的展示骨架，按统一时间投影渲染日程条目；具体布局、时区和重复规则由领域层与 Host API 提供，壳不做二次计算。
+- **日程主轴**：日 / 周 / 月 / 四象限 / 浏览五种视角，按统一时间投影渲染日程条目；具体布局、时区和重复规则由领域层与 Host API 提供，壳只做展示与交互。
 - **路由**：维护壳级路由出口（`src/routes.tsx`），把 NSH 路由结果映射到日程、AI、插件错误视图；路由表格式、参数解析和深链协议待 M0 验证。
 - **主题**：`src/theme.ts` 提供调色板与度量（NSH 没有 CSS 文件，样式只能走 `class` / `style`），按 `colorScheme()` 在浅色与深色之间切换；窗口透明与桌面挂件样式待三端验证。
 - **插件容器**：为签名 TSX 插件提供挂载点、错误视图和生命周期外壳；插件的安装、启用、授权、卸载由 `rein-plugin-host` 与原生宿主负责，壳不自行判定四态（installed/enabled/entitled/supported）。
@@ -85,8 +85,11 @@ apps/nsh-shell/
     │   └── Icon.tsx
     ├── host/
     │   └── client.ts     # HostApiClient 类型声明，无传输实现
+    ├── agenda/
+    │   └── model.ts      # 日期键、周 / 月模型、分列、翻页判定、纯 reducer
     └── pages/
         ├── AgendaPage.tsx
+        ├── agenda/       # 日程子视图：周 / 月 / 浏览 / 四象限 / 翻页 / 周期切换
         ├── AiPage.tsx
         ├── TimerPage.tsx
         ├── PluginsPage.tsx
@@ -95,11 +98,23 @@ apps/nsh-shell/
         └── DemoPlaceholder.tsx  # 演示标签占位页（验证 Tab Bar 收纳）
 ```
 
-`src` 里的纯逻辑模块（`nav` / `toolbar` / `timeline` / `highlight` / `view` / `icons`）不 import 任何 NSH 模块，可以直接用 Node 断言；`theme.ts` 只依赖 `colorScheme()`。
+`src` 里的纯逻辑模块（`nav` / `toolbar` / `timeline` / `highlight` / `view` / `icons` / `agenda/model` / `data/exerciseLibrary`）不 import 任何 NSH 模块，可以直接用 Node 断言；`theme.ts` 只依赖 `colorScheme()`。
+
+## 动作库演示媒体（不进 git）
+
+动作数据来自 `assets/exercises/exercises.json`（MIT），演示动画与缩略图属于 © Gym visual，**不在 MIT 之内**，因此仓库只保存相对路径。要让界面真正显示动画，先同步一次：
+
+```bash
+node scripts/sync-exercise-media.mjs --all     # 约 131 MB → assets/exercises/{videos,images}/
+node scripts/sync-exercise-media.mjs --check   # 检查缺多少
+```
+
+文件落在 `assets/exercises/` 下（已被 `.gitignore` 排除），壳按 `asset:/assets/exercises/…` 读取；没同步时界面显示占位并署名。
 
 ## 设计基线
 
-- 原型：`prototype/shell.html`（单文件，不依赖仓库其它文件，演示数据）。
+- 原型：`prototype/shell.html`（壳）与 `prototype/agenda.html`（日程页，单文件，演示数据）。
+- 日程交接：[docs/design/agenda-page-handoff.md](../../docs/design/agenda-page-handoff.md)——已落地项、待接入项、验收命令与未决决策。
 - UI 规范：[docs/design/shell-ui-spec.md](../../docs/design/shell-ui-spec.md)——桌面三栏与手机悬浮式的度量、色值、Tab Bar 容量与收纳、AI 单一会话流与常驻输入框。
 - 落地时以该规范为准；NSH 版本、工具链哈希与三端构建依赖在 M0 锁定后再写入构建清单。
 
@@ -110,7 +125,8 @@ apps/nsh-shell/
 ```bash
 nsh build App.tsx          # 打包 + 字节码
 nsh check                  # TypeScript 类型检查
-nsh run App.tsx --window-size 1280x820
+nsh test tests/agenda-ui.test.tsx   # 窄屏日程翻页 / 视角切换
+nsh run App.tsx            # 默认 1280×820；窗口缩到 ≤820 进入窄屏
 ```
 
 快捷键：Ctrl/⌘+B 折叠侧栏，Ctrl/⌘+1..7 切视图，Esc 依次收起收纳面板 / 历史搜索 / 详情浮层，Ctrl/⌘+Shift+T 追加或撤掉演示标签（5 / 6 / 7 个标签，用来验证 Tab Bar 容量与收纳）。
@@ -136,7 +152,7 @@ runner 按** exe 所在目录**下的 `nsh/` 找 bundle，与当前工作目录�
 |---|---|
 | 桌面三栏 | 侧栏 216 / 列表 300 / 内容自适应；折叠侧栏、徽标、账号行到位 |
 | 每视图工具栏 | 日程 / AI / 番茄钟 / 插件 / 设置五套控件均按规范渲染；工具栏为平台原生窗口控件让出 `titleBar().right` |
-| 五个页面 | 日程时间轴（含冲突、建议、当前时间线）、AI 单一会话流、番茄钟环形、插件四态与 Host API 演示、设置四类分区 |
+| 五个页面 | 日程日 / 周 / 月 / 四象限 / 浏览五种视角（含冲突、建议、当前时间线、月历四模式、窄屏横向翻页）、AI 单一会话流、番茄钟环形、插件四态与 Host API 演示、设置四类分区 |
 | Tab Bar 容量 | 5 个标签全直出；6 / 7 个标签时前 4 个直出 + 「更多」键；收纳面板右对齐「更多」键、底边落在输入框之上 |
 | 窄窗口（≤820） | 列表屏 ↔ 详情屏、悬浮导航键、状态栏、Tab Bar、Home 指示条、常驻输入框 |
 | 深色主题 | `setColorScheme` 后全部颜色跟随切换 |

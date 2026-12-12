@@ -14,6 +14,18 @@ export interface ListPaneProps {
   readonly narrow: boolean;
   readonly onSearchChange: (value: string) => void;
   readonly onRow: (row: ListRowView) => void;
+  /**
+   * 列表顶部的自定义区块（目前只给「健身」放肌肉热力图）。
+   *
+   * 传 JSX 而不是把它塞进 `ListView`：热力图是图形，不是行数据；
+   * 硬塞进 sections 会让它被当成可点行，还会继承列表的选中态。
+   */
+  readonly header?: unknown;
+  /**
+   * 窄屏列表底部的让位高度：底部浮层（Tab Bar / 常驻输入）盖住的高度。
+   * 缺省按只算 Tab Bar 的 96，壳有输入区或悬浮行时传实测值，否则最后一行被压住。
+   */
+  readonly narrowBottomInset?: number;
 }
 
 const GLASS_BLUR = "saturate(180%) blur(24px)";
@@ -238,10 +250,18 @@ export function ListPane(props: ListPaneProps) {
           class="flex-col"
           style={
             narrow()
-              ? { gap: 8, paddingLeft: 16, paddingRight: 16, paddingTop: 104, paddingBottom: 96 }
+              ? {
+                  gap: 8,
+                  paddingLeft: 16,
+                  paddingRight: 16,
+                  paddingTop: 104,
+                  paddingBottom: props.narrowBottomInset ?? 96,
+                }
               : { gap: 2, paddingLeft: 8, paddingRight: 8, paddingBottom: 12 }
           }
         >
+          {props.header === undefined ? null : (props.header as never)}
+
           <If when={hasRows()} else={<Text style={{ color: c().label2, fontSize: narrow() ? 13 : 12, textAlign: "center", paddingTop: 32, paddingBottom: 32 }}>{props.view.emptyHint ?? "没有内容。"}</Text>}>
             <Each of={props.view.sections}>
               {(section) => (

@@ -1,214 +1,157 @@
-// 日程主页：展示性时间轴网格；条目位置只由起止分钟换算像素，不改写任何日程数据。
-// 样式逐条翻译自 src/theme.css 的 .rein-* 规则（含 @container shell (max-width:820px) 的窄容器覆盖）。
-// NSH 没有 CSS 文件、伪元素与 color-mix()，对应位置用 withAlpha() 与显式子视图近似。
+// 日程主页：按日 / 周 / 月 / 四象限 / 浏览五种视角编排。
+// 日视图沿用时间轴像素映射，周 / 月 / 浏览 / 四象限各自只读视图模型；
+// 窄屏在日 / 周 / 月上包一层横向翻页器，桌面仍用工具栏前后翻页。
 
 import { Text, View } from "nsh";
+import {
+  priorityNeedsMark,
+  priorityToneKey,
+} from "../lib/agendaPriority";
+import type { AgendaPriority } from "../lib/agendaPriority";
 import type { JSX } from "nsh";
-import { TIMELINE_DEFAULTS, hourTickOffset, layoutTimelineBlock, nowLineOffset, timelineHeight } from "../timeline";
+import {
+  TIMELINE_DEFAULTS,
+  hourTickOffset,
+  layoutTimelineBlock,
+  nowLineOffset,
+  timelineHeight,
+} from "../timeline";
 import type { TimelineRange } from "../timeline";
 import { METRICS, palette, sourceColor, withAlpha } from "../theme";
+import { BrowseView } from "./agenda/BrowseView";
+import { MonthView } from "./agenda/MonthView";
+import { AgendaPager } from "./agenda/Pager";
+import { PeriodSwitch } from "./agenda/PeriodSwitch";
+import { QuadrantView } from "./agenda/QuadrantView";
+import { WeekView } from "./agenda/WeekView";
+import {
+  AgendaChip,
+  EmptyHint,
+  ItemFlag,
+  MONO_FONT,
+  SourceDot,
+  percent,
+} from "./agenda/shared";
+import type {
+  AgendaBrowseLayout,
+  AgendaBrowsePeriod,
+  AgendaDayPeriod,
+  AgendaItemView,
+  AgendaMonthMode,
+  AgendaMonthPeriod,
+  AgendaPeriod,
+  AgendaPeriodSet,
+  AgendaQuadrantPeriod,
+  AgendaScale,
+  AgendaWeekPeriod,
+} from "./agenda/types";
 
-export type AgendaItemKind = "event" | "occurrence" | "reminder";
-export type AgendaItemStatus = "confirmed" | "proposed";
-
-export interface AgendaItemView {
-  readonly id: string;
-  readonly title: string;
-  readonly startMinute: number;
-  readonly endMinute: number;
-  readonly startLabel: string;
-  readonly endLabel: string;
-  readonly sourceId: string;
-  readonly sourceLabel: string;
-  readonly kind: AgendaItemKind;
-  readonly status?: AgendaItemStatus;
-  readonly conflict?: boolean;
-  readonly column?: number;
-  readonly columns?: number;
-  readonly selected?: boolean;
-}
-
-export interface AgendaChipView {
-  readonly id: string;
-  readonly label: string;
-  readonly tone?: "danger" | "accent" | "warn";
-  readonly sourceId?: string;
-}
-
-export interface AgendaWeekDayView {
-  readonly id: string;
-  readonly dowLabel: string;
-  readonly dayLabel: string;
-  readonly hasItems: boolean;
-  readonly selected?: boolean;
-}
+export type {
+  AgendaBrowseDayView,
+  AgendaBrowseLayout,
+  AgendaBrowsePeriod,
+  AgendaChipView,
+  AgendaDayPeriod,
+  AgendaItemKind,
+  AgendaItemStatus,
+  AgendaItemView,
+  AgendaMonthCellView,
+  AgendaMonthMode,
+  AgendaMonthPeriod,
+  AgendaPeriod,
+  AgendaPeriodSet,
+  AgendaQuadrant,
+  AgendaQuadrantPeriod,
+  AgendaScale,
+  AgendaWeekDayView,
+  AgendaWeekPeriod,
+  AgendaWeekStripDay,
+} from "./agenda/types";
 
 export interface AgendaPageProps {
-  readonly title: string;
-  readonly timezoneLabel: string;
-  readonly chips: readonly AgendaChipView[];
-  readonly items: readonly AgendaItemView[];
-  readonly weekDays?: readonly AgendaWeekDayView[];
-  readonly range?: TimelineRange;
-  readonly nowMinute?: number;
-  readonly emptyHint: string;
-  readonly footnote?: string;
-  readonly staleLabel?: string;
-  /** 手机端顶部的挂件区（宿主提供内容） */
-  readonly widgets?: JSX.Element;
-  readonly onSelectItem: (id: string) => void;
-  readonly onSelectDay?: (id: string) => void;
-  /** 窄窗口（< 820pt）：切到 theme.css 里 @container shell 的手机悬浮式度量 */
+  readonly view: AgendaScale;
+  readonly periods: AgendaPeriodSet;
+  readonly monthMode: AgendaMonthMode;
+  readonly browseLayout: AgendaBrowseLayout;
   readonly narrow?: boolean;
+  /** 桌面内容列偏窄：页内显示周期切换，工具栏不再放 5 个视角分段。 */
+  readonly compact?: boolean;
+  readonly staleLabel?: string;
+  readonly footnote?: string;
+  readonly onSelectItem: (id: string, dateKey: string) => void;
+  readonly onSelectDay: (dateKey: string) => void;
+  readonly onOpenDay: (dateKey: string) => void;
+  readonly onStep: (direction: -1 | 1) => void;
+  readonly onViewChange: (view: AgendaScale) => void;
+  readonly onMonthModeChange: (mode: AgendaMonthMode) => void;
+  readonly onBrowseLayoutChange: (layout: AgendaBrowseLayout) => void;
+  readonly onToday: () => void;
 }
 
-const GLASS_BLUR = "saturate(180%) blur(24px)";
-
-/** `.rein-tl__hours span` 的等宽字体栈（原型 --font-mono）。 */
-const MONO_FONT = "SF Mono, Cascadia Mono, Consolas, monospace";
-
-/** NSH 的长度只接受 `number | \`${number}%\``，把布局换算出的百分比写成字符串。 */
-function percent(value: number): `${number}%` {
-  return `${value}%` as `${number}%`;
-}
-
-function pad2(value: number): string {
-  return String(value).padStart(2, "0");
-}
-
-/** `.rein-card`：桌面是填充底 + 0.5px 描边，窄容器是玻璃材质。 */
-function cardStyle(narrow: boolean) {
-  const c = palette();
-  return narrow
-    ? {
-        padding: 14,
+/** 窄屏顶部周条：7 天，当前日强调。 */
+function DayWeekStrip(props: {
+  readonly days: AgendaDayPeriod["strip"];
+  readonly onOpenDay: (dateKey: string) => void;
+}) {
+  const c = () => palette();
+  return (
+    <View
+      class="flex-row"
+      role="group"
+      accessibilityLabel="本周"
+      style={{
         borderRadius: 16,
-        backgroundColor: c.glassBg,
-        boxShadow: c.hairlineShadow,
-        backdropFilter: GLASS_BLUR,
-      }
-    : {
-        padding: 12,
-        borderRadius: METRICS.radiusCard,
-        backgroundColor: c.fill1,
-        boxShadow: `0 0 0 0.5px ${c.separator}`,
-      };
-}
-
-/** `.rein-item .rein-flag`：冲突 / 建议 角标。 */
-function ItemFlag(props: {
-  readonly tone: "danger" | "accent";
-  readonly color: () => string;
-  readonly label: string;
-  readonly pushRight: boolean;
-}) {
-  const c = () => palette();
-  return (
-    <View
-      class="flex-row items-center"
-      style={{
-        height: 14,
-        paddingLeft: 5,
-        paddingRight: 5,
-        borderRadius: 4,
-        flexShrink: 0,
-        marginLeft: props.pushRight ? "auto" : 0,
-        backgroundColor: props.tone === "danger" ? c().danger : props.color(),
-      }}
-    >
-      <Text style={{ color: "#ffffff", fontSize: 9, fontWeight: 600 }}>{props.label}</Text>
-    </View>
-  );
-}
-
-/** `.rein-badge` + `.rein-swatch`：来源 / 冲突 / 建议 胶囊。 */
-function AgendaChip(props: { readonly chip: () => AgendaChipView; readonly narrow: () => boolean }) {
-  const c = () => palette();
-  const chip = () => props.chip();
-  const colors = () => {
-    const tone = chip().tone;
-    if (tone === "danger") return { bg: c().dangerSoft, fg: c().danger };
-    if (tone === "accent") return { bg: c().accentSoft, fg: c().accent };
-    if (tone === "warn") return { bg: c().warningSoft, fg: c().warning };
-    return { bg: c().fill4, fg: c().label2 };
-  };
-  return (
-    <View
-      class="flex-row items-center"
-      style={{
-        height: props.narrow() ? 22 : 16,
-        gap: 5,
-        paddingLeft: props.narrow() ? 9 : 6,
-        paddingRight: props.narrow() ? 9 : 6,
-        borderRadius: 999,
-        backgroundColor: colors().bg,
-      }}
-    >
-      {chip().sourceId ? (
-        <View
-          style={{
-            width: 6,
-            height: 6,
-            borderRadius: 3,
-            flexShrink: 0,
-            backgroundColor: sourceColor(chip().sourceId!, c()),
-          }}
-        />
-      ) : null}
-      <Text style={{ color: colors().fg, fontSize: props.narrow() ? 12 : 10 }}>{chip().label}</Text>
-    </View>
-  );
-}
-
-/** `.rein-week button`：窄容器顶部的周条。 */
-function WeekDay(props: {
-  readonly day: () => AgendaWeekDayView;
-  readonly onPress: (id: string) => void;
-}) {
-  const c = () => palette();
-  const day = () => props.day();
-  const pressed = () => day().selected === true;
-  return (
-    <View
-      role="button"
-      accessibilityLabel={`${day().dowLabel} ${day().dayLabel}`}
-      accessibilityState={{ pressed: pressed() }}
-      onPress={() => props.onPress(day().id)}
-      class="flex-col items-center"
-      style={{
-        flexGrow: 1,
-        flexShrink: 1,
-        flexBasis: 0,
-        gap: 1,
         paddingTop: 5,
-        paddingBottom: 4,
-        borderRadius: 7,
-        backgroundColor: pressed() ? c().accent : "transparent",
+        paddingBottom: 6,
+        paddingLeft: 4,
+        paddingRight: 4,
+        backgroundColor: c().panelBg,
+        boxShadow: `0 0 0 0.5px ${c().separator}`,
       }}
-      hoverStyle={{ backgroundColor: pressed() ? c().accent : c().fill3 }}
     >
-      <Text style={{ fontSize: 10, color: pressed() ? c().onAccentMuted : c().label2 }}>
-        {day().dowLabel}
-      </Text>
-      <Text
-        style={{
-          fontSize: 13,
-          fontWeight: 600,
-          color: pressed() ? "#ffffff" : c().label1,
-          fontVariant: ["tabular-nums"],
-        }}
-      >
-        {day().dayLabel}
-      </Text>
-      <View
-        style={{
-          width: 4,
-          height: 4,
-          borderRadius: 2,
-          backgroundColor: pressed() ? "#ffffff" : c().accent,
-          visibility: day().hasItems ? "visible" : "hidden",
-        }}
-      />
+      {props.days.map((day) => (
+        <View
+          role="button"
+          accessibilityLabel={`${day.dowLabel} ${day.dayLabel}`}
+          accessibilityState={{ selected: day.selected }}
+          onPress={() => props.onOpenDay(day.dateKey)}
+          class="items-center"
+          style={{
+            flexGrow: 1,
+            flexShrink: 1,
+            flexBasis: 0,
+            gap: 2,
+            paddingTop: 5,
+            paddingBottom: 4,
+            borderRadius: 12,
+            backgroundColor: day.selected ? c().accent : "transparent",
+          }}
+          hoverStyle={{ backgroundColor: day.selected ? c().accent : c().fill3 }}
+        >
+          <Text style={{ color: day.selected ? c().onAccentMuted : c().label2, fontSize: 10 }}>
+            {day.dowLabel}
+          </Text>
+          <Text
+            style={{
+              color: day.selected ? "#ffffff" : day.today ? c().accent : c().label1,
+              fontSize: 14,
+              fontWeight: 600,
+              fontVariant: ["tabular-nums"],
+            }}
+          >
+            {day.dayLabel}
+          </Text>
+          <View
+            style={{
+              width: 4,
+              height: 4,
+              borderRadius: 2,
+              backgroundColor: day.selected ? "#ffffff" : c().accent,
+              visibility: day.hasItems ? "visible" : "hidden",
+            }}
+          />
+        </View>
+      ))}
     </View>
   );
 }
@@ -218,7 +161,7 @@ function TimelineItem(props: {
   readonly item: () => AgendaItemView;
   readonly range: () => TimelineRange;
   readonly narrow: () => boolean;
-  readonly onPress: (id: string) => void;
+  readonly onPress: (id: string, dateKey: string) => void;
 }) {
   const c = () => palette();
   const item = () => props.item();
@@ -266,9 +209,9 @@ function TimelineItem(props: {
     >
       <View
         role="button"
-        accessibilityLabel={`${item().title} ${item().startLabel} 到 ${item().endLabel}，来源 ${item().sourceLabel}`}
+        accessibilityLabel={`${item().title} ${item().startLabel} 到 ${item().endLabel}，来源 ${item().sourceLabel}${prioritySuffix(item().priority)}`}
         accessibilityState={{ selected: selected() }}
-        onPress={() => props.onPress(item().id)}
+        onPress={() => props.onPress(item().id, item().dateKey)}
         class={compact() ? "flex-row items-center" : "flex-col"}
         style={{
           position: "absolute",
@@ -368,8 +311,8 @@ function Timeline(props: {
   readonly items: readonly AgendaItemView[];
   readonly range: () => TimelineRange;
   readonly narrow: () => boolean;
-  readonly nowMinute: () => number | undefined;
-  readonly onSelectItem: (id: string) => void;
+  readonly nowMinute?: number;
+  readonly onSelectItem: (id: string, dateKey: string) => void;
 }) {
   const c = () => palette();
   const range = () => props.range();
@@ -378,7 +321,7 @@ function Timeline(props: {
   const tickIndexes = () => Array.from({ length: hourCount() + 1 }, (_, index) => index);
   const lineIndexes = () => Array.from({ length: hourCount() }, (_, index) => index);
   const nowTop = () => {
-    const minute = props.nowMinute();
+    const minute = props.nowMinute;
     return minute === undefined ? null : nowLineOffset(minute, range());
   };
 
@@ -388,7 +331,7 @@ function Timeline(props: {
       style={{
         paddingTop: 10,
         borderRadius: props.narrow() ? 16 : METRICS.radiusCard,
-        backgroundColor: props.narrow() ? c().glassBg : c().winBg,
+        backgroundColor: props.narrow() ? c().glassBg : c().panelBg,
         boxShadow: `0 0 0 0.5px ${c().separator}`,
         overflow: "hidden",
       }}
@@ -403,25 +346,22 @@ function Timeline(props: {
           borderRightColor: c().gridLineStrong,
         }}
       >
-        <Each of={tickIndexes()}>
-          {(index) => (
-            <Text
-              style={{
-                position: "absolute",
-                left: 0,
-                right: props.narrow() ? 8 : 10,
-                // 原型是 transform: translateY(-6px)，这里直接并进 top。
-                top: hourTickOffset(index(), range()) - 6,
-                textAlign: "right",
-                fontFamily: MONO_FONT,
-                fontSize: 10,
-                color: c().label3,
-              }}
-            >
-              {`${pad2(range().hourStart + index())}:00`}
-            </Text>
-          )}
-        </Each>
+        {tickIndexes().map((index) => (
+          <Text
+            style={{
+              position: "absolute",
+              left: 0,
+              right: props.narrow() ? 8 : 10,
+              top: hourTickOffset(index, range()) - 6,
+              textAlign: "right",
+              fontFamily: MONO_FONT,
+              fontSize: 10,
+              color: c().label3,
+            }}
+          >
+            {`${String(range().hourStart + index).padStart(2, "0")}:00`}
+          </Text>
+        ))}
       </View>
 
       <View
@@ -433,33 +373,29 @@ function Timeline(props: {
           height: height(),
         }}
       >
-        <Each of={lineIndexes()}>
-          {(index) => (
-            <View
-              style={{
-                position: "absolute",
-                left: 0,
-                right: 0,
-                top: (index() + 1) * range().hourHeight - 1,
-                height: 1,
-                backgroundColor: c().gridLine,
-              }}
-            />
-          )}
-        </Each>
+        {lineIndexes().map((index) => (
+          <View
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              top: (index + 1) * range().hourHeight - 1,
+              height: 1,
+              backgroundColor: c().gridLine,
+            }}
+          />
+        ))}
 
-        <Each of={props.items} key={(item) => item.id}>
-          {(item) => (
-            <TimelineItem
-              item={item}
-              range={range}
-              narrow={props.narrow}
-              onPress={props.onSelectItem}
-            />
-          )}
-        </Each>
+        {props.items.map((item) => (
+          <TimelineItem
+            item={() => item}
+            range={range}
+            narrow={props.narrow}
+            onPress={props.onSelectItem}
+          />
+        ))}
 
-        <If when={nowTop() !== null}>
+        {nowTop() !== null ? (
           <View
             style={{
               position: "absolute",
@@ -482,17 +418,213 @@ function Timeline(props: {
               }}
             />
           </View>
-        </If>
+        ) : null}
       </View>
     </View>
   );
 }
 
-/** 日程主页：展示性时间轴网格；条目位置只由起止分钟换算像素，不改写任何日程数据。 */
+/** 全天事项行。 */
+function AllDayRow(props: {
+  readonly items: readonly AgendaItemView[];
+  readonly narrow: boolean;
+  readonly onSelectItem: (id: string, dateKey: string) => void;
+}) {
+  const c = () => palette();
+  if (props.items.length === 0) return null;
+  return (
+    <View
+      class="flex-row"
+      style={{
+        gap: props.narrow ? 6 : 8,
+        paddingTop: props.narrow ? 0 : 2,
+        paddingBottom: 2,
+        flexWrap: "wrap",
+        alignItems: "center",
+      }}
+    >
+      <Text
+        style={{
+          width: props.narrow ? 36 : 44,
+          flexShrink: 0,
+          color: c().label2,
+          fontSize: 11,
+          textAlign: "right",
+          paddingRight: 6,
+        }}
+      >
+        全天
+      </Text>
+      {props.items.map((item) => (
+        <View
+          role="button"
+          accessibilityLabel={`${item.title}，全天，来源 ${item.sourceLabel}${prioritySuffix(item.priority)}`}
+          accessibilityState={{ selected: item.selected }}
+          onPress={() => props.onSelectItem(item.id, item.dateKey)}
+          class="flex-row items-center"
+          style={{
+            gap: 5,
+            height: props.narrow ? 26 : 20,
+            paddingLeft: props.narrow ? 9 : 7,
+            paddingRight: props.narrow ? 10 : 8,
+            borderRadius: 999,
+            backgroundColor: withAlpha(sourceColor(item.sourceId, c()), item.selected ? 0.22 : 0.12),
+            boxShadow: item.selected ? `0 0 0 1.5px ${sourceColor(item.sourceId, c())}` : undefined,
+          }}
+          hoverStyle={{ backgroundColor: withAlpha(sourceColor(item.sourceId, c()), 0.2) }}
+        >
+          <SourceDot sourceId={item.sourceId} size={5} />
+          <PriorityMark priority={item.priority} />
+          <Text style={{ color: c().label1, fontSize: props.narrow ? 12 : 10.5 }}>{item.title}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function DayView(props: {
+  readonly day: AgendaDayPeriod;
+  readonly narrow: boolean;
+  readonly onSelectItem: (id: string, dateKey: string) => void;
+  readonly onOpenDay: (dateKey: string) => void;
+}) {
+  const c = () => palette();
+  return (
+    <View class="flex-col" style={{ gap: props.narrow ? 10 : 12 }}>
+      {props.narrow ? <DayWeekStrip days={props.day.strip} onOpenDay={props.onOpenDay} /> : null}
+
+      <View class="flex-row flex-wrap" style={{ gap: props.narrow ? 8 : 6 }}>
+        {props.day.chips.map((chip) => (
+          <AgendaChip chip={() => chip} narrow={() => props.narrow} />
+        ))}
+      </View>
+
+      <AllDayRow items={props.day.allDay} narrow={props.narrow} onSelectItem={props.onSelectItem} />
+
+      {props.day.items.length > 0 ? (
+        <Timeline
+          items={props.day.items}
+          range={() => TIMELINE_DEFAULTS}
+          narrow={() => props.narrow}
+          nowMinute={props.day.nowMinute}
+          onSelectItem={props.onSelectItem}
+        />
+      ) : props.day.allDay.length === 0 ? (
+        <EmptyHint text={props.day.emptyHint} narrow={props.narrow} />
+      ) : null}
+    </View>
+  );
+}
+
+/** 每个周期的标题与说明：窄屏翻页时邻页也有可读的标题。 */
+function PeriodHead(props: { readonly period: AgendaPeriod; readonly narrow: boolean }) {
+  const c = () => palette();
+  if (props.narrow && props.period.scale !== "day") {
+    /* 工具栏已经给出周期标题；窄屏只保留统计行，避免两行大标题重复。 */
+    return <Text style={{ color: c().label2, fontSize: 11 }}>{props.period.caption}</Text>;
+  }
+  return (
+    <View
+      class={props.narrow ? "flex-col items-start" : "flex-row items-baseline justify-between flex-wrap"}
+      style={{ gap: props.narrow ? 2 : 8 }}
+    >
+      <Text
+        style={{
+          color: c().label1,
+          fontSize: props.narrow ? 20 : 18,
+          fontWeight: props.narrow ? 700 : 600,
+          letterSpacing: 0.2,
+        }}
+      >
+        {props.period.title}
+      </Text>
+      <Text style={{ color: c().label2, fontSize: 11 }}>{props.period.caption}</Text>
+    </View>
+  );
+}
+
+function PeriodBody(props: {
+  readonly period: AgendaPeriod;
+  readonly narrow: boolean;
+  readonly monthMode: AgendaMonthMode;
+  readonly browseLayout: AgendaBrowseLayout;
+  readonly onSelectItem: (id: string, dateKey: string) => void;
+  readonly onSelectDay: (dateKey: string) => void;
+  readonly onOpenDay: (dateKey: string) => void;
+  readonly onMonthModeChange: (mode: AgendaMonthMode) => void;
+  readonly onBrowseLayoutChange: (layout: AgendaBrowseLayout) => void;
+}) {
+  const period = props.period;
+  return (
+    <View class="flex-col" style={{ gap: 10 }}>
+      <PeriodHead period={period} narrow={props.narrow} />
+      {period.scale === "day" ? (
+        <DayView
+          day={period}
+          narrow={props.narrow}
+          onSelectItem={props.onSelectItem}
+          onOpenDay={props.onOpenDay}
+        />
+      ) : null}
+      {period.scale === "week" ? (
+        <WeekView
+          week={period as AgendaWeekPeriod}
+          narrow={props.narrow}
+          onOpenDay={props.onOpenDay}
+          onSelectItem={props.onSelectItem}
+        />
+      ) : null}
+      {period.scale === "month" ? (
+        <MonthView
+          month={period as AgendaMonthPeriod}
+          mode={props.monthMode}
+          narrow={props.narrow}
+          onModeChange={props.onMonthModeChange}
+          onSelectDay={props.onSelectDay}
+          onOpenDay={props.onOpenDay}
+          onSelectItem={props.onSelectItem}
+        />
+      ) : null}
+      {period.scale === "quadrant" ? (
+        <QuadrantView
+          quadrant={period as AgendaQuadrantPeriod}
+          narrow={props.narrow}
+          onSelectItem={props.onSelectItem}
+        />
+      ) : null}
+      {period.scale === "browse" ? (
+        <BrowseView
+          browse={period as AgendaBrowsePeriod}
+          layout={props.browseLayout}
+          narrow={props.narrow}
+          onLayoutChange={props.onBrowseLayoutChange}
+          onOpenDay={props.onOpenDay}
+          onSelectItem={props.onSelectItem}
+        />
+      ) : null}
+    </View>
+  );
+}
+
 export function AgendaPage(props: AgendaPageProps) {
   const c = () => palette();
   const narrow = () => props.narrow === true;
-  const range = () => props.range ?? TIMELINE_DEFAULTS;
+  const pagerScale = () =>
+    props.view === "day" || props.view === "week" || props.view === "month";
+
+  const body = (period: AgendaPeriod): JSX.Element => (
+    <PeriodBody
+      period={period}
+      narrow={narrow()}
+      monthMode={props.monthMode}
+      browseLayout={props.browseLayout}
+      onSelectItem={props.onSelectItem}
+      onSelectDay={props.onSelectDay}
+      onOpenDay={props.onOpenDay}
+      onMonthModeChange={props.onMonthModeChange}
+      onBrowseLayoutChange={props.onBrowseLayoutChange}
+    />
+  );
 
   return (
     <View
@@ -501,61 +633,27 @@ export function AgendaPage(props: AgendaPageProps) {
       style={{
         gap: narrow() ? 12 : 14,
         width: "100%",
-        maxWidth: 880,
+        maxWidth: 980,
         marginLeft: "auto",
         marginRight: "auto",
       }}
     >
-      <If when={narrow() && props.widgets !== undefined}>
-        <View style={cardStyle(narrow())}>{props.widgets}</View>
-      </If>
+      {/* 窄屏的周期切换在壳的底部悬浮行里（拇指够得到），页面顶部只留标题与新建；
+          桌面内容列偏窄时仍然放在页内，替工具栏分段承担视角切换。 */}
+      {props.compact === true && !narrow() ? (
+        <PeriodSwitch
+          view={props.view}
+          onViewChange={props.onViewChange}
+          onPrev={() => props.onStep(-1)}
+          onNext={() => props.onStep(1)}
+          onToday={props.onToday}
+        />
+      ) : null}
 
-      <If when={narrow() && props.weekDays !== undefined}>
-        <View
-          class="flex-row"
-          role="group"
-          accessibilityLabel="本周"
-          style={{
-            gap: 2,
-            paddingTop: 2,
-            paddingBottom: 4,
-          }}
-        >
-          <Each of={props.weekDays} key={(day) => day.id}>
-            {(day) => (
-              <WeekDay
-                day={day}
-                onPress={(id) => props.onSelectDay?.(id)}
-              />
-            )}
-          </Each>
-        </View>
-      </If>
-
-      <View
-        class={narrow() ? "flex-col items-start" : "flex-row items-baseline justify-between flex-wrap"}
-        style={{ gap: narrow() ? 2 : 8 }}
-      >
-        <Text
-          style={{
-            color: c().label1,
-            fontSize: narrow() ? 22 : 20,
-            fontWeight: narrow() ? 700 : 600,
-            letterSpacing: 0.2,
-          }}
-        >
-          {props.title}
-        </Text>
-        <Text style={{ color: c().label2, fontSize: 11 }}>{props.timezoneLabel}</Text>
-      </View>
-
-      <If when={props.staleLabel}>
+      {props.staleLabel ? (
         <View
           accessibilityLiveRegion="polite"
           style={{
-            marginTop: 10,
-            marginLeft: 20,
-            marginRight: 20,
             paddingLeft: 12,
             paddingRight: 12,
             paddingTop: 8,
@@ -566,36 +664,57 @@ export function AgendaPage(props: AgendaPageProps) {
         >
           <Text style={{ color: c().warning, fontSize: 12 }}>{props.staleLabel}</Text>
         </View>
-      </If>
+      ) : null}
 
-      <View class="flex-row flex-wrap" style={{ gap: narrow() ? 8 : 6 }}>
-        <Each of={props.chips} key={(chip) => chip.id}>
-          {(chip) => <AgendaChip chip={chip} narrow={narrow} />}
-        </Each>
-      </View>
+      {narrow() && pagerScale() ? (
+        <AgendaPager periods={props.periods} onStep={props.onStep} render={body} />
+      ) : (
+        body(props.periods.current)
+      )}
 
-      <If
-        when={props.items.length > 0}
-        else={
-          <View style={{ paddingTop: narrow() ? 32 : 22, paddingBottom: narrow() ? 32 : 22, paddingLeft: 12, paddingRight: 12 }}>
-            <Text style={{ color: c().label2, fontSize: narrow() ? 13 : 12, textAlign: "center" }}>
-              {props.emptyHint}
-            </Text>
-          </View>
-        }
-      >
-        <Timeline
-          items={props.items}
-          range={range}
-          narrow={narrow}
-          nowMinute={() => props.nowMinute}
-          onSelectItem={props.onSelectItem}
-        />
-      </If>
-
-      <If when={props.footnote}>
+      {props.footnote ? (
         <Text style={{ color: c().label2, fontSize: 11 }}>{props.footnote}</Text>
-      </If>
+      ) : null}
     </View>
+  );
+}
+
+/**
+ * 优先级在无障碍标签里的后缀。
+ *
+ * 只有 high / urgent 才附加：普通与低优先级说出来的话会让每一行都变长，
+ * 而读屏用户真正需要被提醒的正是「这条更急」。视觉上对应 `PriorityMark`。
+ */
+function prioritySuffix(priority: AgendaPriority | undefined): string {
+  if (priority === "urgent") {
+    return "，优先 紧急";
+  }
+  if (priority === "high") {
+    return "，优先 高";
+  }
+  return "";
+}
+
+/**
+ * 优先级圆点。只画 high / urgent。
+ *
+ * 颜色一律走 `Palette` 令牌（`priorityToneKey` 返回令牌名而不是色值），
+ * 否则深浅色切换时这里会第一个不一致。
+ */
+function PriorityMark(props: { readonly priority: AgendaPriority | undefined }) {
+  if (props.priority === undefined || !priorityNeedsMark(props.priority)) {
+    return null;
+  }
+  return (
+    <View
+      style={{
+        width: 5,
+        height: 5,
+        borderRadius: 3,
+        flexShrink: 0,
+        // 模块级函数拿不到组件内的 `c()`，直接用导入的 `palette()`。
+        backgroundColor: palette()[priorityToneKey(props.priority)],
+      }}
+    />
   );
 }

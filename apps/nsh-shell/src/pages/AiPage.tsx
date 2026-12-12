@@ -3,6 +3,7 @@
 
 import { List, Text, View } from "nsh";
 import { METRICS, palette } from "../theme";
+import { keyboardLift } from "../lib/systemBars";
 
 export type AiMessageRole = "user" | "assistant";
 
@@ -19,8 +20,21 @@ export interface AiMessageView {
   readonly highlighted?: boolean;
 }
 
+/** 会话切换条上的一项。 */
+export interface AiConversationChip {
+  readonly id: string;
+  readonly title: string;
+  readonly active: boolean;
+}
+
 export interface AiPageProps {
   readonly messages: readonly AiMessageView[];
+  /**
+   * 最近的几个会话。壳没有独立的会话侧栏，所以用顶部一行 chips 提供切换入口——
+   * 比新开一栏的改动小，也不占窄屏的宽度。
+   */
+  readonly conversations?: readonly AiConversationChip[];
+  readonly onSelectConversation?: (conversationId: string) => void;
   /** AI 插件四态不满足时展示的说明；此时不渲染消息 */
   readonly disabledHint?: string;
   readonly emptyHint?: string;
@@ -125,8 +139,53 @@ export function AiPage(props: AiPageProps) {
       else={
         <View
           class="flex-1"
-          style={{ width: "100%", maxWidth: 760, alignSelf: "center" }}
+          style={{
+            width: "100%",
+            maxWidth: 760,
+            alignSelf: "center",
+            // 键盘是窗口级的，不是这一页的属性：打开时把会话区整体缩掉键盘高度，
+            // 视口底边正好落在输入框上沿，最后一条消息才跟得上输入。
+            paddingBottom: keyboardLift(),
+          }}
         >
+          <If when={(props.conversations?.length ?? 0) > 0}>
+            <View
+              class="flex-row"
+              style={{
+                gap: 8,
+                paddingLeft: 12,
+                paddingRight: 12,
+                paddingTop: 10,
+                paddingBottom: 6,
+              }}
+            >
+              {props.conversations?.map((chip) => (
+                <View
+                  role="button"
+                  onPress={() => props.onSelectConversation?.(chip.id)}
+                  class="items-center justify-center"
+                  style={{
+                    height: 26,
+                    paddingLeft: 10,
+                    paddingRight: 10,
+                    borderRadius: 999,
+                    backgroundColor: chip.active ? c().fill3 : "transparent",
+                    borderWidth: 1,
+                    borderColor: c().fill3,
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: chip.active ? c().label1 : c().label2,
+                      fontSize: 12,
+                    }}
+                  >
+                    {chip.title}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          </If>
           <If
             when={props.messages.length > 0}
             else={

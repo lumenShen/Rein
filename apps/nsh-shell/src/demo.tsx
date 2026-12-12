@@ -2,16 +2,96 @@
 // 真实实现里这一层由宿主（Rust 领域层 + Host API）提供；这里只用于让壳跑起来，
 // 不含任何权限判断、领域规则或数据访问。
 
+export type { DemoItemKind, DemoItemStatus, DemoQuadrant, DemoItem, DemoPreset, DemoSetting, SettingsHostFacts, SettingsSyncFacts, DemoPlugin, DemoTimerState, DemoFocusRecord, DemoState, AccountFacts } from "./demo/types";
+export { NAV_GROUPS, DEMO_TABS, DEMO_ITEMS, DEMO_PRESETS, MODE_LABEL, DEMO_SETTINGS, HOST_APIS, DEMO_REPLIES, NO_FOCUS_HINT, FOCUS_SOURCE_PLUGIN } from "./demo/fixtures";
+export { DOW, agendaPeriodShortTitle, agendaPeriodTitle, fmt, todayKey, dateKeyForOffset, offsetForKey, dayLabel } from "./demo/time";
+export { UNKNOWN_VALUE, demoSettingsProps, shortId } from "./demo/settings";
+export { aiPluginActive, demoAiProps, isPluginActive } from "./demo/ai";
+export { demoTimerProps } from "./demo/timer";
+export { toFocusPlanView } from "./demo/plan";
+import { NUTRITION_CONFIG, FITNESS_CONFIG, collectionEntries } from "./demo/collections";
+import { humanizeCategory } from "./lib/category";
+
+export {
+  FITNESS_CONFIG,
+  NUTRITION_CONFIG,
+  collectionEntries,
+  collectionStats,
+  demoCollectionProps,
+  fitnessHomeProps,
+} from "./demo/collections";
+export { navItems, navLabel, demoNavGroups, demoAccount, demoSync, demoToolbarInput, demoTabBar, demoDock } from "./demo/shell";
+import {
+  QUADRANT_META,
+  buildBrowsePeriod,
+  buildDayChips,
+  buildDayPeriod,
+  buildMonthPeriod,
+  buildQuadrantPeriod,
+  buildStrip,
+  buildWeekPeriod,
+} from "./demo/periods";
+import { navItems, navLabel, demoNavGroups, demoAccount, demoSync, demoToolbarInput, demoTabBar, demoDock } from "./demo/shell";
+import { aiPluginActive, demoAiProps, isPluginActive } from "./demo/ai";
+import { demoTimerProps } from "./demo/timer";
+import { agendaSections, dayItems, projected, toAgendaItemView } from "./demo/agenda";
+import { UNKNOWN_VALUE, demoSettingsProps, shortId } from "./demo/settings";
+import { DOW, agendaPeriodShortTitle, agendaPeriodTitle, dateKeyLabel, fmt, todayKey, dateKeyForOffset, offsetForKey, dayLabel, weekDayCaption, weekRangeLabel } from "./demo/time";
+import { NAV_GROUPS, DEMO_TABS, DEMO_ITEMS, DEMO_PRESETS, MODE_LABEL, DEMO_SETTINGS, HOST_APIS, DEMO_REPLIES, NO_FOCUS_HINT, FOCUS_SOURCE_PLUGIN } from "./demo/fixtures";
+import type { DemoItemKind, DemoItemStatus, DemoQuadrant, DemoItem, DemoPreset, DemoSetting, SettingsHostFacts, SettingsSyncFacts, DemoPlugin, DemoTimerState, DemoFocusRecord, DemoState, AccountFacts } from "./demo/types";
+import { PRIORITY_LABEL, compareAgendaItems, priorityNeedsMark } from "./lib/agendaPriority";
+import { describeSolution, solvePlates } from "./lib/plates";
+import type { AgendaPriority } from "./lib/agendaPriority";
+import { Input } from "nsh/base";
 import { Text, View } from "nsh";
 import type { JSX } from "nsh";
-import type { AgendaChipView, AgendaItemView, AgendaPageProps, AgendaWeekDayView } from "./pages/AgendaPage";
+import {
+  addDays,
+  buildMonthCellSummary,
+  buildMonthModel,
+  buildWeekModel,
+  formatDateKey,
+  layoutOverlaps,
+  offsetOfDate,
+  parseDateKey,
+  projectDayItems,
+  scopeTitle,
+  startOfWeek,
+  stepScope,
+} from "./agenda/model";
+import type {
+  AgendaBaseItem,
+} from "./agenda/model";
+import type {
+  AgendaBrowseDayView,
+  AgendaBrowseLayout,
+  AgendaBrowsePeriod,
+  AgendaChipView,
+  AgendaDayPeriod,
+  AgendaItemView,
+  AgendaMonthCellView,
+  AgendaMonthMode,
+  AgendaMonthPeriod,
+  AgendaPageProps,
+  AgendaPeriod,
+  AgendaPeriodSet,
+  AgendaQuadrantPeriod,
+  AgendaScale,
+  AgendaWeekPeriod,
+  AgendaWeekStripDay,
+} from "./pages/AgendaPage";
 import type { AiMessageView, AiPageProps } from "./pages/AiPage";
 import type { PluginsPageProps, PluginDetailView, HostApiDemoView } from "./pages/PluginsPage";
-import type { SettingsPageProps, SettingsSectionView } from "./pages/SettingsPage";
+import type {
+  SettingsDeviceView,
+  SettingsKeyValueView,
+  SettingsPageProps,
+  SettingsSectionView,
+} from "./pages/SettingsPage";
+import type { AgendaItemDto, DeviceDto } from "./host/http";
 import type { TimerCommand, TimerPageProps, TimerStatus } from "./pages/TimerPage";
 import type { ShellNavItem } from "./nav";
 import type { ToolbarInput } from "./toolbar";
-import { TIMELINE_DEFAULTS } from "./timeline";
 import { METRICS, SOURCE_LABEL, palette } from "./theme";
 import type {
   AiDockView,
@@ -30,161 +110,64 @@ import type {
 
 /* ───────── 导航 ───────── */
 
-export const NAV_GROUPS: readonly { readonly title: string; readonly items: readonly ShellNavItem[] }[] = [
-  {
-    title: "工作区",
-    items: [
-      { id: "agenda", label: "日程", shortLabel: "日程", icon: "calendar" },
-      { id: "ai", label: "AI", shortLabel: "AI", icon: "chat" },
-      { id: "timer", label: "番茄钟", shortLabel: "番茄", icon: "timer" },
-    ],
-  },
-  {
-    title: "系统",
-    items: [
-      { id: "plugins", label: "插件", shortLabel: "插件", icon: "plugin" },
-      { id: "settings", label: "设置", shortLabel: "设置", icon: "gear" },
-    ],
-  },
-];
 
 /** 演示用：插件标签占位，用来验证 Tab Bar 容量与收纳（原型工具条可切 5 / 6 / 7 个标签）。 */
-export const DEMO_TABS: readonly ShellNavItem[] = [
-  { id: "demo-timetable", label: "课表", shortLabel: "课表", icon: "grid" },
-  { id: "demo-nutrition", label: "营养", shortLabel: "营养", icon: "bowl" },
-];
 
 /* ───────── 日程 ───────── */
 
-export type DemoItemKind = "event" | "occurrence" | "reminder";
-export type DemoItemStatus = "confirmed" | "proposed";
 
-export interface DemoItem {
-  readonly id: string;
-  readonly day: number;
-  readonly start: number;
-  readonly end: number;
-  readonly title: string;
-  readonly source: string;
-  readonly kind: DemoItemKind;
-  readonly status: DemoItemStatus;
-  readonly conflict?: boolean;
-  readonly col?: number;
-  readonly cols?: number;
-  readonly route?: string;
-}
 
-function mk(
-  day: number,
-  hour: number,
-  minute: number,
-  length: number,
-  title: string,
-  source: string,
-  extra: Partial<DemoItem> = {},
-): DemoItem {
-  return {
-    id: `${day}-${hour}${minute}-${title}`,
-    day,
-    start: hour * 60 + minute,
-    end: hour * 60 + minute + length,
-    title,
-    source,
-    kind: "event",
-    status: "confirmed",
-    ...extra,
-  };
-}
 
-export const DEMO_ITEMS: readonly DemoItem[] = [
-  mk(0, 8, 30, 90, "数据结构 · 第 3 周", "rein.timetable", { kind: "occurrence", route: "/timetable/course/42", col: 0, cols: 1 }),
-  mk(0, 10, 0, 60, "英语口语", "rein.timetable", { kind: "occurrence", route: "/timetable/course/17", col: 0, cols: 1 }),
-  mk(0, 13, 0, 120, "算法作业（专注块）", "rein.agenda", { col: 0, cols: 1 }),
-  mk(0, 14, 0, 60, "组会", "rein.agenda", { col: 1, cols: 2, conflict: true }),
-  mk(0, 16, 0, 60, "健身：下肢训练", "rein.fitness", { status: "proposed", col: 0, cols: 1, route: "/fitness/plan/9" }),
-  mk(0, 18, 30, 45, "记录晚餐", "rein.nutrition", { kind: "reminder", col: 0, cols: 1 }),
-  mk(0, 20, 0, 60, "英语听力 30 分钟", "rein.timetable", { kind: "reminder", col: 0, cols: 1 }),
-  mk(1, 9, 0, 90, "操作系统 · 单周", "rein.timetable", { kind: "occurrence", col: 0, cols: 1 }),
-  mk(1, 14, 0, 60, "营养周计划复盘", "rein.nutrition", { col: 0, cols: 1 }),
-  mk(1, 19, 0, 60, "长跑 5km", "rein.fitness", { col: 0, cols: 1 }),
-];
+
 
 /* ───────── 番茄钟 ───────── */
 
-export interface DemoPreset {
-  readonly id: string;
-  readonly name: string;
-  readonly focus: number;
-  readonly short: number;
-  readonly long: number;
-  readonly cycles: number;
-  readonly note: string;
-}
 
-export const DEMO_PRESETS: readonly DemoPreset[] = [
-  { id: "classic", name: "经典 25 / 5", focus: 25, short: 5, long: 15, cycles: 4, note: "默认配置" },
-  { id: "deep", name: "深度 50 / 10", focus: 50, short: 10, long: 30, cycles: 3, note: "长任务" },
-  { id: "sprint", name: "冲刺 15 / 3", focus: 15, short: 3, long: 10, cycles: 4, note: "碎片时间" },
-];
 
-export const MODE_LABEL: Record<string, string> = { focus: "专注", short_break: "短休息", long_break: "长休息" };
 
 /* ───────── 设置 ───────── */
 
-export interface DemoSetting {
-  readonly id: string;
-  readonly label: string;
-  readonly icon: ShellNavItem["icon"];
-  readonly note: string;
-}
 
-export const DEMO_SETTINGS: readonly DemoSetting[] = [
-  { id: "account", label: "账号与设备", icon: "user", note: "一条连接只绑定一个账号 + 一台设备" },
-  { id: "sync", label: "同步状态", icon: "sync", note: "每流独立 seq / cursor" },
-  { id: "data", label: "数据与安全", icon: "lock", note: "原型未实现" },
-  { id: "appearance", label: "外观与窗口", icon: "palette", note: "主题与窗口控件平台" },
-];
 
-export const DEMO_DEVICES = [
-  { id: "win", name: "Windows 台式机", platformLabel: "windows", capsLabel: "windows.app.launch · windows.screen.capture", online: true },
-  { id: "pixel", name: "Pixel 8", platformLabel: "android", capsLabel: "overlay.bubble · notification.post", online: true },
-  { id: "chrome", name: "Chrome · 笔记本", platformLabel: "web", capsLabel: "无本机控制能力（走在线设备代理）", online: false },
-] as const;
+// 设备列表与同步游标已接真实数据（`GET /v1/devices` / 各流的 cursor），
+// 这里不再保留演示副本：只要留一份「看起来像真的」的常量，就有被重新接回去的风险。
 
-export const DEMO_CURSORS: readonly (readonly [string, string | number])[] = [
-  ["agenda:acc_0190…0001", 128],
-  ["conv:conv_0190…0004", 41],
-  ["run:run_0190…000a", 0],
-  ["timer:main", "rev 18"],
-];
+/**
+ * 设置页要显示的真实宿主事实。
+ *
+ * 用 `null` 表示「还没读到」，而不是用 0 / 空数组兜底：0 台设备是一句具体的断言，
+ * 「读不到」不是 0——两者在界面上必须显示成不同的东西（这一页之前的问题就是
+ * 把一份演示数据当成真实状态展示）。
+ */
+
+/** 三条流的真实高水位；null 一律表示「未知」，不是 0。 */
+
+/** 未知值的占位符：`0` 是一个具体的断言，未知不是 0。 */
+/**
+ * 把服务端 id 压成 `前缀+首段…后四位`。
+ *
+ * 保留 `acc_` / `conv_` / `dev_` 前缀：去掉前缀后三种流的 id 看起来完全一样，
+ * 用户无法从「同步状态」里分辨哪一行是账号、哪一行是会话。
+ */
+
+/** `MM-DD HH:mm`（本机时区）：设备状态需要一个能对上时间的说明。 */
+
+/**
+ * 设备 → 设置页视图。
+ *
+ * 状态只写服务端能取证的东西：`revoked_at` 非空就是「已撤销」，否则是
+ * 「最近活动 <时间>」（`last_seen_at` 的真实含义）。
+ *
+ * **不写「在线」**：服务端没有心跳字段，`last_seen_at` 只在注册 / 上报能力时前进；
+ * 把它当在线状态会让一台关机三天的设备一直显示「在线」。原来那三台设备之所以
+ * 「看起来像真的」，正是因为它声称了一个服务端从未观测过的状态。
+ */
+
 
 /* ───────── 插件 ───────── */
 
-export interface DemoPlugin {
-  readonly id: string;
-  readonly name: string;
-  readonly version: string;
-  installed: boolean;
-  enabled: boolean;
-  entitled: boolean;
-  supported: boolean;
-  readonly caps: readonly string[];
-  readonly granted: readonly string[];
-}
 
-export const DEMO_PLUGINS: readonly DemoPlugin[] = [
-  { id: "rein.timetable", name: "课表", version: "2.0.0", installed: true, enabled: true, entitled: true, supported: true, caps: ["agenda.project", "timetable.read", "timetable.write"], granted: ["agenda.project", "timetable.read", "timetable.write"] },
-  { id: "rein.nutrition", name: "营养", version: "2.0.0", installed: true, enabled: true, entitled: true, supported: true, caps: ["agenda.project", "nutrition.read", "nutrition.write"], granted: ["agenda.project", "nutrition.read", "nutrition.write"] },
-  { id: "rein.fitness", name: "健身", version: "2.0.0", installed: true, enabled: true, entitled: true, supported: true, caps: ["agenda.project", "fitness.read", "fitness.write", "notification.schedule"], granted: ["agenda.project", "fitness.read", "fitness.write", "notification.schedule"] },
-  { id: "rein.ai-chat", name: "AI 助手", version: "2.0.0", installed: true, enabled: true, entitled: true, supported: true, caps: ["ai.chat", "ai.memory.read"], granted: ["ai.chat"] },
-];
 
-export const HOST_APIS: readonly { readonly id: string; readonly label: string }[] = [
-  { id: "agenda.project", label: "agenda.project" },
-  { id: "agenda.write", label: "agenda.write" },
-  { id: "fitness.add_workout", label: "fitness.add_workout" },
-  { id: "notification.request", label: "notification.request" },
-];
 
 /* ───────── AI 会话 ───────── */
 
@@ -222,70 +205,31 @@ const RAW_MESSAGES: readonly RawMessage[] = [
   { day: 0, at: "14:20", role: "assistant", text: "两轮专注，共 50 分钟，最近一轮 13:00 结束。按你的节奏，下一轮建议放在 20:00 之后。" },
 ];
 
-export const DEMO_REPLIES: readonly string[] = [
-  "收到。先按 proposed 记一条，等你确认再写入日程。",
-  "好的，这条我不动，只停在建议里。",
-  "已经投影到时间轴；来源插件负责具体数值，我只负责展示与调度。",
-];
 
 /* ───────── 状态 ───────── */
 
-export interface DemoTimerState {
-  readonly status: TimerStatus;
-  readonly mode: "focus" | "short_break" | "long_break";
-  readonly cycle: number;
-  readonly remainingMs: number;
-  readonly cfg: { readonly focus: number; readonly short: number; readonly long: number; readonly cycles: number };
-}
 
-export interface DemoTimerLog {
-  readonly at: string;
-  readonly title: string;
-  readonly mode: "focus" | "short_break" | "long_break";
-  readonly min: number;
-}
+/**
+ * 一条**真实发生过的**专注，来自日程流上的 `rein.focus` 条目。
+ *
+ * 这里原本是一个备用的「演示记录」类型：壳用它渲染「算法作业（专注块）」之类的种子，
+ * 而用户从没做过那些专注——于是「今日记录」看起来像被改过的历史。假数据比空白更糟，
+ * 所以这个类型只由 [[toFocusRecords]] 从服务端的日程投影构造，没有任何演示值。
+ */
 
-export interface DemoState {
-  readonly page: string;
-  readonly pane: ShellPane;
-  readonly dayOffset: number;
-  readonly query: string;
-  readonly mobileSearchOpen: boolean;
-  readonly moreOpen: boolean;
-  readonly railCollapsed: boolean;
-  readonly offline: boolean;
-  readonly pending: number;
-  readonly pluginFilter: "all" | "active" | "inactive";
-  readonly selAgenda: string | null;
-  readonly selTimer: string;
-  readonly selPlugin: string;
-  readonly selSetting: string;
-  readonly timer: DemoTimerState;
-  readonly timerLog: readonly DemoTimerLog[];
-  readonly aiHistOpen: boolean;
-  readonly aiHistQuery: string;
-  readonly aiStreaming: boolean;
-  readonly aiMemory: boolean;
-  readonly aiResume: boolean;
-  readonly aiNotify: boolean;
-  readonly messages: readonly AiMessageView[];
-  readonly composer: string;
-  /** 追加的演示标签数量（0 / 1 / 2），用来验证 Tab Bar 容量与收纳 */
-  readonly demoTabCount: number;
-  readonly plugins: readonly DemoPlugin[];
-  readonly hostLog: string;
-  readonly inspectorOpen: boolean;
-  /** AI 页左上角的「设置」入口打开的浮层 */
-  readonly aiSettingsOpen: boolean;
-  readonly highlightId: string | null;
-  readonly theme: "light" | "dark" | "system";
-}
+/** 「今日记录」为空时的文案：明确说「没有」，而不是退回演示数据。 */
+
+/** 日程流里代表「一次专注」的来源插件（服务端 `routes_timer` 写入的固定值）。 */
+
 
 export function initialDemoState(): DemoState {
   return {
     page: "agenda",
     pane: "content",
     dayOffset: 0,
+    agendaView: "day",
+    agendaMonthMode: "list",
+    agendaBrowseLayout: "list",
     query: "",
     mobileSearchOpen: false,
     moreOpen: false,
@@ -294,21 +238,28 @@ export function initialDemoState(): DemoState {
     pending: 2,
     pluginFilter: "all",
     selAgenda: null,
+    selAgendaDate: null,
+    inspectorTitle: "",
+    inspectorNote: "",
+    sessionOrigin: null,
+    sessionPage: "status",
+    sessionChosen: [],
+    fitnessMode: "home",
+    heatmap: null,
+    sessionAdvice: null,
+    pendingWipe: false,
     selTimer: "classic",
     selPlugin: "rein.fitness",
     selSetting: "account",
+    items: DEMO_ITEMS,
     timer: {
       status: "idle",
       mode: "focus",
       cycle: 0,
       remainingMs: 25 * 60000,
+      endsAt: null,
       cfg: { focus: 25, short: 5, long: 15, cycles: 4 },
     },
-    timerLog: [
-      { at: "13:00", title: "算法作业（专注块）", mode: "focus", min: 25 },
-      { at: "10:05", title: "英语口语", mode: "focus", min: 25 },
-      { at: "09:35", title: "短休息", mode: "short_break", min: 5 },
-    ],
     aiHistOpen: false,
     aiHistQuery: "",
     aiStreaming: false,
@@ -324,7 +275,10 @@ export function initialDemoState(): DemoState {
     })),
     composer: "",
     demoTabCount: 0,
-    plugins: DEMO_PLUGINS,
+    // 空数组：插件列表由 `App.tsx` 的 `derivePlugins` 从真实日程的
+    // `source_plugin` 聚合后覆盖。留一个演示种子会让「服务端没有插件注册表」
+    // 这件事在界面上看不出来。
+    plugins: [],
     hostLog: "点击上面的 Host API 演示重新鉴权。",
     inspectorOpen: false,
     aiSettingsOpen: false,
@@ -335,25 +289,68 @@ export function initialDemoState(): DemoState {
 
 /* ───────── 工具 ───────── */
 
-const DOW = ["日", "一", "二", "三", "四", "五", "六"];
 
-export function fmt(minute: number): string {
-  return `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+
+/** 本地民用日期键；不用 `toISOString()`，避免 UTC 偏移到前一天。 */
+
+/**
+ * 把服务端的日程条目里**今天**的 `rein.focus` 记录投成「今日记录」的行。
+ *
+ * 「今天」按**本地**日期判断：用户看到的「今日」是本机日历的今天，不是 UTC 的今天
+ * （UTC+8 的 00:30 在 UTC 还是昨天，按 UTC 过滤会把刚做完的专注从列表里抹掉）。
+ *
+ * 只做形状转换：分钟数由条目真实起止算出；标题直接用服务端写的那一份，避免两处各算
+ * 一个数字、显示成「专注 3 分钟」而实际 4 分钟。没有记录时返回空数组——调用方据此
+ * 显示「今天还没有专注记录」，**不要**在这里塞任何演示值。
+ */
+export function toFocusRecords(items: readonly AgendaItemDto[], now: Date): DemoFocusRecord[] {
+  const records: DemoFocusRecord[] = [];
+  for (const item of items) {
+    if (item.source_plugin !== FOCUS_SOURCE_PLUGIN) {
+      continue;
+    }
+    // 被取消的条目不进历史：日程页也把它们藏起来，两处必须一致，
+    // 否则「今日 N 轮」会把一次已被撤销的专注算进去。
+    if (item.status === "cancelled") {
+      continue;
+    }
+    const startMs = Number(item.start_at_utc);
+    const endMs = Number(item.end_at_utc);
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
+      continue;
+    }
+    const start = new Date(startMs);
+    const sameDay =
+      start.getFullYear() === now.getFullYear() &&
+      start.getMonth() === now.getMonth() &&
+      start.getDate() === now.getDate();
+    if (!sameDay) {
+      continue;
+    }
+    const elapsedMs = Math.max(0, endMs - startMs);
+    records.push({
+      id: item.item_id,
+      at: `${String(start.getHours()).padStart(2, "0")}:${String(start.getMinutes()).padStart(2, "0")}`,
+      title: item.title,
+      minutes: Math.max(1, Math.round(elapsedMs / 60000)),
+      aborted: item.title.includes("（中止）"),
+    });
+  }
+  // 最新的一次在最上面：用户打开番茄钟想知道的是「刚才那次怎么样了」。
+  records.sort((left, right) => right.at.localeCompare(left.at) || right.id.localeCompare(left.id));
+  return records;
 }
 
-function dayDate(offset: number): Date {
-  const base = new Date();
-  base.setHours(0, 0, 0, 0);
-  return new Date(base.getTime() + offset * 86400000);
-}
 
-export function dayLabel(offset: number): string {
-  const date = dayDate(offset);
-  const md = `${date.getMonth() + 1}月${date.getDate()}日`;
-  if (offset === 0) return "今天";
-  if (offset === -1) return "昨天";
-  return `${md} 周${DOW[date.getDay()]}`;
-}
+
+
+
+
+/** 周范围短标题：工具栏和邻页都用它，避免把年份挤进手机标题。 */
+
+
+/** 桌面工具栏的短标题：页面标题仍显示完整范围，工具栏只保留可导航的最小信息。 */
+
 
 function srcLabel(sourceId: string): string {
   return SOURCE_LABEL[sourceId] ?? sourceId;
@@ -363,139 +360,63 @@ function hit(query: string, text: string): boolean {
   return !query || text.toLowerCase().includes(query.toLowerCase());
 }
 
-export function isPluginActive(plugin: DemoPlugin): boolean {
-  return plugin.installed && plugin.enabled && plugin.entitled && plugin.supported;
-}
 
-export function aiPluginActive(state: DemoState): boolean {
-  const plugin = state.plugins.find((item) => item.id === "rein.ai-chat");
-  return plugin ? isPluginActive(plugin) : false;
-}
 
-export function navItems(state: DemoState): readonly ShellNavItem[] {
-  const base = NAV_GROUPS.flatMap((group) => group.items);
-  return base.concat(DEMO_TABS.slice(0, state.demoTabCount));
-}
 
-export function navLabel(state: DemoState): string {
-  return navItems(state).find((item) => item.id === state.page)?.label ?? "";
-}
 
-export function demoNavGroups(state: DemoState): readonly RailGroupView[] {
-  const conflicts = DEMO_ITEMS.filter((item) => item.day === 0 && item.conflict).length;
-  const inactive = state.plugins.filter((plugin) => !isPluginActive(plugin)).length;
-  const groups: RailGroupView[] = NAV_GROUPS.map((group) => ({
-    title: group.title,
-    items: group.items.map((item) => ({
-      ...item,
-      badgeLabel:
-        item.id === "agenda"
-          ? conflicts
-            ? `${conflicts} 冲突`
-            : undefined
-          : item.id === "plugins"
-            ? inactive
-              ? `${inactive} 未激活`
-              : undefined
-            : undefined,
-      live: item.id === "timer" ? state.timer.status === "running" : undefined,
-    })),
-  }));
-  if (state.demoTabCount > 0) {
-    groups.push({ title: "演示标签", items: DEMO_TABS.slice(0, state.demoTabCount) });
-  }
-  return groups;
-}
 
-export function demoAccount(): RailAccountView {
-  return { avatarLabel: "R", nameLabel: "rein@example.com", subLabel: "已登录 · 3 台设备" };
-}
 
-export function demoSync(state: DemoState): SyncView {
-  if (state.offline) return { state: "offline", label: `离线 · 待同步 ${state.pending}` };
-  if (state.pending > 0) return { state: "syncing", label: `同步中 ${state.pending}` };
-  return { state: "online", label: "已同步" };
-}
+/**
+ * 侧栏底部的账号行。
+ *
+ * 服务端没有邮箱字段，原来那句 `rein@example.com` 是编的：这里只显示账号 id 的
+ * 短形式，完整 id 放在设置页「账号与设备」的账号行里（accessibilityLabel）。
+ * 「已登录 · N 台设备」里的 N 用 `GET /v1/devices` 的真实条数；读不到时写
+ * 「设备数未知」而不是 0。
+ */
 
-export function demoToolbarInput(state: DemoState, narrow: boolean): ToolbarInput {
-  const date = dayDate(state.dayOffset);
-  const plugin = state.plugins.find((item) => item.id === state.selPlugin);
-  const setting = DEMO_SETTINGS.find((item) => item.id === state.selSetting);
-  return {
-    page: state.page,
-    pane: state.pane,
-    narrow,
-    navLabel: navLabel(state),
-    dateLabel: `${date.getMonth() + 1}月${date.getDate()}日 周${DOW[date.getDay()]}`,
-    searchQuery: state.query,
-    mobileSearchOpen: state.mobileSearchOpen,
-    aiHistoryOpen: state.aiHistOpen,
-    timerStatus: state.timer.status,
-    timerModeLabel: MODE_LABEL[state.timer.mode],
-    pluginTitleLabel: plugin ? `${plugin.name} · v${plugin.version}` : "插件",
-    pluginFilter: state.pluginFilter,
-    settingTitleLabel: setting ? setting.label : "设置",
-  };
-}
+/**
+ * 工具栏右上角的同步胶囊。
+ *
+ * `state.pending` / `state.offline` 是演示状态：壳没有本地 outbox（同步在
+ * `client-sync` 里），所以「待同步 N 条」「同步中 N」里的 N 从来没有真实来源，
+ * 和设置页原来那份假设备列表是同一类问题。这里只报告能观测到的事实：
+ * 宿主请求是否成功过。
+ */
 
-export function demoTabBar(state: DemoState): TabBarView {
-  return {
-    items: navItems(state),
-    activeId: state.page,
-    searchKeyPressed: state.mobileSearchOpen,
-    searchKeyLabel: "搜索",
-  };
-}
 
-export function demoDock(state: DemoState): AiDockView {
-  return {
-    enabled: aiPluginActive(state),
-    placeholder: "给 AI 发消息…",
-    value: state.composer,
-    streaming: state.aiStreaming,
-    streamLabel: state.aiStreaming ? "正在生成…" : undefined,
-  };
-}
+
 
 /* ───────── 左二栏列表 ───────── */
 
-function dayItems(state: DemoState): readonly DemoItem[] {
-  return DEMO_ITEMS.filter((item) => item.day === state.dayOffset).sort((a, b) => a.start - b.start);
-}
+const BASE_ITEMS = DEMO_ITEMS as readonly AgendaBaseItem[];
 
-function agendaSections(state: DemoState): readonly ListSectionView[] {
-  const list = dayItems(state).filter((item) => hit(state.query, `${item.title}${item.source}`));
-  const groups: readonly (readonly [string, number, number])[] = [
-    ["上午", 0, 720],
-    ["下午", 720, 1080],
-    ["晚上", 1080, 1440],
-  ];
-  const sections: ListSectionView[] = [];
-  for (const [name, from, to] of groups) {
-    const rows: ListRowView[] = list
-      .filter((item) => item.start >= from && item.start < to)
-      .map((item) => ({
-        id: item.id,
-        kind: "item" as const,
-        title: item.title,
-        sub: `${item.end - item.start} 分钟 · ${srcLabel(item.source)}`,
-        meta: fmt(item.start),
-        swatchSource: item.source,
-        selected: state.selAgenda === item.id,
-        badges: [
-          ...(item.conflict ? [{ label: "冲突", tone: "danger" as const }] : []),
-          ...(item.status === "proposed" ? [{ label: "建议", tone: "accent" as const }] : []),
-        ],
-      }));
-    if (rows.length > 0) sections.push({ title: name, rows });
-  }
-  return sections;
-}
+/** 演示适配层：把来源插件的重复规则投影成某一天的 occurrence。 */
+// 壳的导航、账号、同步、工具栏、标签栏、AI 停靠区。
+//
+// 为什么单独成文件：这些是「页面之外」的骨架——侧栏分组、顶部工具栏、
+// 底部标签栏、AI 输入区。它们与日程/番茄钟的具体业务无关，
+// 却原来和 1600 行的业务投影混在一起。
 
-export function demoList(state: DemoState): ListView {
+
+
+
+
+
+
+
+
+
+
+export function demoList(
+  state: DemoState,
+  focusRecords: readonly DemoFocusRecord[] = [],
+): ListView {
   const page = state.page;
   if (page === "agenda") {
-    const list = dayItems(state).filter((item) => hit(state.query, `${item.title}${item.source}`));
+    const list = dayItems(state).filter((item) =>
+      hit(state.query, `${item.title}${item.source}${item.category ?? ""}`),
+    );
     return {
       title: "日程",
       count: `${list.length} 项`,
@@ -504,13 +425,119 @@ export function demoList(state: DemoState): ListView {
       emptyHint: state.query ? "没有匹配的日程。" : "这一天没有安排。",
     };
   }
+  if (page === "fitness-all") {
+    // 二级页：完整训练记录。左栏是完整的按时间倒序列表，右栏是带数字的卡片。
+    const entries = state.items.filter((item) => item.source === "rein.fitness");
+    return {
+      title: "全部记录",
+      count: `${entries.length} 条`,
+      searchPlaceholder: "搜索训练",
+      sections: [
+        {
+          title: "按时间倒序",
+          rows: entries.map((item) => ({
+            id: item.id,
+            kind: "item" as const,
+            title: item.title,
+            sub: `${Math.max(0, item.end - item.start)} 分钟`,
+          })),
+        },
+      ],
+    };
+  }
+  if (page === "fitness") {
+    // 左二栏在健身页只放热力图 + 一个入口：记录已经移到二级页
+    // （桌面端左栏塞 41 行记录正是用户要求搬走的东西）。
+    const count = state.items.filter((item) => item.source === "rein.fitness").length;
+    if (state.fitnessMode === "records") {
+      // 二级页：完整记录列表（编号与训练一样，只是不再折叠）。
+      const entries = state.items.filter((item) => item.source === "rein.fitness");
+      return {
+        title: "全部记录",
+        count: `${entries.length} 条`,
+        searchPlaceholder: "搜索训练",
+        sections: [
+          {
+            title: "按时间倒序",
+            rows: entries.map((item) => ({
+              id: item.id,
+              kind: "item" as const,
+              title: item.title,
+              sub: `${Math.max(0, item.end - item.start)} 分钟`,
+            })),
+          },
+        ],
+      };
+    }
+    return {
+      title: "健身",
+      count: `${count} 条`,
+      searchPlaceholder: "搜索训练",
+      sections: [
+        {
+          title: "",
+          rows: [
+            {
+              id: "__all_records",
+              kind: "item" as const,
+              title: "查看全部记录",
+              sub: `${count} 条训练`,
+            },
+          ],
+        },
+      ],
+    };
+  }
+  if (page === "fitness" || page === "nutrition") {
+    // 左栏与主区共用同一份过滤结果：两处各算一遍迟早会不一致。
+    const config = page === "fitness" ? FITNESS_CONFIG : NUTRITION_CONFIG;
+    const entries = collectionEntries(state.items, config.source).filter((entry) =>
+      hit(state.query, `${entry.item.title}${entry.item.category ?? ""}`),
+    );
+    const rows: ListRowView[] = entries.map((entry) => ({
+      id: entry.item.id,
+      kind: "item" as const,
+      title: entry.item.title,
+      sub: entry.dateLabel,
+      meta: entry.timeLabel,
+      selected: state.selAgenda === entry.item.id,
+    }));
+    return {
+      title: config.heading,
+      count: `${entries.length} 条`,
+      searchPlaceholder: page === "fitness" ? "搜索训练" : "搜索餐次",
+      sections: [{ title: "全部记录", rows }],
+      emptyHint: entries.length === 0 ? config.emptyHint : undefined,
+    };
+  }
   if (page === "ai") {
     return { title: "AI", sections: [] };
   }
   if (page === "timer") {
     const presets = DEMO_PRESETS.filter((preset) => hit(state.query, preset.name));
-    const log = state.timerLog.filter((entry) => hit(state.query, entry.title));
-    const focusCount = state.timerLog.filter((entry) => entry.mode === "focus").length;
+    // 「今日 N 轮」= 今天**真实完成/中止**的专注数，不是预设数，也不是演示种子。
+    const focusCount = focusRecords.length;
+    const log = focusRecords.filter((entry) => hit(state.query, entry.title));
+    // 没有记录时给一行明确的空态：空白区域会被当成渲染失败，而演示数据会被当成真实历史
+    // ——后者正是这次要修掉的问题（用户以为自己以前的记录丢了）。
+    const logRows: ListRowView[] =
+      focusCount === 0
+        ? [
+            {
+              id: "focus-empty",
+              kind: "item" as const,
+              title: NO_FOCUS_HINT,
+              sub: "完成一次专注后这里会出现",
+              disabled: true,
+            },
+          ]
+        : log.map((entry) => ({
+            id: `focus-${entry.id}`,
+            kind: "item" as const,
+            title: entry.title,
+            sub: `专注 · ${entry.minutes} 分钟${entry.aborted ? " · 中止" : ""}`,
+            meta: entry.at,
+          }));
     const sections: ListSectionView[] = [
       {
         title: "预设",
@@ -526,13 +553,7 @@ export function demoList(state: DemoState): ListView {
       },
       {
         title: "今日记录",
-        rows: log.map((entry, index) => ({
-          id: `log-${index}`,
-          kind: "item" as const,
-          title: entry.title,
-          sub: `${MODE_LABEL[entry.mode]} · ${entry.min} 分钟`,
-          meta: entry.at,
-        })),
+        rows: logRows,
       },
     ];
     return {
@@ -596,11 +617,17 @@ export function demoList(state: DemoState): ListView {
       emptyHint: "没有匹配的设置项。",
     };
   }
+  // **不再是「演示」占位**。
+  //
+  // 以前这里返回一个看起来像正常页面的演示列表，于是「新加的页面没有列表投影」
+  // 会被伪装成「一个叫演示的页面」——`/fitness/all` 就是这么坏的：路由对了、
+  // page 对了，但界面显示的是演示数据，看起来像路由坏了。
+  // 现在如实说：哪个页面缺投影，就把页面 id 写在脸上。
   return {
-    title: navLabel(state),
-    count: "演示",
+    title: page,
+    count: "缺投影",
     sections: [],
-    emptyHint: "演示标签：插件标签占位，用来验证 Tab Bar 容量与收纳。",
+    emptyHint: `页面「${page}」还没有列表投影。这是实现缺陷，不是演示数据。`,
   };
 }
 
@@ -628,7 +655,9 @@ export function demoHist(state: DemoState): HistPanelView {
 }
 
 function selectedAgendaItem(state: DemoState): DemoItem | undefined {
-  return DEMO_ITEMS.find((item) => item.id === state.selAgenda);
+  // 从 `state.items` 里找，不是 `DEMO_ITEMS`——否则宿主返回的真实条目点开详情时
+  // 永远是 `undefined`，用户看到的是「点了没反应」。
+  return state.items.find((item) => item.id === state.selAgenda);
 }
 
 export function demoInspector(state: DemoState): InspectorView | undefined {
@@ -637,10 +666,13 @@ export function demoInspector(state: DemoState): InspectorView | undefined {
   }
   const item = selectedAgendaItem(state);
   if (!item || !state.inspectorOpen) return undefined;
+  const dateLabel = dateKeyLabel(state.selAgendaDate ?? dateKeyForOffset(state.dayOffset));
   return {
     open: true,
     title: item.title,
-    sub: `${fmt(item.start)}–${fmt(item.end)} · 来源 ${srcLabel(item.source)}`,
+    sub: item.allDay
+      ? `${dateLabel} · 全天 · 来源 ${srcLabel(item.source)}`
+      : `${dateLabel} ${fmt(item.start)}–${fmt(item.end)} · 来源 ${srcLabel(item.source)}`,
   };
 }
 
@@ -687,9 +719,41 @@ function ToggleRow(props: {
 }
 
 /** 详情浮层内容：日程详情或 AI 设置；按钮通过 update 上抛，由 App 落地。 */
+/**
+ * 详情里的分类标签。
+ *
+ * `v2://category/work` → `work`。这不是猜命名：迁移工具在
+ * `crates/v2-import/src/agenda.rs` 里就是用这个前缀写进 `action_route` 的，
+ * 两边是同一份约定。其它形式的路由不加解释地原样返回——
+ * 与其把未知格式解释错，不如让用户看到原始值。
+ */
+function categoryLabel(item: { readonly category?: string; readonly route?: string }): string {
+  // 交给共用函数：`v2://workout_plan/ppl-push` 这种路由也要能读成「训练计划 / ppl-push」，
+  // 原来只处理 `v2://category/` 前缀，其余原样输出——界面上就是一条 URL。
+  return humanizeCategory(item.category ?? item.route);
+}
+
 export function demoInspectorContent(
   state: DemoState,
   update: (next: (state: DemoState) => DemoState) => void,
+  onDelete?: (itemId: string) => void,
+  onShift?: (itemId: string, deltaMinutes: number) => void,
+  onRename?: (itemId: string, title: string) => void,
+  /**
+   * 切换「完成 / 未完成」。
+   *
+   * 可选：没传就不渲染按钮。v3 在 2026-12-11 之前没有「已完成」状态，
+   * v2 里勾掉的待办只能显示成「已取消」——用户看到自己做完的事被取消。
+   */
+  onToggleDone?: (itemId: string) => void,
+  /**
+   * 保存备注。
+   *
+   * 与 `onRename` 同一套约定：草稿在本地，按保存才写。
+   * 备注是用户亲手写的内容，v2 里能改，v3 也必须能改——
+   * 只能看不能改的备注，用户每次都得去别的工具里再记一遍。
+   */
+  onSaveNote?: (itemId: string, note: string) => void,
 ): JSX.Element | undefined {
   const c = () => palette();
   if (state.aiSettingsOpen) {
@@ -720,13 +784,134 @@ export function demoInspectorContent(
   const item = selectedAgendaItem(state);
   if (!item || !state.inspectorOpen) return undefined;
   const rows: readonly (readonly [string, string])[] = [
-    ["状态", item.status === "proposed" ? "proposed（AI 建议，待确认）" : "confirmed"],
+    [
+      "状态",
+      item.status === "proposed"
+        ? "proposed（AI 建议，待确认）"
+        : item.status === "completed"
+          ? "已完成"
+          : item.status === "in_progress"
+            ? "进行中"
+            : "confirmed",
+    ],
+    // 优先级放在状态旁边：两者一起决定「这条要不要现在处理」。
+    ["优先级", PRIORITY_LABEL[item.priority ?? "normal"]],
     ["类型", item.kind],
+    // 备注是用户亲手写的内容。v2 的 todos.notes 原先只能丢弃；
+    // 2026-12-11 起迁进 AgendaItem::note，在这里直接显示。
+    ...(item.note !== undefined && item.note.length > 0
+      ? [["备注", item.note] as [string, string]]
+      : []),
+    // 关联条目：专注块指回它服务的待办。
+    //
+    // 找不到对应条目时显示原始 ID 而不是「—」——那至少能让人去搜。
+    // 显示「—」会让人以为没有关联，而实际上只是这条被删了或不在当前列表里。
+    ...(item.relatedItemId !== undefined
+      ? [
+          [
+            "关联",
+            state.items.find((candidate) => candidate.id === item.relatedItemId)?.title ??
+              item.relatedItemId,
+          ] as [string, string],
+        ]
+      : []),
+    // 训练条目的配重参考：`solvePlates` 是纯函数（tests/plates.test.mjs 有 12 条边界测试），
+    // 这里只把常用的三个重量算出来给用户看一眼——健身房里的目标是计划定的，
+    // 提前知道每边挂什么片比到器械前现算快。
+    ...(item.source === "rein.fitness"
+      ? [
+          [
+            "配重参考",
+            [100, 80, 60]
+              .map((kg) => {
+                const solution = solvePlates(kg);
+                return solution === null ? `${String(kg)}kg —` : describeSolution(solution);
+              })
+              .join(" · "),
+          ] as [string, string],
+        ]
+      : []),
+    ["象限", item.quadrant ? `${item.quadrant} · ${QUADRANT_META[item.quadrant].label}` : "未提供"],
     ["投影键", `${item.source}|${item.id}`],
+    // v2 迁入的条目把分类塞在 `action_route` 里（`v2://category/<name>`）。
+    // 直接显示整串路由对用户没有意义，这里把它拆回「分类 <name>」，
+    // 其它路由原样显示（插件跳转可能就是真的有路由）。
+    ["分类", categoryLabel(item)],
     ["跳转路由", item.route ?? "—"],
   ];
+  const submitTitle = () => {
+    const next = state.inspectorTitle.trim();
+    onRename?.(item.id, next.length > 0 ? next : item.title);
+  };
   return (
     <View class="flex-col" style={{ gap: 10 }}>
+      {onRename ? (
+        // 标题草稿存在 `state.inspectorTitle` 里，而不是每敲一个字就发请求：
+        // 日程写入要 revision+1，输入过程中的中间态不该产生版本。
+        <View class="flex-row" style={{ gap: 8 }}>
+          <View style={{ flexGrow: 1 }}>
+            <Input
+              value={state.inspectorTitle}
+              placeholder={item.title}
+              accessibilityLabel="日程标题"
+              submitBehavior="submit"
+              onChange={({ value }: { value: string }) =>
+                update((current) => ({ ...current, inspectorTitle: value }))
+              }
+              onSubmit={submitTitle}
+            />
+          </View>
+          <View
+            role="button"
+            accessibilityLabel="保存标题"
+            onPress={submitTitle}
+            class="items-center justify-center"
+            style={{
+              height: 28,
+              paddingLeft: 12,
+              paddingRight: 12,
+              borderRadius: METRICS.radiusCtl,
+              backgroundColor: c().ctlBg,
+              boxShadow: c().ctlShadow,
+            }}
+          >
+            <Text style={{ color: c().label1, fontSize: 12 }}>保存</Text>
+          </View>
+        </View>
+      ) : null}
+      {onSaveNote ? (
+        // 备注输入与标题同样的「草稿 + 保存」模式。清空后保存会把 note 写成
+        // 空串，服务端据此清掉备注——所以这里不用 `undefined` 表示「未改」。
+        <View class="flex-col" style={{ gap: 6 }}>
+          <Input
+            value={state.inspectorNote}
+            placeholder={item.note ?? "添加备注"}
+            accessibilityLabel="日程备注"
+            submitBehavior="submit"
+            onChange={({ value }: { value: string }) =>
+              update((current) => ({ ...current, inspectorNote: value }))
+            }
+            onSubmit={() => onSaveNote(item.id, state.inspectorNote.trim())}
+          />
+          <View
+            role="button"
+            accessibilityLabel="保存备注"
+            onPress={() => onSaveNote(item.id, state.inspectorNote.trim())}
+            class="items-center justify-center"
+            style={{
+              height: 28,
+              paddingLeft: 12,
+              paddingRight: 12,
+              borderRadius: METRICS.radiusCtl,
+              backgroundColor: c().ctlBg,
+              boxShadow: c().ctlShadow,
+              alignSelf: "flex-start",
+            }}
+          >
+            <Text style={{ color: c().label1, fontSize: 12 }}>保存备注</Text>
+          </View>
+        </View>
+      ) : null}
       <View class="flex-col" style={{ gap: 6 }}>
         <Each of={rows}>
           {(row) => (
@@ -764,6 +949,66 @@ export function demoInspectorContent(
           </View>
         </View>
       ) : null}
+      {onDelete || onShift ? (
+        // 操作放在详情面板里、和「忽略/接受」同一层级：用户已经在看这条的具体信息，
+        // 这是最不容易误操作的位置。
+        <View class="flex-row" style={{ gap: 8 }}>
+          {onShift ? (
+            <View
+              role="button"
+              onPress={() => onShift(item.id, 60)}
+              class="items-center justify-center"
+              style={{
+                height: 28,
+                paddingLeft: 12,
+                paddingRight: 12,
+                borderRadius: METRICS.radiusCtl,
+                backgroundColor: c().ctlBg,
+                boxShadow: c().ctlShadow,
+              }}
+            >
+              <Text style={{ color: c().label1, fontSize: 12 }}>延后 1 小时</Text>
+            </View>
+          ) : null}
+          {onToggleDone ? (
+          <View
+            role="button"
+            accessibilityLabel={item.status === "completed" ? "标记未完成" : "标记完成"}
+            onPress={() => onToggleDone(item.id)}
+            class="items-center justify-center"
+            style={{
+              height: 28,
+              paddingLeft: 12,
+              paddingRight: 12,
+              borderRadius: METRICS.radiusCtl,
+              backgroundColor: c().ctlBg,
+              boxShadow: c().ctlShadow,
+            }}
+          >
+            <Text style={{ color: c().label1, fontSize: 12 }}>
+              {item.status === "completed" ? "标记未完成" : "标记完成"}
+            </Text>
+          </View>
+          ) : null}
+          {onDelete ? (
+          <View
+            role="button"
+            onPress={() => onDelete(item.id)}
+            class="items-center justify-center"
+            style={{
+              height: 28,
+              paddingLeft: 12,
+              paddingRight: 12,
+              borderRadius: METRICS.radiusCtl,
+              backgroundColor: c().ctlBg,
+              boxShadow: c().ctlShadow,
+            }}
+          >
+            <Text style={{ color: c().label1, fontSize: 12 }}>删除</Text>
+          </View>
+          ) : null}
+        </View>
+      ) : null}
       <Text style={{ color: c().label2, fontSize: 11 }}>
         详情数据属于来源插件；日程只存展示与调度所需的投影。
       </Text>
@@ -773,191 +1018,146 @@ export function demoInspectorContent(
 
 /* ───────── 页面 ───────── */
 
-export function demoAgendaProps(state: DemoState, narrow: boolean): AgendaPageProps {
-  const list = dayItems(state);
-  const date = dayDate(state.dayOffset);
-  const focusMinutes = list
-    .filter((item) => item.title.includes("专注"))
-    .reduce((sum, item) => sum + (item.end - item.start), 0);
-  const conflicts = list.filter((item) => item.conflict).length;
-  const proposed = list.filter((item) => item.status === "proposed").length;
-  const present = [...new Set(list.map((item) => item.source))];
 
-  const chips: AgendaChipView[] = [
-    { id: "count", label: `${list.length} 项` },
-    ...present.map((source) => ({ id: source, label: srcLabel(source), sourceId: source })),
-    { id: "focus", label: `专注 ${Math.round((focusMinutes / 60) * 10) / 10}h`, tone: "accent" },
-    ...(conflicts ? [{ id: "conflict", label: `冲突 ${conflicts}`, tone: "danger" as const }] : []),
-    ...(proposed ? [{ id: "proposed", label: `AI 建议 ${proposed}`, tone: "accent" as const }] : []),
-    ...(state.offline ? [{ id: "stale", label: "本地缓存", tone: "warn" as const }] : []),
-  ];
+function buildPeriod(state: DemoState, view: AgendaScale, offset: number): AgendaPeriod {
+  if (view === "day") return buildDayPeriod(state, offset);
+  if (view === "week") return buildWeekPeriod(state, offset);
+  if (view === "month") return buildMonthPeriod(state, offset);
+  if (view === "quadrant") return buildQuadrantPeriod(state, offset);
+  return buildBrowsePeriod(state, offset);
+}
 
-  const weekDays: AgendaWeekDayView[] = Array.from({ length: 7 }, (_, index) => {
-    const offset = index - 1;
-    const day = dayDate(offset);
-    return {
-      id: String(offset),
-      dowLabel: offset === 0 ? "今天" : `周${DOW[day.getDay()]}`,
-      dayLabel: String(day.getDate()),
-      hasItems: DEMO_ITEMS.some((item) => item.day === offset),
-      selected: state.dayOffset === offset,
-    };
-  });
+/** 前后翻页后新的相对日偏移；月翻页保留「日」并夹取月末。 */
+export function stepAgendaOffset(view: AgendaScale, offset: number, direction: -1 | 1): number {
+  if (view === "day" || view === "quadrant") return offset + direction;
+  if (view === "week") return offset + direction * 7;
+  if (view === "browse") return offset + direction * 10;
+  return offsetForKey(stepScope("month", dateKeyForOffset(offset), direction));
+}
 
-  const items: AgendaItemView[] = list.map((item) => ({
-    id: item.id,
-    title: item.title,
-    startMinute: item.start,
-    endMinute: item.end,
-    startLabel: fmt(item.start),
-    endLabel: fmt(item.end),
-    sourceId: item.source,
-    sourceLabel: srcLabel(item.source),
-    kind: item.kind,
-    status: item.status,
-    conflict: item.conflict,
-    column: item.col,
-    columns: item.cols,
-    selected: state.selAgenda === item.id,
-  }));
+export function demoAgendaProps(state: DemoState, narrow: boolean, compact = false): AgendaPageProps {
+  const currentOffset = state.dayOffset;
+  const periods: AgendaPeriodSet = {
+    prev: buildPeriod(state, state.agendaView, stepAgendaOffset(state.agendaView, currentOffset, -1)),
+    current: buildPeriod(state, state.agendaView, currentOffset),
+    next: buildPeriod(state, state.agendaView, stepAgendaOffset(state.agendaView, currentOffset, 1)),
+  };
 
-  const now = new Date();
   return {
-    title: state.dayOffset === 0 ? "今日日程" : `${date.getMonth() + 1}月${date.getDate()}日日程`,
-    timezoneLabel: "本地时区",
-    chips,
-    items,
-    weekDays,
-    range: TIMELINE_DEFAULTS,
-    nowMinute: state.dayOffset === 0 ? now.getHours() * 60 + now.getMinutes() : undefined,
-    emptyHint: "这一天没有安排。日程可由插件投影或手动创建。",
-    footnote: "日程条目由来源插件投影而来；壳只负责展示与调度所需的字段。",
+    view: state.agendaView,
+    periods,
+    monthMode: state.agendaMonthMode,
+    browseLayout: state.agendaBrowseLayout,
+    narrow,
+    compact,
     staleLabel: state.offline ? `离线：显示本地缓存，待同步 ${state.pending} 条` : undefined,
+    footnote: "日程条目由来源插件投影而来；壳只负责展示与调度所需的字段。",
     onSelectItem: () => undefined,
     onSelectDay: () => undefined,
-    narrow,
+    onOpenDay: () => undefined,
+    onStep: () => undefined,
+    onViewChange: () => undefined,
+    onMonthModeChange: () => undefined,
+    onBrowseLayoutChange: () => undefined,
+    onToday: () => undefined,
   };
 }
 
-export function demoAiProps(state: DemoState, narrow: boolean): AiPageProps {
-  const active = aiPluginActive(state);
-  return {
-    messages: state.messages.map((message) =>
-      message.id === state.highlightId ? { ...message, highlighted: true } : message,
-    ),
-    disabledHint: active
-      ? undefined
-      : "AI 插件未激活：需要同时满足已安装、已启用、已授权、当前端受支持四项。",
-    emptyHint: "还没有消息。直接在下面说一句。",
-    narrow,
-  };
-}
 
-export function demoTimerProps(state: DemoState): TimerPageProps {
-  const phaseTotalMs =
-    (state.timer.mode === "focus"
-      ? state.timer.cfg.focus
-      : state.timer.mode === "short_break"
-        ? state.timer.cfg.short
-        : state.timer.cfg.long) * 60000;
-  const remaining = Math.max(0, state.timer.remainingMs);
-  const mm = String(Math.floor(remaining / 60000)).padStart(2, "0");
-  const ss = String(Math.floor(remaining / 1000) % 60).padStart(2, "0");
-  return {
-    modeLabel: MODE_LABEL[state.timer.mode],
-    status: state.timer.status,
-    remainingLabel: `${mm}:${ss}`,
-    remainingMs: remaining,
-    phaseTotalMs,
-    cycleIndex: state.timer.cycle,
-    cycles: state.timer.cfg.cycles,
-    configLabel: `专注 ${state.timer.cfg.focus} 分钟 · 短休 ${state.timer.cfg.short} 分钟 · 长休 ${state.timer.cfg.long} 分钟`,
-    footnote: "计时锚点在宿主侧；壳只做单调显示与命令上抛。",
-    onCommand: () => undefined,
-  };
+/**
+ * 番茄钟页的视图模型。
+ *
+ * `focusRecords` 是今天**真实**的专注记录（见 [`toFocusRecords`]）。页面本身只画环形
+ * 进度与命令按钮（`pages/TimerPage` 没有日志区），这里用它给出一句诚实的脚注：
+ * 有记录时才说「今日已完成 N 轮」，没有记录时不编造任何数字。
+ */
+
+
+/** 某个来源实际产生了什么——全部从条目本身算出来。 */
+function pluginUsage(
+  state: DemoState,
+  pluginId: string,
+): readonly { readonly label: string; readonly value: string }[] {
+  const rows = state.items.filter((item) => item.source === pluginId);
+  if (rows.length === 0) {
+    return [];
+  }
+  const days = new Set(rows.map((item) => item.day));
+  // `day` 是相对今天的天数偏移，0 就是今天，越小的负数越久远。
+  const nearest = rows.reduce((best, item) => (item.day > best ? item.day : best), rows[0].day);
+  const minutes = rows.reduce((sum, item) => sum + Math.max(0, item.end - item.start), 0);
+  const categories = new Map<string, number>();
+  for (const item of rows) {
+    const key = humanizeCategory(item.category);
+    categories.set(key, (categories.get(key) ?? 0) + 1);
+  }
+  const top = [...categories.entries()]
+    .sort((left, right) => right[1] - left[1])
+    .slice(0, 3)
+    .map(([name, count]) => `${name}（${count}）`)
+    .join("、");
+  return [
+    { label: "条目数", value: `${rows.length}` },
+    { label: "覆盖天数", value: `${days.size}` },
+    { label: "最近一次", value: dateKeyLabel(dateKeyForOffset(nearest)) },
+    { label: "累计时长", value: `${Math.round(minutes / 60)} 小时` },
+    { label: "主要分类", value: top },
+  ];
 }
 
 export function demoPluginsProps(state: DemoState): PluginsPageProps {
   const plugin = state.plugins.find((item) => item.id === state.selPlugin) ?? state.plugins[0];
+  // 服务端没有「插件安装表」。这里列的是**产生过日程条目的来源插件**——
+  // 是观测到的事实，不是注册状态。
+  //
+  // 原来的四态（已安装 / 已启用 / 已授权 / 当前端受支持）全部来自 `DEMO_PLUGINS`，
+  // 界面因此演示了一个不存在的子系统（见 docs/verification/2026-12-11-ui-audit.md）。
+  // 现在只显示能从 `GET /v1/agenda` 的 `source_plugin` 推出来的东西。
+  if (plugin === undefined) {
+    const empty: PluginDetailView = {
+      id: "",
+      name: "暂无来源",
+      version: "—",
+      active: false,
+      states: [],
+      capabilities: [],
+      usage: [],
+    };
+    return {
+      detail: empty,
+      footnote:
+        "这里列的是「产生过日程条目的来源插件」。本账号目前没有任何带来源的条目，所以是空的。",
+      onToggleState: () => undefined,
+    };
+  }
   const detail: PluginDetailView = {
     id: plugin.id,
     name: plugin.name,
     version: plugin.version,
-    active: isPluginActive(plugin),
+    active: plugin.installed,
     states: [
-      { key: "installed", label: "已安装", on: plugin.installed },
-      { key: "enabled", label: "已启用", on: plugin.enabled },
-      { key: "entitled", label: "已授权", on: plugin.entitled },
-      { key: "supported", label: "当前端受支持", on: plugin.supported },
+      // 只有这一条是可观测的：这个来源确实产出过条目。
+      // `key` 沿用 `installed`（类型上是固定四态之一），但**标签**说的是
+      // 我们真的知道的事——不是「已安装」。
+      { key: "installed", label: "产生过条目", on: plugin.installed },
     ],
     capabilities: plugin.caps.map((cap) => ({
-      label: cap,
+      // `cap` 是 `v2://workout_plan` 这种路由，直接当徽标会显示内部地址。
+      label: humanizeCategory(cap),
       granted: plugin.granted.includes(cap),
     })),
-  };
-  const hostApiDemo: HostApiDemoView = {
-    title: "Host API 重新鉴权演示",
-    note: "每次调用都由宿主按当前 capability 重新鉴权；壳不缓存授权结果。",
-    calls: HOST_APIS.map((api) => ({ id: api.id, label: api.label })),
-    log: state.hostLog,
+    usage: pluginUsage(state, plugin.id),
   };
   return {
     detail,
-    hostApiDemo,
-    footnote: "四态全部满足才算活跃；任一不满足，常驻输入框隐藏、AI 页给出未激活说明。",
+    // Host API 演示已移除：服务端没有可被调用的 host API 端点，
+    // 保留它等于给用户一个点了没反应的面板。
+    footnote:
+      "这些来源来自日程条目的 source_plugin 字段，不是插件注册表——服务端目前没有安装/启用的持久化。",
     onToggleState: () => undefined,
-    onHostApiCall: () => undefined,
   };
 }
 
-export function demoSettingsProps(state: DemoState): SettingsPageProps {
-  const sections: SettingsSectionView[] = [
-    {
-      kind: "devices",
-      title: "账号与设备",
-      note: "一条连接只绑定一个账号 + 一台设备",
-      devices: DEMO_DEVICES.map((device) => ({ ...device })),
-    },
-    {
-      kind: "keyValues",
-      title: "同步状态",
-      note: "每流独立 seq / cursor",
-      rows: DEMO_CURSORS.map(([key, value]) => ({ key, value: String(value) })),
-      footnote: "游标由宿主持久化；壳只展示当前值。",
-    },
-    {
-      kind: "actions",
-      title: "数据与安全",
-      note: "原型未实现",
-      actions: [
-        { id: "export", label: "导出数据", disabled: true },
-        { id: "wipe", label: "清除本机缓存", disabled: true },
-      ],
-      footnote: "原型未实现：导出与清除都走宿主命令。",
-    },
-    {
-      kind: "choice",
-      title: "外观与窗口",
-      note: "主题跟随系统，或强制浅色 / 深色",
-      ariaLabel: "主题",
-      items: [
-        { id: "system", label: "跟随系统", pressed: state.theme === "system" },
-        { id: "light", label: "浅色", pressed: state.theme === "light" },
-        { id: "dark", label: "深色", pressed: state.theme === "dark" },
-      ],
-      currentLabel:
-        state.theme === "system" ? "跟随系统" : state.theme === "light" ? "浅色" : "深色",
-      footnote: "窗口控件由平台绘制：Windows 右上角、macOS 左上角。",
-    },
-  ];
-  return {
-    title: "设置",
-    note: "壳只展示宿主投影；账号、设备与游标都不在客户端缓存。",
-    sections,
-    onAction: () => undefined,
-    onChoice: () => undefined,
-  };
-}
 
 /* ───────── 状态迁移（演示用） ───────── */
 

@@ -1,0 +1,147 @@
+// 沉浸模式的界面验收：动作库选动作 → 状态板 / 编辑页 → 完成一组 → 收起。
+//
+// 用 `nsh test` 的无头引擎做**真实按压与拖拽**（不是渲染结构断言），只断言屏幕上
+// 的文字与控件，不依赖截图。
+//
+// 没覆盖的：从课程卡片「放大到全屏」的过渡——演示数据里没有带动作明细的课程，
+// 播放键点不出训练，这条路径只能靠 `docs/design/workout-immersive.md` 的说明与代码核对。
+
+import { open, expect, test } from "nsh/test";
+
+const FIRST = "杠铃卧推";
+const SECOND = "哑铃卧推";
+const THIRD = "杠铃高杠深蹲";
+
+async function startPickedSession(app: Awaited<ReturnType<typeof open>>) {
+  await app.press("健身");
+  await app.waitFor("text:本周运动");
+  // 自选动作：浮层直接是动作库（壳里没有带动作明细的课程可照着练）。
+  await app.press("label:开始训练");
+  await app.waitFor("text:自选动作");
+  // 搜索跨部位：搜「卧推」出来的既有胸部的，也有上臂的。
+  await app.type("label:搜索动作", "卧推");
+  await app.waitUntil(() => app.texts().some((text) => text.startsWith("搜索「卧推」")));
+  await app.press(`label:添加 ${FIRST}`);
+  await app.press(`label:添加 ${SECOND}`);
+  await app.waitFor("text:已选 2 个动作");
+  await app.press("id:library-primary");
+  await app.waitFor("text:准备开做");
+}
+
+test("沉浸模式：动作库选动作 → 状态板 / 编辑页 → 完成一组 → 收起", async () => {
+  const app = await open("../App.tsx", { platform: "windows", width: 390, height: 844 });
+  await startPickedSession(app);
+
+  // 顶栏三块 + 底部三层浮窗。
+  const opened = app.texts();
+  expect(opened).toContain("收起");
+  expect(opened).toContain("结束");
+  expect(opened).toContain("状态板");
+  expect(opened).toContain("编辑页");
+  expect(opened).toContain("立即开始");
+  expect(opened).toContain("跳过本组");
+  expect(opened).toContain(FIRST);
+
+  // 准备 → 做组：悬浮计时从「准备开做」变成「第 n 个 · 第 n 秒」。
+  await app.press("id:dock-primary");
+  await app.waitFor("text:完成本组");
+  expect(app.texts().some((text) => text.startsWith("第 1 个"))).toBe(true);
+
+  // 完成本组 → 组间休息；休息时没有「跳过本组」，主按钮变成「跳过休息」。
+  await app.press("id:dock-primary");
+  await app.waitFor("text:跳过休息");
+  expect(app.texts()).not.toContain("跳过本组");
+  await app.press("id:dock-primary");
+  await app.waitFor("text:准备开做");
+
+  // 状态板的两张卡都能开抽屉。
+  await app.press("id:status-heart");
+  await app.waitFor("text:实时读数");
+  await app.press("id:sheet-heart-close");
+  await app.press("id:status-detail");
+  await app.waitFor("text:动作说明");
+  await app.press("id:sheet-detail-close");
+
+  // 编辑页：统计、可改的标题、可展开的动作卡片。
+  await app.press("id:dock-page-edit");
+  await app.waitFor("id:edit-card-0");
+  // 前面完成了一组热身组：1/8 组、1/2 动作。
+  expect(app.shows("label:组 1/8")).toBe(true);
+  expect(app.shows("label:动作 1/2")).toBe(true);
+  await app.press("id:edit-card-0");
+  await app.waitFor("text:新增一组");
+
+  // 三点菜单：标记热身组。
+  await app.press("id:edit-set-more-0-0");
+  await app.waitFor("text:标记为热身组");
+  await app.press("id:edit-kind-warmup-0-0");
+  await app.waitFor("text:热身组");
+
+  // 新增一组：这张卡片从 4 组变 5 组。
+  await app.press("id:edit-add-set-0");
+  await app.waitFor("id:edit-card-0");
+  expect(app.texts().some((text) => text.startsWith("5 组"))).toBe(true);
+
+  // 回到状态板：下一组还在准备阶段。
+  await app.press("id:dock-page-status");
+  await app.waitFor("text:准备开做");
+
+  // 收起：浮层消失，健身页出现恢复胶囊。
+  await app.press("id:dock-minimize");
+  await app.waitFor("text:继续训练 · 自选训练");
+});
+
+test("编辑页右下角的加号：从动作库往这一场里补动作", async () => {
+  const app = await open("../App.tsx", { platform: "windows", width: 390, height: 844 });
+  await startPickedSession(app);
+
+  await app.press("id:dock-page-edit");
+  await app.waitFor("id:edit-card-0");
+  await app.press("id:edit-open-library");
+  await app.waitFor("text:添加动作");
+
+  // 动作库里的「查看动作要点」开的是同一个详情抽屉。
+  await app.type("label:搜索动作", "高杠深蹲");
+  await app.waitUntil(() => app.texts().some((text) => text.startsWith("搜索「高杠深蹲」")));
+  // 动作库 id 是数据集里的固定值（1436 = 杠铃高杠深蹲）。
+  await app.press("id:library-points-1436");
+  await app.waitFor("text:动作说明");
+  await app.press("id:sheet-detail-close");
+
+  await app.press(`label:添加 ${THIRD}`);
+  await app.waitFor("text:这一场已有 3 个动作");
+  // 训练中的动作库：已经在这一场里的不能再加。
+  expect(app.texts()).toContain("这一场已有 3 个动作");
+  await app.press("id:library-primary");
+
+  // 回到编辑页：第三个动作出现了，统计里的动作数也变了。
+  await app.waitFor("id:edit-card-2");
+  expect(app.texts()).toContain(THIRD);
+  expect(app.shows("label:组 0/12")).toBe(true);
+  expect(app.shows("label:动作 0/3")).toBe(true);
+});
+
+test("编辑页：长按拎起动作卡片后上下拖动可以改顺序", async () => {
+  const app = await open("../App.tsx", { platform: "windows", width: 390, height: 844 });
+  await startPickedSession(app);
+
+  await app.press("id:dock-page-edit");
+  await app.waitFor("id:edit-card-0");
+
+  // 状态板也在屏幕上（它先出现当前动作名），所以看每个名字**最后一次**出现的位置：
+  // 那才是编辑页列表里的顺序。
+  const order = () => {
+    const texts = app.texts();
+    return { first: texts.lastIndexOf(FIRST), second: texts.lastIndexOf(SECOND) };
+  };
+  const before = order();
+  expect(before.first).toBeGreaterThanOrEqual(0);
+  expect(before.first).toBeLessThan(before.second);
+
+  // 按住 600ms 触发长按（拎起），再往下拖一张卡片的高度。
+  await app.drag("id:edit-card-0", { y: 90 }, { hold: 600 });
+  await app.wait(300);
+
+  const after = order();
+  expect(after.second).toBeLessThan(after.first);
+});

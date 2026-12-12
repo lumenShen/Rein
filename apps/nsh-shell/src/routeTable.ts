@@ -1,0 +1,149 @@
+// 壳级路由表：路径与页面参数的纯映射，不依赖 NSH，也不持有业务状态。
+
+export type ShellRouteName =
+  | "agenda"
+  | "fitness"
+  | "fitness-all"
+  | "nutrition"
+  | "agenda-item"
+  | "ai"
+  | "timer"
+  | "timer-preset"
+  | "plugins"
+  | "plugin"
+  | "settings"
+  | "setting"
+  | "demo"
+  | "not-found";
+
+export interface ShellRouteLocation {
+  readonly name: ShellRouteName;
+  readonly path: string;
+  readonly params: Readonly<Record<string, string>>;
+}
+
+const ROOT_PATHS: Readonly<Record<string, string>> = {
+  agenda: "/agenda",
+  fitness: "/fitness",
+  "fitness-all": "/fitness/all",
+  nutrition: "/nutrition",
+  ai: "/ai",
+  timer: "/timer",
+  plugins: "/plugins",
+  settings: "/settings",
+  "demo-timetable": "/demo-timetable",
+  "demo-nutrition": "/demo-nutrition",
+};
+
+function route(
+  name: ShellRouteName,
+  path: string,
+  params: Readonly<Record<string, string>> = {},
+): ShellRouteLocation {
+  return { name, path, params };
+}
+
+function decodeSegment(value: string): string | undefined {
+  try {
+    const decoded = decodeURIComponent(value);
+    return decoded && !decoded.includes("/") ? decoded : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 同时接受应用内路径和 rein:// 深链；查询串与 hash 不参与页面匹配。 */
+export function routePathFromUrl(input: string): string {
+  const value = input.trim();
+  if (!value) return "/agenda";
+  if (value.startsWith("/")) return value.split(/[?#]/, 1)[0] || "/agenda";
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "rein:" && url.protocol !== "http:" && url.protocol !== "https:") {
+      return value;
+    }
+    return url.pathname || "/agenda";
+  } catch {
+    return value;
+  }
+}
+
+export function parseRoute(input: string): ShellRouteLocation {
+  const rawPath = routePathFromUrl(input);
+  const path = rawPath.length > 1 ? rawPath.replace(/\/+$/, "") : rawPath;
+  if (path === "/" || path === "/agenda") return route("agenda", "/agenda");
+  if (path === "/fitness/all") return route("fitness-all", path);
+  if (path === "/fitness") return route("fitness", path);
+  if (path === "/nutrition") return route("nutrition", path);
+  if (path === "/ai") return route("ai", path);
+  if (path === "/timer") return route("timer", path);
+  if (path === "/plugins") return route("plugins", path);
+  if (path === "/settings") return route("settings", path);
+  if (path === "/demo-timetable" || path === "/demo-nutrition") {
+    return route("demo", path, { page: path.slice(1) });
+  }
+
+  const segments = path.split("/").filter(Boolean);
+  const patterns: readonly (readonly [string, string, ShellRouteName, string])[] = [
+    ["agenda", "items", "agenda-item", "itemId"],
+    ["timer", "presets", "timer-preset", "presetId"],
+    ["settings", "sections", "setting", "sectionId"],
+  ];
+  for (const [root, child, name, key] of patterns) {
+    if (segments.length === 3 && segments[0] === root && segments[1] === child) {
+      const value = decodeSegment(segments[2]);
+      if (value) return route(name, path, { [key]: value });
+    }
+  }
+  if (segments.length === 2 && segments[0] === "plugins") {
+    const pluginId = decodeSegment(segments[1]);
+    if (pluginId) return route("plugin", path, { pluginId });
+  }
+  return route("not-found", path);
+}
+
+export function rootPath(page: string): string {
+  return ROOT_PATHS[page] ?? `/${encodeURIComponent(page)}`;
+}
+
+export function detailPath(page: string, id: string): string {
+  const value = encodeURIComponent(id);
+  if (page === "agenda") return `/agenda/items/${value}`;
+  if (page === "timer") return `/timer/presets/${value}`;
+  if (page === "plugins") return `/plugins/${value}`;
+  if (page === "settings") return `/settings/sections/${value}`;
+  return rootPath(page);
+}
+
+export function pageForRoute(location: ShellRouteLocation): string {
+  switch (location.name) {
+    case "agenda":
+    case "agenda-item":
+      return "agenda";
+    case "fitness":
+      return "fitness";
+    case "fitness-all":
+      return "fitness-all";
+    case "nutrition":
+      return "nutrition";
+    case "ai":
+      return "ai";
+    case "timer":
+    case "timer-preset":
+      return "timer";
+    case "plugins":
+    case "plugin":
+      return "plugins";
+    case "settings":
+    case "setting":
+      return "settings";
+    case "demo":
+      return location.params.page;
+    case "not-found":
+      return "not-found";
+  }
+}
+
+export function routeHasDetail(location: ShellRouteLocation): boolean {
+  return ["agenda-item", "timer-preset", "plugin", "setting"].includes(location.name);
+}

@@ -36,6 +36,16 @@ export interface Palette {
   readonly srcAgenda: string;
   readonly srcFitness: string;
   readonly srcNutrition: string;
+  /** 番茄钟专注记录（`rein.focus`）的来源色：与课表/日程/健身/营养都区分开。 */
+  readonly srcFocus: string;
+  /**
+   * 心率区间第五档（极限）的颜色。
+   *
+   * 前四档直接用 accent / success / warning / danger；v3 调色板里没有紫色，
+   * 而 v2 的五档区间条（蓝 → 绿 → 橙 → 红 → 紫）少一档就分不出「无氧」与「极限」。
+   * 这枚令牌只给心率区间条用。
+   */
+  readonly hrPeak: string;
   readonly iosAccent: string;
   readonly iosSel: string;
   readonly glassBg: string;
@@ -44,7 +54,25 @@ export interface Palette {
   readonly hairlineShadow: string;
   readonly glassShadow: string;
   readonly glassKeyShadow: string;
-  readonly iosBg: string;
+  readonly appBg: string;
+  readonly appBgEnd: string;
+  /**
+   * 桌面窗口底：手机那套渐变的桌面版。
+   *
+   * 为什么不是同一个字符串：手机窗口窄、内容面被玻璃条切成小块，`appBg` 的
+   * 起伏已经够用；同一串色标平铺到 1280 宽、800 高的窗口上几乎看不出方向，
+   * 等于没落地。这里保持同一组色相与同一方向，只把跨度拉开一档。
+   */
+  readonly deskBg: string;
+  readonly contentBg: string;
+  /**
+   * 页面级面板（时间轴 / 周列 / 月格 / 四象限卡）：一张不透明的「纸」。
+   *
+   * 刻意不做半透明：面板高度是**内容高度**（时间轴可达 1000px 以上，而且会被
+   * 滚动裁切），任何铺在它上面的渐变都会被拉成看不见的一整条；而把它调成半透明，
+   * 网格线又会跟着底下的渐变一起发灰。渐变留给画布与页面留白。
+   */
+  readonly panelBg: string;
   readonly composerShadow: string;
   readonly composerFocusShadow: string;
   readonly inspectorShadow: string;
@@ -56,8 +84,11 @@ export interface Palette {
 
 const LIGHT: Palette = {
   label1: "rgba(0,0,0,0.85)",
-  label2: "rgba(0,0,0,0.50)",
-  label3: "rgba(0,0,0,0.25)",
+  // 文字层级必须过 WCAG AA（正文 4.5:1）。原来 0.50 / 0.25 在白底上只有
+  // 3.95:1 和 1.83:1 —— 「没有事项」「还有 N 项」这类提示文字是内容不是装饰，
+  // 必须可读。现在 0.62 / 0.55 分别是 6.14:1 与 4.76:1，同时保持 label2 > label3 的层级。
+  label2: "rgba(0,0,0,0.62)",
+  label3: "rgba(0,0,0,0.55)",
   label4: "rgba(0,0,0,0.10)",
   fill1: "rgba(0,0,0,0.02)",
   fill2: "rgba(0,0,0,0.03)",
@@ -86,6 +117,8 @@ const LIGHT: Palette = {
   srcAgenda: "#6155f5",
   srcFitness: "#26bf4d",
   srcNutrition: "#ff8d28",
+  srcFocus: "#00a3a3",
+  hrPeak: "#a855f7",
   iosAccent: "#0088ff",
   iosSel: "rgba(120,120,128,0.16)",
   glassBg: "rgba(248,248,248,0.72)",
@@ -93,7 +126,19 @@ const LIGHT: Palette = {
   hairlineShadow: "0 0 0 0.5px rgba(0,0,0,0.10)",
   glassShadow: "0 0 0 0.5px rgba(0,0,0,0.10), 0 8px 15px rgba(0,0,0,0.06)",
   glassKeyShadow: "0 0 0 0.5px rgba(0,0,0,0.10), 0 8px 18px rgba(0,0,0,0.10)",
-  iosBg: "linear-gradient(180deg,#eaf3ff 0%,#f4f6fb 38%,#fbf5ef 100%)",
+  appBg: "linear-gradient(180deg,#eaf3ff 0%,#f4f6fb 38%,#fbf5ef 100%)",
+  /** 窄屏背景的最后一个色标：底部渐隐用它收口，否则玻璃条底下会露出内容。 */
+  appBgEnd: "#fbf5ef",
+  deskBg: "linear-gradient(180deg,#e8f3ff 0%,#f8fbfd 52%,#fdf8f1 100%)",
+  /**
+   * 内容列的底色：半透明的中性面，叠在 `appBg` 之上。
+   *
+   * 桌面三栏是同一块渐变画布上的三层材质（侧栏 / 列表 / 内容），内容列用一层
+   * 半透明白把渐变压到「看得到但不抢戏」的强度：整块渐变全强度铺在 1280 宽的
+   * 工作窗口上会显脏，而完全不铺又让渐变只剩边缘一条。
+   */
+  contentBg: "rgba(255,255,255,0.10)",
+  panelBg: "#ffffff",
   composerShadow: "0 0 0 0.5px rgba(0,0,0,0.14), 0 10px 26px rgba(0,0,0,0.14)",
   composerFocusShadow: "0 0 0 1.5px #0078f0, 0 10px 26px rgba(0,0,0,0.16)",
   inspectorShadow: "0 0 0 0.5px rgba(0,0,0,0.18), 0 14px 38px rgba(0,0,0,0.26)",
@@ -105,7 +150,9 @@ const LIGHT: Palette = {
 const DARK: Palette = {
   label1: "rgba(255,255,255,0.96)",
   label2: "rgba(255,255,255,0.55)",
-  label3: "rgba(255,255,255,0.25)",
+  // 白 25% 在 #1e1e1e 上只有 2.28:1；47% 是 5.01:1（AA 门槛 4.5）。
+  // 45% 实测 4.41:1 —— 刚好差 0.09，所以取 47%。
+  label3: "rgba(255,255,255,0.47)",
   label4: "rgba(255,255,255,0.10)",
   fill1: "rgba(255,255,255,0.02)",
   fill2: "rgba(255,255,255,0.03)",
@@ -134,6 +181,8 @@ const DARK: Palette = {
   srcAgenda: "#7163ff",
   srcFitness: "#30d158",
   srcNutrition: "#ff9230",
+  srcFocus: "#2fd4d4",
+  hrPeak: "#bf6bff",
   iosAccent: "#0091ff",
   iosSel: "rgba(153,153,153,0.24)",
   glassBg: "rgba(44,44,46,0.72)",
@@ -141,7 +190,11 @@ const DARK: Palette = {
   hairlineShadow: "0 0 0 0.5px rgba(255,255,255,0.12)",
   glassShadow: "0 0 0 0.5px rgba(0,0,0,0.5), 0 8px 15px rgba(0,0,0,0.32)",
   glassKeyShadow: "0 0 0 0.5px rgba(0,0,0,0.5), 0 8px 18px rgba(0,0,0,0.40)",
-  iosBg: "linear-gradient(180deg,#16233b 0%,#1a1d27 40%,#231f1c 100%)",
+  appBg: "linear-gradient(180deg,#16233b 0%,#1a1d27 40%,#231f1c 100%)",
+  appBgEnd: "#231f1c",
+  deskBg: "linear-gradient(180deg,#161f2c 0%,#1a1a1c 52%,#201d19 100%)",
+  contentBg: "rgba(30,30,30,0.20)",
+  panelBg: "#1e1e1e",
   composerShadow: "0 0 0 0.5px rgba(255,255,255,0.16), 0 10px 26px rgba(0,0,0,0.50)",
   composerFocusShadow: "0 0 0 1.5px #0a99ff, 0 10px 26px rgba(0,0,0,0.55)",
   inspectorShadow: "0 0 0 0.5px rgba(255,255,255,0.14), 0 14px 38px rgba(0,0,0,0.55)",
@@ -184,6 +237,9 @@ export const METRICS = {
   statusBarH: 44,
   navKey: 48,
   navKeyRadius: 24,
+  /** 窄屏底部悬浮的周期切换行高度；壳按它让出内容区底部内边距。 */
+  periodBarH: 44,
+  periodBarRadius: 22,
   tabMainH: 62,
   tabMainRadius: 31,
   tabH: 54,
@@ -218,10 +274,16 @@ export const METRICS = {
 } as const;
 
 export const SOURCE_LABEL: Record<string, string> = {
+  // 手工创建。服务端的缺省来源是 `rein.timetable`，壳新建时会显式覆盖成这个，
+  // 否则用户自己建的日程会显示成"来源 课表"。
+  "rein.manual": "手动",
   "rein.timetable": "课表",
   "rein.agenda": "日程",
   "rein.fitness": "健身",
   "rein.nutrition": "营养",
+  // 番茄钟完成/中止专注时服务端写进日程流的记录。不标成「日程」或「课表」：
+  // 用户要能一眼看出这段时间是被番茄钟占用的，而不是自己排的计划。
+  "rein.focus": "专注",
 };
 
 /** 日程块的来源色；未知来源退到强调色。 */
@@ -235,16 +297,30 @@ export function sourceColor(sourceId: string, colors: Palette): string {
       return colors.srcFitness;
     case "rein.nutrition":
       return colors.srcNutrition;
+    case "rein.focus":
+      return colors.srcFocus;
     default:
       return colors.accent;
   }
 }
 
-/** 给 #rrggbb 颜色加透明度，用于原型里 color-mix(in srgb, c N%, transparent) 的场合。 */
-export function withAlpha(hex: string, alpha: number): string {
-  const value = hex.replace("#", "");
-  const r = Number.parseInt(value.slice(0, 2), 16);
-  const g = Number.parseInt(value.slice(2, 4), 16);
-  const b = Number.parseInt(value.slice(4, 6), 16);
+/**
+ * 给颜色加透明度，用于原型里 color-mix(in srgb, c N%, transparent) 的场合。
+ *
+ * 同时接受 `#rgb` / `#rrggbb` 与 `rgb()` / `rgba()`：调色板里的中性色（`label2` 等）
+ * 本身就是 `rgba(...)` 字符串，只按十六进制解析会算出 `rgba(NaN,…)`，那条样式会被
+ * 整条丢弃——四象限第四档的底色就是这么消失的。
+ */
+export function withAlpha(color: string, alpha: number): string {
+  const value = color.trim();
+  const functional = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/.exec(value);
+  if (functional) {
+    return `rgba(${functional[1]},${functional[2]},${functional[3]},${alpha})`;
+  }
+  const raw = value.replace("#", "");
+  const hex = raw.length === 3 ? raw.split("").map((part) => part + part).join("") : raw;
+  const r = Number.parseInt(hex.slice(0, 2), 16);
+  const g = Number.parseInt(hex.slice(2, 4), 16);
+  const b = Number.parseInt(hex.slice(4, 6), 16);
   return `rgba(${r},${g},${b},${alpha})`;
 }

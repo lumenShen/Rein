@@ -7,7 +7,15 @@ import type { ShellNavItem } from "./nav";
 
 export type ShellPlatform = "macos" | "windows" | "linux";
 export type ShellTheme = "light" | "dark";
-export type ShellPageId = "agenda" | "ai" | "timer" | "plugins" | "settings";
+export type ShellPageId =
+  | "agenda"
+  | "fitness"
+  | "fitness-all"
+  | "nutrition"
+  | "ai"
+  | "timer"
+  | "plugins"
+  | "settings";
 export type ShellPane = "list" | "content";
 
 export interface RailGroupView {

@@ -3,6 +3,10 @@
 
 import { AgendaPage } from "./pages/AgendaPage";
 import type { AgendaPageProps } from "./pages/AgendaPage";
+import { FitnessPage } from "./pages/FitnessPage";
+import { FitnessHome } from "./pages/FitnessHome";
+import type { FitnessHomeProps } from "./pages/FitnessHome";
+import type { FitnessPageProps } from "./pages/FitnessPage";
 import { AiPage } from "./pages/AiPage";
 import type { AiPageProps } from "./pages/AiPage";
 import { TimerPage } from "./pages/TimerPage";
@@ -20,6 +24,10 @@ export type ShellRouteId = ShellPageId | "plugin-error";
 export interface RoutesViewProps {
   readonly route: ShellRouteId;
   readonly agenda: AgendaPageProps;
+  readonly fitness: FitnessHomeProps;
+  /** 二级页：全部训练记录。 */
+  readonly "fitness-all": FitnessPageProps;
+  readonly nutrition: FitnessPageProps;
   readonly ai: AiPageProps;
   readonly timer: TimerPageProps;
   readonly plugins: PluginsPageProps;
@@ -35,6 +43,12 @@ export function RoutesView(props: RoutesViewProps) {
   switch (props.route) {
     case "agenda":
       return <AgendaPage {...props.agenda} />;
+    case "fitness":
+      return <FitnessHome {...props.fitness} />;
+    case "fitness-all":
+      return <FitnessPage {...props["fitness-all"]} />;
+    case "nutrition":
+      return <FitnessPage {...props.nutrition} />;
     case "ai":
       return <AiPage {...props.ai} />;
     case "timer":

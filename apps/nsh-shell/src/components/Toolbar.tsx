@@ -6,6 +6,7 @@ import { Input } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { Icon } from "./Icon";
 import { METRICS, palette } from "../theme";
+import { statusBarSlot } from "../lib/systemBars";
 import type { Palette } from "../theme";
 import type {
   ToolbarButtonView,
@@ -335,7 +336,7 @@ export function Toolbar(props: ToolbarProps) {
               position: "absolute",
               left: 0,
               right: 0,
-              top: METRICS.statusBarH,
+              top: statusBarSlot(),
               zIndex: 5,
               gap: 10,
               paddingLeft: 16,

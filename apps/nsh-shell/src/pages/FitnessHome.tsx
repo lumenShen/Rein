@@ -1,0 +1,294 @@
+// 健身主页：本周运动 + 快捷入口 + 训练课程 + 肌肉热力图。
+//
+// ## 结构照 v2 的「运动」页
+//
+// v2 那一页的顺序是：本周运动（分钟/大卡 + 一周柱状图）→ 三个快捷入口 →
+// 训练课程（课程名 + 肌群 + 动作数/时长 + 大圆播放键）→ 肌肉热力图 → 重量曲线。
+//
+// 这里照搬的是**结构**，视觉用 v3 的 token 重做（用户定的规矩：v3 UI 是唯一可信）。
+//
+// ## 两处刻意不同
+//
+// 1. **不显示「大卡」**：v2 有体重数据才能折算，v3 没有体重字段。显示一个
+//    编出来的热量数字比不显示更糟。改成本周 `分钟 · 组数 · 容量`，三个都能算准。
+// 2. **记录不在这一页**：记录搬到二级页（用户明确要求），首屏只留课程与状态。
+
+import { Text, View } from "nsh";
+import type { ViewStyle } from "nsh";
+import { METRICS, palette, sourceColor } from "../theme";
+import { BodyHeatmap } from "../components/BodyHeatmap";
+import { measureOrigin } from "./session/origin";
+import type { SessionOrigin } from "./session/origin";
+import type { ViewRef } from "nsh";
+import type { HeatGroupView } from "../components/BodyHeatmap";
+
+export interface WeekBarView {
+  /** 一二三四五六日 */
+  readonly label: string;
+  /** 0..1 */
+  readonly ratio: number;
+  readonly today: boolean;
+}
+
+export interface CourseRowView {
+  /** 代表该课程最近一次训练的条目 id（点播放用它开练） */
+  readonly id: string;
+  /** 推日 / 拉日 / 腿日 */
+  readonly name: string;
+  /** 胸 · 肩 · 三头 */
+  readonly muscles: string;
+  readonly exerciseCount: number;
+  readonly minutes: number;
+  /** 这门课练过几次 */
+  readonly sessions: number;
+}
+
+export interface QuickActionView {
+  readonly id: string;
+  readonly label: string;
+  readonly hint: string;
+}
+
+export interface FitnessHomeProps {
+  readonly narrow?: boolean;
+  /** `128 分钟 · 29 组 · 9598kg` */
+  readonly weekSummary: string;
+  readonly weekBars: readonly WeekBarView[];
+  readonly quickActions: readonly QuickActionView[];
+  readonly courses: readonly CourseRowView[];
+  readonly heatmap: {
+    readonly average: number;
+    readonly summary: string;
+    readonly groups: readonly HeatGroupView[];
+  } | null;
+  readonly emptyHint: string;
+  readonly footnote: string;
+  readonly onQuickAction?: (id: string) => void;
+  /** 收起后的进行中训练：点一下回到场上。 */
+  readonly resume?: { readonly name: string; readonly progress: string } | null;
+  readonly onResume?: () => void;
+  /**
+   * 点播放键：带上被点的那张课程卡片的矩形，沉浸浮层从它长到全屏。
+   */
+  readonly onPlay?: (id: string, origin: SessionOrigin | null) => void;
+  readonly onAllCourses?: () => void;
+}
+
+const GLASS_BLUR = "saturate(180%) blur(24px)";
+
+function card(narrow: boolean): ViewStyle {
+  const c = palette();
+  return narrow
+    ? {
+        padding: 16,
+        borderRadius: 18,
+        backgroundColor: c.glassBg,
+        boxShadow: c.hairlineShadow,
+        backdropFilter: GLASS_BLUR,
+      }
+    : {
+        padding: 16,
+        borderRadius: METRICS.radiusCard,
+        backgroundColor: c.fill1,
+        boxShadow: `0 0 0 0.5px ${c.separator}`,
+      };
+}
+
+/** 大圆播放键：v2 的做法，一眼就知道「点这里开练」。 */
+function PlayButton(props: {
+  readonly label: string;
+  readonly color: string;
+  readonly onPress?: () => void;
+}) {
+  return (
+    <View
+      role="button"
+      accessibilityLabel={props.label}
+      onPress={() => props.onPress?.()}
+      class="items-center justify-center"
+      style={{
+        width: 52,
+        height: 52,
+        borderRadius: 26,
+        backgroundColor: props.color,
+      }}
+    >
+      <Text style={{ color: "#FFFFFF", fontSize: 20 }}>▶</Text>
+    </View>
+  );
+}
+
+export function FitnessHome(props: FitnessHomeProps) {
+  const c = palette();
+  /** 每张课程卡片的引用：点播放键时量它的矩形。 */
+  const rowRefs = new Map<string, ViewRef>();
+  const play = async (id: string) => {
+    props.onPlay?.(id, await measureOrigin(rowRefs.get(id)));
+  };
+  const accent = sourceColor("rein.fitness", c);
+  const narrow = props.narrow === true;
+
+  return (
+    // 窄屏顶部有浮动的返回按钮，内容必须让开，否则标题会被压住。
+    <View
+      class="flex-col"
+      style={{ gap: 14, padding: 16, paddingTop: narrow ? 52 : 16, width: "100%" }}
+    >
+      {/* 收起后的恢复入口：沉浸浮层藏起来了，但训练还在走。 */}
+      {props.resume === null || props.resume === undefined ? null : (
+        <View
+          role="button"
+          accessibilityLabel={`继续训练 ${props.resume.name}`}
+          onPress={() => props.onResume?.()}
+          class="flex-row items-center"
+          style={[card(narrow), { gap: 10, backgroundColor: c.fill2, borderTopWidth: 2, borderTopColor: accent }]}
+        >
+          <View style={{ width: 3, height: 26, borderRadius: 2, backgroundColor: accent }} />
+          <View class="flex-col" style={{ flex: 1, gap: 1 }}>
+            <Text style={{ color: c.label1, fontSize: 13, fontWeight: "600" }}>
+              继续训练 · {props.resume.name}
+            </Text>
+            <Text style={{ color: c.label3, fontSize: 11 }}>{props.resume.progress}</Text>
+          </View>
+          <Text style={{ color: accent, fontSize: 13, fontWeight: "600" }}>继续 ▶</Text>
+        </View>
+      )}
+
+      {/* ① 本周运动 */}
+      <View class="flex-col" style={[card(narrow), { gap: 10 }]}>
+        <View class="flex-row items-baseline" style={{ gap: 8 }}>
+          <Text style={{ color: c.label1, fontSize: 15, fontWeight: "600" }}>本周运动</Text>
+          <View style={{ flex: 1 }} />
+          <Text style={{ color: c.label2, fontSize: 12 }}>{props.weekSummary}</Text>
+        </View>
+        <View class="flex-row items-end" style={{ gap: 6, height: 56 }}>
+          {props.weekBars.map((bar) => (
+            <View class="flex-col items-center" style={{ gap: 4, flex: 1 }}>
+              <View
+                style={{
+                  width: "100%",
+                  maxWidth: 22,
+                  height: 40 * Math.max(0.05, bar.ratio),
+                  borderRadius: 6,
+                  backgroundColor: bar.today ? accent : c.fill3,
+                }}
+              />
+              <Text style={{ color: bar.today ? accent : c.label3, fontSize: 10 }}>
+                {bar.label}
+              </Text>
+            </View>
+          ))}
+        </View>
+      </View>
+
+      {/* ② 快捷入口 */}
+      <View class="flex-row" style={{ gap: 10 }}>
+        {props.quickActions.map((action) => (
+          <View
+            role="button"
+            accessibilityLabel={action.label}
+            onPress={() => props.onQuickAction?.(action.id)}
+            class="flex-col items-center justify-center"
+            style={[card(narrow), { gap: 6, flex: 1, paddingTop: 14, paddingBottom: 14 }]}
+          >
+            <View
+              class="items-center justify-center"
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 17,
+                backgroundColor: c.fill2,
+              }}
+            >
+              <Text style={{ color: c.label1, fontSize: 15 }}>{action.hint}</Text>
+            </View>
+            <Text style={{ color: c.label1, fontSize: 12 }}>{action.label}</Text>
+          </View>
+        ))}
+      </View>
+
+      {/* ③ 训练课程 */}
+      <View class="flex-col" style={[card(narrow), { gap: 10 }]}>
+        <View class="flex-row items-baseline" style={{ gap: 8 }}>
+          <Text style={{ color: c.label1, fontSize: 15, fontWeight: "600" }}>训练课程</Text>
+          <View style={{ flex: 1 }} />
+          <View role="button" accessibilityLabel="全部课程" onPress={() => props.onAllCourses?.()}>
+            <Text style={{ color: accent, fontSize: 12 }}>全部课程 ›</Text>
+          </View>
+        </View>
+
+        {props.courses.length === 0 ? (
+          <Text style={{ color: c.label2, fontSize: 13 }}>{props.emptyHint}</Text>
+        ) : (
+          props.courses.map((course) => (
+            <View
+              ref={(node: ViewRef | null) => {
+                if (node === null) {
+                  rowRefs.delete(course.id);
+                } else {
+                  rowRefs.set(course.id, node);
+                }
+              }}
+              class="flex-row items-center"
+              style={{ gap: 12 }}
+            >
+              <View class="flex-col" style={{ gap: 3, flex: 1 }}>
+                <Text style={{ color: c.label1, fontSize: 16, fontWeight: "600" }}>
+                  {course.name}
+                </Text>
+                <Text style={{ color: c.label3, fontSize: 12 }}>{course.muscles}</Text>
+                <View class="flex-row" style={{ gap: 6 }}>
+                  <View
+                    style={{
+                      paddingLeft: 8,
+                      paddingRight: 8,
+                      paddingTop: 2,
+                      paddingBottom: 2,
+                      borderRadius: 9,
+                      backgroundColor: c.fill2,
+                    }}
+                  >
+                    <Text style={{ color: c.label2, fontSize: 11 }}>
+                      {course.exerciseCount} 个动作
+                    </Text>
+                  </View>
+                  <View
+                    style={{
+                      paddingLeft: 8,
+                      paddingRight: 8,
+                      paddingTop: 2,
+                      paddingBottom: 2,
+                      borderRadius: 9,
+                      backgroundColor: c.fill2,
+                    }}
+                  >
+                    <Text style={{ color: c.label2, fontSize: 11 }}>约 {course.minutes} 分钟</Text>
+                  </View>
+                </View>
+              </View>
+              <PlayButton
+                label={`开始 ${course.name}`}
+                color={c.label1}
+                onPress={() => void play(course.id)}
+              />
+            </View>
+          ))
+        )}
+      </View>
+
+      {/* ④ 肌肉热力图：桌面端在左二栏，窄屏才落在这里（用户的要求）。 */}
+      {props.heatmap === null ? null : (
+        <View style={[card(narrow), { gap: 10 }]}>
+          <BodyHeatmap
+            groups={props.heatmap.groups}
+            average={props.heatmap.average}
+            summary={props.heatmap.summary}
+            narrow={narrow}
+          />
+        </View>
+      )}
+
+      <Text style={{ color: c.label3, fontSize: 11 }}>{props.footnote}</Text>
+    </View>
+  );
+}
