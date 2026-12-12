@@ -1,11 +1,11 @@
 //! server-sync 集成测试：内存后端 + 命令服务 + 订阅扇出（规范 4.4）。
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use rein_domain::ids::{AccountId, DeviceId, OpId, StreamId};
+use rein_domain::ids::{AccountId, ConversationId, DeviceId, OpId, StreamId};
 use rein_domain::time::Timestamp;
 use rein_protocol::AckStatus;
-use rein_server_core::{CommandContext, CommandService, Submission};
-use rein_server_sync::{Hub, InMemoryBackend};
+use rein_server_core::{CommandContext, CommandService, ConversationPort, ServerError, Submission};
+use rein_server_sync::{ConversationRegistrationError, Hub, InMemoryBackend};
 use serde_json::{Value, json};
 
 const RECEIVED_AT: i64 = 1_796_340_000_000;
@@ -19,10 +19,15 @@ fn context(account_id: AccountId, device_id: DeviceId) -> CommandContext {
 }
 
 fn submission(op_id: OpId, stream_id: &StreamId, payload: Value) -> Submission {
+    submission_kind(op_id, stream_id, "timer.changed", payload)
+}
+
+/// 指定 kind 的提交：命令策略按“流前缀 × kind”校验，测试必须给出合法组合。
+fn submission_kind(op_id: OpId, stream_id: &StreamId, kind: &str, payload: Value) -> Submission {
     Submission {
         op_id,
         stream_id: stream_id.clone(),
-        kind: "timer.changed".to_owned(),
+        kind: kind.to_owned(),
         expected_revision: None,
         correlation_id: None,
         payload,
@@ -88,17 +93,23 @@ fn two_streams_start_sequencing_independently() {
     let account = AccountId::new();
     let device = DeviceId::new();
     let timer = StreamId::timer();
-    let conversation = StreamId::parse("conv:conv_local").unwrap();
+    // 第二条流必须与 kind 匹配（`agenda:` 流只允许 `agenda.*`），否则会被命令策略拒绝。
+    let agenda = StreamId::agenda(account);
     let ctx = context(account, device);
     let mut service = CommandService::new(InMemoryBackend::new());
 
     let timer_first = service
         .submit(&ctx, submission(OpId::new(), &timer, json!({"n": 1})))
         .unwrap();
-    let conv_first = service
+    let agenda_first = service
         .submit(
             &ctx,
-            submission(OpId::new(), &conversation, json!({"n": 1})),
+            submission_kind(
+                OpId::new(),
+                &agenda,
+                "agenda.item_upserted",
+                json!({"n": 1}),
+            ),
         )
         .unwrap();
     let timer_second = service
@@ -106,12 +117,12 @@ fn two_streams_start_sequencing_independently() {
         .unwrap();
 
     assert_eq!(timer_first.seq, Some(1));
-    assert_eq!(conv_first.seq, Some(1), "另一个流独立从 1 开始");
+    assert_eq!(agenda_first.seq, Some(1), "另一个流独立从 1 开始");
     assert_eq!(timer_second.seq, Some(2));
 
     let backend = service.into_ports();
     assert_eq!(backend.last_seq(account, &timer), 2);
-    assert_eq!(backend.last_seq(account, &conversation), 1);
+    assert_eq!(backend.last_seq(account, &agenda), 1);
 }
 
 #[test]
@@ -156,13 +167,19 @@ fn hub_fans_out_to_same_account_and_channel_only() {
     let account = AccountId::new();
     let device = DeviceId::new();
     let other_account = AccountId::new();
-    let channel = "conv:conv_local";
-    let stream = StreamId::parse(channel).unwrap();
+    // 流与 kind 必须匹配（`agenda:` 流只允许 `agenda.*`）：这里用的是同账号的日程流。
+    let stream = StreamId::agenda(account);
+    let channel = stream.as_str();
     let mut service = CommandService::new(InMemoryBackend::new());
     let ack = service
         .submit(
             &context(account, device),
-            submission(OpId::new(), &stream, json!({"text": "hi"})),
+            submission_kind(
+                OpId::new(),
+                &stream,
+                "agenda.item_upserted",
+                json!({"text": "hi"}),
+            ),
         )
         .unwrap();
     let event = ack.event.expect("接受的事件必须内嵌在 ACK 中");
@@ -190,4 +207,158 @@ fn hub_fans_out_to_same_account_and_channel_only() {
         0,
         "无订阅者时返回 0，事件仍可由 cursor 补发"
     );
+}
+
+/// 会话归属只能显式登记：同账号幂等、异账号拒绝且不覆盖、未知会话返回 `None`。
+#[test]
+fn conversation_ownership_is_explicit_and_immutable() {
+    let account = AccountId::new();
+    let other = AccountId::new();
+    let conversation = ConversationId::new();
+    let mut backend = InMemoryBackend::new();
+
+    assert_eq!(
+        backend.conversation_owner(conversation),
+        None,
+        "未登记的会话必须返回 None（不是“无主可写”）"
+    );
+    assert_eq!(backend.conversation_count(), 0);
+
+    backend
+        .register_conversation(account, conversation)
+        .unwrap();
+    assert_eq!(backend.conversation_owner(conversation), Some(account));
+    assert_eq!(backend.conversation_count(), 1, "登记后计数为 1");
+
+    // 同账号重复登记：幂等成功（装配重试、重启后重放登记都会走到这里）。
+    backend
+        .register_conversation(account, conversation)
+        .unwrap();
+    assert_eq!(
+        backend.conversation_count(),
+        1,
+        "重复登记不得产生第二条记录"
+    );
+    assert_eq!(backend.conversation_owner(conversation), Some(account));
+
+    // 不同账号注册同一会话：必须失败，且原所有者保持不变。
+    let error = backend
+        .register_conversation(other, conversation)
+        .unwrap_err();
+    assert_eq!(
+        error,
+        ConversationRegistrationError::OwnedByOther {
+            conversation_id: conversation
+        }
+    );
+    assert_eq!(
+        backend.conversation_owner(conversation),
+        Some(account),
+        "归属不得被后来的登记悄悄改写"
+    );
+    assert_eq!(backend.conversation_count(), 1);
+}
+
+/// 会话写入端到端：所有者成功、非所有者与未登记会话统一 `AccountMismatch`，
+/// 且被拒绝的请求在端口层 `last_seq` 仍为 0（没有占号，也没有空洞）。
+#[test]
+fn conversation_writes_require_registered_ownership() {
+    let account = AccountId::new();
+    let other = AccountId::new();
+    let device = DeviceId::new();
+    let conversation = ConversationId::new();
+    let conversation_stream = StreamId::conversation(conversation);
+
+    let mut backend = InMemoryBackend::new();
+    backend
+        .register_conversation(account, conversation)
+        .unwrap();
+    let mut service = CommandService::new(backend);
+
+    // 1) 非所有者：AccountMismatch，且端口层没有任何写入。
+    let error = service
+        .submit(
+            &context(other, device),
+            submission_kind(
+                OpId::new(),
+                &conversation_stream,
+                "message.created",
+                json!({"text": "越权"}),
+            ),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(error, ServerError::AccountMismatch),
+        "非所有者必须被拒绝，实际: {error:?}"
+    );
+
+    // 2) 未登记的会话：同样 AccountMismatch（不能靠写入创建会话）。
+    //    先登记再换一个未登记的会话验证，避免登记表被写路径隐式修改。
+    let unknown = ConversationId::new();
+    let error = service
+        .submit(
+            &context(other, device),
+            submission_kind(
+                OpId::new(),
+                &StreamId::conversation(unknown),
+                "message.created",
+                json!({"text": "凭空"}),
+            ),
+        )
+        .unwrap_err();
+    assert!(matches!(error, ServerError::AccountMismatch));
+
+    // 3) 已登记会话上的错误种类：策略拒绝，且不占号。
+    let error = service
+        .submit(
+            &context(account, device),
+            submission_kind(
+                OpId::new(),
+                &conversation_stream,
+                "run.delta",
+                json!({"text": "发错流"}),
+            ),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(error, ServerError::Policy(_)),
+        "conv 流上的 run.delta 必须被策略拒绝，实际: {error:?}"
+    );
+
+    let ports = service.ports();
+    assert_eq!(
+        ports.last_seq(account, &conversation_stream),
+        0,
+        "被拒绝的写入不得占用 seq"
+    );
+    assert_eq!(
+        ports.last_seq(other, &StreamId::conversation(unknown)),
+        0,
+        "未登记会话不得产生任何流"
+    );
+    assert_eq!(ports.outbox_len(), 0, "被拒绝的写入不得入队 outbox");
+    assert_eq!(ports.conversation_count(), 1, "写路径不得隐式创建会话归属");
+
+    // 4) 所有者写入成功：seq 1，事件 account 与会话所有者一致。
+    let ack = service
+        .submit(
+            &context(account, device),
+            submission_kind(
+                OpId::new(),
+                &conversation_stream,
+                "message.created",
+                json!({"text": "你好"}),
+            ),
+        )
+        .unwrap();
+    assert_eq!(ack.status, AckStatus::Accepted);
+    assert_eq!(ack.seq, Some(1), "拒绝没有留下空洞，所有者仍从 1 开始");
+    let event = ack.event.expect("接受的事件必须内嵌在 ACK 中");
+    assert_eq!(event.account_id, account);
+    assert_eq!(event.stream_id, conversation_stream);
+    assert_eq!(event.kind.as_str(), "message.created");
+
+    let backend = service.into_ports();
+    assert_eq!(backend.last_seq(account, &conversation_stream), 1);
+    assert_eq!(backend.events_for(account, &conversation_stream).len(), 1);
 }

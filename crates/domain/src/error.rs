@@ -49,4 +49,16 @@ pub enum DomainError {
 
     #[error("该能力在当前构建中不可用: {0}")]
     Unsupported(&'static str),
+
+    /// 实体状态机拒绝的迁移。`from` / `to` 用稳定字符串（`"todo"`、`"done"` 等），
+    /// 便于日志与审计比对，不用 `Debug` 输出，避免改名后日志不可检索。
+    #[error("状态迁移非法: from={from} to={to}")]
+    InvalidTransition { from: String, to: String },
+
+    /// 时间区间或区间类参数不满足“正长度 / 顺序”约束。
+    ///
+    /// 与 `InvalidTimeRange` 的区别：后者携带具体起止毫秒，用于日程条目的边界错误；
+    /// 本变体用于区间值对象与结构性时间关系，`reason` 只说明违反的规则。
+    #[error("时间区间非法: {reason}")]
+    InvalidInterval { reason: &'static str },
 }

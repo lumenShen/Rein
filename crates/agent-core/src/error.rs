@@ -42,6 +42,11 @@ pub enum AgentError {
     ApprovalDigestMismatch,
 
     /// 记忆的作用域不允许当前调用方访问。
+    ///
+    /// 注意：`MemoryIndex::insert` 遇到“id 属于其它账号”时**不**返回这个变体，而是统一
+    /// 返回 [`AgentError::MemoryNotFound`]，避免错误类型被用来探测别的账号是否持有某条记忆。
+    /// 本变体保留给调用方已经确认资源归属、确实需要区分“越权”与“不存在”的场景
+    /// （例如后续的跨账号导入审核）。
     #[error("记忆作用域拒绝访问")]
     MemoryScopeDenied,
 
@@ -52,4 +57,22 @@ pub enum AgentError {
     /// 置信度必须位于 `0.0..=1.0`。
     #[error("记忆置信度越界: {0}")]
     InvalidConfidence(f32),
+
+    /// Run 已不在运行中：已进入终态，不能继续生成或再次中断。
+    ///
+    /// 单独成变体而不是复用 [`AgentError::TerminalImmutable`]：Worker 与调用方
+    /// 需要区分“状态迁移非法”（状态机拒绝）与“这条 Run 已经结束了”（业务终止）。
+    #[error("Run 已不在运行中")]
+    RunNotRunning,
+
+    /// 检索/查询参数非法（例如置信度阈值不是 `0.0..=1.0` 内的有限数）。
+    #[error("非法查询参数: {0}")]
+    InvalidQuery(&'static str),
+
+    /// 指定的记忆不存在、不属于该账号，或已被删除。
+    ///
+    /// “属于别人”与“不存在”共用同一个错误，避免通过错误码探测其它账号的
+    /// `memory_id` 是否存在。
+    #[error("记忆不存在")]
+    MemoryNotFound,
 }

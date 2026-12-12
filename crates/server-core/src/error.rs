@@ -10,6 +10,8 @@ use rein_domain::ids::OpId;
 use rein_protocol::{ErrorCode, ProtocolError, ServerError as ProtocolServerError};
 use thiserror::Error;
 
+use crate::policy::PolicyViolation;
+
 /// 服务端内部错误。
 ///
 /// 不实现 `Serialize`：对外只允许 [`ServerError::to_protocol`] 的结果，
@@ -28,6 +30,14 @@ pub enum ServerError {
     #[error(transparent)]
     Protocol(#[from] ProtocolError),
 
+    /// 命令未通过 [`crate::policy::CommandPolicy`] 的白名单或形状校验。
+    ///
+    /// 与 [`ServerError::Protocol`] 分开保存：策略拒绝是“本端没有该投影”的能力边界，
+    /// 折叠时借用既有错误码（`PLUGIN_INCOMPATIBLE` / `PROTOCOL_INVALID_FRAME`），
+    /// 既不允许新增错误码，也不能把内部允许表原样暴露给客户端。
+    #[error("命令未通过策略校验: {0}")]
+    Policy(#[from] PolicyViolation),
+
     /// 领域规则校验失败（命令体不满足业务约束）。
     #[error(transparent)]
     Domain(#[from] DomainError),
@@ -36,7 +46,11 @@ pub enum ServerError {
     #[error("未授权: {0}")]
     Unauthorized(&'static str),
 
-    /// 已认证会话的账号与请求声明的账号不一致（防串号，规范 4.3）。
+    /// 请求的资源不属于已认证会话的账号（防串号，规范 4.3）。
+    ///
+    /// 覆盖两类情形：账号声明与请求不符（`agenda:` 流后缀不等于会话账号），以及
+    /// 会话归属校验失败（`conv:` 流未登记给当前账号）。**会话不存在也复用本错误**：
+    /// “不存在”与“不属于你”对调用方必须不可区分，否则错误码差异就成了会话枚举器。
     #[error("会话账号与请求账号不一致")]
     AccountMismatch,
 
@@ -73,6 +87,20 @@ impl ServerError {
                 let mapped = ProtocolServerError::from(error.clone());
                 (mapped.code, mapped.message)
             }
+            // 策略拒绝复用既有错误码，不新增码：
+            // - 种类/频道不受支持与 `ProtocolError::UnsupportedKind` 同义 → PLUGIN_INCOMPATIBLE；
+            // - 载荷形状非法与 `ProtocolError::MalformedPayload` 同义 → PROTOCOL_INVALID_FRAME。
+            // 两者都不可重试：同一请求重发只会再被拒一次。
+            Self::Policy(violation) => match violation {
+                PolicyViolation::UnsupportedKind | PolicyViolation::StreamKindMismatch => (
+                    ErrorCode::PluginIncompatible,
+                    format!("该事件种类不被服务端接受: {violation}"),
+                ),
+                PolicyViolation::InvalidPayload => (
+                    ErrorCode::ProtocolInvalidFrame,
+                    format!("命令载荷非法: {violation}"),
+                ),
+            },
             // 规范 6.2 的错误码里没有“领域校验失败”。
             // TODO(协议扩展): 待 `ErrorCode` 增加 `DOMAIN_VALIDATION_FAILED` 后改为该码，
             // 客户端届时按“修正请求”而不是“重试”处理。当前借用 INTERNAL_RETRYABLE，

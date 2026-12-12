@@ -1,0 +1,38 @@
+[package]
+name = "rein-v2-import"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "v2（Vue 3 + Tauri）SQLite 的离线迁移工具：todos / ai_* / pomodoro_sessions → v3 事件模型（规划 + 写入）"
+
+[dependencies]
+rein-domain = { workspace = true }
+# 写入路径经 `server-store` 的两个公开端口（`Sequencer` / `EventSink`）。这两个 trait 定义在
+# `rein-server-core`、事件信封定义在 `rein-protocol`；Rust 要求直接依赖才能 `use`，因此它们
+# 必须列在这里。两者都是 `rein-server-store` 已经依赖的 crate，不引入任何新的传递依赖。
+rein-server-core = { workspace = true }
+rein-server-store = { workspace = true }
+rein-protocol = { workspace = true }
+rusqlite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+# `time` 只在本 crate 里用（v2 的时间列是 RFC3339 / 本地墙钟字符串）。
+# 根清单的 [workspace.dependencies] 不在本批改动范围，因此这里固定版本；
+# 与工作区其它 crate 没有共享需求，版本漂移的风险仅限本工具的解析行为。
+time = { version = "0.3", default-features = false, features = ["std", "parsing", "formatting"] }
+# v2 把聊天截图以 base64 存在消息行里。解码成文件需要它——手写 base64 解码器
+# 不值得，而且很容易在填充位/非法字符上出错。
+base64 = { version = "0.22", default-features = false, features = ["std"] }
+
+# 迁移命令行：`v2-migrate --v2 <v2.db> --v3 <v3.db> --account <acc_...>`。
+# 刻意不提供 `--force` / `--overwrite`：迁移的幂等性靠判重保证，能“强制重写”的开关
+# 等于把“重复导入产生重复数据”变成一个可选项。
+[[bin]]
+name = "v2-migrate"
+path = "src/main.rs"
+
+[lints]
+workspace = true

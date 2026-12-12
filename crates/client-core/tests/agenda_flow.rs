@@ -468,3 +468,69 @@ fn foreign_account_event_is_rejected_before_any_write() {
         None
     );
 }
+
+#[test]
+fn rejected_ack_ignores_embedded_event_and_keeps_cursor() {
+    let (mut service, account, _device) = new_service();
+    let created = service
+        .create_item(draft(), Timestamp::from_millis(NOW_MS))
+        .unwrap();
+    let stream = StreamId::agenda(account);
+
+    // 服务端在拒绝回执里塞了事件：这是实现异常，不能因此推进 cursor 或落库。
+    let mut ack = ack_for(created.op.op_id, AckStatus::Rejected);
+    ack.event = Some(upsert_event(account, &stream, 1, &created.item));
+
+    assert_eq!(service.acknowledge(&ack).unwrap(), None);
+    assert_eq!(
+        service.store().cursor(account, &stream).unwrap(),
+        None,
+        "拒绝回执不得推进 cursor"
+    );
+    // 逐字段等价的乐观投影仍应被撤销（它从未被服务端接受）。
+    assert_eq!(
+        service
+            .store()
+            .get_agenda_item(account, created.item.id)
+            .unwrap(),
+        None
+    );
+}
+
+#[test]
+fn rejected_ack_keeps_authoritative_item_overwritten_by_other_device() {
+    let (mut service, account, _device) = new_service();
+    let created = service
+        .create_item(draft(), Timestamp::from_millis(NOW_MS))
+        .unwrap();
+    let stream = StreamId::agenda(account);
+
+    // 另一台设备对同一个实体先提交成功：本地投影被权威结果覆盖（内容不同）。
+    let mut authoritative = created.item.clone();
+    authoritative.title = "数据结构（改期）".to_owned();
+    authoritative.start_at_utc = Timestamp::from_millis(NOW_MS + HOUR_MS);
+    authoritative.end_at_utc = Timestamp::from_millis(NOW_MS + 2 * HOUR_MS);
+    authoritative.revision = 7;
+    service
+        .apply_authoritative(&upsert_event(account, &stream, 1, &authoritative))
+        .unwrap();
+
+    // 本设备那条创建随后被拒绝：不能按 id 删除已确认的权威条目。
+    let mut ack = ack_for(created.op.op_id, AckStatus::Rejected);
+    ack.error = Some(ServerError::new(ErrorCode::RevisionConflict, "已过期"));
+    assert_eq!(service.acknowledge(&ack).unwrap(), None);
+
+    assert_eq!(
+        service
+            .store()
+            .get_agenda_item(account, created.item.id)
+            .unwrap(),
+        Some(authoritative),
+        "已被权威事件覆盖的条目必须保留"
+    );
+    assert_eq!(
+        service.store().cursor(account, &stream).unwrap(),
+        Some(1),
+        "已应用的权威序号不得回退"
+    );
+}

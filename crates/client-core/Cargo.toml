@@ -17,6 +17,8 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 rein-storage-sqlite = { workspace = true }
+rein-server-core = { workspace = true }
+rein-server-sync = { workspace = true }
 
 [lints]
 workspace = true

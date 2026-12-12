@@ -14,10 +14,17 @@
 pub mod agenda;
 pub mod clock;
 pub mod error;
+pub mod focus;
 pub mod ids;
 pub mod plugin;
+pub mod schedule;
+pub mod task;
 pub mod time;
 pub mod timer;
 pub mod version;
+pub mod workout;
+
+#[cfg(test)]
+pub(crate) mod test_support;
 
 pub use error::DomainError;

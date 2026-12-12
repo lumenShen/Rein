@@ -169,3 +169,31 @@ fn resync_required_returns_to_subscribing_and_keeps_subscriptions() {
         }
     );
 }
+
+#[test]
+fn resync_required_ready_state_stays_subscribing_and_keeps_backoff() {
+    use rein_protocol::ReadyState;
+
+    let mut session = SyncSession::new();
+    session.begin_connect().unwrap();
+    session.on_socket_open().unwrap();
+    session.on_welcome().unwrap();
+
+    // 服务端连发 resync_required + subscription_ready(state=resync_required)。
+    session.on_resync_required().unwrap();
+    session
+        .on_subscriptions_ready_with_state(ReadyState::ResyncRequired)
+        .unwrap();
+
+    assert_eq!(
+        session.phase(),
+        SyncPhase::Subscribing,
+        "要求重新同步时不能落回 Ready，否则接线层会以为已经追上"
+    );
+
+    // 显式 ready 才进入实时模式。
+    session
+        .on_subscriptions_ready_with_state(ReadyState::Ready)
+        .unwrap();
+    assert_eq!(session.phase(), SyncPhase::Ready);
+}

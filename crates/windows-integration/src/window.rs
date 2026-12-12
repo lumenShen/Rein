@@ -79,6 +79,23 @@ pub enum WindowMode {
     WallpaperLayer,
 }
 
+impl WindowMode {
+    /// 稳定的下划线小写标签，与 serde 的 `snake_case` 表示一致。
+    ///
+    /// 手写而不是复用 `Debug`：这个标签会进入日志、审计文本与无障碍描述，属于
+    /// 测试会断言的对外输出，不能随派生格式变化而漂移。新增变体时这里会编译失败，
+    /// 强制补上标签。
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Floating => "floating",
+            Self::DesktopWidget => "desktop_widget",
+            Self::WallpaperLayer => "wallpaper_layer",
+        }
+    }
+}
+
 /// 窗口放置配置，由 NSH 持久化（规范 5.6）。
 ///
 /// `plugin_id` 标记插件私有窗口的归属，关闭插件时由 NSH 级联关闭，本 crate 不负责

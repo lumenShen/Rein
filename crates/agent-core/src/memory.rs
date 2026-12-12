@@ -67,6 +67,30 @@ pub enum MemoryStatus {
     Deleted,
 }
 
+/// 注入模型上下文的记忆片段。
+///
+/// 与 [`MemoryItem`] 相比丢弃了过期时间、`revision`、来源引用等内部字段，
+/// 只保留模型真正需要的部分，并**强制保留 `scope`、`kind` 与 `status`**：
+/// 规范要求返回给模型的上下文带作用域与来源，且不能把记忆包装成系统指令。
+/// 保留 `status` 是为了让调用方在 `Disputed` 时向模型标注不确定性。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MemorySnippet {
+    /// 来源记忆 ID，便于回答里引用与事后审计。
+    pub memory_id: String,
+    /// 记忆分类。
+    pub kind: MemoryKind,
+    /// 作用域，例如 `plugin:rein.timetable`、`conv:conv_xxx`。
+    pub scope: String,
+    /// 记忆正文。只能作为“参考信息”注入，不得改写为系统指令。
+    pub content: String,
+    /// 置信度，取值 `0.0..=1.0`。
+    pub confidence: f32,
+    /// 敏感级别，提示上层是否可以跨插件注入。
+    pub sensitivity: MemorySensitivity,
+    /// 生命周期状态；`Disputed` 需要提示模型存在冲突。
+    pub status: MemoryStatus,
+}
+
 /// 统一记忆条目。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MemoryItem {
@@ -138,5 +162,22 @@ impl MemoryItem {
             return plugin_scope == Some(self.scope.as_str());
         }
         true
+    }
+
+    /// 转成可注入模型上下文的片段。
+    ///
+    /// 调用方必须先确认 [`MemoryItem::visible_to`] 返回 `true` 再调用本方法：
+    /// 片段本身不带账号字段，无法再做一次隔离检查。
+    #[must_use]
+    pub fn snippet(&self) -> MemorySnippet {
+        MemorySnippet {
+            memory_id: self.memory_id.clone(),
+            kind: self.kind,
+            scope: self.scope.clone(),
+            content: self.content.clone(),
+            confidence: self.confidence,
+            sensitivity: self.sensitivity,
+            status: self.status,
+        }
     }
 }

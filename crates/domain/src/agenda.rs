@@ -9,20 +9,50 @@ use serde::{Deserialize, Serialize};
 use crate::error::DomainError;
 use crate::ids::{AccountId, EntityId, PluginId};
 use crate::time::{TimeZoneId, Timestamp};
+use crate::workout::WorkoutDetail;
 
 /// 日程投影状态。AI 创建的条目默认 `Proposed`，需用户或策略确认。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgendaStatus {
+    /// AI 或插件建议、等待用户确认。
     Proposed,
+    /// 正常排期。
     Confirmed,
+    /// 进行中。
+    ///
+    /// v2 的待办三态是 `todo` / `doing` / `done`。原先 `doing` 抹平成 `Confirmed`，
+    /// 于是「正在做」与「还没开始」在 v3 里完全无法区分——这比 `done` 压成
+    /// `Cancelled` 更难发现（至少「取消」还看得出来不对）。
+    InProgress,
+    /// 已完成。
+    ///
+    /// 与 `Cancelled` 分开的原因：v2 的待办有 `todo` / `doing` / `done` 三态，
+    /// 迁到 v3 时 `done` 被压成 `Cancelled`——用户看到自己做完的事显示为「已取消」，
+    /// 语义完全错了（见 `docs/v2-migration-analysis.md` §2.4）。
+    /// 「完成了」与「不做了」对用户是相反的两件事，不能共用一个状态。
+    Completed,
+    /// 取消（不做了）。
     Cancelled,
 }
 
 impl AgendaStatus {
     #[must_use]
     pub const fn is_visible_on_timeline(self) -> bool {
-        matches!(self, Self::Proposed | Self::Confirmed)
+        // 已完成仍然可见：它是那天真实发生过的事，藏起来就看不到自己做了什么。
+        matches!(
+            self,
+            Self::Proposed | Self::Confirmed | Self::InProgress | Self::Completed
+        )
+    }
+
+    /// 是否已经「了结」（完成或取消）。
+    ///
+    /// 用于「还需要处理吗」这类判断。不要用它决定是否在时间轴上显示——
+    /// 那是 `is_visible_on_timeline` 的职责，两者会继续分叉。
+    #[must_use]
+    pub const fn is_settled(self) -> bool {
+        matches!(self, Self::Completed | Self::Cancelled)
     }
 }
 
@@ -197,6 +227,36 @@ pub struct AgendaItem {
     pub priority: Priority,
     /// 点击投影后跳回的插件路由，例如 `/timetable/course/42`。
     pub action_route: Option<String>,
+    /// 备注正文。
+    ///
+    /// v2 的待办有 `notes` 字段，迁过来时原先只能丢弃——`AgendaItem` 没有正文位置。
+    /// 备注是用户亲手写的内容，丢掉几百条比丢掉几个状态更痛，所以补了这个字段。
+    ///
+    /// 放在 `Option<String>` 而不是独立表：备注与条目是一对一、不需要单独查询，
+    /// 独立表只会多一次 join 与一套级联删除逻辑。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// 关联的另一条日程（可选）。
+    ///
+    /// v2 的 `pomodoro_sessions.todo_id` 指向「这次专注是在做哪个待办」。迁到 v3 时
+    /// 这个关联原先只能丢掉——`AgendaItem` 之间没有引用关系。补上之后，
+    /// 专注块能指回它服务的那条待办（见 `docs/v2-migration-analysis.md` §2.4 第 5 条）。
+    ///
+    /// 用**单向**引用而不是双向：反向关系由查询时按 `related_item_id` 反查，
+    /// 两边都存会在删除时产生「谁先删」的问题。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub related_item_id: Option<EntityId>,
+    /// 训练明细：仅当这条日程代表一次训练时存在。
+    ///
+    /// v2 的运动数据是「动作 × 组」两层结构，标题只能放下摘要（`推日 · 9 个动作 29 组
+    /// 9597.5kg`）。用户点开最近一次「推日」时，需要看到当时练了哪些动作、每组多重多少次，
+    /// 才能照着再练一遍——所以明细放在结构化字段里，而不是解析标题或写进 `note`
+    /// （`note` 是用户手写的正文，见 [`crate::workout`]）。
+    ///
+    /// 没有组明细时是 `None` 而不是空数组：两者在界面上含义不同（「这次训练没记录组」
+    /// 与「这条日程不是训练」）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workout: Option<WorkoutDetail>,
     /// 服务端权威 revision；客户端乐观数据不得伪造递增值。
     pub revision: u64,
 }
@@ -315,6 +375,9 @@ mod tests {
             status: AgendaStatus::Confirmed,
             priority: Priority::Normal,
             action_route: Some("/timetable/course/42".to_owned()),
+            note: None,
+            related_item_id: None,
+            workout: None,
             revision: 3,
         }
     }
@@ -359,5 +422,20 @@ mod tests {
         assert!(json.contains("1767546000000"));
         let back: AgendaItem = serde_json::from_str(&json).unwrap();
         assert_eq!(back, a);
+    }
+
+    #[test]
+    fn workout_is_absent_from_json_when_none() {
+        let a = item();
+        let json = serde_json::to_string(&a).unwrap();
+        // `skip_serializing_if`：不是训练的条目不该多出一个 `"workout":null` 键，
+        // 否则每个历史事件的载荷都会变大，读侧也无法用「有没有键」区分版本。
+        assert!(!json.contains("\"workout\""), "{json}");
+
+        // 反过来：老事件（v3 的读取端可能读到还没有这个字段的载荷）必须能解析成 None。
+        let mut object: serde_json::Value = serde_json::from_str(&json).unwrap();
+        object.as_object_mut().unwrap().remove("workout");
+        let old: AgendaItem = serde_json::from_value(object).unwrap();
+        assert!(old.workout.is_none());
     }
 }

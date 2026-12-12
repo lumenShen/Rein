@@ -12,13 +12,14 @@
 //! 账号**永远**取自已认证会话（[`CommandContext::account_id`]），绝不从 `payload` 或帧里读取，
 //! 否则客户端可以伪造 `account_id` 写入其他账号的流。
 
-use rein_domain::ids::{AccountId, DeviceId, OpId, StreamId};
+use rein_domain::ids::{AccountId, ConversationId, DeviceId, OpId, StreamId};
 use rein_domain::time::Timestamp;
 use rein_protocol::{Ack, AckStatus, EventEnvelope, EventKind, PROTOCOL_VERSION, ProtocolError};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::error::ServerError;
+use crate::policy::CommandPolicy;
 use crate::ports::{CommandPorts, StoredOp};
 
 /// 已通过鉴权的命令提交。
@@ -56,13 +57,36 @@ pub struct CommandContext {
 #[derive(Debug)]
 pub struct CommandService<P: CommandPorts> {
     ports: P,
+    /// 白名单策略。默认 [`CommandPolicy::strict_local`]：安全的默认值不能靠调用方记得设置。
+    policy: CommandPolicy,
 }
 
 impl<P: CommandPorts> CommandService<P> {
-    /// 用一组端口构造服务。
+    /// 用一组端口构造服务，使用默认的 [`CommandPolicy::strict_local`] 策略。
+    ///
+    /// 默认必须是最小允许集合：任何客户端都可以提交任意 `kind`，默认放宽等于把所有
+    /// 部署一起暴露在“不可投影事件写进日志、cursor 永久卡死”的故障下。
     #[must_use]
     pub fn new(ports: P) -> Self {
-        Self { ports }
+        Self {
+            ports,
+            policy: CommandPolicy::strict_local(),
+        }
+    }
+
+    /// 用显式策略构造服务。
+    ///
+    /// 只有接入新投影（例如插件自有流）时才应该传入比默认更宽的策略；放开范围必须
+    /// 写在这里的调用点上，方便审计“谁允许了哪些种类”。
+    #[must_use]
+    pub fn with_policy(ports: P, policy: CommandPolicy) -> Self {
+        Self { ports, policy }
+    }
+
+    /// 当前生效的命令策略。
+    #[must_use]
+    pub fn policy(&self) -> &CommandPolicy {
+        &self.policy
     }
 
     /// 只读访问端口，便于观测（事件数、outbox 积压等）。
@@ -84,13 +108,19 @@ impl<P: CommandPorts> CommandService<P> {
     /// 2. 幂等查询：命中同 hash → 返回首次结果（`Duplicate`，含首次权威事件），
     ///    不分配 `seq`、不写事件；命中异 hash → [`ServerError::IdempotencyConflict`]；
     /// 3. `expected_revision` 校验；
-    /// 4. 分配 `seq`、构造权威事件；
-    /// 5. `EventSink::append` → `OutboxQueue::enqueue` → `IdempotencyStore::record`；
-    /// 6. 返回带权威事件的 ACK。
+    /// 4. **命令策略校验**（[`CommandPolicy::check`]）：流前缀与事件种类必须匹配，
+    ///    载荷必须是非空 JSON object；不通过时直接返回错误，不分配 `seq`、不写任何表；
+    /// 5. **归属校验**：`agenda:` 流必须属于当前账号；`conv:` 流必须在
+    ///    [`ConversationPort`] 里登记给当前账号，未登记同样拒绝
+    ///    （两者都不区分“不存在”与“不属于你”，对外统一 `AccountMismatch`）；
+    /// 6. 分配 `seq`、构造权威事件；
+    /// 7. `EventSink::append` → `OutboxQueue::enqueue` → `IdempotencyStore::record`；
+    /// 8. 返回带权威事件的 ACK。
     ///
     /// # Errors
     ///
-    /// 幂等冲突、revision 冲突、事件种类非法或端口故障。
+    /// 幂等冲突、revision 冲突、事件种类非法、被命令策略拒绝、流归属校验失败，
+    /// 或端口故障。
     pub fn submit(
         &mut self,
         ctx: &CommandContext,
@@ -142,8 +172,50 @@ impl<P: CommandPorts> CommandService<P> {
         }
         let revision = current_revision.map(|current| current + 1);
 
-        // 4) 定序与权威事件。actor 与 account 都来自会话上下文，不读 payload。
+        // 4) 白名单与最小形状校验。必须发生在 `next_seq` **之前**：被拒绝的命令不允许
+        //    留下任何痕迹（不占号、不写事件/outbox/幂等表），否则一次坏命令就会在流里
+        //    留下一个客户端永远无法应用的空洞。
+        //
+        //    为什么未知 kind 必须拒绝而不是静默接受：客户端 `apply_event` 只认识本端已
+        //    实现投影的种类，未知种类会返回 `Unsupported` 并保持 cursor 不动（规范 4.2）。
+        //    事件一旦落库，高水位已经越过它，客户端之后每条事件都会被判成序号空洞，
+        //    该账号该流在所有设备上永久卡死。静默接受等于把故障写进持久日志。
         let event_kind = EventKind::parse(&kind)?;
+        self.policy.check(&stream_id, &event_kind, &payload)?;
+
+        // 4.1) 流归属校验：`agenda:` 流必须属于当前会话账号。
+        // 否则已认证的账号可以往别人的流里写事件，再借扇出/补发把数据投给受害者。
+        // policy 只校验了“后缀是合法账号”，账号等于谁必须由这里用会话上下文判定。
+        if let Some(suffix) = stream_id.as_str().strip_prefix("agenda:")
+            && let Ok(owner) = rein_domain::ids::AccountId::parse(suffix)
+            && owner != ctx.account_id
+        {
+            return Err(ServerError::AccountMismatch);
+        }
+
+        // 4.2) 会话归属校验：`conv:` 流属于**登记过**的账号，而不是流名里写的账号
+        //      （会话流名只带 `conv_` 前缀，不带账号）。归属是权威表里的一条记录，
+        //      所以这里必须查 [`ConversationPort`]，不能像 `agenda:` 那样解析后缀。
+        //
+        //      为什么“会话不存在”也返回 `AccountMismatch` 而不是 NotFound 一类：
+        //      对调用方而言“不存在”和“不属于你”必须不可区分，否则攻击者可以用错误码
+        //      差异枚举“哪些 conv_<uuid> 真实存在”，再针对性尝试越权写入或订阅。
+        //      两种情况的处置也完全一致：拒绝写入，且不留下任何痕迹。
+        //
+        //      为什么不能“不存在就自动创建”：自动创建等于谁是第一个写入者谁就拥有该
+        //      会话，归属表退化成摆设（任何账号都能抢占未登记的会话 ID），
+        //      正是这层校验要防的串号。
+        if let Some(suffix) = stream_id.as_str().strip_prefix("conv:")
+            && let Ok(conversation) = ConversationId::parse(suffix)
+        {
+            match self.ports.conversation_owner(conversation) {
+                Some(owner) if owner == ctx.account_id => {}
+                // 不属于当前账号，或会话根本不存在：对外都只能是同一个错误。
+                Some(_) | None => return Err(ServerError::AccountMismatch),
+            }
+        }
+
+        // 5) 定序与权威事件。actor 与 account 都来自会话上下文，不读 payload。
         let seq = self.ports.next_seq(ctx.account_id, &stream_id)?;
         let event = EventEnvelope {
             v: PROTOCOL_VERSION,
@@ -160,7 +232,7 @@ impl<P: CommandPorts> CommandService<P> {
             payload,
         };
 
-        // 5) 真实 PostgreSQL 实现必须把下面三步放进**同一事务**（规范 4.4）：
+        // 6) 真实 PostgreSQL 实现必须把下面三步放进**同一事务**（规范 4.4）：
         //      append      → 写 events，并推进 stream.last_seq / doc.revision
         //      enqueue     → 写 sync_outbox，与事件同事务提交
         //      record      → 写 idempotent_ops，唯一约束兜住并发重放
@@ -182,7 +254,7 @@ impl<P: CommandPorts> CommandService<P> {
             payload: event.payload.clone(),
         })?;
 
-        // 6) 权威事件内嵌在 ACK 里：发送者不必等扇出即可替换本地乐观数据。
+        // 7) 权威事件内嵌在 ACK 里：发送者不必等扇出即可替换本地乐观数据。
         Ok(Ack {
             v: PROTOCOL_VERSION,
             op_id,

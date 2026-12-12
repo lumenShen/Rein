@@ -163,6 +163,11 @@ pub struct Snapshot {
 }
 
 /// 单个频道的订阅结果。`state` 为 [`ReadyState::ResyncRequired`] 时客户端丢弃本地状态。
+///
+/// **契约**：`state == Ready` 时，客户端才可以把本地 cursor 置为 `cursor`；
+/// `state == ResyncRequired` 时，`cursor` 只是服务端当前高水位，**不得采纳**——
+/// 客户端必须先取快照或从流头重新订阅，否则会在没有数据的情况下把位置推到高水位，
+/// 之后的实时事件会应用到一个空投影上且再也检测不到缺口。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubscriptionReady {
     #[serde(default = "default_v")]

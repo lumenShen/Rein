@@ -137,6 +137,10 @@ impl<S: AgendaRepository + OutboxStore + CursorStore> AgendaService<S> {
             status: AgendaStatus::Confirmed,
             priority: draft.priority,
             action_route: draft.action_route,
+            note: None,
+            related_item_id: None,
+            // 客户端创建条目的草稿没有训练明细（训练记录由迁移 / 运动插件写入）。
+            workout: None,
             revision: 0,
         };
         // 乐观数据也必须先过领域校验：非法条目永远不该出现在本地时间轴或 outbox。
@@ -148,6 +152,10 @@ impl<S: AgendaRepository + OutboxStore + CursorStore> AgendaService<S> {
             stream_id: StreamId::agenda(self.account),
             // 事件种类见 [`KIND_AGENDA_ITEM_UPSERTED`]：必须与存储层投影处理一致。
             kind: KIND_AGENDA_ITEM_UPSERTED.to_owned(),
+            // 乐观创建时条目 revision 是 0；服务端尚未建立该流（`None`）时不构成冲突。
+            // 后续更新必须把“看到的 revision”带上，服务端据此拒绝并发覆盖。
+            expected_revision: Some(item.revision),
+            correlation_id: None,
             // 同一 op_id 必须对应同一请求体，因此这里固定快照，重发时不再重新生成。
             payload: serde_json::to_value(&item)
                 .map_err(|_| ClientError::Protocol("日程条目无法序列化为 JSON"))?,
@@ -253,6 +261,32 @@ impl<S: AgendaRepository + OutboxStore + CursorStore> AgendaService<S> {
     where
         S: EventStore,
     {
+        // 拒绝回执**先于**事件应用处理：服务端拒绝时不应携带事件，若携带说明实现异常。
+        // 先应用再撤销会造成 cursor 已越过该 seq、投影却被删掉的永久空洞——扇出不会再
+        // 补发这条序号，客户端既没有数据也没有检测手段。番茄钟侧同源缺陷已按此修复。
+        if ack.status == AckStatus::Rejected {
+            if ack.event.is_some() {
+                warn!(
+                    op = %ack.op_id,
+                    "拒绝回执携带了内嵌事件：视为服务端实现异常，忽略该事件且不推进 cursor"
+                );
+            }
+            self.discard_optimistic_item(ack.op_id)?;
+            let message = ack.error.as_ref().map(|error| error.message.as_str());
+            self.store.update_pending_state(
+                self.account,
+                ack.op_id,
+                PendingOpState::Rejected,
+                message,
+            )?;
+            warn!(
+                op = %ack.op_id,
+                reason = message.unwrap_or("服务端未提供原因"),
+                "写命令被拒绝，已撤销本地乐观投影，需要用户干预"
+            );
+            return Ok(None);
+        }
+
         let applied = match ack.event.as_ref() {
             Some(envelope) => {
                 let outcome = self.apply_authoritative(envelope)?;
@@ -272,32 +306,8 @@ impl<S: AgendaRepository + OutboxStore + CursorStore> AgendaService<S> {
             None => None,
         };
 
-        match ack.status {
-            AckStatus::Accepted | AckStatus::Duplicate => {
-                self.store.update_pending_state(
-                    self.account,
-                    ack.op_id,
-                    PendingOpState::Accepted,
-                    None,
-                )?;
-            }
-            AckStatus::Rejected => {
-                // 服务端没有提交这条写操作：先撤掉本地乐观投影，再标记状态。
-                self.discard_optimistic_item(ack.op_id)?;
-                let message = ack.error.as_ref().map(|error| error.message.as_str());
-                self.store.update_pending_state(
-                    self.account,
-                    ack.op_id,
-                    PendingOpState::Rejected,
-                    message,
-                )?;
-                warn!(
-                    op = %ack.op_id,
-                    reason = message.unwrap_or("服务端未提供原因"),
-                    "写命令被拒绝，已撤销本地乐观投影，需要用户干预"
-                );
-            }
-        }
+        self.store
+            .update_pending_state(self.account, ack.op_id, PendingOpState::Accepted, None)?;
 
         Ok(applied)
     }
@@ -307,28 +317,41 @@ impl<S: AgendaRepository + OutboxStore + CursorStore> AgendaService<S> {
     /// 载荷里的 `id` 是 [`EntityId`]，但 [`AgendaItem`] 的 serde 形状序列化成裸 UUID，
     /// 日志与协议示例则使用带 `ent_` 前缀的文本，两种表示都接受。找不到 outbox 记录、
     /// 载荷缺少 `id` 或 ID 无法解析时只记录 warn：ACK 可能被重放，不能因此报错或 panic。
+    ///
+    /// **等价校验**：只有本地投影与 outbox 载荷里的条目**逐字段相同**才删除。
+    /// 仅比较 `id` 不够——其它设备的权威事件可能已经覆盖了同一条目（例如同一实体的
+    /// 改期成功而本条创建被拒），按 id 删除会抹掉已确认的权威数据，且 cursor 已经越过
+    /// 该序号，之后不会再补发。
     fn discard_optimistic_item(&mut self, op_id: OpId) -> Result<(), ClientError> {
         let Some(op) = self.store.pending_op(self.account, op_id)? else {
             warn!(op = %op_id, "ACK 找不到对应的 outbox 记录，跳过乐观投影撤销");
             return Ok(());
         };
-        let Some(raw_id) = op.payload.get("id").and_then(|value| value.as_str()) else {
-            warn!(op = %op_id, "被拒绝写操作的载荷缺少字符串 id，保留本地投影等待用户处理");
-            return Ok(());
-        };
-        let Some(id) = parse_entity_id(raw_id) else {
+        let Ok(optimistic) = serde_json::from_value::<AgendaItem>(op.payload.clone()) else {
             warn!(
                 op = %op_id,
-                id = raw_id,
-                "被拒绝写操作的载荷 id 无法解析，保留本地投影等待用户处理"
+                "被拒绝写操作的载荷不是合法日程条目，保留本地投影等待用户处理"
             );
             return Ok(());
         };
-        let removed = self.store.delete_agenda_item(self.account, id)?;
+        let Some(current) = self.store.get_agenda_item(self.account, optimistic.id)? else {
+            // 已经撤过，或从未写入：重放 ACK 的常见情形。
+            debug!(op = %op_id, "本地没有对应日程投影，无需撤销");
+            return Ok(());
+        };
+        if current != optimistic {
+            warn!(
+                op = %op_id,
+                item = %optimistic.id,
+                "本地日程投影已被后续权威结果覆盖，跳过撤销"
+            );
+            return Ok(());
+        }
+        let removed = self.store.delete_agenda_item(self.account, optimistic.id)?;
         debug!(
             account = %self.account,
             op = %op_id,
-            item = %id,
+            item = %optimistic.id,
             removed,
             "已撤销被拒绝操作的乐观投影"
         );
@@ -352,14 +375,4 @@ impl<S: AgendaRepository + OutboxStore + CursorStore> AgendaService<S> {
     pub fn store_mut(&mut self) -> &mut S {
         &mut self.store
     }
-}
-
-/// 解析 outbox 载荷里的实体 ID。
-///
-/// [`AgendaItem`] 的 serde 形状把 [`EntityId`] 序列化成裸 UUID，而日志与协议示例
-/// 使用带 `ent_` 前缀的文本；两种都接受，避免 ACK 清理因表示差异失效。
-fn parse_entity_id(raw: &str) -> Option<EntityId> {
-    EntityId::parse(raw)
-        .or_else(|_| EntityId::parse(&format!("{}{raw}", EntityId::PREFIX)))
-        .ok()
 }

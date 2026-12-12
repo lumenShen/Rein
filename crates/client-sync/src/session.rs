@@ -10,7 +10,7 @@
 //! 重连只恢复当前路由和后台必需订阅，不恢复历史页面；恢复位置由
 //! [`SyncSession::resume_frame`] 生成，cursor 缺省为 0（表示需要快照或从头补发）。
 
-use rein_protocol::{PROTOCOL_VERSION, Resume, StreamCursor, Subscription};
+use rein_protocol::{PROTOCOL_VERSION, ReadyState, Resume, StreamCursor, Subscription};
 use tracing::{debug, warn};
 
 use crate::backoff::{Backoff, BackoffConfig};
@@ -135,14 +135,43 @@ impl SyncSession {
 
     /// 收到 `SubscriptionReady`：订阅就绪，退避计数清零。
     ///
+    /// 等价于 `on_subscriptions_ready_with_state(ReadyState::Ready)`，保留给只关心
+    /// “订阅完成”这一事实的调用方。
+    ///
     /// # Errors
     ///
     /// 当前阶段不是 `Subscribing` 时返回 [`SyncError::InvalidTransition`]。
     pub fn on_subscriptions_ready(&mut self) -> Result<(), SyncError> {
-        self.transition(&[SyncPhase::Subscribing], SyncPhase::Ready)?;
-        self.attempt = 0;
-        self.backoff.reset();
-        Ok(())
+        self.on_subscriptions_ready_with_state(ReadyState::Ready)
+    }
+
+    /// 收到带状态的 `SubscriptionReady`。
+    ///
+    /// `state == Ready`：进入实时模式并清零退避。
+    /// `state == ResyncRequired`：**留在** `Subscribing`，且不清零退避——服务端明确要求
+    /// 重建本地状态，若这里也当成就绪，会把“必须重新取快照/从头订阅”的语义丢掉，
+    /// 客户端会在空投影上逐条应用实时事件，再也检测不到缺口。
+    ///
+    /// # Errors
+    ///
+    /// 当前阶段不是 `Subscribing` 时返回 [`SyncError::InvalidTransition`]。
+    pub fn on_subscriptions_ready_with_state(
+        &mut self,
+        state: ReadyState,
+    ) -> Result<(), SyncError> {
+        match state {
+            ReadyState::Ready => {
+                self.transition(&[SyncPhase::Subscribing], SyncPhase::Ready)?;
+                self.attempt = 0;
+                self.backoff.reset();
+                Ok(())
+            }
+            ReadyState::ResyncRequired => {
+                self.transition(&[SyncPhase::Subscribing], SyncPhase::Subscribing)?;
+                debug!("订阅就绪帧要求重新同步，保持订阅阶段");
+                Ok(())
+            }
+        }
     }
 
     /// 连接失败或断开：进入退避并返回下一次等待毫秒数。
