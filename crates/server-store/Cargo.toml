@@ -1,0 +1,22 @@
+[package]
+name = "rein-server-store"
+description = "服务端持久化后端：把 CommandPorts 的六个端口实现到 SQLite，重启后序号/幂等/归属不丢"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rein-domain = { workspace = true }
+rein-protocol = { workspace = true }
+rein-server-core = { workspace = true }
+rusqlite = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+# 投影回填/写入时的「跳过坏载荷」必须可见：与 `rein-storage-sqlite` 的 v8 迁移同一理由，
+# 一条坏数据不能让整库升级失败，但也不能静默。
+tracing = { workspace = true }
+
+[lints]
+workspace = true
