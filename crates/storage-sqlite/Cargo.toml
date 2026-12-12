@@ -14,6 +14,8 @@ rein-storage = { workspace = true }
 rusqlite = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+# v8 迁移的回填需要按行告警（坏 JSON 的行保持 NULL），与环境无关地写进迁移日志。
+tracing = { workspace = true }
 
 [lints]
 workspace = true

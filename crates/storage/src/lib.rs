@@ -23,6 +23,8 @@ pub mod repo;
 pub use error::StorageError;
 pub use migrations::{Migration, validate_migrations};
 pub use repo::{
-    AgendaRepository, AppliedOpStore, ApplyOutcome, CursorStore, EventStore, OutboxStore,
-    PendingOp, PendingOpState,
+    AgendaRepository, AppliedOpStore, ApplyOutcome, CONVERSATION_TITLE_MAX_LEN,
+    ConversationRepository, ConversationView, CursorStore, EventStore, MESSAGE_PAGE_MAX_LIMIT,
+    MessageRepository, MessageRole, MessageView, OutboxStore, PendingOp, PendingOpState,
+    ProjectionSync, RunRepository, RunView, TaskRepository, TimerRepository,
 };
