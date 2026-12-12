@@ -8,10 +8,18 @@ publish.workspace = true
 description = "Rein 服务端入口：HTTP 健康检查与 WebSocket 协议网关"
 
 [dependencies]
+# Run 端点用 `EchoModel` / `RunWorker` 驱动生成：状态机、delta 序号与终态规则都在
+# agent-core 里，网关不得另写一份（见 apps/server/src/routes_run.rs 的模块文档）。
+rein-agent-core = { workspace = true }
 rein-domain = { workspace = true }
+rein-training-score = { workspace = true }
+rein-identity = { workspace = true }
 rein-protocol = { workspace = true }
 rein-server-core = { workspace = true }
 rein-server-sync = { workspace = true }
+# 持久化后端（`REIN_SERVER_STORE=sqlite:<path>`）：序号、幂等记录、revision 与会话归属
+# 落在 SQLite 文件里，重启后继续按同一套 `seq` 补发（见 src/backend.rs 的模块文档）。
+rein-server-store = { workspace = true }
 axum = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
