@@ -27,7 +27,7 @@
 | `ack` | `Ack` | `v`、`op_id`、`status`、`server_ts`、`stream_id?`、`seq?`、`revision?`、`event?`、`error?` | `status`：`accepted` / `duplicate` / `rejected`；`accepted` 与 `duplicate` 都携带首次的 `stream_id`/`seq`/`revision` 与内嵌权威 `event`，`duplicate` 不重新定序；`rejected` 附 `error` |
 | `event` | `EventEnvelope` | 见第 2 节 | 权威事件；`seq` 由服务端按流分配 |
 | `snapshot` | `Snapshot` | `v`、`channel`、`kind`、`revision?`、`cursor`、`payload` | 快照覆盖到的高水位；之后从 `cursor + 1` 补发 |
-| `subscription_ready` | `SubscriptionReady` | `v`、`request_id`、`channel`、`state`、`cursor` | `state`：`ready` / `resync_required`；客户端以返回的 `cursor` 重置本地位置 |
+| `subscription_ready` | `SubscriptionReady` | `v`、`request_id`、`channel`、`state`、`cursor` | `state`：`ready` / `resync_required`。**只有 `ready` 时**客户端才可用返回的 `cursor` 重置本地位置；`resync_required` 时 `cursor` 只是服务端高水位，客户端必须重新取快照或从流头订阅，不得采纳该值 |
 | `resync_required` | `ResyncRequired` | `v`、`channel`、`reason`、`server_ts` | `reason`：`cursor_expired` / `local_state_unusable` / `version_mismatch` |
 | `capabilities_changed` | `CapabilitiesChanged` | `v`、`account_id`、`device_id`、`capability_version`、`entitlements[]`、`revoked_capabilities[]`、`server_ts` | 撤销必须尽快生效，客户端停止使用已撤销能力 |
 | `error` | `ServerError` | `code`、`message`、`retryable`、`request_id?`、`retry_after_ms?` | 注意：`error` 帧没有 `v` 字段 |
