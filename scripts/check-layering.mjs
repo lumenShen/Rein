@@ -36,6 +36,7 @@ const ALLOWED = {
     dev: [],
   },
   "rein-storage-sqlite": {
+    // tracing 只用于 v8 迁移的按行告警（坏 JSON 回填失败不能让整库升级失败）。
     deps: [
       "rein-domain",
       "rein-protocol",
@@ -43,6 +44,7 @@ const ALLOWED = {
       "rusqlite",
       "serde_json",
       "thiserror",
+      "tracing",
     ],
     dev: [],
   },
@@ -55,7 +57,7 @@ const ALLOWED = {
       "thiserror",
       "tracing",
     ],
-    dev: ["rein-storage-sqlite"],
+    dev: ["rein-storage-sqlite", "rein-server-core", "rein-server-sync"],
   },
   "rein-client-sync": {
     // 只做纯状态机与退避计算，不序列化载荷，因此不需要 serde_json。
@@ -63,7 +65,10 @@ const ALLOWED = {
     dev: [],
   },
   "rein-plugin-host": {
-    deps: ["rein-domain", "serde", "serde_json", "thiserror"],
+    // `ed25519-dalek` 用来验证插件包的签名。这是唯一的非哈希密码学依赖，
+    // 加在这里是有意的：完整性校验（sha2）挡不住「有人换掉整个包并重算哈希」，
+    // 只有签名能证明包确实来自某个持有私钥的发布者。
+    deps: ["rein-domain", "ed25519-dalek", "serde", "serde_json", "sha2", "thiserror"],
     dev: [],
   },
   "rein-agent-core": {
@@ -92,16 +97,65 @@ const ALLOWED = {
     ],
     dev: [],
   },
-  "rein-windows-integration": {
-    deps: ["rein-domain", "serde", "thiserror"],
-    dev: [],
-  },
-  "rein-server": {
+  "rein-server-store": {
     deps: [
       "rein-domain",
       "rein-protocol",
       "rein-server-core",
+      "rusqlite",
+      "serde_json",
+      "thiserror",
+      "tracing",
+    ],
+    dev: [],
+  },
+  "rein-windows-integration": {
+    deps: ["rein-domain", "serde", "thiserror"],
+    dev: [],
+  },
+  "rein-identity": {
+    deps: ["rein-domain", "serde", "serde_json", "sha2", "thiserror"],
+    dev: [],
+  },
+  "rein-training-score": {
+    // v2 练够分 / 重量推荐的纯函数移植：不读库、不碰平台，只依赖 serde
+    // （输出结构可序列化给 IPC；输入仍是调用方构造的结构体切片）。
+    deps: ["serde"],
+    dev: [],
+  },
+  "rein-v2-import": {
+    // 离线迁移工具：只读 v2 的 SQLite、把计划写进 v3。它依赖 v3 的存储，但**没有任何
+    // crate 依赖它**——依赖方向终止于它，所以删掉本 crate 不影响任何其它 crate。
+    // 写入走 `rein-server-store` 的公开端口（`Sequencer` / `EventSink`）；这两个 trait 在
+    // rein-server-core、事件信封在 rein-protocol，Rust 要求直接依赖才能 `use`。
+    deps: [
+      "rein-domain",
+      "rein-protocol",
+      "rein-server-core",
+      "rein-server-store",
+      "rusqlite",
+      "serde",
+      "serde_json",
+      "time",
+      "thiserror",
+      // v2 把聊天截图以 base64 存进消息行。迁移时要把它解码成文件——手写解码器
+      // 容易在填充位与非法字符上出错。纯工具 crate，没有传递依赖。
+      "base64",
+    ],
+    dev: [],
+  },
+  "rein-server": {
+    deps: [
+      "rein-agent-core",
+      "rein-domain",
+      "rein-identity",
+      "rein-protocol",
+      "rein-server-core",
       "rein-server-sync",
+      "rein-server-store",
+      // 日程读路径要顺带给「这次训练值多少分」——评分是纯计算，
+      // 放在壳里就得把整套肌群/组数表再实现一遍，两边会漂移。
+      "rein-training-score",
       "axum",
       "serde_json",
       "tokio",

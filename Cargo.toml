@@ -14,6 +14,12 @@ members = [
   "crates/agent-core",
   "crates/server-core",
   "crates/server-sync",
+  "crates/server-store",
+  "crates/identity",
+  # 训练算法（纯函数，从 v2 逐条移植；不读库、不碰平台）
+  "crates/training-score",
+  # 迁移工具（离线只读 v2 库，不属于运行时）
+  "crates/v2-import",
   # 平台适配（薄层，不承载领域规则）
   "crates/windows-integration",
 ]
@@ -37,6 +43,9 @@ rein-plugin-host = { path = "crates/plugin-host" }
 rein-agent-core = { path = "crates/agent-core" }
 rein-server-core = { path = "crates/server-core" }
 rein-server-sync = { path = "crates/server-sync" }
+rein-server-store = { path = "crates/server-store" }
+rein-identity = { path = "crates/identity" }
+rein-training-score = { path = "crates/training-score" }
 rein-windows-integration = { path = "crates/windows-integration" }
 
 # 第三方（版本集中管理，成员一律 workspace = true）
