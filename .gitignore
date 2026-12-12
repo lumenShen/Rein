@@ -20,6 +20,11 @@ secrets/
 # NSH 工具链生成物（类型、tsconfig 与打包输出，每次 nsh build / run 重新生成）
 .nsh/
 
+# 动作库演示媒体（© Gym visual，不在数据集的 MIT 之内；按需同步，不进 git）
+# node scripts/sync-exercise-media.mjs --all
+/apps/nsh-shell/assets/exercises/images/
+/apps/nsh-shell/assets/exercises/videos/
+
 # Node / 前端构建
 node_modules/
 dist/
@@ -47,3 +52,11 @@ docs/design/*.sketch
 # 本机会话导出与验证临时产物
 .effibuddy/
 .tmp-verify/
+
+.e2e-tmp/
+.v2c/
+.workbuddy/
+.codeartsdoer/
+
+# Windows 上 shell 重定向误建的设备名文件
+nul
