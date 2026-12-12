@@ -1,9 +1,9 @@
 name: CI
 
-# 当前只覆盖 Rust 工作区与分层依赖检查：
-# - TS/NSH（apps/nsh-shell、plugins/*/ui）与 Android 宿主需要 NSH 精确版本、AAR 与
-#   Gradle 工具链；这些版本要在 M0 验证后锁定，再作为独立 job 加入，避免 CI 跟随
-#   上游漂移而出现“本地能过、CI 不能过”。
+# 当前覆盖 Rust 工作区、分层依赖检查，以及 `apps/nsh-shell/tests/*.mjs` 的 node:test 套件：
+# - `nsh check` / `nsh test`（.tsx 用例）仍不在 CI 里：需要可复现安装的 nsh 0.8.1，
+#   还没有 pin 得住的安装方式；Android 宿主另需 AAR 与 Gradle 工具链。这些版本要在
+#   M0 验证后锁定，再作为独立 job 加入，避免 CI 跟随上游漂移而出现“本地能过、CI 不能过”。
 # - 本工作流不执行 git 写操作，也不发布构建产物。
 
 on:
@@ -39,3 +39,22 @@ jobs:
 
       - name: Check layering
         run: node scripts/check-layering.mjs
+
+  shell:
+    name: NSH shell (node:test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+
+      # 只跑不需要 NSH 工具链的那一半：`tests/*.mjs` 用 node:test 与 Node 自带的
+      # TypeScript 转译，零依赖、零额外安装。`.tsx` 用例仍留在本地（见文件顶部说明）。
+      - name: Node test suites
+        run: node --test apps/nsh-shell/tests/*.mjs
