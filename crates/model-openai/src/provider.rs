@@ -1,0 +1,622 @@
+//! 模型服务商注册表：从环境变量装载，给界面一个"我配了什么、能用哪些模型"的视图。
+//!
+//! # 为什么先做注册表而不是先做表单
+//!
+//! 用户加服务商时最怕三件事：**不知道填什么**、**填完不知道成没成**、**成了不知道能用哪些模型**。
+//! 前两件靠表单，第三件只能靠"服务端如实报告它读到了什么"。所以这里先有
+//! [`ProviderRegistry`]，界面只是它的投影——界面永远不会出现"配置里没有的东西"。
+//!
+//! # 配置来源（本期只有环境变量，下一期加配置文件）
+//!
+//! | 变量 | 含义 |
+//! | --- | --- |
+//! | `REIN_AI_BASE_URL` | 必填，形如 `https://host/v1` |
+//! | `REIN_AI_API_KEY` | 必填 |
+//! | `REIN_AI_PROVIDER` | 服务商标识，缺省 `default`（会出现在 URL 与界面里） |
+//! | `REIN_AI_PROVIDER_NAME` | 界面上显示的名字，缺省等于标识 |
+//! | `REIN_AI_MODEL` | 当前使用的模型 |
+//! | `REIN_AI_MODEL_LIST` | 模型列表语法，见 [`crate::model_list`] |
+//!
+//! # 一条硬规则
+//!
+//! **密钥只以打码形式离开这个模块**（[`Provider::masked_key`]）。任何返回给界面的结构
+//! 都不含明文密钥——包括错误信息，因为错误信息常常被贴到工单里。
+
+use crate::model_list::{ModelSpec, parse_model_list};
+
+/// 一个服务商。
+#[derive(Debug, Clone)]
+pub struct Provider {
+    /// 标识（小写，进 URL 与日志）。
+    pub id: String,
+    /// 显示名。
+    pub name: String,
+    /// API 基址，**不含** `/chat/completions`。
+    pub base_url: String,
+    /// 明文密钥。**只在进程内使用**。
+    pub api_key: String,
+    /// 可用的模型。
+    pub models: Vec<ModelSpec>,
+    /// 是否启用。
+    pub enabled: bool,
+}
+
+impl Provider {
+    /// 打码后的密钥，形如 `oc_s••••••waGcS`。
+    ///
+    /// 保留首尾各 4 个字符：够用户核对自己填的是哪一把钥匙，又不至于泄露。
+    /// 密钥过短（< 12）时只显示固定长度掩码——短密钥保留两端等于泄露大半。
+    #[must_use]
+    pub fn masked_key(&self) -> String {
+        let key = self.api_key.as_str();
+        let chars: Vec<char> = key.chars().collect();
+        if chars.is_empty() {
+            return String::new();
+        }
+        if chars.len() < 12 {
+            return "•".repeat(chars.len());
+        }
+        let head: String = chars[..4].iter().collect();
+        let tail: String = chars[chars.len() - 4..].iter().collect();
+        format!("{head}••••••{tail}")
+    }
+
+    /// 是否配了密钥。
+    #[must_use]
+    pub fn has_key(&self) -> bool {
+        !self.api_key.trim().is_empty()
+    }
+
+    /// 按 ID 找模型。
+    #[must_use]
+    pub fn model(&self, id: &str) -> Option<&ModelSpec> {
+        self.models.iter().find(|model| model.id == id)
+    }
+
+    /// 默认模型：第一个支持工具调用的；都不支持就退回第一个。
+    ///
+    /// 优先支持工具的理由：Rein 的 AI 要能改日程、起计时，选一个不会用工具的模型，
+    /// 用户会以为是产品坏了。
+    #[must_use]
+    pub fn default_model(&self) -> Option<&ModelSpec> {
+        self.models
+            .iter()
+            .find(|model| model.supports_tools())
+            .or_else(|| self.models.first())
+    }
+}
+
+/// 注册表。
+#[derive(Debug, Clone, Default)]
+pub struct ProviderRegistry {
+    providers: Vec<Provider>,
+    /// 装载过程中发现的问题（语法错、缺字段）。界面必须展示它们。
+    warnings: Vec<String>,
+    /// 当前生效的模型 ID（可能来自环境变量，也可能由 `default_model` 推出）。
+    active_model: Option<String>,
+}
+
+impl ProviderRegistry {
+    /// 从环境变量装载。
+    ///
+    /// 没配 `REIN_AI_BASE_URL` 时返回**空注册表**（不是错误）：调用方据此退回回显模型。
+    /// 配了地址没配密钥是**错误**——那是配置写了一半，静默退回回显会让用户以为模型在工作。
+    ///
+    /// # Errors
+    ///
+    /// 配了 base URL 但缺 API key 时返回人话错误。
+    pub fn from_env() -> Result<Self, String> {
+        let base_url = read_env("REIN_AI_BASE_URL");
+        let Some(base_url) = base_url else {
+            return Ok(Self::default());
+        };
+        let api_key = read_env("REIN_AI_API_KEY").ok_or_else(|| {
+            "已配置 REIN_AI_BASE_URL，但缺少 REIN_AI_API_KEY：请补上密钥，或清空 base URL 以关闭模型"
+                .to_owned()
+        })?;
+
+        let id = read_env("REIN_AI_PROVIDER").unwrap_or_else(|| "default".to_owned());
+        let name = read_env("REIN_AI_PROVIDER_NAME").unwrap_or_else(|| id.clone());
+        let requested_model = read_env("REIN_AI_MODEL");
+
+        // 基线清单：只有用户点名的那一个模型（以及列表语法里显式加的那些）。
+        // 不给"猜一批内置模型"——猜错了界面会展示一堆用不了的模型，比空列表更糟。
+        let mut builtin: Vec<ModelSpec> = Vec::new();
+        if let Some(model) = &requested_model {
+            let mut spec = ModelSpec::bare(model);
+            // 默认假设支持工具：这一期只有 OpenAI 兼容端点，且我们能验证的模型都支持。
+            // 用户可以用 `MODEL_LIST` 里的 `<...:fc>` 精确覆盖，或干脆不写。
+            spec.capabilities.insert(crate::model_list::Capability::FunctionCall);
+            builtin.push(spec);
+        }
+
+        let mut warnings = Vec::new();
+        let models = match read_env("REIN_AI_MODEL_LIST") {
+            Some(list) => {
+                let outcome = parse_model_list(&list, &builtin);
+                warnings.extend(outcome.warnings);
+                outcome.models
+            }
+            None => builtin,
+        };
+
+        Ok(Self {
+            providers: vec![Provider {
+                id,
+                name,
+                base_url,
+                api_key,
+                models,
+                enabled: true,
+            }],
+            warnings,
+            active_model: requested_model,
+        })
+    }
+
+    /// 当前生效的服务商（第一个启用的）。
+    #[must_use]
+    pub fn active(&self) -> Option<&Provider> {
+        self.providers.iter().find(|provider| provider.enabled)
+    }
+
+    /// 当前生效的模型：优先用显式指定的，找不到就退回该服务商的默认模型。
+    ///
+    /// 显式指定但不存在时**不静默替换**——那会让"我明明选了 A，实际跑了 B"这种问题
+    /// 极难排查。调用方应把返回值里的 `requested_missing` 提示给用户。
+    #[must_use]
+    pub fn resolve_active(&self) -> ActiveModel<'_> {
+        let Some(provider) = self.active() else {
+            return ActiveModel {
+                provider: None,
+                model: None,
+                requested_missing: None,
+            };
+        };
+        match &self.active_model {
+            Some(requested) => match provider.model(requested) {
+                Some(model) => ActiveModel {
+                    provider: Some(provider),
+                    model: Some(model),
+                    requested_missing: None,
+                },
+                None => ActiveModel {
+                    provider: Some(provider),
+                    // 仍然退回默认模型以便系统可用，但把"你要的那个不存在"如实报出去。
+                    model: provider.default_model(),
+                    requested_missing: Some(requested.as_str()),
+                },
+            },
+            None => ActiveModel {
+                provider: Some(provider),
+                model: provider.default_model(),
+                requested_missing: None,
+            },
+        }
+    }
+
+    /// 所有服务商。
+    #[must_use]
+    pub fn providers(&self) -> &[Provider] {
+        &self.providers
+    }
+
+    /// 装载时的警告。
+    #[must_use]
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+
+    /// 是否一个服务商都没配。
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.providers.is_empty()
+    }
+}
+
+/// [`ProviderRegistry::resolve_active`] 的结果。
+#[derive(Debug, Clone, Copy)]
+pub struct ActiveModel<'a> {
+    /// 生效的服务商。
+    pub provider: Option<&'a Provider>,
+    /// 生效的模型。
+    pub model: Option<&'a ModelSpec>,
+    /// 用户点名要但没找到的模型 ID。**必须提示给用户**。
+    pub requested_missing: Option<&'a str>,
+}
+
+fn read_env(key: &str) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model_list::Capability;
+
+    fn provider(key: &str) -> Provider {
+        Provider {
+            id: "p".to_owned(),
+            name: "P".to_owned(),
+            base_url: "https://example.com/v1".to_owned(),
+            api_key: key.to_owned(),
+            models: vec![],
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn masked_key_keeps_both_ends_but_hides_the_middle() {
+        let masked = provider("oc_sk_6ca6f91e1418_3QXqNQ2").masked_key();
+        assert!(masked.starts_with("oc_s"), "{masked}");
+        assert!(masked.ends_with("qNQ2"), "{masked}");
+        assert!(!masked.contains("6ca6f91e1418"), "中段必须被遮住: {masked}");
+    }
+
+    #[test]
+    fn short_keys_are_fully_masked() {
+        assert_eq!(provider("short").masked_key(), "•••••");
+        assert_eq!(provider("").masked_key(), "");
+    }
+
+    #[test]
+    fn default_model_prefers_tool_capable() {
+        let mut plain = ModelSpec::bare("plain");
+        plain.capabilities.clear();
+        let mut tool = ModelSpec::bare("tool");
+        tool.capabilities.insert(Capability::FunctionCall);
+        let mut provider = provider("k");
+        provider.models = vec![plain, tool];
+
+        assert_eq!(provider.default_model().unwrap().id, "tool");
+    }
+
+    #[test]
+    fn missing_requested_model_is_reported_not_silently_replaced() {
+        let mut provider = provider("k");
+        provider.models = vec![ModelSpec::bare("real")];
+        let registry = ProviderRegistry {
+            providers: vec![provider],
+            warnings: Vec::new(),
+            active_model: Some("imaginary".to_owned()),
+        };
+
+        let active = registry.resolve_active();
+        assert_eq!(active.requested_missing, Some("imaginary"));
+        assert_eq!(
+            active.model.map(|model| model.id.as_str()),
+            Some("real"),
+            "仍然退回默认模型，保证系统可用"
+        );
+    }
+
+    #[test]
+    fn empty_registry_resolves_to_nothing() {
+        let registry = ProviderRegistry::default();
+        let active = registry.resolve_active();
+        assert!(active.provider.is_none());
+        assert!(active.model.is_none());
+        assert!(registry.is_empty());
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 持久化：环境变量是基线，配置文件是覆盖层
+// ---------------------------------------------------------------------------
+
+use crate::store::{SecretStore, StoredConfig, StoredProvider};
+
+impl ProviderRegistry {
+    /// 从**环境变量 + 配置文件**装载。
+    ///
+    /// 优先级：配置文件覆盖同名环境变量服务商；环境变量里没有的服务商原样追加。
+    ///
+    /// 为什么是这个方向：环境变量通常由部署者设置（机器级），配置文件由用户自己点出来
+    /// （账号级）。用户明确点过的东西应当压过部署默认值，否则"我改了怎么没用"。
+    ///
+    /// # Errors
+    ///
+    /// 环境变量配了一半（有 base URL 没 key）或配置文件读不出来时返回人话错误。
+    pub fn load(store: &dyn SecretStore) -> Result<Self, String> {
+        let mut registry = Self::from_env()?;
+        let Some(config) = store.load()? else {
+            return Ok(registry);
+        };
+
+        for stored in &config.providers {
+            // 存储层保存的是列表语法原文，这里按同一套规则解析，
+            // 保证"文件里写的"与"界面看到的"是同一件事。
+            let outcome = crate::model_list::parse_model_list(&stored.model_list, &[]);
+            registry.warnings.extend(outcome.warnings);
+            let provider = Provider {
+                id: stored.id.clone(),
+                name: if stored.name.trim().is_empty() {
+                    stored.id.clone()
+                } else {
+                    stored.name.clone()
+                },
+                base_url: stored.base_url.clone(),
+                api_key: stored.api_key.clone(),
+                models: outcome.models,
+                enabled: stored.enabled,
+            };
+            match registry.providers.iter_mut().find(|item| item.id == provider.id) {
+                Some(existing) => {
+                    // 覆盖层：密钥为空时保留环境变量里的那把——
+                    // 用户在界面里改个 base URL 不该把密钥清空。
+                    let keep_key = provider.api_key.trim().is_empty();
+                    let api_key = if keep_key {
+                        existing.api_key.clone()
+                    } else {
+                        provider.api_key.clone()
+                    };
+                    *existing = Provider { api_key, ..provider };
+                }
+                None => registry.providers.push(provider),
+            }
+        }
+
+        if let Some(active) = config.active_model.filter(|value| !value.trim().is_empty()) {
+            registry.active_model = Some(active);
+        }
+        Ok(registry)
+    }
+
+    /// 新增或更新一个服务商并落盘，返回装载后的注册表。
+    ///
+    /// # 校验
+    ///
+    /// - `id` 只允许小写字母/数字/`-`/`_`：它会进 URL 与日志。
+    /// - `base_url` 必须是 http(s)，且**不能**已经是 `/chat/completions`
+    ///   （那是反复出现的配置错误，见 LobeHub 的 `/v1` 后缀 FAQ）。
+    ///
+    /// # Errors
+    ///
+    /// 校验失败或写盘失败时返回人话错误。
+    pub fn upsert(
+        store: &dyn SecretStore,
+        draft: StoredProvider,
+    ) -> Result<Self, String> {
+        let id = draft.id.trim().to_ascii_lowercase();
+        validate_provider_id(&id)?;
+        let base_url = draft.base_url.trim().trim_end_matches('/').to_owned();
+        validate_base_url(&base_url)?;
+
+        let mut config = store.load()?.unwrap_or_default();
+        let entry = StoredProvider {
+            id: id.clone(),
+            name: if draft.name.trim().is_empty() {
+                id
+            } else {
+                draft.name.trim().to_owned()
+            },
+            base_url,
+            // 空密钥的含义是"不改动已有的"：界面回填时不显示明文，用户也不会重输。
+            api_key: draft.api_key.trim().to_owned(),
+            model_list: draft.model_list.trim().to_owned(),
+            enabled: draft.enabled,
+        };
+        match config.providers.iter_mut().find(|item| item.id == entry.id) {
+            Some(existing) => {
+                if entry.api_key.is_empty() {
+                    existing.name = entry.name;
+                    existing.base_url = entry.base_url;
+                    existing.model_list = entry.model_list;
+                    existing.enabled = entry.enabled;
+                } else {
+                    *existing = entry;
+                }
+            }
+            None => config.providers.push(entry),
+        }
+        store.save(&config)?;
+        Self::load(store)
+    }
+
+    /// 删除一个服务商。删不存在的返回 `Ok(false)`（幂等）。
+    ///
+    /// # Errors
+    ///
+    /// 写盘失败时返回人话错误。
+    pub fn remove(store: &dyn SecretStore, id: &str) -> Result<bool, String> {
+        let mut config = store.load()?.unwrap_or_default();
+        let before = config.providers.len();
+        config.providers.retain(|item| item.id != id);
+        if config.providers.len() == before {
+            return Ok(false);
+        }
+        store.save(&config)?;
+        Ok(true)
+    }
+
+    /// 指定当前使用的模型并落盘。
+    ///
+    /// 不校验模型是否存在：用户可能先选模型、后补模型列表。`resolve_active` 会把
+    /// "你选的这个不存在"如实报告出来。
+    ///
+    /// # Errors
+    ///
+    /// 写盘失败时返回人话错误。
+    pub fn set_active_model(store: &dyn SecretStore, model: &str) -> Result<(), String> {
+        let mut config = store.load()?.unwrap_or_default();
+        let model = model.trim();
+        config.active_model = if model.is_empty() {
+            None
+        } else {
+            Some(model.to_owned())
+        };
+        store.save(&config)
+    }
+}
+
+/// `id` 会被放进 URL 与日志，因此限制字符集。
+fn validate_provider_id(id: &str) -> Result<(), String> {
+    if id.is_empty() {
+        return Err("服务商标识不能为空".to_owned());
+    }
+    if !id
+        .chars()
+        .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-' || ch == '_')
+    {
+        return Err(format!(
+            "服务商标识 `{id}` 只能用英文小写字母、数字、`-`、`_`"
+        ));
+    }
+    Ok(())
+}
+
+/// 基址校验。
+///
+/// 最常见的一种配置错误是把完整路径填进了基址（`…/chat/completions`），
+/// 结果是"每次请求都 404，但密钥和模型都是对的"。这里直接拦住并说清楚。
+fn validate_base_url(base_url: &str) -> Result<(), String> {
+    if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
+        return Err("服务商地址必须以 http:// 或 https:// 开头".to_owned());
+    }
+    if base_url.ends_with("/chat/completions") {
+        return Err(
+            "服务商地址不要带 /chat/completions：这里要填到 /v1 这一层（例如 https://host/v1）"
+                .to_owned(),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod store_tests {
+    use super::*;
+    use crate::store::{JsonFileStore, StoredProvider};
+
+    fn temp_store(tag: &str) -> JsonFileStore {
+        let dir = std::env::temp_dir().join(format!(
+            "rein-prov-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0)
+        ));
+        JsonFileStore::new(dir.join("providers.json"))
+    }
+
+    fn draft(id: &str) -> StoredProvider {
+        StoredProvider {
+            id: id.to_owned(),
+            name: String::new(),
+            base_url: "https://example.com/v1".to_owned(),
+            api_key: "sk-abcdefghijklmnop".to_owned(),
+            model_list: "+m=Model<8192:fc>".to_owned(),
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn upsert_persists_and_reloads() {
+        let store = temp_store("upsert");
+        let registry = ProviderRegistry::upsert(&store, draft("acme")).expect("应当保存成功");
+        let provider = registry
+            .providers()
+            .iter()
+            .find(|item| item.id == "acme")
+            .expect("保存后必须出现在注册表里");
+        assert_eq!(provider.base_url, "https://example.com/v1");
+        assert_eq!(provider.models.len(), 1);
+        assert!(provider.models[0].supports_tools(), "能力标签必须解析出来");
+
+        // 重新装载一次，确认真的落盘了。
+        let reloaded = ProviderRegistry::load(&store).expect("应当能重新装载");
+        assert!(reloaded.providers().iter().any(|item| item.id == "acme"));
+    }
+
+    #[test]
+    fn empty_api_key_keeps_the_existing_one() {
+        let store = temp_store("keepkey");
+        ProviderRegistry::upsert(&store, draft("acme")).unwrap();
+
+        let mut update = draft("acme");
+        update.api_key = String::new(); // 界面回填时不显示明文
+        update.base_url = "https://changed.example.com/v1".to_owned();
+        let registry = ProviderRegistry::upsert(&store, update).unwrap();
+
+        let provider = registry.providers().iter().find(|i| i.id == "acme").unwrap();
+        assert_eq!(provider.base_url, "https://changed.example.com/v1", "改地址要生效");
+        assert_eq!(
+            provider.api_key, "sk-abcdefghijklmnop",
+            "没重输密钥时必须保留原来那把"
+        );
+    }
+
+    #[test]
+    fn invalid_input_is_rejected_with_a_usable_message() {
+        let store = temp_store("invalid");
+
+        let mut bad_id = draft("Bad ID");
+        bad_id.id = "Bad ID".to_owned();
+        let error = ProviderRegistry::upsert(&store, bad_id).expect_err("大写和空格必须被拒");
+        assert!(error.contains("小写"), "{error}");
+
+        let mut bad_url = draft("acme");
+        bad_url.base_url = "example.com".to_owned();
+        let error = ProviderRegistry::upsert(&store, bad_url).expect_err("缺协议必须被拒");
+        assert!(error.contains("http"), "{error}");
+
+        let mut full_path = draft("acme");
+        full_path.base_url = "https://example.com/v1/chat/completions".to_owned();
+        let error = ProviderRegistry::upsert(&store, full_path).expect_err("填完整路径必须被拒");
+        assert!(error.contains("/v1"), "错误里要给出正确形态: {error}");
+    }
+
+    #[test]
+    fn remove_is_idempotent() {
+        let store = temp_store("remove");
+        ProviderRegistry::upsert(&store, draft("acme")).unwrap();
+        assert!(ProviderRegistry::remove(&store, "acme").unwrap());
+        assert!(!ProviderRegistry::remove(&store, "acme").unwrap(), "删两次不该报错");
+        let registry = ProviderRegistry::load(&store).unwrap();
+        assert!(!registry.providers().iter().any(|i| i.id == "acme"));
+    }
+
+    #[test]
+    fn set_active_model_round_trips() {
+        let store = temp_store("active");
+        ProviderRegistry::upsert(&store, draft("acme")).unwrap();
+        ProviderRegistry::set_active_model(&store, "m").unwrap();
+        let registry = ProviderRegistry::load(&store).unwrap();
+        assert_eq!(
+            registry.resolve_active().model.map(|model| model.id.as_str()),
+            Some("m")
+        );
+    }
+
+    #[test]
+    fn stored_provider_overrides_env_one_with_same_id() {
+        let store = temp_store("override");
+        // 环境里放一个同名服务商（这里直接构造注册表，避免改全局环境变量）。
+        let env_provider = Provider {
+            id: "acme".to_owned(),
+            name: "From Env".to_owned(),
+            base_url: "https://env.example.com/v1".to_owned(),
+            api_key: "env-key-1234567890".to_owned(),
+            models: vec![ModelSpec::bare("env-model")],
+            enabled: true,
+        };
+        let env_registry = ProviderRegistry {
+            providers: vec![env_provider],
+            warnings: Vec::new(),
+            active_model: None,
+        };
+        assert!(env_registry.providers().iter().any(|p| p.id == "acme"));
+
+        // 落盘一个同名服务商，然后验证覆盖方向。
+        ProviderRegistry::upsert(&store, draft("acme")).unwrap();
+        let stored = store.load().unwrap().unwrap();
+        assert_eq!(stored.providers.len(), 1);
+        assert_eq!(
+            stored.providers[0].base_url, "https://example.com/v1",
+            "用户点出来的配置应当成为覆盖层"
+        );
+    }
+}

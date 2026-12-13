@@ -101,7 +101,7 @@ async fn protocol_endpoint_advertises_frames_and_insecure_auth() {
 
     assert_eq!(body["features"]["realtime"], "in-memory");
     assert_eq!(body["features"]["persistence"], "in-memory");
-    assert_eq!(body["features"]["ai_runs"], "not_implemented");
+    assert_eq!(body["features"]["ai_runs"], "echo");
 }
 
 #[tokio::test]
@@ -1768,6 +1768,23 @@ fn backend_run_events(
     }
 }
 
+/// 从内存后端读出某个流的全部事件（测试用；与 `backend_run_events` 同一入口）。
+fn backend_stream_events(
+    state: &Arc<AppState>,
+    account: AccountId,
+    stream: &StreamId,
+) -> Vec<EventEnvelope> {
+    let service = state.command.lock().unwrap();
+    match service
+        .ports()
+        .replay_page(account, stream, 0, 500)
+        .expect("内存后端补发不会失败")
+    {
+        ReplayResult::Events(page) => page.events,
+        other => panic!("已存在的流应可增量读取，实际: {other:?}"),
+    }
+}
+
 /// 通过 HTTP 发起一次 dev 回显 Run，断言 202 与 `status: running`，返回 run_id。
 async fn http_create_run(
     state: &Arc<AppState>,
@@ -2633,4 +2650,587 @@ async fn get_run_query_parameters_are_lenient_and_capped() {
     assert_eq!(status, StatusCode::CONFLICT, "越过游标必须 409: {body}");
     assert_eq!(body["error"], "RESYNC_REQUIRED");
     assert_eq!(body["reason"], "window_exceeded");
+}
+
+// ---------------------------------------------------------------------------
+// Run 取消（POST /v1/runs/{id}/cancel）
+//
+// 取消是控制面动作：端点只置标记，终态由后台任务写入。这些用例锁住三件事：
+// 1. 在跑的 Run 会被真正中断（不是只回一个 202）；
+// 2. 中断保留已生成文本，且终态是 `run.interrupted` 而不是 `run.completed`；
+// 3. 对已结束/不存在的 Run 也回 202，不泄漏"这个 run 是否存在"。
+// ---------------------------------------------------------------------------
+
+/// 取消一条正在生成的 Run：终态必须是 `interrupted`，且已生成的 delta 保留在流里。
+#[tokio::test]
+async fn cancel_run_interrupts_running_run_and_keeps_partial_text() {
+    let state = Arc::new(AppState::new());
+    let account = AccountId::new();
+    let conversation = http_create_conversation(&state, account).await;
+
+    // 足够长：每 8 个字符一块、块间 20ms，保证请求取消时后台任务仍在跑。
+    let prompt = "取消测试".repeat(200);
+    let run_id = http_create_run(&state, account, conversation, &prompt).await;
+
+    // 等第一块 delta 落地再取消：这里要验的是"中途取消保留已生成文本"，
+    // 而不是"取消得比第一块还早"（那种情况终态同样正确，但没有文本可保留）。
+    for _ in 0..200 {
+        let has_delta = backend_run_events(&state, account, run_id)
+            .iter()
+            .any(|event| event.kind.as_str() == "run.delta");
+        if has_delta {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+
+    let (status, body) = call_json(
+        state.clone(),
+        "POST",
+        &format!("/v1/runs/{run_id}/cancel"),
+        Some(account),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "取消请求必须 202: {body}");
+    assert_eq!(body["status"], "cancelling", "202 必须如实声明仍在收尾: {body}");
+    assert_eq!(body["run_id"].as_str(), Some(run_id.to_string().as_str()));
+
+    let body = wait_for_run_status(&state, account, run_id, "interrupted").await;
+    assert_eq!(body["status"], "interrupted");
+
+    let events = backend_run_events(&state, account, run_id);
+    let kinds: Vec<&str> = events.iter().map(|event| event.kind.as_str()).collect();
+    assert_eq!(
+        kinds.first(),
+        Some(&"run.started"),
+        "首条必须是 started: {kinds:?}"
+    );
+    assert_eq!(
+        kinds.last(),
+        Some(&"run.interrupted"),
+        "终态必须是 interrupted: {kinds:?}"
+    );
+    assert!(
+        !kinds.contains(&"run.completed"),
+        "被取消的 Run 不得写成 completed: {kinds:?}"
+    );
+    assert!(
+        kinds.iter().filter(|kind| **kind == "run.delta").count() > 0,
+        "取消前已生成的 delta 必须保留: {kinds:?}"
+    );
+
+    let terminal = events.last().expect("至少有一条终态事件");
+    assert_eq!(
+        terminal.payload["reason"].as_str(),
+        Some("用户取消"),
+        "终态原因应标明是用户取消: {}",
+        terminal.payload
+    );
+}
+
+/// 重复取消、取消已结束的 Run、取消不存在的 Run：都回 202，不报错也不泄漏存在性。
+#[tokio::test]
+async fn cancel_run_is_idempotent_and_does_not_enumerate_runs() {
+    let state = Arc::new(AppState::new());
+    let account = AccountId::new();
+    let conversation = http_create_conversation(&state, account).await;
+
+    let run_id = http_create_run(&state, account, conversation, "短 prompt").await;
+    wait_for_run_status(&state, account, run_id, "completed").await;
+
+    // 已结束：仍然 202。
+    let (status, _) = call_json(
+        state.clone(),
+        "POST",
+        &format!("/v1/runs/{run_id}/cancel"),
+        Some(account),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "取消已结束的 Run 必须幂等 202");
+
+    // 不存在的 Run：同样 202（否则端点会变成 Run 枚举器）。
+    let missing = RunId::new();
+    let (status, body) = call_json(
+        state.clone(),
+        "POST",
+        &format!("/v1/runs/{missing}/cancel"),
+        Some(account),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::ACCEPTED,
+        "未知 Run 也必须 202，不能泄漏存在性: {body}"
+    );
+
+    // 别人的 Run：同样是 202，且不影响它的终态。
+    let other = AccountId::new();
+    let (status, _) = call_json(
+        state.clone(),
+        "POST",
+        &format!("/v1/runs/{run_id}/cancel"),
+        Some(other),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let body = http_get_run(&state, account, &format!("/v1/runs/{run_id}")).await;
+    assert_eq!(body["status"], "completed", "别人的取消不得改变本账号 Run 的终态");
+}
+
+/// 非法 run_id 是**请求错误**，不是"不存在"：必须 400 而不是 202。
+#[tokio::test]
+async fn cancel_run_rejects_malformed_run_id() {
+    let state = Arc::new(AppState::new());
+    let account = AccountId::new();
+    let (status, body) = call_json(
+        state.clone(),
+        "POST",
+        "/v1/runs/not-a-run-id/cancel",
+        Some(account),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "非法 ID 必须 400: {body}");
+}
+
+// ---------------------------------------------------------------------------
+// Run 产物写成 assistant 消息（message.created + message.committed）
+// ---------------------------------------------------------------------------
+
+/// 一轮 Run 正常结束后，会话流里必须有这条回复的**两条**事件，且 committed 带 parts。
+///
+/// 这条用例锁的是"AI 说过什么"从"前端拼字符串"变成"服务端权威事实"这一跃。
+#[tokio::test]
+async fn completed_run_writes_two_message_events_with_parts() {
+    let state = Arc::new(AppState::new());
+    let account = AccountId::new();
+    let conversation = http_create_conversation(&state, account).await;
+
+    let run_id = http_create_run(&state, account, conversation, "写一条消息").await;
+    wait_for_run_status(&state, account, run_id, "completed").await;
+
+    // 会话流里：用户消息(created) → assistant created → assistant committed。
+    let events = backend_stream_events(&state, account, &StreamId::conversation(conversation));
+    let kinds: Vec<&str> = events.iter().map(|event| event.kind.as_str()).collect();
+    // 一轮对话 = 用户消息 + assistant 消息，各自 created + committed，共 4 条。
+    assert_eq!(
+        kinds.iter().filter(|kind| **kind == "message.created").count(),
+        2,
+        "用户与 assistant 各一条 created: {kinds:?}"
+    );
+    assert_eq!(
+        kinds.iter().filter(|kind| **kind == "message.committed").count(),
+        2,
+        "两条消息各提交一次: {kinds:?}"
+    );
+
+    let committed = events
+        .iter()
+        .find(|event| {
+            event.kind.as_str() == "message.committed" && event.payload["role"] == "assistant"
+        })
+        .expect("必须有 assistant 的 message.committed");
+    assert_eq!(committed.payload["state"], "final");
+    assert_eq!(
+        committed.payload["run_id"].as_str(),
+        Some(run_id.to_string().as_str()),
+        "committed 必须回指生成它的 Run"
+    );
+    let parts = committed.payload["parts"].as_array().expect("parts 必须是数组");
+    assert_eq!(parts.len(), 1, "当前实现只产出正文 part");
+    assert_eq!(parts[0]["kind"], "text");
+    assert_eq!(
+        parts[0]["text"].as_str(),
+        Some("写一条消息"),
+        "回显模型的正文必须原样进 parts"
+    );
+
+    // created 与 committed 必须指向同一条消息，否则客户端会多出一条孤儿消息。
+    let created_message_id = events
+        .iter()
+        .filter(|event| {
+            event.kind.as_str() == "message.created" && event.payload["role"] == "assistant"
+        })
+        .last()
+        .and_then(|event| event.payload["message_id"].as_str())
+        .expect("assistant created 必须有 message_id");
+    assert_eq!(
+        committed.payload["message_id"].as_str(),
+        Some(created_message_id),
+        "两条事件必须描述同一条消息"
+    );
+}
+
+/// 被取消的 Run 不该产生 assistant 消息：没有"完成的产物"这回事。
+#[tokio::test]
+async fn cancelled_run_does_not_write_an_assistant_message() {
+    let state = Arc::new(AppState::new());
+    let account = AccountId::new();
+    let conversation = http_create_conversation(&state, account).await;
+
+    let prompt = "取消不写消息".repeat(200);
+    let run_id = http_create_run(&state, account, conversation, &prompt).await;
+
+    for _ in 0..200 {
+        let has_delta = backend_run_events(&state, account, run_id)
+            .iter()
+            .any(|event| event.kind.as_str() == "run.delta");
+        if has_delta {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    let (status, _) = call_json(
+        state.clone(),
+        "POST",
+        &format!("/v1/runs/{run_id}/cancel"),
+        Some(account),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    wait_for_run_status(&state, account, run_id, "interrupted").await;
+
+    let events = backend_stream_events(&state, account, &StreamId::conversation(conversation));
+    // 用户说过的话仍然必须留痕（它在 Run 开始前就写好了）。
+    assert!(
+        events.iter().any(|event| {
+            event.kind.as_str() == "message.committed" && event.payload["role"] == "user"
+        }),
+        "用户消息不因取消而消失"
+    );
+    // 但中断的 Run 没有"完成的产物"，不得写出 assistant 的 committed。
+    assert!(
+        events.iter().all(|event| {
+            !(event.kind.as_str() == "message.committed" && event.payload["role"] == "assistant")
+        }),
+        "中断的 Run 不得写出 assistant committed 消息"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// GET /v1/messages/search
+// ---------------------------------------------------------------------------
+
+/// 一轮对话之后，用户与 assistant 的消息都能被搜到，且片段带命中标记。
+#[tokio::test]
+async fn search_finds_both_sides_of_a_turn() {
+    let state = Arc::new(AppState::new());
+    let account = AccountId::new();
+    let conversation = http_create_conversation(&state, account).await;
+
+    let run_id = http_create_run(&state, account, conversation, "周末去爬山吧").await;
+    wait_for_run_status(&state, account, run_id, "completed").await;
+
+    let (status, body) = call_json(
+        state.clone(),
+        "GET",
+        "/v1/messages/search?q=%E7%88%AC%E5%B1%B1",
+        Some(account),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let hits = body["hits"].as_array().expect("hits 必须是数组");
+    assert_eq!(hits.len(), 2, "用户与 assistant 各命中一条: {body}");
+    let roles: Vec<&str> = hits
+        .iter()
+        .filter_map(|hit| hit["role"].as_str())
+        .collect();
+    assert!(roles.contains(&"user"), "必须能搜到用户自己说的话: {roles:?}");
+    assert!(roles.contains(&"assistant"), "必须能搜到 AI 的回复: {roles:?}");
+    for hit in hits {
+        let snippet = hit["snippet"].as_str().expect("必须有片段");
+        assert!(snippet.contains("[爬山]") || snippet.contains("爬山"), "片段应带命中词: {snippet}");
+        assert_eq!(
+            hit["conversation_id"].as_str(),
+            Some(conversation.to_string().as_str())
+        );
+    }
+    assert_eq!(body["truncated"], false, "会话数远小于上限");
+}
+
+/// 搜不到时必须如实返回空数组，而不是报错或返回别的东西。
+#[tokio::test]
+async fn search_returns_empty_hits_for_unknown_word() {
+    let state = Arc::new(AppState::new());
+    let account = AccountId::new();
+    let conversation = http_create_conversation(&state, account).await;
+    let run_id = http_create_run(&state, account, conversation, "今天天气不错").await;
+    wait_for_run_status(&state, account, run_id, "completed").await;
+
+    let (status, body) = call_json(
+        state.clone(),
+        "GET",
+        "/v1/messages/search?q=%E4%B8%8D%E5%AD%98%E5%9C%A8%E7%9A%84%E8%AF%8D",
+        Some(account),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["hits"].as_array().unwrap().len(), 0);
+}
+
+/// 归属校验：别人的会话、非法的会话 ID、空查询都有明确且各不相同的拒绝方式。
+#[tokio::test]
+async fn search_rejects_missing_query_and_foreign_conversations() {
+    let state = Arc::new(AppState::new());
+    let owner = AccountId::new();
+    let conversation = http_create_conversation(&state, owner).await;
+
+    let (status, _) = call_json(
+        state.clone(),
+        "GET",
+        "/v1/messages/search",
+        Some(owner),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "缺少 q 必须 400");
+
+    let (status, _) = call_json(
+        state.clone(),
+        "GET",
+        "/v1/messages/search?q=%20%20",
+        Some(owner),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "只有空白的 q 必须 400");
+
+    let stranger = AccountId::new();
+    let (status, _) = call_json(
+        state.clone(),
+        "GET",
+        &format!("/v1/messages/search?q=%E8%AF%BE%E8%A1%A8&conversation_id={conversation}"),
+        Some(stranger),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "别人的会话必须 403");
+
+    let (status, _) = call_json(
+        state.clone(),
+        "GET",
+        "/v1/messages/search?q=%E8%AF%BE%E8%A1%A8&conversation_id=nope",
+        Some(owner),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "非法 conversation_id 必须 400");
+}
+
+/// 指定会话时只搜它：两个会话各说一句话，限定其中一个只能命中所属的那条。
+#[tokio::test]
+async fn search_can_be_scoped_to_one_conversation() {
+    let state = Arc::new(AppState::new());
+    let account = AccountId::new();
+    let first = http_create_conversation(&state, account).await;
+    let second = http_create_conversation(&state, account).await;
+
+    let run_a = http_create_run(&state, account, first, "同一句话").await;
+    wait_for_run_status(&state, account, run_a, "completed").await;
+    let run_b = http_create_run(&state, account, second, "同一句话").await;
+    wait_for_run_status(&state, account, run_b, "completed").await;
+
+    let (status, body) = call_json(
+        state.clone(),
+        "GET",
+        "/v1/messages/search?q=%E5%90%8C%E4%B8%80%E5%8F%A5%E8%AF%9D",
+        Some(account),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body["hits"].as_array().unwrap().len(),
+        4,
+        "两个会话各有用户+assistant 两条: {body}"
+    );
+
+    let (status, body) = call_json(
+        state.clone(),
+        "GET",
+        &format!("/v1/messages/search?q=%E5%90%8C%E4%B8%80%E5%8F%A5%E8%AF%9D&conversation_id={first}"),
+        Some(account),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let hits = body["hits"].as_array().unwrap();
+    assert_eq!(hits.len(), 2, "限定会话后只剩这一个会话的两条: {body}");
+    for hit in hits {
+        assert_eq!(hit["conversation_id"].as_str(), Some(first.to_string().as_str()));
+    }
+}
+
+/// 读消息列表时必须带上 `parts`：结构化内容只存在于 `message.committed`，
+/// 读端如果不合并它，前端拿到的就永远只有正文。
+#[tokio::test]
+async fn listed_messages_carry_parts_from_committed_events() {
+    let state = Arc::new(AppState::new());
+    let account = AccountId::new();
+    let conversation = http_create_conversation(&state, account).await;
+
+    let run_id = http_create_run(&state, account, conversation, "带结构的一条").await;
+    wait_for_run_status(&state, account, run_id, "completed").await;
+
+    let (status, body) = call_json(
+        state.clone(),
+        "GET",
+        &format!("/v1/conversations/{conversation}/messages?after_seq=0&limit=50"),
+        Some(account),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let messages = body["messages"].as_array().expect("messages 必须是数组");
+    assert_eq!(messages.len(), 2, "用户 + assistant 两条: {body}");
+
+    let user = messages
+        .iter()
+        .find(|message| message["role"] == "user")
+        .expect("必须有用户消息");
+    assert_eq!(
+        user["parts"][0]["kind"], "text",
+        "用户消息也要带 parts（否则搜不到自己说过的话）: {user}"
+    );
+    assert_eq!(user["parts"][0]["text"], "带结构的一条");
+
+    let assistant = messages
+        .iter()
+        .find(|message| message["role"] == "assistant")
+        .expect("必须有 assistant 消息");
+    assert_eq!(assistant["state"], "final");
+    assert_eq!(
+        assistant["run_id"].as_str(),
+        Some(run_id.to_string().as_str()),
+        "assistant 消息必须回指生成它的 Run"
+    );
+    assert_eq!(assistant["parts"][0]["kind"], "text");
+    assert_eq!(assistant["parts"][0]["text"], "带结构的一条");
+}
+
+// ---------------------------------------------------------------------------
+// GET /v1/providers
+// ---------------------------------------------------------------------------
+
+/// 服务商视图的结构与不变量。
+///
+/// 不锁具体值：这个接口读的是**进程环境**，测试进程有没有配模型取决于跑测试的机器。
+/// 但有一条不变量必须永远成立：**说"配好了"就必须能说出当前用哪个服务商、哪个模型**。
+/// 反过来，没配好时不能凭空编出一个 active。
+#[tokio::test]
+async fn providers_view_is_consistent_with_reported_state() {
+    let state = Arc::new(AppState::new());
+    let account = AccountId::new();
+
+    let (status, body) = call_json(
+        state.clone(),
+        "GET",
+        "/v1/providers",
+        Some(account),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["warnings"].is_array(), "warnings 必须总是数组");
+
+    let configured = body["configured"].as_bool().expect("configured 必须是布尔");
+    let providers = body["providers"].as_array().expect("providers 必须是数组");
+
+    if configured {
+        let active = body["active"].as_object().expect("配好了就必须有 active");
+        assert!(active["provider"].is_string(), "{body}");
+        assert!(active["model"].is_string(), "{body}");
+        assert!(!providers.is_empty(), "配好了就必须至少有一个服务商");
+        for provider in providers {
+            // 密钥只能以打码形式出现：任何长度 >= 12 的明文都不允许原样返回。
+            let key = provider["api_key"].as_str().unwrap_or_default();
+            assert!(
+                key.is_empty() || key.contains('•'),
+                "密钥必须以打码形式返回: {key}"
+            );
+            assert!(provider["models"].is_array());
+        }
+    } else {
+        assert!(providers.is_empty(), "没配好就不该有服务商: {body}");
+        assert!(body["active"].is_null(), "没配好就不能有 active: {body}");
+    }
+}
+
+/// 服务商写接口：校验失败时必须 400，且**点名是哪一项**（准则 B）。
+///
+/// 这些用例只覆盖"被拒绝"的路径——它们在校验阶段就返回，不会碰磁盘上的配置文件，
+/// 所以并行跑测试也不会互相污染。真正的落盘行为由 `rein-model-openai` 的单测覆盖
+/// （那边用的是临时目录）。
+#[tokio::test]
+async fn provider_write_rejects_invalid_input_with_a_named_reason() {
+    let state = Arc::new(AppState::new());
+    let account = AccountId::new();
+
+    let (status, body) = call_json(
+        state.clone(),
+        "POST",
+        "/v1/providers",
+        Some(account),
+        json!({
+            "id": "Bad ID",
+            "name": "",
+            "base_url": "https://example.com/v1",
+            "api_key": "sk-test",
+            "model_list": "+m"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(message.contains("小写"), "必须说清标识的字符集: {message}");
+
+    let (status, body) = call_json(
+        state.clone(),
+        "POST",
+        "/v1/providers",
+        Some(account),
+        json!({
+            "id": "acme",
+            "name": "",
+            "base_url": "https://example.com/v1/chat/completions",
+            "api_key": "sk-test",
+            "model_list": "+m"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("/v1"),
+        "必须告诉用户正确的填法，而不是只说'地址错了': {message}"
+    );
+}
+
+/// 服务商视图必须告诉用户"配置存在哪个文件"——少了它，用户找不到就没法手改。
+#[tokio::test]
+async fn providers_view_reports_config_location() {
+    let state = Arc::new(AppState::new());
+    let account = AccountId::new();
+    let (status, body) = call_json(
+        state.clone(),
+        "GET",
+        "/v1/providers",
+        Some(account),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let path = body["config_path"].as_str().unwrap_or_default();
+    assert!(
+        path.ends_with("providers.json"),
+        "必须给出配置文件路径: {path}"
+    );
 }

@@ -57,7 +57,9 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use rein_domain::ids::{AccountId, ConversationId, DeviceId, MessageId, OpId, StreamId};
 use rein_domain::time::Timestamp;
-use rein_protocol::event::MESSAGE_CREATED;
+use std::collections::BTreeMap;
+
+use rein_protocol::event::{MESSAGE_COMMITTED, MESSAGE_CREATED};
 use rein_protocol::{Ack, AckStatus, ErrorCode, EventEnvelope};
 use rein_server_core::{
     CommandContext, IdempotencyStore, ServerError as CoreServerError, StoredOp, Submission,
@@ -393,6 +395,22 @@ pub(crate) async fn list_messages(
             cursor,
             has_more,
         })) => {
+            // 先把本页里的 `message.committed` 收进索引：结构化内容（parts/state/run_id）
+            // 只在它里面，而 `message.created` 只有正文。
+            //
+            // 已知边界：created 与 committed 被分到**不同页**时，这一页的 created 拿不到
+            // parts，客户端会先用正文渲染，下一次翻页/重放补齐。两条事件由服务端连续写入，
+            // 只有页边界正好落在中间时才会发生。
+            let mut committed_parts: BTreeMap<String, Value> = BTreeMap::new();
+            for event in &events {
+                if event.kind.as_str() != MESSAGE_COMMITTED {
+                    continue;
+                }
+                if let Some(message_id) = event.payload.get("message_id").and_then(Value::as_str) {
+                    committed_parts.insert(message_id.to_owned(), event.payload.clone());
+                }
+            }
+
             let mut messages = Vec::with_capacity(events.len());
             for event in &events {
                 // 非消息事件跳过，但 `cursor` 已经由本页最后一条事件决定：
@@ -402,7 +420,25 @@ pub(crate) async fn list_messages(
                     continue;
                 }
                 match decode_message(event) {
-                    Ok(message) => messages.push(message),
+                    Ok(mut message) => {
+                        // 有 committed 就把结构补上：正文、状态、Run 归属一次给全。
+                        if let Some(extra) = message
+                            .get("message_id")
+                            .and_then(Value::as_str)
+                            .and_then(|id| committed_parts.get(id))
+                        {
+                            if let Some(parts) = extra.get("parts") {
+                                message["parts"] = parts.clone();
+                            }
+                            if let Some(state) = extra.get("state") {
+                                message["state"] = state.clone();
+                            }
+                            if let Some(run_id) = extra.get("run_id") {
+                                message["run_id"] = run_id.clone();
+                            }
+                        }
+                        messages.push(message);
+                    }
                     Err(reason) => {
                         // 事件已落库却解不出消息，说明数据损坏。宁可 500 也不能静默跳过：
                         // 跳过会让客户端以为“历史完整”，而缺失的那条永远不会再出现。
@@ -463,7 +499,7 @@ pub(crate) async fn list_messages(
 }
 
 /// 会话是否登记给该账号（fail closed：读不到归属 = 不属于你）。
-fn conversation_belongs_to(
+pub(crate) fn conversation_belongs_to(
     state: &AppState,
     account: AccountId,
     conversation: ConversationId,

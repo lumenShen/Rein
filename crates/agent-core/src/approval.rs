@@ -142,3 +142,171 @@ fn canonical_value(value: &Value) -> Value {
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => value.clone(),
     }
 }
+
+/// 账号级「以后这类步骤都不用问」。
+///
+/// # 语义（按产品决定，不是安全上的最优解）
+///
+/// 用户点一次「以后都不用问」，就等于说：**这个工具，AI 以后做任何事都不用再问我**。
+/// 判断标准只有"哪个工具"，**不看参数**：同一个工具换个时间、换个时长，照样放行。
+///
+/// 这与 [`ApprovalGrant`] 的关系是**策略与令牌分离**：
+///
+/// - 常设许可记在账号上（跨设备、跨会话）；
+/// - 令牌仍然绑定**当前设备 + 当前参数**，由服务端在命中常设许可时自动签发并立即消费。
+///
+/// 这样做的好处是执行路径一行不改（[`crate::tools::ToolRegistry::call`] 的校验顺序原样），
+/// 而"账号级"落在策略层。代价见 [`crate::tools::ToolRegistry::call_with_standing`] 的文档。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandingApproval {
+    /// 所属账号。
+    pub account_id: AccountId,
+    /// 被放行的工具名（与 [`ApprovalGrant::action_hash`] 同一个值）。
+    pub tool_name: String,
+    /// 建立时刻（审计用）。
+    pub created_at: Timestamp,
+    /// 首次批准来自哪台设备。**只用于审计**，不作为作用域。
+    pub origin_device_id: Option<DeviceId>,
+    /// 撤销时刻；`Some` 表示已失效。
+    pub revoked_at: Option<Timestamp>,
+}
+
+impl StandingApproval {
+    /// 是否仍然有效。
+    #[must_use]
+    pub const fn is_active(&self) -> bool {
+        self.revoked_at.is_none()
+    }
+}
+
+/// 账号级放行表。
+///
+/// 键是 `(账号, 工具名)`——刻意**不含参数**：这正是"以后都不问"的含义。
+/// 不含插件：用户看到的按钮是"这个动作以后别问我"，而动作就是工具名。
+#[derive(Debug, Default, Clone)]
+pub struct StandingTable {
+    entries: BTreeMap<(AccountId, String), StandingApproval>,
+}
+
+impl StandingTable {
+    /// 空表。
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 建立或覆盖一条放行。重复调用幂等（同一账号+工具只保留一条）。
+    ///
+    /// 覆盖语义：再次允许会把 `revoked_at` 清空、`created_at` 刷新——
+    /// 用户"先撤销又点了一次允许"应当重新生效，而不是被历史撤销记录挡住。
+    pub fn allow(&mut self, mut approval: StandingApproval) {
+        approval.revoked_at = None;
+        self.entries
+            .insert((approval.account_id, approval.tool_name.clone()), approval);
+    }
+
+    /// 撤销一条放行。返回是否真的存在（不存在时返回 `false` 而不是报错：
+    /// 撤销是幂等操作，界面上重复点不应该出现错误）。
+    pub fn revoke(&mut self, account_id: AccountId, tool_name: &str, now: Timestamp) -> bool {
+        match self
+            .entries
+            .get_mut(&(account_id, tool_name.to_owned()))
+        {
+            Some(entry) => {
+                entry.revoked_at = Some(now);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// 这个账号的这个工具是否已被放行。
+    #[must_use]
+    pub fn allows(&self, account_id: AccountId, tool_name: &str) -> bool {
+        self.entries
+            .get(&(account_id, tool_name.to_owned()))
+            .is_some_and(StandingApproval::is_active)
+    }
+
+    /// 列出某账号下所有有效放行（设置页"这几个步骤已放行"用它）。
+    #[must_use]
+    pub fn active_for(&self, account_id: AccountId) -> Vec<&StandingApproval> {
+        self.entries
+            .values()
+            .filter(|entry| entry.account_id == account_id && entry.is_active())
+            .collect()
+    }
+
+    /// 条目总数（含已撤销），用于诊断。
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// 是否为空。
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+/// 自动签发的一次性令牌的有效期（毫秒）。
+///
+/// 很短：它由服务端在同一个调用栈里签发并立即消费，活得久只会扩大
+/// "日志里出现一个可用令牌"的窗口。
+pub const AUTO_GRANT_TTL_MS: i64 = 60_000;
+
+impl ApprovalGrant {
+    /// 签发一张一次性令牌。
+    ///
+    /// `grant_id` 由（账号, 设备, 动作, 参数, 时刻）派生：同一毫秒内对同一动作的两次签发
+    /// 会得到同一个 ID，这正好是"审计里去重"想要的；不同参数则必然不同。
+    #[must_use]
+    pub fn issue(
+        account_id: AccountId,
+        device_id: DeviceId,
+        action_hash: &str,
+        parameters: &Value,
+        approved_by: AccountId,
+        now: Timestamp,
+    ) -> Self {
+        let digest = digest_parameters(parameters);
+        let grant_id = derive_grant_id(account_id, device_id, action_hash, &digest, now);
+        Self {
+            grant_id,
+            account_id,
+            device_id,
+            action_hash: action_hash.to_owned(),
+            parameters_digest: digest,
+            approved_by,
+            expires_at: Timestamp::from_millis(now.as_millis().saturating_add(AUTO_GRANT_TTL_MS)),
+            used_at: None,
+        }
+    }
+}
+
+fn derive_grant_id(
+    account_id: AccountId,
+    device_id: DeviceId,
+    action_hash: &str,
+    parameters_digest: &str,
+    now: Timestamp,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(account_id.to_string().as_bytes());
+    hasher.update(b"|");
+    hasher.update(device_id.to_string().as_bytes());
+    hasher.update(b"|");
+    hasher.update(action_hash.as_bytes());
+    hasher.update(b"|");
+    hasher.update(parameters_digest.as_bytes());
+    hasher.update(b"|");
+    hasher.update(now.as_millis().to_be_bytes());
+    let digest = hasher.finalize();
+    let mut id = String::from("grt_");
+    for byte in &digest[..12] {
+        use std::fmt::Write as _;
+        let _ = write!(id, "{byte:02x}");
+    }
+    id
+}

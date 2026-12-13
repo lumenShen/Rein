@@ -69,6 +69,46 @@ pub enum AgentError {
     #[error("非法查询参数: {0}")]
     InvalidQuery(&'static str),
 
+    /// 工具名不在注册表里。
+    ///
+    /// 不返回「参数错误」：未知工具说明调用方（模型或脚本）在猜名字，把它报成参数问题会
+    /// 让它以为改改参数就能成功。
+    #[error("未知工具: {name}")]
+    UnknownTool { name: String },
+
+    /// 同名工具被注册两次。
+    ///
+    /// 注册期的错误，不是运行期：两个同名工具会让「调用的是哪一个」变成安装顺序的函数。
+    #[error("工具已存在: {name}")]
+    DuplicateTool { name: &'static str },
+
+    /// 工具在这台机器上不可用（缺端口 / 缺配置）。
+    ///
+    /// 与"执行失败"分开：这是"环境没准备好"，重试同样会失败，用户需要去配置。
+    #[error("工具不可用: {0}")]
+    ToolUnavailable(&'static str),
+    /// 高风险工具在没有一次性审批令牌时被调用。
+    #[error("工具需要审批: {tool}")]
+    ApprovalRequired { tool: &'static str },
+
+    /// 工具参数不合法。
+    #[error("工具参数非法: {tool} ({reason})")]
+    InvalidToolArguments {
+        tool: &'static str,
+        reason: &'static str,
+    },
+
+    /// 工具执行时需要的数据端口没有装配。
+    #[error("工具缺少数据端口: {tool}")]
+    ToolPortMissing { tool: &'static str },
+
+    /// 模型调用失败（网络、鉴权、上游 5xx、响应结构不符）。
+    ///
+    /// 与 [`AgentError::InvalidQuery`] 分开：那是我方参数错，这是"外部世界没给答案"。
+    /// 前者不该重试，后者通常应当重试。
+    #[error("模型调用失败: {reason}")]
+    ModelFailed { reason: String },
+
     /// 指定的记忆不存在、不属于该账号，或已被删除。
     ///
     /// “属于别人”与“不存在”共用同一个错误，避免通过错误码探测其它账号的

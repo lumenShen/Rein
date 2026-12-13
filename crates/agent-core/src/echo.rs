@@ -103,6 +103,7 @@ mod tests {
             run_id: RunId::new(),
             prompt: prompt.to_owned(),
             context: Vec::<MemorySnippet>::new(),
+            system: None,
         }
     }
 

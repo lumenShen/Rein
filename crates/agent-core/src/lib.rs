@@ -6,7 +6,8 @@
 //! - [`coalesce`]：delta 合帧（终态不合并）；
 //! - [`approval`]：高风险操作的一次性审批令牌与参数摘要；
 //! - [`memory`]：AI 长记忆的统一元数据、校验与账号/作用域可见性；
-//! - [`retrieval`]：长记忆的内存检索占位实现（可见性过滤、打分、忘记与更正）。
+//! - [`retrieval`]：长记忆的内存检索占位实现（可见性过滤、打分、忘记与更正）；
+//! - [`tools`]：工具注册表与执行门禁（风险分级、参数校验、一次性审批）。
 //!
 //! 这些规则纯同步、确定性、可单测；模型调用、网络与数据库事务属于应用服务。
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
@@ -18,9 +19,10 @@ pub mod error;
 pub mod memory;
 pub mod retrieval;
 pub mod run;
+pub mod tools;
 pub mod worker;
 
-pub use approval::{ApprovalGrant, digest_parameters};
+pub use approval::{ApprovalGrant, StandingApproval, StandingTable, digest_parameters};
 pub use coalesce::{CoalescedDelta, DeltaCoalescer};
 pub use error::AgentError;
 pub use memory::{
@@ -28,6 +30,13 @@ pub use memory::{
 };
 pub use retrieval::{MemoryIndex, MemoryQuery, ScoredMemory};
 pub use run::{RunRecord, RunStatus};
+pub use tools::{
+    AddAgendaItemTool, AgendaEntry, AgendaPort, AgendaWritePort, FocusRecordDraft, FocusRecordEntry, FocusRecordPort,
+    ListAgendaDayTool, NotesPort, Tool, ToolCall, ToolContext, ToolOutcome,
+    ParamKind, ToolParam, ToolRegistry, ToolRisk, ToolSpec, focus_tools, int_param, number_param,
+    text_param, utility_tools,
+};
 pub use worker::{
-    FinishReason, ModelClient, ModelRequest, ModelResponse, RunSnapshot, RunWorker, WorkerSignal,
+    FinishReason, ModelClient, ModelRequest, ModelResponse, ModelStep, RunSnapshot, RunWorker,
+    ToolPrompt, WorkerSignal,
 };

@@ -21,7 +21,7 @@ use rein_server::auth::{BindAllowance, bind_allowance, read_allow_insecure_bind}
 use rein_server::logging::{self, LogFormat, LogSink};
 use rein_server::tls_config::{ENV_TLS_MODE, TlsMode};
 use rein_server::{
-    AI_RUNS_FEATURE, AppState, AuthMode, AuthState, INSECURE_DEV_AUTH_MODE, ReleaseEnv,
+    ai_runs_feature, AppState, AuthMode, AuthState, INSECURE_DEV_AUTH_MODE, ReleaseEnv,
     SERVICE_NAME, ServerStoreConfig, WriteRateLimit, app,
 };
 
@@ -205,7 +205,7 @@ async fn main() -> ExitCode {
         addr = %bound,
         server_store = %store_config.summary(),
         tls_mode = tls_mode.as_str(),
-        ai_runs = AI_RUNS_FEATURE,
+        ai_runs = %ai_runs_feature(),
         device_autoregister,
         devices = %auth.devices_source(),
         devices_load_failed = auth.devices_load_failed(),
@@ -228,7 +228,7 @@ async fn main() -> ExitCode {
         bound,
         store_config.summary(),
         tls_mode.as_str(),
-        AI_RUNS_FEATURE,
+        ai_runs_feature(),
         device_autoregister,
         auth.devices_source(),
         auth.devices_load_failed(),
@@ -276,6 +276,30 @@ async fn main() -> ExitCode {
 
     let state =
         Arc::new(AppState::with_backend(auth, write_limit, backend).with_tls_mode(tls_mode));
+
+    // 装载账号级「以后都不用问」：落在 providers.json 里，与模型配置同一份文件。
+    state.load_standing_from_disk();
+
+    // 每日 reflect 的定时器。
+    //
+    // 需要显式指定账号（`REIN_REFLECT_ACCOUNT`）：本服务还没有"账号清单"这种东西，
+    // 猜一个账号去总结别人的对话是绝对不行的。等账号注册表落地后，这里改成遍历。
+    if let Ok(raw) = std::env::var("REIN_REFLECT_ACCOUNT") {
+        match rein_domain::ids::AccountId::parse(raw.trim()) {
+            Ok(account) => {
+                let reflect_state = state.clone();
+                tokio::spawn(async move {
+                    rein_server::routes_reflect::daily_reflect_loop(reflect_state, account).await;
+                });
+                tracing::info!(account = %account, "每日 reflect 定时器已启动（本地 21 点后执行）");
+            }
+            Err(error) => tracing::warn!(
+                raw = %raw,
+                error = %error,
+                "REIN_REFLECT_ACCOUNT 不是合法的账号 ID，每日 reflect 不会自动执行"
+            ),
+        }
+    }
     if let Err(error) = axum::serve(listener, app(state))
         .with_graceful_shutdown(shutdown_signal())
         .await

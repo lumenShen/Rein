@@ -247,6 +247,58 @@ DROP INDEX IF EXISTS idx_applied_seq;
 /// 因此执行器需要知道“哪一条迁移还有代码侧补步骤”。
 pub(crate) const MIGRATION_V8_VERSION: u32 = 8;
 
+/// v9：消息结构化。
+///
+/// 三个新列：
+/// - `parts`：消息的 JSON 数组（`rein_domain::message::MessagePart`）。`NULL` 表示
+///   "升级前写下的老消息"，读取时按单段 `Text` 合成，不丢内容。
+/// - `state`：`streaming`/`final`/`failed`/`stopped`。老行一律 `final`——它们确实是
+///   写完的，不能因为升级就把历史消息标成"还在生成"。
+/// - `run_id`：这条回复由哪次 Run 生成；用户消息为 `NULL`。
+///
+/// 不新增 `is_final` 列：它和 `state` 是同一份信息的两种写法，两个来源迟早会打架。
+const MIGRATION_V9_SQL: &str = "
+ALTER TABLE messages ADD COLUMN parts TEXT;
+ALTER TABLE messages ADD COLUMN state TEXT NOT NULL DEFAULT 'final';
+ALTER TABLE messages ADD COLUMN run_id TEXT;
+ALTER TABLE messages ADD COLUMN search_text TEXT NOT NULL DEFAULT '';
+UPDATE messages SET search_text = text;
+";
+
+/// v10 的版本号（全文索引）。
+pub(crate) const MIGRATION_V10_VERSION: u32 = 10;
+
+/// v10：全文索引。
+///
+/// 用 external content（`content='messages'`）：索引不复制正文，只存倒排，
+/// 正文仍以 `messages.text` 为唯一事实来源。触发器保证"写入即索引"，
+/// 否则会出现"消息在、搜不到"。
+///
+/// 分词器选 `trigram`：中文用默认的 `unicode61` 时，一整串汉字会被当成**一个** token，
+/// 「课表」永远搜不到。trigram 的代价是**只匹配 ≥3 个字符**——两字查询由
+/// `search_messages` 降级成 LIKE，规则写在那边。
+///
+/// 索引列是 `search_text`（正文 + `[步骤]` + `[卡片]` + `[附件]`），
+/// 由 `rein_domain::message::Message::search_projection` 生成。审批 part 不进索引。
+const MIGRATION_V10_SQL: &str = "
+CREATE VIRTUAL TABLE messages_fts USING fts5(
+    search_text,
+    content='messages',
+    content_rowid='rowid',
+    tokenize='trigram'
+);
+INSERT INTO messages_fts(messages_fts) VALUES('rebuild');
+CREATE TRIGGER messages_fts_ai AFTER INSERT ON messages BEGIN
+    INSERT INTO messages_fts(rowid, search_text) VALUES (new.rowid, new.search_text);
+END;
+CREATE TRIGGER messages_fts_ad AFTER DELETE ON messages BEGIN
+    INSERT INTO messages_fts(messages_fts, rowid, search_text) VALUES ('delete', old.rowid, old.search_text);
+END;
+CREATE TRIGGER messages_fts_au AFTER UPDATE ON messages BEGIN
+    INSERT INTO messages_fts(messages_fts, rowid, search_text) VALUES ('delete', old.rowid, old.search_text);
+    INSERT INTO messages_fts(rowid, search_text) VALUES (new.rowid, new.search_text);
+END;
+";
 /// 本地库全部迁移，版本号必须从 1 连续递增。
 pub const MIGRATIONS: &[Migration] = &[
     Migration {
@@ -289,4 +341,64 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "task_order_and_lookup_indexes",
         sql: MIGRATION_V8_SQL,
     },
+    Migration {
+        version: 9,
+        name: "message_parts_and_state",
+        sql: MIGRATION_V9_SQL,
+    },
+    Migration {
+        version: MIGRATION_V10_VERSION,
+        name: "message_full_text_index",
+        sql: MIGRATION_V10_SQL,
+    },
 ];
+
+#[cfg(test)]
+mod fts_probe {
+    /// FTS5 编译探针。
+    ///
+    /// 全文搜索依赖 SQLite 的 FTS5 模块；`rusqlite` 用 `bundled` 构建，但"编译进去了"与
+    /// "这份二进制真的能用"是两件事。迁移 v10 一旦建表失败，整个本地库会卡在升级中途，
+    /// 所以先在这里把它钉成一条测试：探针为假时，后续所有搜索相关测试都必须走 LIKE 降级。
+    #[test]
+    fn fts5_is_available_in_this_build() {
+        let conn = rusqlite::Connection::open_in_memory().expect("内存库可以打开");
+        let enabled: i64 = conn
+            .query_row("SELECT sqlite_compileoption_used('ENABLE_FTS5')", [], |row| {
+                row.get(0)
+            })
+            .expect("编译选项查询必须成功");
+        assert_eq!(enabled, 1, "这份 SQLite 构建没有 FTS5，搜索必须走 LIKE 降级");
+    }
+
+    /// trigram 分词器探针。
+    ///
+    /// 中文按字分词对短语搜索几乎无用（`unicode61` 会把一整串中文当成一个 token），
+    /// `trigram` 才能命中中文短语。它要求 SQLite ≥ 3.34，所以钉一条测试。
+    ///
+    /// **但它只匹配 ≥ 3 个字符**（trigram 的固有性质）：两字查询（「课表」「日程」）
+    /// 必须走 LIKE 降级。这条规则写在 `search_messages` 里，由那里的单测覆盖。
+    #[test]
+    fn trigram_tokenizer_is_available_and_matches_three_chars_or_more() {
+        let conn = rusqlite::Connection::open_in_memory().expect("内存库可以打开");
+        conn.execute_batch(
+            "CREATE VIRTUAL TABLE probe USING fts5(body, tokenize='trigram');
+             INSERT INTO probe(body) VALUES ('今天下午的课表安排');
+             SELECT 1;",
+        )
+        .expect("trigram 分词器必须可用");
+
+        let long: i64 = conn
+            .query_row("SELECT count(*) FROM probe WHERE probe MATCH ?1", ["下午的课"], |row| {
+                row.get(0)
+            })
+            .expect("三字以上应走 MATCH");
+        assert_eq!(long, 1, "trigram 必须能命中三字以上的中文短语");
+
+        // 两字：trigram 匹配不到。这不是 bug，而是"两字查询必须换 LIKE"的证据。
+        let short: i64 = conn
+            .query_row("SELECT count(*) FROM probe WHERE probe MATCH ?1", ["课表"], |row| row.get(0))
+            .expect("两字查询本身不报错");
+        assert_eq!(short, 0, "trigram 对两字查询无能为力，搜索层必须降级到 LIKE");
+    }
+}

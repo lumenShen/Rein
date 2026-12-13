@@ -7,6 +7,59 @@ use super::types::*;
 #[allow(unused_imports)]
 use super::*;
 
+
+/// 消息的结构化内容。
+///
+/// 与 [`MessageView`] 分开的原因：`MessageView` 是"列表里那一行"（角色 + 正文 + 时间 + seq），
+/// 几乎每个调用点都在用它，往它上面加字段会牵着测试与客户端一起改；而这部分内容只有
+/// "渲染一条消息"和"写全文索引"两条路径需要。
+///
+/// 老消息（v9 迁移之前写入）没有 `parts`，读取时由 `text` 合成单段 `Text`，
+/// 因此本结构**永远是完整的**，调用方不需要再判空。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageContent {
+    /// 结构化内容，按渲染顺序排列。
+    pub parts: Vec<MessagePart>,
+    /// 生命周期状态。
+    pub state: MessageState,
+    /// 生成这条回复的 Run（用户消息为 `None`）。
+    pub run_id: Option<RunId>,
+}
+
+impl MessageContent {
+    /// 只有一段正文的简单内容（用户消息、老消息都用它）。
+    #[must_use]
+    pub fn text_only(text: impl Into<String>) -> Self {
+        Self {
+            parts: vec![MessagePart::Text {
+                text: text.into(),
+                format: rein_domain::message::TextFormat::Plain,
+            }],
+            state: MessageState::Final,
+            run_id: None,
+        }
+    }
+
+    /// 是否还在生成。
+    #[must_use]
+    pub fn is_streaming(&self) -> bool {
+        !self.state.is_terminal()
+    }
+}
+
+/// 一条全文搜索命中。
+///
+/// 只回片段而不回整条消息：搜索面板要的是"哪条、哪一段"，把整条会话正文搬回来
+/// 会让一次搜索的流量与一屏渲染都失控。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageSearchHit {
+    /// 命中的消息。
+    pub message_id: MessageId,
+    /// 所在会话（点进去要用）。
+    pub conversation_id: ConversationId,
+    /// 命中片段：命中词用 `[` `]` 包起来，两端各留若干字符。
+    pub snippet: String,
+}
 /// 消息角色。
 ///
 /// 只有三种取值，且顺序即 AI 上下文里的语义位置。`System` 与 `User` 绝不能互换：把
@@ -169,4 +222,51 @@ pub trait MessageRepository: Send + Sync {
         conversation_id: ConversationId,
         limit: usize,
     ) -> Result<Vec<MessageView>, StorageError>;
+
+    /// 读取一条消息的结构化内容。
+    ///
+    /// 行存在但没有 `parts`（v9 之前写入的老消息）时，用 `text` 合成单段 `Text` 返回，
+    /// 保证调用方拿到的永远是完整内容。
+    ///
+    /// # Errors
+    ///
+    /// 行不存在返回 `Ok(None)`；`parts` 是坏 JSON 时返回 [`StorageError::Corrupt`]
+    /// （不静默当成空内容——那会让一条消息"渲染成空白"，比报错更难排查）。
+    fn get_message_content(
+        &self,
+        account_id: AccountId,
+        conversation_id: ConversationId,
+        message_id: MessageId,
+    ) -> Result<Option<MessageContent>, StorageError>;
+
+    /// 写入结构化内容，并同步刷新全文索引列。
+    ///
+    /// 返回 `false` 表示**没有对应的消息行**：`message.committed` 必须先有
+    /// `message.created` 落库，否则这条回复无处安放。调用方应把它当成"顺序错了"
+    /// 记一条告警，而不是在这里凭空插一行（那会造出没有 `seq` 的消息）。
+    fn put_message_content(
+        &mut self,
+        account_id: AccountId,
+        conversation_id: ConversationId,
+        message_id: MessageId,
+        content: &MessageContent,
+    ) -> Result<bool, StorageError>;
+
+    /// 在当前账号的消息里做全文搜索。
+    ///
+    /// 三条约定：
+    /// 1. **只搜本账号**：账号过滤在 SQL 里，不靠调用方。
+    /// 2. `conversation_id` 为 `Some` 时限定会话，`None` 搜全部。
+    /// 3. 查询为空或只含空白时返回空 `Vec`，`limit` 为 0 时同样返回空
+    ///    （与 `list_messages` 的宽松规则一致：读路径不为难调用方）。
+    ///
+    /// 实现可以按查询长度选不同索引（FTS / LIKE），但**结果语义必须一致**：
+    /// 命中的是 `search_text`（正文 + 步骤 + 卡片 + 附件），审批内容不在里面。
+    fn search_messages(
+        &self,
+        account_id: AccountId,
+        query: &str,
+        conversation_id: Option<ConversationId>,
+        limit: usize,
+    ) -> Result<Vec<MessageSearchHit>, StorageError>;
 }

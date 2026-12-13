@@ -1,15 +1,23 @@
 //! `rein-server` 服务端子模块：router
 
 #[allow(unused_imports)]
+#[path = "tracks_http.rs"]
+mod tracks_http;
+
 use crate::consts::*;
 #[allow(unused_imports)]
 use crate::handshake::*;
 #[allow(unused_imports)]
 use crate::imports::*;
 #[allow(unused_imports)]
-use crate::socket::*;
+use crate::routes_memories;
+use crate::routes_providers;
+use crate::routes_reflect;
+use crate::routes_search;
 #[allow(unused_imports)]
+use crate::socket::*;
 use crate::state::*;
+use axum::extract::DefaultBodyLimit;
 
 /// 构造 HTTP 路由。
 ///
@@ -54,6 +62,15 @@ pub fn app(state: Arc<AppState>) -> Router {
             "/v1/agenda/{item_id}",
             delete(routes_agenda_write::delete_agenda_item),
         )
+        // 跑步轨迹：按账号隔离的文件，PUT 原子覆盖、GET 按需拉取；不写事件流。
+        .route(
+            "/v1/run-tracks/{track_id}",
+            put(tracks_http::put_track)
+                .get(tracks_http::get_track)
+                .layer(DefaultBodyLimit::max(
+                    tracks_http::MAX_TRACK_BYTES,
+                )),
+        )
         // 番茄钟读写端点：账号来自 `AccountAuth`，流固定为 `timer:main`。
         // 读：服务端把 `timer.changed` 快照流折叠成当前状态，并由**服务端**算
         // `remaining_ms` / `server_now_ms`（客户端时钟不可信，倒计时以
@@ -92,6 +109,28 @@ pub fn app(state: Arc<AppState>) -> Router {
         )
         .route("/v1/runs", post(routes_run::create_run))
         .route("/v1/runs/{run_id}", get(routes_run::get_run))
+        // 取消是控制面动作：幂等，且对未知 Run 也回 202（否则会变成 Run 枚举器）。
+        // 真正的终态由后台任务写入，见 `routes_run::cancel_run` 的模块说明。
+        .route("/v1/runs/{run_id}/cancel", post(routes_run::cancel_run))
+        // 审批：先查待办，再交决定。见 `approval_desk` 的模块文档。
+        .route("/v1/runs/{run_id}/approvals", get(routes_run::list_approvals))
+        .route("/v1/runs/{run_id}/approvals/{request_id}", post(routes_run::decide_approval))
+        // 全文搜索：跨会话或限定单个会话。见 `routes_search` 的模块文档。
+        .route("/v1/messages/search", get(routes_search::search_messages))
+        // 模型服务商：界面靠它回答"我配了什么、能用哪些模型"。
+        // 记忆：查看与删除是"用户能否信任记忆系统"的前提。
+        .route(
+            "/v1/memories",
+            get(routes_memories::list_memories).post(routes_memories::create_memory),
+        )
+        .route("/v1/memories/{memory_id}", delete(routes_memories::delete_memory))
+        // 每日 reflect：手动触发（定时由 `daily_reflect_loop` 负责）。
+        .route("/v1/reflect", post(routes_reflect::run_reflect_now))
+        .route("/v1/providers", get(routes_providers::list_providers)
+            .post(routes_providers::upsert_provider))
+        .route("/v1/providers/{provider_id}", delete(routes_providers::delete_provider))
+        .route("/v1/providers/active", post(routes_providers::set_active_model))
+        .route("/v1/providers/test", post(routes_providers::test_provider))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }
@@ -195,7 +234,7 @@ pub(crate) async fn protocol(State(state): State<Arc<AppState>>) -> Response {
         "features": {
             "realtime": "in-memory",
             "persistence": state.persistence_feature(),
-            "ai_runs": AI_RUNS_FEATURE,
+            "ai_runs": ai_runs_feature(),
         },
     }))
     .into_response()

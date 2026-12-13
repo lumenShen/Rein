@@ -55,10 +55,20 @@ pub enum DomainError {
     #[error("状态迁移非法: from={from} to={to}")]
     InvalidTransition { from: String, to: String },
 
+    #[error("消息非法: {0}")]
+    InvalidMessage(&'static str),
+
     /// 时间区间或区间类参数不满足“正长度 / 顺序”约束。
     ///
     /// 与 `InvalidTimeRange` 的区别：后者携带具体起止毫秒，用于日程条目的边界错误；
     /// 本变体用于区间值对象与结构性时间关系，`reason` 只说明违反的规则。
     #[error("时间区间非法: {reason}")]
     InvalidInterval { reason: &'static str },
+
+    /// 日程扩展字段（位置 / 附件 / 打卡 / 插件详情）越界。
+    ///
+    /// 单独一个变体而不是复用 `InvalidRecurrence`：后者被复用过一次「action_route 过长」，
+    /// 结果 400 文案把调用方引向完全无关的字段。扩展字段的错误必须能指名。
+    #[error("日程扩展字段非法: {0}")]
+    InvalidAgendaExtras(&'static str),
 }

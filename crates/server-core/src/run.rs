@@ -35,9 +35,13 @@
 //! 事件账号一律取调用方传入的 `account`（由调用方从**已认证的 Run 记录**取），
 //! 不从 payload 读。payload 里的 `account_id` 只用于本地投影的防御性校验。
 
-use rein_domain::ids::{AccountId, ConversationId, RunId, StreamId};
+use rein_domain::ids::{AccountId, ConversationId, MessageId, RunId, StreamId};
 use rein_domain::time::Timestamp;
-use rein_protocol::event::{RUN_COMPLETED, RUN_DELTA, RUN_INTERRUPTED, RUN_SNAPSHOT, RUN_STARTED};
+use rein_protocol::event::{
+    STEP_COMPLETED, STEP_STARTED,
+    MESSAGE_COMMITTED, MESSAGE_CREATED, RUN_COMPLETED, RUN_DELTA, RUN_INTERRUPTED, RUN_SNAPSHOT,
+    RUN_STARTED,
+};
 use rein_protocol::{EventEnvelope, EventKind, PROTOCOL_VERSION, ProtocolError};
 use serde_json::json;
 
@@ -245,6 +249,135 @@ impl<P: CommandPorts> RunPublisher<P> {
         self.ports.append(&event)?;
         self.ports.enqueue(&event)?;
         Ok(seq)
+    }
+
+    /// 一步开始：模型决定调用某个工具。
+    ///
+    /// `title` 是给人看的一句话（"查看今天的日程"），`tool` 是技术标识。
+    /// 两者都进事件：界面显示 `title`，排障看 `tool`。
+    pub fn step_started(
+        &mut self,
+        account: AccountId,
+        run_id: RunId,
+        title: &str,
+        tool: &str,
+        now: Timestamp,
+    ) -> Result<u64, ServerError> {
+        self.emit(
+            account,
+            run_id,
+            STEP_STARTED,
+            now,
+            json!({ "title": title, "tool": tool }),
+        )
+    }
+
+    /// 一步结束。`ok=false` 时 `error` 必须给出可读原因。
+    pub fn step_completed(
+        &mut self,
+        account: AccountId,
+        run_id: RunId,
+        tool: &str,
+        ok: bool,
+        summary: &str,
+        now: Timestamp,
+    ) -> Result<u64, ServerError> {
+        self.emit(
+            account,
+            run_id,
+            STEP_COMPLETED,
+            now,
+            json!({ "tool": tool, "ok": ok, "summary": summary }),
+        )
+    }
+
+    /// 把一条消息写进会话流：`message.created` + `message.committed`。
+    ///
+    /// # 为什么是两条事件
+    ///
+    /// 消息行必须带 `seq` 才能进分页与"未确认消息"语义，这件事只能由 `message.created`
+    /// 完成；而结构化内容（`parts`/`state`/`run_id`）要等一轮生成结束才齐，属于
+    /// `message.committed`。拆成两条的好处是：**第二条失败时，第一条仍然是一条可用
+    /// 的消息**（客户端会用正文合成单段 `Text`），而不是整段回复消失。
+    ///
+    /// # 与 `run:*` 的相同点
+    ///
+    /// 都不走 `CommandPolicy`、没有 `op_id` 幂等：这是"服务端生成的事实"，不是客户端
+    /// 的一次写操作。
+    ///
+    /// # 没有幂等保护的后果
+    ///
+    /// 本方法必须由后台任务**单次**调用。若将来加入 Run 重试，必须先把"这条 Run 是否
+    /// 已经写过 assistant 消息"落库再判重，否则会写出两条一模一样的回复。
+    ///
+    /// # Errors
+    ///
+    /// 定序、落库或入队任一步失败时返回 [`ServerError`]；已写入的第一条不会回滚——
+    /// 这正是"两条事件"的取舍：宁可多一条只有正文的消息，也不要丢整段回复。
+    pub fn commit_message(
+        &mut self,
+        account: AccountId,
+        conversation: ConversationId,
+        message_id: MessageId,
+        role: &str,
+        text: &str,
+        parts: &serde_json::Value,
+        run_id: Option<RunId>,
+        now: Timestamp,
+    ) -> Result<(u64, u64), ServerError> {
+        let stream_id = StreamId::conversation(conversation);
+        let correlation = run_id.map(|id| id.to_string());
+
+        let created_seq = self.ports.next_seq(account, &stream_id)?;
+        let created = EventEnvelope {
+            v: PROTOCOL_VERSION,
+            account_id: account,
+            channel: stream_id.clone(),
+            stream_id: stream_id.clone(),
+            seq: created_seq,
+            kind: EventKind::parse(MESSAGE_CREATED)?,
+            op_id: None,
+            actor_device_id: None,
+            causation_id: None,
+            correlation_id: correlation.clone(),
+            server_ts: now,
+            payload: json!({
+                "message_id": message_id.to_string(),
+                "conversation_id": conversation.to_string(),
+                "role": role,
+                "text": text,
+                "created_at": now.as_millis(),
+            }),
+        };
+        self.ports.append(&created)?;
+        self.ports.enqueue(&created)?;
+
+        let committed_seq = self.ports.next_seq(account, &stream_id)?;
+        let committed = EventEnvelope {
+            v: PROTOCOL_VERSION,
+            account_id: account,
+            channel: stream_id.clone(),
+            stream_id: stream_id.clone(),
+            seq: committed_seq,
+            kind: EventKind::parse(MESSAGE_COMMITTED)?,
+            op_id: None,
+            actor_device_id: None,
+            causation_id: None,
+            correlation_id: correlation,
+            server_ts: now,
+            payload: json!({
+                "message_id": message_id.to_string(),
+                "conversation_id": conversation.to_string(),
+                "role": role,
+                "state": "final",
+                "run_id": run_id.map(|id| id.to_string()),
+                "parts": parts,
+            }),
+        };
+        self.ports.append(&committed)?;
+        self.ports.enqueue(&committed)?;
+
+        Ok((created_seq, committed_seq))
     }
 }
 

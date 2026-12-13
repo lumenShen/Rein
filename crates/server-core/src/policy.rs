@@ -76,14 +76,32 @@ const STRICT_LOCAL_RULES: Rules = &[
     ("timer", &[event::TIMER_CHANGED]),
     // 会话消息：客户端的 `apply_event` 已有 `message.created` 投影，放开后不会制造
     // “读不掉的记录”。写权限另由 `ConversationPort` 的归属校验把关（见模块文档）。
-    ("conv", &[event::MESSAGE_CREATED]),
+    ("conv", &[event::MESSAGE_CREATED, event::MESSAGE_COMMITTED]),
 ];
 
-/// 只承载一种事件种类、且该种类不与其它频道共享的频道。
+/// 每种事件种类"属于"哪个频道。
 ///
-/// 这些频道上出现“别的种类”时，问题在调用方发错了流，而不是本端缺少该种类的投影：
-/// 按 [`PolicyViolation::StreamKindMismatch`] 归类，避免调用方以为换个种类重试就能成功。
-const SINGLE_KIND_CHANNELS: &[&str] = &["conv"];
+/// 作用：把"用错了流"（[`PolicyViolation::StreamKindMismatch`]）与"本端没有这个投影"
+/// （[`PolicyViolation::UnsupportedKind`]）区分开。前者是调用方的 bug，后者是能力缺口，
+/// 日志里必须一眼能看出来。
+///
+/// 为什么不用"单语义频道"那种启发式：`run:*` 根本不在允许表里（Run 事件由服务端自己
+/// 发布，不走命令策略），所以 `run.delta` 用在 `conv:` 上时，"这个种类属于别的频道"
+/// 只能靠这张归属表判断。
+const KIND_HOME_CHANNEL: &[(&str, &str)] = &[
+    (event::MESSAGE_CREATED, "conv"),
+    (event::MESSAGE_COMMITTED, "conv"),
+    (event::AGENDA_ITEM_UPSERTED, "agenda"),
+    (event::AGENDA_ITEM_DELETED, "agenda"),
+    (event::TIMER_CHANGED, "timer"),
+    (event::STEP_STARTED, "run"),
+    (event::STEP_COMPLETED, "run"),
+    (event::RUN_STARTED, "run"),
+    (event::RUN_DELTA, "run"),
+    (event::RUN_SNAPSHOT, "run"),
+    (event::RUN_COMPLETED, "run"),
+    (event::RUN_INTERRUPTED, "run"),
+];
 
 /// 命令策略：决定哪些 `(stream, kind, payload)` 组合允许进入事件日志。
 ///
@@ -140,10 +158,10 @@ impl CommandPolicy {
         if !allowed.contains(&raw) {
             // 区分两种“不允许”：种类在别的频道合法（用错流）vs 本端根本没有这个投影。
             // 两者对客户端都是“不要重试这条命令”，但日志里能立刻看出是调用错误还是能力缺口。
-            let known_elsewhere = self.rules.iter().any(|(_, kinds)| kinds.contains(&raw));
-            // 单语义频道（`conv:`）只承载一种事件：这里出现别的种类一定是发错了流。
-            let wrong_stream = SINGLE_KIND_CHANNELS.contains(&channel);
-            return Err(if known_elsewhere || wrong_stream {
+            let known_elsewhere = KIND_HOME_CHANNEL
+                .iter()
+                .any(|(known, home)| *known == raw && *home != channel);
+            return Err(if known_elsewhere {
                 PolicyViolation::StreamKindMismatch
             } else {
                 PolicyViolation::UnsupportedKind
@@ -230,28 +248,39 @@ mod tests {
     }
 
     #[test]
-    fn conv_stream_allows_only_message_created() {
+    fn conv_stream_allows_message_created_and_committed_only() {
         let policy = CommandPolicy::strict_local();
         let stream = StreamId::conversation(rein_domain::ids::ConversationId::new());
         let payload = serde_json::json!({"text": "你好"});
 
-        assert_eq!(
-            policy.check(&stream, &kind(event::MESSAGE_CREATED), &payload),
-            Ok(())
-        );
+        // `conv:` 承载两种事件：一条消息先创建（带 seq），再提交结构化内容。
+        for allowed in [event::MESSAGE_CREATED, event::MESSAGE_COMMITTED] {
+            assert_eq!(
+                policy.check(&stream, &kind(allowed), &payload),
+                Ok(()),
+                "conv: 流必须允许 {allowed}"
+            );
+        }
+
+        // 属于别的频道的种类：按"发错流"归类，而不是"本端没实现"。
         for raw in [
             event::RUN_DELTA,
+            event::RUN_COMPLETED,
             event::AGENDA_ITEM_UPSERTED,
             event::TIMER_CHANGED,
-            // 本端根本没有投影的种类：在单语义频道上同样按“发错流”归类。
-            "plugin.unknown",
         ] {
             assert_eq!(
                 policy.check(&stream, &kind(raw), &payload),
                 Err(PolicyViolation::StreamKindMismatch),
-                "conv: 流上的非 message.created 种类必须拒绝: {raw}"
+                "conv: 流上属于别处的种类必须报 StreamKindMismatch: {raw}"
             );
         }
+
+        // 完全未知的种类：本端没有这个投影，与"发错流"区分开。
+        assert_eq!(
+            policy.check(&stream, &kind("plugin.unknown"), &payload),
+            Err(PolicyViolation::UnsupportedKind)
+        );
     }
 
     #[test]

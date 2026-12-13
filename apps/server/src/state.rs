@@ -8,8 +8,13 @@ use crate::imports::*;
 use crate::rate_limit::*;
 #[allow(unused_imports)]
 use crate::router::*;
+
+// `SecretStore` 提供 `load`/`save`：放行表与模型配置共用同一份落盘实现。
+#[allow(unused_imports)]
+use crate::routes_run::with_publisher;
 #[allow(unused_imports)]
 use crate::socket::*;
+use rein_model_openai::SecretStore;
 
 /// 进程级共享状态。
 ///
@@ -52,6 +57,36 @@ pub struct AppState {
     pub(crate) metrics: Metrics,
     /// 按账号的写入限流（令牌桶）。
     pub(crate) write_limiter: WriteRateLimiter,
+    /// 已请求取消、但后台任务还没收尾的 Run。
+    ///
+    /// # 为什么是进程内集合，而不是往事件流里写一条"取消命令"
+    ///
+    /// `run:` 流是**生成产物**，不是控制面：把取消写进流里，客户端就得区分"用户取消"
+    /// 与"模型中断"两种同形事件，而且 `run:` 流没有 `op_id` 幂等（见
+    /// `crates/server-core/src/run.rs` 的模块文档），重复取消会追加重复事件。
+    /// 控制面走内存标记，生成产物只保留**唯一一个终态**，由后台任务写入。
+    ///
+    /// # 代价
+    ///
+    /// 取消**不跨进程**：多实例部署时，取消请求必须落到持有该 Run 的那个实例。
+    /// 当前是单实例，这个约束成立；一旦要横向扩展，这里要换成共享状态（如 Redis
+    /// 标记或消息总线广播），而不是继续在进程内加字段。
+    pub(crate) cancelled_runs: Mutex<BTreeSet<RunId>>,
+    /// 可执行工具注册表。启动时注册 `utility_tools()`（不依赖存储端口）；
+    /// 需要 `FocusRecordPort` 的工具等端口接好后在这里追加。
+    tools: rein_agent_core::ToolRegistry,
+    /// 账号级「以后都不用问」。
+    standing: Mutex<rein_agent_core::StandingTable>,
+    /// 待审批请求。见 `approval_desk` 的模块文档。
+    approvals: crate::approval_desk::ApprovalDesk,
+    /// 记忆库（AI 记住的东西）。
+    ///
+    /// 用 `Mutex` 而不是 `RwLock`：检索与写入都很短，且写入要落盘，串行化更省心。
+    memory: Mutex<crate::memory_store::MemoryStore>,
+    /// 记事文件路径（AI 用 `notes.save` 写到这里）。
+    notes_path: std::path::PathBuf,
+    /// 跑步轨迹目录（跨设备拉取；与 notes 同一个配置目录）。
+    run_tracks_dir: std::path::PathBuf,
 }
 
 impl AppState {
@@ -97,6 +132,11 @@ impl AppState {
     #[must_use]
     pub fn with_backend(auth: AuthState, write_limit: WriteRateLimit, backend: Backend) -> Self {
         let server_store = backend.kind();
+        let notes_path = notes_path_from_env();
+        let run_tracks_dir = notes_path.parent().map_or_else(
+            || std::path::PathBuf::from(".rein/run_tracks"),
+            |dir| dir.join("run_tracks"),
+        );
         Self {
             command: Mutex::new(CommandService::new(backend)),
             // 容量在编译期常量上已是非零，构造失败只可能是常量被改成 0（配置错误）。
@@ -113,6 +153,20 @@ impl AppState {
             tls_mode: TlsMode::Disabled,
             metrics: Metrics::new(Instant::now()),
             write_limiter: WriteRateLimiter::new(write_limit),
+            cancelled_runs: Mutex::new(BTreeSet::new()),
+            tools: {
+                // 只注册"这台机器真的能执行"的工具：
+                // `utility_tools` 不依赖端口，`agenda.list_day` 由下面的端口支撑。
+                let mut tools = rein_agent_core::utility_tools();
+                tools.register(Box::new(rein_agent_core::ListAgendaDayTool));
+                tools.register(Box::new(rein_agent_core::AddAgendaItemTool));
+                tools
+            },
+            standing: Mutex::new(rein_agent_core::StandingTable::new()),
+            approvals: crate::approval_desk::ApprovalDesk::new(),
+            memory: Mutex::new(crate::memory_store::MemoryStore::load_from_env()),
+            notes_path,
+            run_tracks_dir,
         }
     }
 
@@ -133,6 +187,258 @@ impl AppState {
     #[must_use]
     pub const fn tls_mode(&self) -> TlsMode {
         self.tls_mode
+    }
+
+    /// 标记某个 Run 需要取消。重复调用幂等（集合语义）。
+    ///
+    /// 只置标记，不写事件：写终态是后台任务的职责，两条路径同时写会违反
+    /// "同一 Run 只能有一个终态"。
+    pub(crate) fn request_cancel(&self, run_id: RunId) {
+        self.cancelled_runs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(run_id);
+    }
+
+    /// 消费取消标记：返回 `true` 表示后台任务这次该收尾了。
+    ///
+    /// **只返回一次**：消费后即清除，避免同一标记在后续循环里重复触发中断。
+    pub(crate) fn take_cancel(&self, run_id: RunId) -> bool {
+        self.cancelled_runs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&run_id)
+    }
+
+    /// 丢弃残留标记（Run 已自行结束时调用），避免集合随进程运行无限增长。
+    pub(crate) fn forget_cancel(&self, run_id: RunId) {
+        self.cancelled_runs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&run_id);
+    }
+
+    /// 把一轮生成的结果写成一条 assistant 消息（`message.created` + `message.committed`）。
+    ///
+    /// 返回两条事件的 `seq`，调用方负责读回权威事件并扇出——与 `run:*` 同一条纪律：
+    /// 扇出的必须是**已落库的那份**，不是就地重新构造的。
+    ///
+    /// # Errors
+    ///
+    /// 定序 / 落库 / 入队失败时返回字符串错误。第一条已写入时不回滚：
+    /// 留下一条只有正文的消息，好过整段回复消失。
+    pub(crate) fn commit_message(
+        &self,
+        account: AccountId,
+        conversation: ConversationId,
+        message_id: MessageId,
+        role: &str,
+        text: &str,
+        parts: &Value,
+        run_id: Option<RunId>,
+    ) -> Result<(u64, u64), String> {
+        let now = Timestamp::system_now();
+        let published = with_publisher(self, |publisher| {
+            publisher.commit_message(
+                account,
+                conversation,
+                message_id,
+                role,
+                text,
+                parts,
+                run_id,
+                now,
+            )
+        });
+        let seqs = published.map_err(|error: CoreServerError| error.to_string())?;
+        // 一条 assistant 消息 = 两条事件（created + committed）。
+        self.metrics().record_event_appended();
+        self.metrics().record_event_appended();
+        Ok(seqs)
+    }
+
+    /// 工具注册表（只读视图）。
+    pub(crate) fn tools(&self) -> &rein_agent_core::ToolRegistry {
+        &self.tools
+    }
+
+    /// 审批台。
+    pub(crate) fn approvals(&self) -> &crate::approval_desk::ApprovalDesk {
+        &self.approvals
+    }
+
+    /// 按文本检索记忆，返回给模型注入的片段。
+    ///
+    /// 检索失败返回空：宁可这次没有记忆，也不要因为一条坏记忆让整轮对话失败。
+    pub(crate) fn memory_retrieve(
+        &self,
+        account: AccountId,
+        text: &str,
+        limit: usize,
+    ) -> Vec<rein_agent_core::MemorySnippet> {
+        self.memory
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retrieve(account, text, limit)
+    }
+
+    /// 记一条（供 reflect / 工具 / 接口调用）。
+    pub(crate) fn memory_remember(
+        &self,
+        account: AccountId,
+        content: &str,
+        source: rein_agent_core::MemorySource,
+    ) -> Result<String, String> {
+        let now = Timestamp::system_now();
+        self.memory
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remember(account, content, source, now)
+    }
+
+    /// 列出某账号的记忆。
+    pub(crate) fn memory_list(&self, account: AccountId) -> Vec<crate::memory_store::MemoryView> {
+        self.memory
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .list(account)
+    }
+
+    /// 记忆文件位置与损坏行数（界面透明度用）。
+    pub(crate) fn memory_meta(&self) -> (String, usize) {
+        let memory = self.memory.lock().unwrap_or_else(PoisonError::into_inner);
+        (memory.location(), memory.corrupt_lines())
+    }
+
+    /// 忘记一条记忆。
+    pub(crate) fn memory_forget(
+        &self,
+        account: AccountId,
+        memory_id: &str,
+    ) -> Result<bool, String> {
+        self.memory
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .forget(account, memory_id)
+    }
+
+    /// 记事文件路径（给工具端口用）。
+    pub(crate) fn notes_path(&self) -> &std::path::Path {
+        &self.notes_path
+    }
+
+    /// 跑步轨迹目录。
+    pub(crate) fn run_tracks_dir(&self) -> &std::path::Path {
+        &self.run_tracks_dir
+    }
+
+    /// 允许某个工具以后不再询问（"以后都不用问"）。
+    ///
+    /// **同时落盘**：用户点这一下的意思是"以后都不问了"，重启后又开始问，
+    /// 等于没记住他的决定。写盘失败只记日志——内存里已经生效，不问是当前进程的事实。
+    pub(crate) fn allow_standing(&self, account: AccountId, tool: &str) {
+        let now = Timestamp::system_now();
+        self.standing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .allow(rein_agent_core::StandingApproval {
+                account_id: account,
+                tool_name: tool.to_owned(),
+                created_at: now,
+                origin_device_id: None,
+                revoked_at: None,
+            });
+
+        let store = rein_model_openai::JsonFileStore::from_env();
+        let mut config = match store.load() {
+            Ok(config) => config.unwrap_or_default(),
+            Err(error) => {
+                tracing::warn!(error = %error, "读配置失败，放行只在本进程内生效");
+                return;
+            }
+        };
+        config.allow_standing(&account.to_string(), tool, now.as_millis());
+        if let Err(error) = store.save(&config) {
+            tracing::warn!(error = %error, "放行落盘失败，重启后会重新询问");
+        }
+    }
+
+    /// 从磁盘装载账号级放行（进程启动时调一次）。
+    ///
+    /// 只读不写：文件不存在或读不出来时保持"什么都没放行"的保守状态——
+    /// 忘记放行只会多问一次，而错误地放行会替用户点头。
+    pub fn load_standing_from_disk(&self) {
+        let store = rein_model_openai::JsonFileStore::from_env();
+        let config = match store.load() {
+            Ok(Some(config)) => config,
+            Ok(None) => return,
+            Err(error) => {
+                tracing::warn!(error = %error, "读不到放行配置，按未放行处理");
+                return;
+            }
+        };
+        let mut table = self.standing.lock().unwrap_or_else(PoisonError::into_inner);
+        for entry in &config.standing {
+            if entry.revoked_at_ms.is_some() {
+                continue;
+            }
+            // 账号 ID 解不开就跳过并记日志：宁可多问，也不要挂到一个猜出来的账号上。
+            let Ok(account) = AccountId::parse(&entry.account_id) else {
+                tracing::warn!(account = %entry.account_id, "放行记录里的账号 ID 非法，已跳过");
+                continue;
+            };
+            table.allow(rein_agent_core::StandingApproval {
+                account_id: account,
+                tool_name: entry.tool_name.clone(),
+                created_at: Timestamp::from_millis(entry.created_at_ms),
+                origin_device_id: None,
+                revoked_at: None,
+            });
+        }
+        tracing::info!(count = table.len(), "已装载账号级放行");
+    }
+
+    /// 放行表的快照。工具调用是同步路径，不能长期持锁。
+    pub(crate) fn standing_snapshot(&self) -> rein_agent_core::StandingTable {
+        self.standing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// 发布"一步开始"。
+    pub(crate) fn publish_step_started(
+        &self,
+        account: AccountId,
+        run_id: RunId,
+        title: &str,
+        tool: &str,
+    ) -> Result<u64, String> {
+        let now = Timestamp::system_now();
+        let seq = with_publisher(self, |publisher| {
+            publisher.step_started(account, run_id, title, tool, now)
+        })
+        .map_err(|error: CoreServerError| error.to_string())?;
+        self.metrics().record_event_appended();
+        Ok(seq)
+    }
+
+    /// 发布"一步结束"。
+    pub(crate) fn publish_step_completed(
+        &self,
+        account: AccountId,
+        run_id: RunId,
+        tool: &str,
+        ok: bool,
+        summary: &str,
+    ) -> Result<u64, String> {
+        let now = Timestamp::system_now();
+        let seq = with_publisher(self, |publisher| {
+            publisher.step_completed(account, run_id, tool, ok, summary, now)
+        })
+        .map_err(|error: CoreServerError| error.to_string())?;
+        self.metrics().record_event_appended();
+        Ok(seq)
     }
 
     /// 进程级指标。
@@ -188,4 +494,14 @@ impl Default for AppState {
 #[must_use]
 pub fn shared_state() -> Arc<AppState> {
     Arc::new(AppState::new())
+}
+
+/// 记事文件位置：与 `providers.json` 同一个目录（用户在配置面板里已经能看到那个路径）。
+fn notes_path_from_env() -> std::path::PathBuf {
+    let dir = std::env::var("REIN_CONFIG_DIR")
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| ".rein".to_owned());
+    std::path::Path::new(&dir).join("notes.jsonl")
 }

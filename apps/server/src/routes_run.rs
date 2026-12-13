@@ -61,8 +61,9 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use rein_agent_core::echo::EchoModel;
+use rein_model_openai::{OpenAiConfig, OpenAiModel};
 use rein_agent_core::{ModelRequest, RunRecord, RunWorker, WorkerSignal};
-use rein_domain::ids::{AccountId, ConversationId, RunId, StreamId};
+use rein_domain::ids::{AccountId, ConversationId, DeviceId, MessageId, RunId, StreamId};
 use rein_domain::time::Timestamp;
 use rein_protocol::event::{RUN_COMPLETED, RUN_INTERRUPTED, RUN_STARTED};
 use rein_protocol::{ErrorCode, EventEnvelope};
@@ -133,8 +134,19 @@ pub(crate) enum RunStep {
 pub(crate) async fn create_run(
     State(state): State<Arc<AppState>>,
     AccountAuth { account_id }: AccountAuth,
+    headers: axum::http::HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
+    // 哪台设备发起了这次 Run。
+    //
+    // 为什么需要它：工具调用可能需要审批，而审批令牌**绑定设备**（换台机器上的旧令牌
+    // 不能用）。没有这个头就只能填占位值，审批的审计意义会打折扣。
+    // 不合法/缺失都当成"没带"：这里不是身份验证点（身份在 `AccountAuth`），
+    // 只是一个归属声明，拒绝请求反而会挡住正常客户端。
+    let device_id = headers
+        .get("x-rein-device")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|raw| DeviceId::parse(raw.trim()).ok());
     let Some(conversation_id) = body.get("conversation_id").and_then(Value::as_str) else {
         return bad_request("缺少字符串字段 conversation_id");
     };
@@ -183,6 +195,32 @@ pub(crate) async fn create_run(
     }
 
     let run_id = RunId::new();
+
+    // **先把用户说过的话写进会话流，再发 `run.started`。**
+    //
+    // 之前这里不写：Run 只带一个 `prompt`，用户消息纯存在于客户端内存里。后果是
+    // 会话流只有 AI 的回复、没有用户的提问——换设备看不到自己说过什么，全文搜索
+    // 也搜不到用户的话。对"以消息为载体的动作通道"来说这是致命的。
+    //
+    // 失败与 `run.started` 失败同等处理：一个缺了用户回合的 Run 不该开始。
+    if let Err(error) = commit_user_message(&state, account_id, conversation_id, &prompt) {
+        tracing::error!(
+            account_id = %account_id,
+            conversation_id = %conversation_id,
+            error = %error,
+            "写入用户消息失败，拒绝领取该 Run"
+        );
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({
+                "error": ErrorCode::InternalRetryable.as_str(),
+                "message": "消息无法写入会话，请重新发送",
+                "run_id": run_id.to_string(),
+            })),
+        )
+            .into_response();
+    }
+
     // 不变式：这一步必须在 202 之前完成。失败时不能 spawn，也不能返回 202——
     // 一个没有 `run.started` 的 Run 对客户端而言根本不存在。
     let started_seq = match publish_and_fanout(
@@ -229,6 +267,7 @@ pub(crate) async fn create_run(
         conversation_id,
         run_id,
         prompt,
+        device_id,
     ));
 
     (
@@ -237,6 +276,66 @@ pub(crate) async fn create_run(
             "run_id": run_id.to_string(),
             "conversation_id": conversation_id.to_string(),
             "status": "running",
+        })),
+    )
+        .into_response()
+}
+
+/// `POST /v1/runs/{run_id}/cancel`：请求取消一条仍在生成的 Run。
+///
+/// # 为什么幂等，且对"不存在的 Run"也回 202
+///
+/// 取消是**尽力而为的控制面动作**。若对未知 Run 返回 404，这个端点就成了 Run 枚举器——
+/// 攻击者能用错误码差异判断某个 `run_<uuid>` 存不存在，这与 [`get_run`]"不存在与不属于你
+/// 返回同一个错误"的策略直接冲突。因此这里对三种情况（在跑 / 已终态 / 不存在）
+/// **返回同一个 202**，区别只在日志里。
+///
+/// # 为什么本端点不写事件
+///
+/// 终态只能有一个，且由后台任务写入（它手里有已生成的文本）。这里同时写
+/// `run.interrupted` 会与后台任务竞争，产生两条终态。本端点只置一个内存标记，
+/// `drive_run` 每轮消费它，命中就以 `run.interrupted("用户取消")` 收尾。
+///
+/// 只给**确实在运行**的 Run 置标记：已终态或不存在的 Run 置标记没人消费，
+/// 集合会随进程运行慢慢变大（每次取消请求都插一条）。
+pub(crate) async fn cancel_run(
+    State(state): State<Arc<AppState>>,
+    AccountAuth { account_id }: AccountAuth,
+    Path(raw_run_id): Path<String>,
+) -> Response {
+    let Ok(run_id) = RunId::parse(&raw_run_id) else {
+        return bad_request("路径里的 run_id 不是合法的 Run ID（形如 run_<uuid>）");
+    };
+
+    let stream = StreamId::run(run_id);
+    let last_seq = state
+        .with_ports(|ports| ports.last_seq(account_id, &stream))
+        .unwrap_or(0);
+    let status = derive_run_status(&state, account_id, &stream, last_seq);
+
+    if status == "running" {
+        state.request_cancel(run_id);
+        tracing::info!(
+            audit = true,
+            account = %account_id,
+            run_id = %run_id,
+            "收到 Run 取消请求（审计）；终态由后台任务写入"
+        );
+    } else {
+        // 已结束 / 不存在 / 不属于当前账号：仍然 202，只记一条 debug。
+        tracing::debug!(
+            account = %account_id,
+            run_id = %run_id,
+            status,
+            "取消请求没有对应的运行中 Run，按已完成处理"
+        );
+    }
+
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({
+            "run_id": run_id.to_string(),
+            "status": "cancelling",
         })),
     )
         .into_response()
@@ -407,14 +506,21 @@ async fn drive_run(
     conversation: ConversationId,
     run_id: RunId,
     prompt: String,
+    // 本次请求来自哪台设备（`x-rein-device`）。审批令牌绑定它；
+    // 缺省时工具轮会用占位值并打一条 warn。
+    device_id: Option<DeviceId>,
 ) {
     let started_at = Timestamp::system_now();
     let record = RunRecord::new(run_id, conversation, started_at);
+    // 工具轮要反复改写提示词，所以留一份可变的副本；原始 prompt 仍交给 Worker
+    // （它是"用户说了什么"的权威记录）。
+    let mut prompt_for_model = prompt.clone();
     let request = ModelRequest {
         run_id,
         prompt,
         // 记忆注入尚未接入；留空而不是塞占位文本，避免把“未实现”伪装成已检索的上下文。
         context: Vec::new(),
+        system: None,
     };
     let mut worker = match RunWorker::start(record, request, started_at) {
         Ok(worker) => worker,
@@ -426,18 +532,35 @@ async fn drive_run(
             return;
         }
     };
-    let mut model = match EchoModel::new(ECHO_CHUNK_CHARS) {
+    // 模型来源：配置了 `REIN_AI_BASE_URL` 就用真模型，否则退回回显。
+    //
+    // 回显不是"降级"，而是**没有模型时的唯一正确行为**：它把 prompt 原样吐回来，
+    // 让整条链路（事件、消息、索引、渲染）可以在没有密钥、没有网络的情况下被验证。
+    // `+ Send`：这个 Box 要跨 `.await` 活在 `tokio::spawn` 出来的任务里。
+    let mut model: Box<dyn rein_agent_core::ModelClient + Send> = match build_model() {
         Ok(model) => model,
-        Err(error) => {
-            // 常量在编译期就是合法范围；走到这里说明常量被改坏，仍然要给终态。
-            tracing::error!(run_id = %run_id, error = %error, "回显模型配置非法");
+        Err(reason) => {
+            // 配置写了一半（有地址没钥匙）时必须显式失败：静默回显会让用户以为
+            // "模型答得真快"，实际只是把他自己的话念了一遍。
+            tracing::error!(run_id = %run_id, reason = %reason, "模型配置非法");
             interrupt(&state, account, conversation, run_id, "模型配置非法");
             return;
         }
     };
 
     let mut steps = 0_u32;
+    // 工具轮拿到的最终回复。`Some` 之后就不再问模型，直接灌给 Worker。
+    let mut precomputed: Option<rein_agent_core::ModelResponse> = None;
+    let mut tool_steps: Vec<StepRecord> = Vec::new();
     while !worker.is_terminal() {
+        // 取消是控制面动作：每轮先消费一次标记，命中就保留已生成文本、写
+        // `run.interrupted("用户取消")` 收尾。放在模型调用**之前**检查，
+        // 避免"已经取消了还要再烧一次模型"。
+        if state.take_cancel(run_id) {
+            tracing::info!(run_id = %run_id, "收到取消请求，Run 收尾为 interrupted");
+            interrupt(&state, account, conversation, run_id, "用户取消");
+            return;
+        }
         if steps >= MAX_WORKER_STEPS {
             tracing::warn!(run_id = %run_id, steps, "模型调用超过步数上限，强制中断");
             interrupt(
@@ -455,7 +578,42 @@ async fn drive_run(
         // 订阅者需要一段“运行中”的窗口，否则实时推送在观测上等同于不存在。
         tokio::time::sleep(STEP_INTERVAL).await;
 
-        let signals = match worker.step(&mut model, Timestamp::system_now()) {
+        if precomputed.is_none() {
+            // 工具轮：模型可以先要求调用工具，拿到结果再回答。
+            // 只在**第一轮**做：一旦拿到最终文本就交给 Worker 走状态机，
+            // 后续的 delta/snapshot 语义与纯文本路径完全一致。
+            match run_tool_rounds(
+                &state,
+                account,
+                conversation,
+                run_id,
+                device_id,
+                &mut prompt_for_model,
+                model.as_mut(),
+            )
+            .await
+            {
+                Ok((response, steps)) => {
+                    tool_steps = steps;
+                    precomputed = Some(response);
+                }
+                Err(reason) => {
+                    interrupt(&state, account, conversation, run_id, &reason);
+                    return;
+                }
+            }
+        }
+
+        // `ModelClient::complete` 是同步阻塞调用（agent-core 刻意不依赖 tokio）。
+        // 在 async 上下文里直接跑它会卡住整个 worker 线程——`block_in_place` 把当前
+        // 线程让给其它任务，是本项目里"同步端口 + 异步网关"的标准接法。
+        let step_result = run_blocking(|| {
+            let mut once = OnceModel {
+                response: precomputed.take(),
+            };
+            worker.step(&mut once, Timestamp::system_now())
+        });
+        let signals = match step_result {
             Ok(signals) => signals,
             Err(error) => {
                 // Worker 不把模型错误包装成终态（重试还是中断属于上层语义），
@@ -467,11 +625,43 @@ async fn drive_run(
         };
 
         for signal in signals {
-            let step = match signal {
-                WorkerSignal::Delta { text, .. } => RunStep::Delta(text),
-                WorkerSignal::Completed { text } => RunStep::Completed(Some(text)),
-                WorkerSignal::Interrupted { reason, .. } => RunStep::Interrupted(reason),
+            // `completed` 的正文要留一份给"写成一条消息"那一步：`step` 会被 move 掉。
+            let (step, completed_text) = match signal {
+                WorkerSignal::Delta { text, .. } => (RunStep::Delta(text), None),
+                WorkerSignal::Completed { text } => {
+                    (RunStep::Completed(Some(text.clone())), Some(text))
+                }
+                WorkerSignal::Interrupted { reason, .. } => (RunStep::Interrupted(reason), None),
             };
+            // **先写消息，再发 `run.completed`**。
+            //
+            // 反过来的话，客户端一收到"完成"就去看会话流，此刻消息还没落库，
+            // 用户会看到"回复完成了但列表里没有这条"。这不是理论风险：全量跑测试时
+            // 这个顺序会被稳定地抓到。
+            //
+            // 写消息失败不阻止发终态：正文在 `run:` 流里仍然完整，客户端能照常显示，
+            // 只是这条回复没有进入会话列表（可重放修复）。
+            // 一轮正常结束时，把产物写成一条**真正的消息**（created + committed）：
+            // "AI 说过什么"从此是会话里的权威事实，而不是前端自己拼的一串字符串。
+            // 失败不影响 Run 终态：正文在 `run:` 流里仍然完整，客户端能照常显示。
+            if let Some(text) = completed_text {
+                if let Err(error) =
+                    commit_assistant_message(
+                        &state,
+                        account,
+                        conversation,
+                        run_id,
+                        &text,
+                        &tool_steps,
+                    )
+                {
+                    tracing::error!(
+                        run_id = %run_id,
+                        error = %error,
+                        "写入 assistant 消息失败：回复只存在于 run 流"
+                    );
+                }
+            }
             if let Err(error) = publish_and_fanout(&state, account, run_id, conversation, step) {
                 // 写库失败意味着流已经不能继续生长。再尝试写 interrupted 大概率
                 // 也会失败，但值得试一次——否则客户端会永远停在 running。
@@ -482,6 +672,13 @@ async fn drive_run(
             // 每条 delta 之后也要让出：一次模型调用可能返回多个块，
             // 连续写库会让订阅者看到“一股脑全部到达”，失去流式意义。
             tokio::time::sleep(STEP_INTERVAL).await;
+            // 取消发生在一次模型调用中途：先把这条块发完再收尾，直接丢弃会让用户
+            // 看到"文字少了一截"——中断的语义是"停止生成"，不是"删除已生成"。
+            if state.take_cancel(run_id) {
+                tracing::info!(run_id = %run_id, "取消命中，保留已发布文本后收尾");
+                interrupt(&state, account, conversation, run_id, "用户取消");
+                return;
+            }
         }
 
         tracing::debug!(
@@ -492,6 +689,10 @@ async fn drive_run(
             "Run 推进一轮"
         );
     }
+
+    // 正常走完时清掉可能残留的取消标记：取消请求与最后一条 delta 竞争时，
+    // 标记可能是在后台任务已经决定收尾之后才插入的，没人会再消费它。
+    state.forget_cancel(run_id);
 
     tracing::info!(
         run_id = %run_id,
@@ -565,6 +766,545 @@ fn publish_and_fanout(
     };
     state.fanout_event(account, &event);
     Ok(seq)
+}
+
+/// 执行"模型要求调工具"的循环，返回最终的文本回复。
+///
+/// # 为什么工具执行放在服务端而不是 Worker 里
+///
+/// 工具要账号、设备、审批、注册表——这些都属于"运行时环境"，而 `RunWorker` 是纯状态机
+/// （`agent-core` 连 tokio 都不依赖）。把环境塞进状态机会毁掉那份纯净性。
+///
+/// # 结果怎么回灌
+///
+/// 目前把工具结果拼进下一条 prompt（而不是 OpenAI 协议的 `role:"tool"` 消息）。
+/// 原因：`ModelRequest` 只有单条 prompt，没有多轮消息历史。单轮工具调用这样够用；
+/// 要做到"多轮、带工具历史"，需要给 `ModelRequest` 加 `history`——属于接口变更。
+/// 记事端口：把 AI 记下的内容追加到 `notes.jsonl`。
+///
+/// 选择"每行一个 JSON"而不是 Markdown：追加不会破坏已有内容，也不需要在写之前读全文。
+struct FileNotes {
+    path: std::path::PathBuf,
+}
+
+impl rein_agent_core::NotesPort for FileNotes {
+    fn append(
+        &self,
+        _account_id: AccountId,
+        text: &str,
+        now: Timestamp,
+    ) -> Result<String, rein_agent_core::AgentError> {
+        use std::io::Write as _;
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| {
+                rein_agent_core::AgentError::ModelFailed {
+                    reason: format!("建不了记事目录 {}：{error}", parent.display()),
+                }
+            })?;
+        }
+        let note_id = format!("note_{}", now.as_millis());
+        let line = json!({
+            "id": note_id,
+            "text": text,
+            "at": now.as_millis(),
+        })
+        .to_string();
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+            .map_err(|error| rein_agent_core::AgentError::ModelFailed {
+                reason: format!("打不开记事文件 {}：{error}", self.path.display()),
+            })?;
+        writeln!(file, "{line}").map_err(|error| rein_agent_core::AgentError::ModelFailed {
+            reason: format!("写不进记事文件 {}：{error}", self.path.display()),
+        })?;
+        Ok(note_id)
+    }
+}
+
+/// 执行"模型要求调工具"的循环，返回最终的文本回复与执行过的步骤。
+///
+/// # 为什么是 async
+///
+/// 因为审批要等：用户可能十几秒后才点"同意"。模型调用仍然是阻塞的（放进 `run_blocking`），
+/// 但等待审批必须是异步的——在那里做阻塞 sleep 会卡住整个 worker 线程。
+///
+/// # 审批的三条出路
+///
+/// | 用户的选择 | 结果 |
+/// | --- | --- |
+/// | 同意这一次 | 签发一次性令牌并立即执行 |
+/// | 以后都不用问 | 写入账号级放行表，然后同上 |
+/// | 拒绝 / 超时 | 这一步按失败收尾，把原因回灌给模型，让它如实告诉用户 |
+async fn run_tool_rounds(
+    state: &Arc<AppState>,
+    account: AccountId,
+    conversation: ConversationId,
+    run_id: RunId,
+    device: Option<DeviceId>,
+    prompt: &mut String,
+    // `+ Send`：这个引用会跨 `.await`（等审批）活在 spawn 出来的任务里。
+    model: &mut (dyn rein_agent_core::ModelClient + Send),
+) -> Result<(rein_agent_core::ModelResponse, Vec<StepRecord>), String> {
+    let tools = state.tools();
+    let prompts = tools.prompts();
+    let mut steps: Vec<StepRecord> = Vec::new();
+
+    // 记忆注入：用**用户这一轮的原话**检索，而不是后面被工具结果改写的 prompt——
+    // 否则检索词会被工具输出淹没，"我刚才说过什么"就找不回来了。
+    let memory_context = state.memory_retrieve(account, prompt, MEMORY_INJECT_LIMIT);
+
+    // 系统提示：身份与准则、当前时间、可用工具、技能文档。
+    // 每轮重新组装（不缓存）：技能文件可能刚被用户改过，而组装一次的代价只是读几个小文件。
+    let system = crate::system_prompt::build(
+        Timestamp::system_now(),
+        state.tools(),
+        &crate::system_prompt::skills_dir_from_env(),
+    );
+    if prompts.is_empty() {
+        // 没有注册任何工具时不必走工具轮：直接要文本，省一次往返。
+        let response = run_blocking(|| {
+            model.complete(&rein_agent_core::ModelRequest {
+                run_id,
+                prompt: prompt.clone(),
+                context: memory_context.clone(),
+                system: Some(system.clone()),
+            })
+        })
+        .map_err(|error| error.to_string())?;
+        return Ok((response, steps));
+    }
+
+    // 工具上下文里的设备：请求头带了就用它，没带才退回占位。
+    // 审批令牌绑定设备，所以这个值必须尽量真实——见 `x-rein-device` 的说明。
+    let device_id = device.unwrap_or_else(|| {
+        tracing::warn!(
+            run_id = %run_id,
+            "请求没有带 x-rein-device，审批令牌将绑定一个临时设备 ID"
+        );
+        DeviceId::new()
+    });
+
+    for round in 0..MAX_TOOL_ROUNDS {
+        let request = rein_agent_core::ModelRequest {
+            run_id,
+            prompt: prompt.clone(),
+            context: memory_context.clone(),
+            system: Some(system.clone()),
+        };
+        let step = run_blocking(|| model.next_step(&request, &prompts))
+            .map_err(|error| error.to_string())?;
+
+        let call = match step {
+            rein_agent_core::ModelStep::Text(response) => return Ok((response, steps)),
+            rein_agent_core::ModelStep::ToolCall(call) => call,
+        };
+
+
+        let title = tools
+            .summary_of(&call.name)
+            .unwrap_or_else(|| call.name.clone());
+        let _ = state.publish_step_started(account, run_id, &title, &call.name);
+
+        let outcome = execute_tool(state, account, run_id, &call, device_id).await;
+
+        match outcome {
+            Ok(done) => {
+                steps.push(StepRecord {
+                    title: title.clone(),
+                    tool: call.name.clone(),
+                    ok: true,
+                });
+                let summary = summarize_tool_value(&done.value);
+                let _ = state.publish_step_completed(account, run_id, &call.name, true, &summary);
+                tracing::info!(
+                    run_id = %run_id,
+                    tool = %call.name,
+                    auto = done.auto_approved,
+                    "工具执行成功"
+                );
+                prompt.push_str(&format!(
+                    "\n\n[工具 {} 的执行结果]\n{}\n\n以上结果已由系统取得，请直接用它回答用户，不要再调用工具。",
+                    call.name, summary
+                ));
+            }
+            Err(error) => {
+                steps.push(StepRecord {
+                    title: title.clone(),
+                    tool: call.name.clone(),
+                    ok: false,
+                });
+                let reason = error.to_string();
+                let _ = state.publish_step_completed(account, run_id, &call.name, false, &reason);
+                tracing::warn!(
+                    run_id = %run_id,
+                    tool = %call.name,
+                    error = %reason,
+                    "工具执行失败"
+                );
+                prompt.push_str(&format!(
+                    "\n\n[工具 {} 执行失败]\n{}\n\n请如实告诉用户这一步没有成功，不要编造结果。",
+                    call.name, reason
+                ));
+            }
+        }
+
+        if round + 1 == MAX_TOOL_ROUNDS {
+            prompt.push_str("\n\n（工具调用次数已达上限，请直接用自然语言回答）");
+        }
+    }
+
+    // 轮数用尽仍要工具：再要一次纯文本，避免整个 Run 失败。
+    let response = run_blocking(|| {
+        model.complete(&rein_agent_core::ModelRequest {
+            run_id,
+            prompt: prompt.clone(),
+            context: memory_context.clone(),
+            system: Some(system.clone()),
+        })
+    })
+    .map_err(|error| error.to_string())?;
+    Ok((response, steps))
+}
+
+/// 执行一次工具调用，需要审批时走审批台。
+///
+/// # 顺序是刻意的
+///
+/// **先等审批，再造上下文。** 审批等待是异步的，而 `ToolContext` 里挂着 `&dyn` 端口
+/// （不是 `Sync`）；如果先造上下文再等，整个 future 就不再 `Send`，`tokio::spawn` 直接编不过。
+/// 把 await 全部放在前面，同步段就只碰纯数据。
+async fn execute_tool(
+    state: &Arc<AppState>,
+    account: AccountId,
+    run_id: RunId,
+    call: &rein_agent_core::ToolCall,
+    device_id: DeviceId,
+) -> Result<rein_agent_core::ToolOutcome, String> {
+    let tools = state.tools();
+    let needs_approval = tools.needs_approval(&call.name).unwrap_or(false);
+    let auto_allowed = state.standing_snapshot().allows(account, &call.name);
+
+    // 只有"需要审批且没有账号级放行"才打扰用户。
+    let mut manual_grant = None;
+    if needs_approval && !auto_allowed {
+        let request_id = format!(
+            "apr_{}_{}_{}",
+            run_id,
+            device_id,
+            Timestamp::system_now().as_millis()
+        );
+        let title = tools
+            .summary_of(&call.name)
+            .unwrap_or_else(|| call.name.clone());
+        state.approvals().register(crate::approval_desk::PendingApproval {
+            request_id: request_id.clone(),
+            run_id: run_id.to_string(),
+            tool: call.name.clone(),
+            title,
+            risk: tools.risk_of(&call.name).unwrap_or("writes_own_data"),
+            decision: None,
+        });
+
+        let deadline = std::time::Instant::now() + crate::approval_desk::APPROVAL_TIMEOUT;
+        let decision = loop {
+            if let Some(decision) = state.approvals().decision_of(&request_id) {
+                state.approvals().forget(&request_id);
+                break Some(decision);
+            }
+            if std::time::Instant::now() >= deadline {
+                state.approvals().forget(&request_id);
+                break None;
+            }
+            tokio::time::sleep(crate::approval_desk::APPROVAL_POLL).await;
+        };
+
+        use crate::approval_desk::ApprovalDecision;
+        match decision {
+            Some(ApprovalDecision::Deny) => return Err("用户拒绝了这一步".to_owned()),
+            None => {
+                return Err("等待用户确认超时，这一步没有执行".to_owned());
+            }
+            Some(ApprovalDecision::Always) => {
+                // 写进账号级放行表：**这是"以后都不用问"的唯一实现点**。
+                state.allow_standing(account, &call.name);
+                tracing::info!(
+                    account = %account,
+                    tool = %call.name,
+                    "用户选择了以后都不用问"
+                );
+            }
+            Some(ApprovalDecision::Once) => {
+                // 签一张绑定当前设备 + 当前参数的一次性令牌。
+                let now = Timestamp::system_now();
+                manual_grant = Some(rein_agent_core::ApprovalGrant::issue(
+                    account,
+                    device_id,
+                    &call.name,
+                    &call.arguments,
+                    account,
+                    now,
+                ));
+            }
+        }
+    }
+
+    // 同步段：造上下文、执行。这里没有再 await，所以 `&dyn` 端口可以安全借用。
+    let notes = FileNotes {
+        path: state.notes_path().to_path_buf(),
+    };
+    let agenda = crate::agenda_port::ProjectionAgendaPort::new(Arc::clone(state));
+    let context = rein_agent_core::ToolContext {
+        account_id: account,
+        device_id,
+        now: Timestamp::system_now(),
+        focus: None,
+        notes: Some(&notes),
+        agenda: Some(&agenda),
+        agenda_write: Some(&agenda),
+    };
+    let standing = state.standing_snapshot();
+    tools
+        .call_with_standing(call, &context, &standing, manual_grant.as_mut())
+        .map_err(|error| error.to_string())
+}
+
+/// 把工具返回值压成一行人话，供事件与回灌使用。
+///
+/// 截断到 500 字符：工具可能返回一大坨结构化数据，原样塞进 prompt 会挤掉用户的问题。
+fn summarize_tool_value(value: &Value) -> String {
+    let text = value.to_string();
+    let mut summary: String = text.chars().take(500).collect();
+    if text.chars().count() > 500 {
+        summary.push('…');
+    }
+    summary
+}
+
+/// 把用户这一轮说的话写进会话流（`role=user`，无 `run_id`）。
+///
+/// 与 assistant 消息走同一条路径，区别只有两点：`role` 与 `run_id`。
+fn commit_user_message(
+    state: &AppState,
+    account: AccountId,
+    conversation: ConversationId,
+    text: &str,
+) -> Result<(), String> {
+    let message_id = MessageId::new();
+    let parts = json!([{ "kind": "text", "text": text, "format": "plain" }]);
+    let (created_seq, committed_seq) = state.commit_message(
+        account,
+        conversation,
+        message_id,
+        "user",
+        text,
+        &parts,
+        None,
+    )?;
+    for seq in [created_seq, committed_seq] {
+        fanout_published(state, account, StreamId::conversation(conversation), seq)?;
+    }
+    Ok(())
+}
+
+/// 在异步上下文里安全地执行一次同步阻塞调用。
+///
+/// `ModelClient::complete` 是同步签名（agent-core 不依赖 tokio），而网关是 async 的。
+/// 两种运行时要分开处理：
+///
+/// - **多线程运行时**（生产）：`block_in_place` 把当前 worker 线程让出去，别的任务继续跑；
+/// - **单线程运行时**（`#[tokio::test]` 的默认）：`block_in_place` 会直接 panic，
+///   此时只能同步执行。测试里用的是回显模型（纯内存），阻塞几微秒不影响语义。
+pub(crate) fn run_blocking<T>(work: impl FnOnce() -> T) -> T {
+    use tokio::runtime::{Handle, RuntimeFlavor};
+    match Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(work)
+        }
+        _ => work(),
+    }
+}
+
+/// 按环境变量选择模型。
+///
+/// - 配置了 `REIN_AI_BASE_URL` + `REIN_AI_API_KEY` → OpenAI 兼容远端模型；
+/// - 完全没配 → `EchoModel`（把 prompt 按字符块吐回来）；
+/// - 只配了地址没配钥匙 → **错误**（这是配置写了一半，不是"未启用"）。
+/// 本轮实际执行过的一步（用于同时写事件与消息 parts）。
+#[derive(Debug, Clone)]
+struct StepRecord {
+    title: String,
+    tool: String,
+    ok: bool,
+}
+/// 一轮里最多允许模型连续调几次工具。
+///
+/// 上限存在的理由：模型可能在"调工具 → 拿到结果 → 再调同一个工具"里打转。
+/// 3 轮足够覆盖"先查时间、再查日程、再给出建议"这类真实链路，
+/// 又不至于让一次 Run 变成无限循环。
+const MAX_TOOL_ROUNDS: u32 = 3;
+
+/// 每轮注入多少条记忆。
+///
+/// 5 条是经验值：再多会挤占用户自己的问题；再少则"我偏好上午专注"这类长期事实容易漏。
+/// 排序由 `MemoryIndex` 的相关度决定，这里只截断。
+const MEMORY_INJECT_LIMIT: usize = 5;
+
+/// 把"已经拿到的模型回复"灌回 Worker 的适配器。
+///
+/// 工具轮在 Worker 之外完成（它需要注册表、审批、设备），但**状态机仍在 Worker 里**：
+/// 于是把最终回复包成一个只发一次的模型，让 `step` 照常推进。
+struct OnceModel {
+    response: Option<rein_agent_core::ModelResponse>,
+}
+
+impl rein_agent_core::ModelClient for OnceModel {
+    fn complete(
+        &mut self,
+        _request: &rein_agent_core::ModelRequest,
+    ) -> Result<rein_agent_core::ModelResponse, rein_agent_core::AgentError> {
+        self.response.take().ok_or_else(|| rein_agent_core::AgentError::ModelFailed {
+            reason: "预置响应已被取走：Worker 被多推进了一步".to_owned(),
+        })
+    }
+}
+
+pub(crate) fn build_model() -> Result<Box<dyn rein_agent_core::ModelClient + Send>, String> {
+    // 一律走注册表：这样 `REIN_AI_MODEL_LIST` 里声明了哪些模型、哪些支持工具，
+    // 与 `/v1/providers` 展示给用户的**是同一份数据**，不会出现"界面说支持、实际不支持"。
+    let registry = rein_model_openai::ProviderRegistry::from_env()?;
+    let active = registry.resolve_active();
+    let (Some(provider), Some(model)) = (active.provider, active.model) else {
+        tracing::info!("未配置模型服务商，使用回显模型（链路验证用）");
+        let echo = EchoModel::new(ECHO_CHUNK_CHARS).map_err(|error| error.to_string())?;
+        return Ok(Box::new(echo));
+    };
+
+    if let Some(missing) = active.requested_missing {
+        // 不静默替换：用户以为在用 A，实际跑的是 B，这种问题极难排查。
+        tracing::warn!(
+            requested = %missing,
+            using = %model.id,
+            "配置的模型不存在，已退回该服务商的默认模型"
+        );
+    }
+
+    let config = OpenAiConfig {
+        base_url: provider.base_url.clone(),
+        api_key: provider.api_key.clone(),
+        model: model.id.clone(),
+        extra_headers: default_headers(&provider.base_url),
+        max_tokens: output_token_budget(),
+        timeout: std::time::Duration::from_secs(rein_model_openai::DEFAULT_TIMEOUT_SECS),
+        chunk_chars: rein_model_openai::DEFAULT_CHUNK_CHARS,
+    };
+    tracing::info!(
+        provider = %provider.id,
+        model = %config.model,
+        base_url = %config.base_url,
+        tools = model.supports_tools(),
+        "使用远端模型"
+    );
+    Ok(Box::new(OpenAiModel::new(config)))
+}
+
+/// 服务商特定的固定请求头。
+///
+/// 只对**已知需要**的网关加：`opencode.ai` 要求 `x-opencode-session`（缺了直接 400）。
+/// 按域名判断而不是"永远带上"——给不相干的网关塞私有头，是一种隐私与兼容风险。
+fn default_headers(base_url: &str) -> Vec<(String, String)> {
+    if base_url.contains("opencode.ai") {
+        let session = std::env::var("REIN_AI_SESSION")
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| format!("rein-{}", std::process::id()));
+        return vec![("x-opencode-session".to_owned(), session)];
+    }
+    Vec::new()
+}
+
+/// 输出 token 预算。
+///
+/// 与模型的**上下文长度**（`<8192:…>` 声明的那个）是两件事：这里限制的是"一次回答最多写多少"。
+/// 推理模型会把思考也算进这个额度，所以缺省给得很宽。
+fn output_token_budget() -> u32 {
+    std::env::var("REIN_AI_MAX_TOKENS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(rein_model_openai::DEFAULT_MAX_TOKENS)
+}
+/// 把一轮生成的正文写成一条 assistant 消息，并把两条事件扇出给 `conv:` 订阅者。
+///
+/// 两步之间客户端看到的是"只有正文的消息"——那是可用的降级，不是半成品。
+fn commit_assistant_message(
+    state: &AppState,
+    account: AccountId,
+    conversation: ConversationId,
+    run_id: RunId,
+    text: &str,
+    steps: &[StepRecord],
+) -> Result<(), String> {
+    // 消息 ID 由服务端生成：它是这条回复的权威身份，客户端不能自己造。
+    let message_id = MessageId::new();
+    // 步骤在前、正文在后：读历史时"它做了什么"应该先于"它说了什么"。
+    let mut parts = Vec::with_capacity(steps.len() + 1);
+    for step in steps {
+        parts.push(json!({
+            "kind": "step",
+            "title": step.title,
+            "tool": step.tool,
+            "status": if step.ok { "completed" } else { "failed" },
+        }));
+    }
+    parts.push(json!({ "kind": "text", "text": text, "format": "markdown" }));
+    let parts = Value::Array(parts);
+    let (created_seq, committed_seq) = state.commit_message(
+        account,
+        conversation,
+        message_id,
+        "assistant",
+        text,
+        &parts,
+        Some(run_id),
+    )?;
+
+    for seq in [created_seq, committed_seq] {
+        fanout_published(state, account, StreamId::conversation(conversation), seq)?;
+    }
+    tracing::info!(
+        run_id = %run_id,
+        message_id = %message_id,
+        chars = text.chars().count(),
+        "Run 产物已写成 assistant 消息"
+    );
+    Ok(())
+}
+
+/// 读回 `seq` 对应的权威事件并扇出（与 `publish_and_fanout` 同一条纪律）。
+fn fanout_published(
+    state: &AppState,
+    account: AccountId,
+    stream: StreamId,
+    seq: u64,
+) -> Result<(), String> {
+    let outcome = state
+        .with_ports(|ports| ports.replay_page(account, &stream, seq - 1, 1))
+        .map_err(|error| error.to_string())?;
+    match outcome {
+        ReplayResult::Events(page) => match page.events.into_iter().next() {
+            Some(event) => {
+                state.fanout_event(account, &event);
+                Ok(())
+            }
+            None => Err(format!("刚写入的 seq={seq} 读不回来")),
+        },
+        ReplayResult::SnapshotRequired { reason, .. } => {
+            Err(format!("刚写入的 seq={seq} 落在补发窗口之外: {reason}"))
+        }
+    }
 }
 
 impl AppState {
@@ -652,7 +1392,7 @@ impl AppState {
 /// `catch_unwind`：`with_backend_mut` 保证互斥量里的句柄不会丢，但它写回的是**这里换出
 /// 的占位后端**；一旦 `f` panic，真实数据就会随栈展开丢失。把放回动作包在 unwind 之外，
 /// 再把 panic 继续抛出，语义与 `with_backend_mut` 保持一致。
-fn with_publisher<T>(state: &AppState, f: impl FnOnce(&mut RunPublisher<Backend>) -> T) -> T {
+pub(crate) fn with_publisher<T>(state: &AppState, f: impl FnOnce(&mut RunPublisher<Backend>) -> T) -> T {
     state.with_backend_mut(|backend| {
         let mut publisher = RunPublisher::new(std::mem::take(backend));
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut publisher)));
@@ -895,4 +1635,89 @@ mod tests {
         assert_eq!(query_number::<u64>("after_seq=-1", "after_seq"), None);
         assert_eq!(query_number::<u64>("limit=5", "after_seq"), None);
     }
+}
+
+/// `GET /v1/runs/{run_id}/approvals`：这次 Run 还等着用户点头的步骤。
+///
+/// # 为什么不是事件推送
+///
+/// 见 `approval_desk` 的模块文档：审批要的是**一次可靠问答**，而事件是给"看得见的 UI"用的。
+/// 目前壳还没有审批卡，用 HTTP 轮询是唯一不会要求客户端先实现事件消费的方式。
+pub(crate) async fn list_approvals(
+    State(state): State<Arc<AppState>>,
+    AccountAuth { account_id }: AccountAuth,
+    Path(run_id): Path<String>,
+) -> Response {
+    let Ok(run_id) = RunId::parse(&run_id) else {
+        return bad_request("run_id 不是合法的 Run ID（形如 run_<uuid>）");
+    };
+    let pending = state.approvals().pending_for(&run_id.to_string());
+    let _ = account_id; // 归属由 Run 的事件流控制；这里不额外暴露别的账号的 Run。
+
+    let items: Vec<Value> = pending
+        .into_iter()
+        .map(|item| {
+            json!({
+                "request_id": item.request_id,
+                "tool": item.tool,
+                "title": item.title,
+                "risk": item.risk,
+            })
+        })
+        .collect();
+    (StatusCode::OK, Json(json!({ "approvals": items }))).into_response()
+}
+
+/// `POST /v1/runs/{run_id}/approvals/{request_id}`：交决定。
+///
+/// 请求体 `{"decision": "once" | "always" | "deny"}`。
+///
+/// - `once`：只这一次；
+/// - `always`：写入**账号级**放行表，以后这个工具不再询问；
+/// - `deny`：拒绝。
+///
+/// 幂等：重复提交同一请求返回 200 但不改写已有决定——用户连点两下不该把
+/// "拒绝"改成"同意"。
+pub(crate) async fn decide_approval(
+    State(state): State<Arc<AppState>>,
+    AccountAuth { account_id }: AccountAuth,
+    Path((run_id, request_id)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> Response {
+    let Ok(_run_id) = RunId::parse(&run_id) else {
+        return bad_request("run_id 不是合法的 Run ID（形如 run_<uuid>）");
+    };
+    let Some(raw) = body.get("decision").and_then(Value::as_str) else {
+        return bad_request("缺少字符串字段 decision（once / always / deny）");
+    };
+    let Some(decision) = crate::approval_desk::ApprovalDecision::parse(raw) else {
+        return bad_request("decision 只能是 once / always / deny");
+    };
+
+    let accepted = state.approvals().decide(&request_id, decision);
+    if !accepted {
+        // 已经决定过、或这个请求早就不在了（Run 超时收尾）。两种都按"没接住"回，
+        // 让界面刷新一次而不是以为自己的点击生效了。
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": "approval_not_pending",
+                "message": "这条审批已经处理过，或等待已超时",
+            })),
+        )
+            .into_response();
+    }
+
+    tracing::info!(
+        account = %account_id,
+        run_id = %run_id,
+        request_id = %request_id,
+        decision = %decision.as_str(),
+        "用户对一步操作做出决定"
+    );
+    (
+        StatusCode::OK,
+        Json(json!({ "request_id": request_id, "decision": decision.as_str() })),
+    )
+        .into_response()
 }

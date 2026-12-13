@@ -27,6 +27,11 @@ const ALLOWED = {
     deps: ["serde", "serde_json", "thiserror", "uuid"],
     dev: [],
   },
+  // 只依赖领域类型与错误；GPS/地图/平台能力都不在这里。
+  "rein-run-engine": {
+    deps: ["rein-domain", "thiserror"],
+    dev: [],
+  },
   "rein-protocol": {
     deps: ["rein-domain", "serde", "serde_json", "thiserror"],
     dev: [],
@@ -73,6 +78,12 @@ const ALLOWED = {
   },
   "rein-agent-core": {
     deps: ["rein-domain", "serde", "serde_json", "sha2", "thiserror"],
+    dev: [],
+  },
+  // 模型接入层：只依赖"智能体的端口"，不依赖存储/协议/服务端。
+  // 它必须能被服务端替换掉（换成其它供应商或本地模型），所以不能反过来依赖服务端。
+  "rein-model-openai": {
+    deps: ["rein-agent-core", "rein-domain", "serde", "serde_json", "thiserror", "ureq"],
     dev: [],
   },
   "rein-server-core": {
@@ -147,6 +158,8 @@ const ALLOWED = {
   "rein-server": {
     deps: [
       "rein-agent-core",
+      // Run 的模型来源：配置了远端模型就用它，否则回显。
+      "rein-model-openai",
       "rein-domain",
       "rein-identity",
       "rein-protocol",
@@ -164,6 +177,9 @@ const ALLOWED = {
       "http-body-util",
       "tracing",
       "tracing-subscriber",
+    
+      // 路由体直接 Deserialize 请求载荷；不需要为它单独造一层 DTO 模块。
+      "serde",
     ],
     dev: ["http-body-util", "serde_json", "tokio", "tower"],
   },

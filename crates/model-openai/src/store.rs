@@ -1,0 +1,354 @@
+//! 服务商配置的持久化。
+//!
+//! # 为什么需要一层 `SecretStore`，而不是直接写文件
+//!
+//! 密钥落在哪儿是个会反复变的问题：今天写 JSON（够用、可读、可手改），明天想换成
+//! 系统凭据库（Windows Credential Manager / macOS Keychain）。如果业务代码直接
+//! `fs::write`，换实现时要把调用方全改一遍。
+//!
+//! 所以这里只有两件事：`load` 与 `save`。当前实现是 [`JsonFileStore`]，它不是"最安全的"，
+//! 但它**把安全边界写清楚了**（见下），换实现时上层一行不动。
+//!
+//! # 安全边界（必须知道）
+//!
+//! - 文件里是**明文密钥**。Unix 下写入时设为 `0600`（仅属主可读写）；
+//!   Windows 下依赖目录 ACL，本模块不做额外加固。
+//! - 文件路径可由 `REIN_CONFIG_DIR` 指定，缺省 `./.rein/providers.json`。
+//!   **不要**把它放进会被同步/提交的目录（仓库的 `.gitignore` 已排除 `.rein/`）。
+//! - 环境变量里的密钥**不写回文件**：环境变量是覆盖层，写回会把"临时覆盖"变成永久配置。
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+/// 文件格式版本。改结构时递增，`load` 遇到不认识的版本要拒绝而不是猜。
+pub const CONFIG_VERSION: u32 = 1;
+
+/// 文件里保存的一个服务商。
+///
+/// 存的是**列表语法原文**而不是解析后的模型数组：文件因此保持人可读、可手改，
+/// 且"语法"始终是唯一事实来源——不会出现"文件里的模型和能力跟解析结果不一致"。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredProvider {
+    /// 标识（小写）。
+    pub id: String,
+    /// 显示名。
+    pub name: String,
+    /// API 基址，不含 `/chat/completions`。
+    pub base_url: String,
+    /// 明文密钥。见模块文档的安全边界。
+    #[serde(default)]
+    pub api_key: String,
+    /// 模型列表语法，例如 `-all,+gpt-4o=GPT-4o<128000:fc>`。
+    #[serde(default)]
+    pub model_list: String,
+    /// 是否启用。
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+}
+
+fn default_enabled() -> bool {
+    true
+}
+
+/// 整个配置文件。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredConfig {
+    /// 格式版本。
+    pub version: u32,
+    /// 服务商列表。
+    #[serde(default)]
+    pub providers: Vec<StoredProvider>,
+    /// 当前使用的模型 ID。
+    #[serde(default)]
+    pub active_model: Option<String>,
+    /// 账号级「以后都不用问」。
+    ///
+    /// 与模型配置放在同一个文件里，因为它们是同一件事的两半：
+    /// "这个 AI 能做什么"（模型 + 工具）与"它做这些事要不要问我"。
+    #[serde(default)]
+    pub standing: Vec<StoredStanding>,
+}
+
+/// 一条"以后都不用问"。
+///
+/// `account_id` 存字符串而不是强类型：这个文件是跨版本的，新版本可能认识旧版本不认识的
+/// 账号格式，读写时不该因此整份失败。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredStanding {
+    /// 所属账号。
+    pub account_id: String,
+    /// 被放行的工具名。
+    pub tool_name: String,
+    /// 建立时刻（Unix 毫秒）。
+    pub created_at_ms: i64,
+    /// 撤销时刻；`None` 表示有效。
+    #[serde(default)]
+    pub revoked_at_ms: Option<i64>,
+}
+
+impl StoredConfig {
+    /// 某账号下**有效**的放行工具名。
+    #[must_use]
+    pub fn active_standing(&self, account_id: &str) -> Vec<&StoredStanding> {
+        self.standing
+            .iter()
+            .filter(|item| item.account_id == account_id && item.revoked_at_ms.is_none())
+            .collect()
+    }
+
+    /// 建立或刷新一条放行（幂等：同一账号+工具只保留一条）。
+    pub fn allow_standing(&mut self, account_id: &str, tool_name: &str, now_ms: i64) {
+        match self.standing.iter_mut().find(|item| {
+            item.account_id == account_id && item.tool_name == tool_name
+        }) {
+            Some(existing) => {
+                existing.revoked_at_ms = None;
+                existing.created_at_ms = now_ms;
+            }
+            None => self.standing.push(StoredStanding {
+                account_id: account_id.to_owned(),
+                tool_name: tool_name.to_owned(),
+                created_at_ms: now_ms,
+                revoked_at_ms: None,
+            }),
+        }
+    }
+
+    /// 撤销一条放行。返回是否命中了有效条目。
+    pub fn revoke_standing(&mut self, account_id: &str, tool_name: &str, now_ms: i64) -> bool {
+        match self.standing.iter_mut().find(|item| {
+            item.account_id == account_id && item.tool_name == tool_name && item.revoked_at_ms.is_none()
+        }) {
+            Some(existing) => {
+                existing.revoked_at_ms = Some(now_ms);
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+impl Default for StoredConfig {
+    fn default() -> Self {
+        Self {
+            version: CONFIG_VERSION,
+            providers: Vec::new(),
+            active_model: None,
+            standing: Vec::new(),
+        }
+    }
+}
+
+/// 配置的读写口子。
+///
+/// # Errors
+///
+/// 实现方在"读不出来/写不进去"时返回人话错误。**不要**把 IO 错误直接 Debug 出去：
+/// 界面要显示它，用户看不懂 `Os { code: 5, kind: PermissionDenied }`。
+pub trait SecretStore {
+    /// 读取配置。文件不存在时返回 `Ok(None)`（不是错误）。
+    fn load(&self) -> Result<Option<StoredConfig>, String>;
+    /// 写入配置（应尽量原子：先写临时文件再替换）。
+    fn save(&self, config: &StoredConfig) -> Result<(), String>;
+    /// 配置文件路径（给界面显示"配置存在哪"，属于准则 A 的一部分）。
+    fn location(&self) -> String;
+}
+
+/// 落成 JSON 文件的实现。
+#[derive(Debug, Clone)]
+pub struct JsonFileStore {
+    path: PathBuf,
+}
+
+impl JsonFileStore {
+    /// 用给定路径构造。
+    #[must_use]
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into() }
+    }
+
+    /// 按环境变量决定路径。
+    ///
+    /// - `REIN_CONFIG_DIR`：目录，缺省 `./.rein`
+    /// - 文件固定叫 `providers.json`
+    #[must_use]
+    pub fn from_env() -> Self {
+        let dir = std::env::var("REIN_CONFIG_DIR")
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| ".rein".to_owned());
+        Self::new(Path::new(&dir).join("providers.json"))
+    }
+
+    /// 文件路径。
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl SecretStore for JsonFileStore {
+    fn load(&self) -> Result<Option<StoredConfig>, String> {
+        let raw = match std::fs::read_to_string(&self.path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                return Err(format!(
+                    "读不到配置文件 {}：{error}",
+                    self.path.display()
+                ));
+            }
+        };
+        let parsed: StoredConfig = serde_json::from_str(&raw).map_err(|error| {
+            // 不静默当成空配置：那会让用户"保存过的服务商全没了"，而且看不出原因。
+            format!(
+                "配置文件 {} 格式不对（{error}）。修好它，或删掉重建。",
+                self.path.display()
+            )
+        })?;
+        if parsed.version != CONFIG_VERSION {
+            return Err(format!(
+                "配置文件版本是 {}，本程序只认识 {}。请升级程序或手动迁移。",
+                parsed.version, CONFIG_VERSION
+            ));
+        }
+        Ok(Some(parsed))
+    }
+
+    fn save(&self, config: &StoredConfig) -> Result<(), String> {
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("建不了配置目录 {}：{error}", parent.display()))?;
+        }
+        let json = serde_json::to_string_pretty(config)
+            .map_err(|error| format!("配置序列化失败：{error}"))?;
+
+        // 原子替换：先写临时文件再 rename。直接覆写时进程被杀会留下半个文件，
+        // 下次启动就读不出来（而且是"看起来存在、其实坏了"）。
+        let temp = self.path.with_extension("json.tmp");
+        write_secret_file(&temp, &json)?;
+        std::fs::rename(&temp, &self.path)
+            .map_err(|error| format!("写不了配置文件 {}：{error}", self.path.display()))?;
+        Ok(())
+    }
+
+    fn location(&self) -> String {
+        self.path.display().to_string()
+    }
+}
+
+/// 写文件，并在 Unix 下收紧权限。
+///
+/// Windows 没有 "0600" 这种位语义；它的保护来自目录 ACL。这里不假装加固，
+/// 而是把这个事实写在模块文档里。
+fn write_secret_file(path: &Path, contents: &str) -> Result<(), String> {
+    // 先以保守权限创建（unix），再写入。
+    #[cfg(unix)]
+    {
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)
+            .map_err(|error| format!("写不了 {}：{error}", path.display()))?;
+        file.write_all(contents.as_bytes())
+            .map_err(|error| format!("写不了 {}：{error}", path.display()))?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(path, contents).map_err(|error| format!("写不了 {}：{error}", path.display()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "rein-providers-{tag}-{}-{}",
+            std::process::id(),
+            // 文件名里不能有冒号（Windows），用毫秒即可。
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("临时目录");
+        dir
+    }
+
+    fn sample() -> StoredConfig {
+        StoredConfig {
+            version: CONFIG_VERSION,
+            providers: vec![StoredProvider {
+                id: "opencode".to_owned(),
+                name: "OpenCode".to_owned(),
+                base_url: "https://opencode.ai/inference/go/openai/v1".to_owned(),
+                api_key: "oc_sk_test".to_owned(),
+                model_list: "-all,+deepseek-v4.1-flash=DeepSeek V4 Flash<1048576:fc>".to_owned(),
+                enabled: true,
+            }],
+            active_model: Some("deepseek-v4.1-flash".to_owned()),
+            standing: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn missing_file_is_not_an_error() {
+        let store = JsonFileStore::new(temp_dir("missing").join("providers.json"));
+        assert!(matches!(store.load(), Ok(None)));
+    }
+
+    #[test]
+    fn round_trip_through_disk() {
+        let store = JsonFileStore::new(temp_dir("roundtrip").join("providers.json"));
+        store.save(&sample()).expect("保存应当成功");
+        let loaded = store.load().expect("读回应当成功").expect("文件应存在");
+        assert_eq!(loaded, sample());
+    }
+
+    #[test]
+    fn save_is_atomic_and_leaves_no_temp_file() {
+        let dir = temp_dir("atomic");
+        let store = JsonFileStore::new(dir.join("providers.json"));
+        store.save(&sample()).unwrap();
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "不许留下临时文件: {leftovers:?}");
+    }
+
+    #[test]
+    fn corrupt_file_reports_instead_of_silently_resetting() {
+        let dir = temp_dir("corrupt");
+        let path = dir.join("providers.json");
+        std::fs::write(&path, "{ not json").unwrap();
+        let store = JsonFileStore::new(&path);
+        let error = store.load().expect_err("坏文件必须报错");
+        assert!(error.contains("格式不对"), "{error}");
+        assert!(
+            error.contains(&path.display().to_string()),
+            "错误里必须有路径，否则用户找不到它: {error}"
+        );
+    }
+
+    #[test]
+    fn unknown_version_is_refused() {
+        let dir = temp_dir("version");
+        let path = dir.join("providers.json");
+        std::fs::write(&path, r#"{"version": 99, "providers": []}"#).unwrap();
+        let store = JsonFileStore::new(&path);
+        let error = store.load().expect_err("版本不认识必须拒绝");
+        assert!(error.contains("99"), "{error}");
+    }
+}

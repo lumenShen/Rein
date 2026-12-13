@@ -34,6 +34,7 @@ fn request() -> ModelRequest {
         run_id: RunId::new(),
         prompt: "帮我总结今天的日程".to_owned(),
         context: Vec::new(),
+        system: None,
     }
 }
 

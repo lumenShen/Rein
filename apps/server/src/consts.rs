@@ -15,12 +15,27 @@ pub const SERVICE_NAME: &str = "rein-server";
 /// [`auth::TICKET_AUTH_MODE`]。
 pub const INSECURE_DEV_AUTH_MODE: &str = "insecure-dev";
 
-/// `/v1/protocol` 的 `features.ai_runs` 取值（启动摘要也用同一个常量）。
+/// `/v1/protocol` 的 `features.ai_runs`：**这一份进程配置**实际走哪条路径。
 ///
-/// Run 端点是 **dev 回显**（prompt 原样切块发回），不是模型调用，所以即使声明
-/// `REIN_ENV=production` 也**不得**改成 `available`：`env` 描述的是“这份配置走过哪些
-/// 发布门槛”，不是“能力已就绪”。抽成常量是为了让启动摘要与协议自述不可能互相矛盾。
-pub const AI_RUNS_FEATURE: &str = "not_implemented";
+/// - `echo`：没有配置模型，Run 端点把 prompt 原样切块吐回（链路验证用）；
+/// - `model:<id>`：配置了 `REIN_AI_BASE_URL`，走真实模型。
+///
+/// 为什么不用 `available`：`available` 描述的是"经过发布门槛验证的能力"，
+/// 而这里只描述"本进程接的是谁"。把两者混为一谈，运维就无法从这一个字段判断
+/// 线上到底有没有接模型。
+#[must_use]
+pub fn ai_runs_feature() -> String {
+    let base_url = std::env::var("REIN_AI_BASE_URL").unwrap_or_default();
+    if base_url.trim().is_empty() {
+        return "echo".to_owned();
+    }
+    let model = std::env::var("REIN_AI_MODEL")
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "unknown-model".to_owned());
+    format!("model:{model}")
+}
 
 /// 服务端要求的心跳周期（毫秒），通过 [`Welcome`] 下发给客户端。
 pub const HEARTBEAT_INTERVAL_MS: u64 = 25_000;

@@ -18,6 +18,9 @@ members = [
   "crates/identity",
   # 训练算法（纯函数，从 v2 逐条移植；不读库、不碰平台）
   "crates/training-score",
+  "crates/run-engine",
+  # 模型接入（OpenAI 兼容；阻塞 HTTP，由服务端放进阻塞任务）
+  "crates/model-openai",
   # 迁移工具（离线只读 v2 库，不属于运行时）
   "crates/v2-import",
   # 平台适配（薄层，不承载领域规则）
@@ -41,6 +44,7 @@ rein-client-core = { path = "crates/client-core" }
 rein-client-sync = { path = "crates/client-sync" }
 rein-plugin-host = { path = "crates/plugin-host" }
 rein-agent-core = { path = "crates/agent-core" }
+rein-model-openai = { path = "crates/model-openai" }
 rein-server-core = { path = "crates/server-core" }
 rein-server-sync = { path = "crates/server-sync" }
 rein-server-store = { path = "crates/server-store" }
@@ -56,6 +60,7 @@ uuid = { version = "1.29", features = ["v7", "serde"] }
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+ureq = { version = "2.10", default-features = true, features = ["json"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time", "net"] }
 axum = { version = "0.8", features = ["ws"] }
 tower = { version = "0.5", features = ["util"] }

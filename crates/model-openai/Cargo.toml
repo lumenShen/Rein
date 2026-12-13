@@ -1,0 +1,22 @@
+[package]
+name = "rein-model-openai"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# `ModelClient` 端口、`AgentError`、`FinishReason` 都在 agent-core：
+# 这一层只负责"把提示词发出去、把回复取回来"，不碰 Run 状态机。
+rein-agent-core = { workspace = true }
+rein-domain = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# 阻塞式 HTTP：`ModelClient::complete` 是同步签名（`agent-core` 刻意不依赖 tokio），
+# 所以这里必须用阻塞客户端。调用方在 `tokio::spawn` 出来的阻塞任务里跑它。
+ureq = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

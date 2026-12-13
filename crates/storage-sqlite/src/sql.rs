@@ -281,6 +281,23 @@ FROM messages
 WHERE account_id = ?1 AND conversation_id = ?2 AND message_id = ?3
 ";
 
+
+/// 读取消息的结构化内容。`parts` 为 `NULL` 表示 v9 之前写入的老消息，由调用方用 `text` 合成。
+pub(crate) const SELECT_MESSAGE_CONTENT: &str = "
+SELECT parts, state, run_id, text
+FROM messages
+WHERE account_id = ?1 AND conversation_id = ?2 AND message_id = ?3
+";
+
+/// 写入结构化内容与检索投影（`search_text` 是 FTS 的 external content 列）。
+///
+/// 只 `UPDATE` 不 `INSERT`：`message.committed` 必须发生在 `message.created` 之后，
+/// 没有对应行说明顺序错了——凭空插一行会造出没有 `seq` 的消息，破坏分页。
+pub(crate) const UPDATE_MESSAGE_CONTENT: &str = "
+UPDATE messages
+SET parts = ?4, state = ?5, run_id = ?6, search_text = ?7
+WHERE account_id = ?1 AND conversation_id = ?2 AND message_id = ?3
+";
 /// 分页读取：`seq > ?3` 升序，`LIMIT ?4` 由调用方先做宽松截断。
 pub(crate) const SELECT_MESSAGES_AFTER: &str = "
 SELECT message_id, conversation_id, role, text, created_at, seq

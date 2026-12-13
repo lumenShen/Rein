@@ -23,6 +23,7 @@ use rein_domain::ids::RunId;
 use rein_domain::time::Timestamp;
 
 use crate::error::AgentError;
+use crate::tools::ToolCall;
 use crate::memory::MemorySnippet;
 use crate::run::{RunRecord, RunStatus};
 
@@ -35,6 +36,30 @@ const CANCEL_REASON: &str = "用户取消";
 /// 这是纯同步、无网络、无 tokio 的端口：Worker 不关心真实供应商的流式协议，
 /// 只关心“一次调用返回哪些文本块、以什么原因结束”。真实实现放在应用层，
 /// 由它把流式响应收集成块，或直接返回整段文本。
+/// 提供给模型的一个工具（名称 + 一句话说明 + 参数名）。
+///
+/// 为什么不用 [`crate::ToolSpec`] 直接传：`ToolSpec` 的字段是 `&'static str`，
+/// 而模型调用是**运行时**拼装（可能来自插件清单），需要拥有所有权。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolPrompt {
+    /// 工具名（同时是审批的 `action_hash`）。
+    pub name: String,
+    /// 一句话说明：模型靠它判断"什么时候该用我"。
+    pub summary: String,
+    /// 参数声明：`(名字, JSON 类型)`。类型必须如实给出——模型按它生成参数，
+    /// 全部声明成 `string` 会让它把数字写成 `"3"`。
+    pub parameters: Vec<(String, &'static str)>,
+}
+
+/// 模型一步的输出。
+#[derive(Debug, Clone, PartialEq)]
+pub enum ModelStep {
+    /// 模型直接给出了回答。
+    Text(ModelResponse),
+    /// 模型要求调用一个工具。调用方负责审批、执行，并把结果回灌后再问一次。
+    ToolCall(ToolCall),
+}
+
 pub trait ModelClient {
     /// 执行一次模型调用。
     ///
@@ -43,6 +68,23 @@ pub trait ModelClient {
     /// 传输失败、鉴权失败等可恢复错误应原样返回，Worker 不会把它包装成终态；
     /// 调用方随后应显式调用 [`RunWorker::interrupt`] 形成确定的 `interrupted`。
     fn complete(&mut self, request: &ModelRequest) -> Result<ModelResponse, AgentError>;
+
+    /// 走一步：要么给回答，要么要求调工具。
+    ///
+    /// 默认实现退化成"只有文本"，因此不支持工具调用的模型（以及 `EchoModel`）
+    /// 不需要改一行代码。`tools` 为空时，实现方也必须退回纯文本。
+    ///
+    /// # Errors
+    ///
+    /// 同 [`ModelClient::complete`]。
+    fn next_step(
+        &mut self,
+        request: &ModelRequest,
+        tools: &[ToolPrompt],
+    ) -> Result<ModelStep, AgentError> {
+        let _ = tools;
+        self.complete(request).map(ModelStep::Text)
+    }
 }
 
 /// 一次模型调用的输入。
@@ -58,6 +100,11 @@ pub struct ModelRequest {
     pub prompt: String,
     /// 注入上下文的记忆片段，均需已通过可见性过滤。
     pub context: Vec<MemorySnippet>,
+    /// 系统提示（当前时间、可用工具、技能说明）。
+    ///
+    /// 与 `prompt` 分开：这是**每轮都一样的框架**，而 `prompt` 是用户这一次说的话。
+    /// 混在一起时，模型会把"现在是几点"当成用户说的内容复述出来。
+    pub system: Option<String>,
 }
 
 /// 一次模型调用的输出。
@@ -196,9 +243,14 @@ impl RunWorker {
     /// - 模型客户端返回错误：原样向上传播，Run 保持 `running`，调用方随后应
     ///   [`RunWorker::interrupt`]。这里不自动转成 `interrupted`，因为“重试同一
     ///   逻辑 Run 的第二次尝试”还是“形成终态”属于上层产品语义。
+    /// 走一步：取一次模型输出，推进状态机。
+    ///
+    /// 参数是 `&mut dyn ModelClient` 而不是 `&mut impl ModelClient`：网关需要在"回显"
+    /// 与"远端模型"之间**运行时**选择，泛型会强迫调用方在编译期定死一个具体类型。
+    /// 动态分派每次调用多一次间接跳转，相对一次网络请求可以忽略。
     pub fn step(
         &mut self,
-        client: &mut impl ModelClient,
+        client: &mut dyn ModelClient,
         now: Timestamp,
     ) -> Result<Vec<WorkerSignal>, AgentError> {
         if self.stop.is_some() || self.run.is_terminal() {

@@ -20,9 +20,27 @@ pub const AGENDA_ITEM_UPSERTED: &str = "agenda.item_upserted";
 pub const AGENDA_ITEM_DELETED: &str = "agenda.item_deleted";
 /// 会话/日志类流新增一条消息。
 pub const MESSAGE_CREATED: &str = "message.created";
+/// 一条消息的最终事实（含结构化 `parts`）。
+///
+/// 与 `message.created` 的分工：`created` 只保证"有这条消息"（正文 + seq），
+/// `committed` 才携带 `parts`、`state` 与 `run_id`。分两步是为了让消息能进事件
+/// 日志（它必须先有 seq），而结构化内容可以在生成结束时一次性补齐。
+pub const MESSAGE_COMMITTED: &str = "message.committed";
 /// AI Run 开始。
 pub const RUN_STARTED: &str = "run.started";
 /// AI Run 的流式增量，可按 `run_id` 合并。
+/// 一步开始（模型要求调用某个工具）。
+///
+/// 与 `run.delta` 同属 `run:` 流、同属"生成过程"：可合并、可丢。
+/// 与 `step.completed` 成对出现，界面据此显示"正在查日程…"。
+pub const STEP_STARTED: &str = "step.started";
+
+/// 一步结束（成功或失败）。
+///
+/// 失败也在这一步里收尾，不另开事件：界面要的是"这一步有结果了"，
+/// 而不是两套生命周期。
+pub const STEP_COMPLETED: &str = "step.completed";
+
 pub const RUN_DELTA: &str = "run.delta";
 /// AI Run 的阶段性快照，用于替换已合并的 delta。
 pub const RUN_SNAPSHOT: &str = "run.snapshot";
@@ -34,11 +52,14 @@ pub const RUN_INTERRUPTED: &str = "run.interrupted";
 pub const TIMER_CHANGED: &str = "timer.changed";
 
 /// v2 已知事件种类。新增种类需要同时更新 `docs/protocol` 与这里。
-const KNOWN_KINDS: [&str; 9] = [
+const KNOWN_KINDS: [&str; 12] = [
     AGENDA_ITEM_UPSERTED,
     AGENDA_ITEM_DELETED,
     MESSAGE_CREATED,
+    MESSAGE_COMMITTED,
     RUN_STARTED,
+    STEP_STARTED,
+    STEP_COMPLETED,
     RUN_DELTA,
     RUN_SNAPSHOT,
     RUN_COMPLETED,
