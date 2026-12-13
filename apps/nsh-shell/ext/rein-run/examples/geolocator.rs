@@ -4,6 +4,7 @@
 //!
 //! 需要系统「允许桌面应用访问位置」已打开；否则只会打印权限失败。
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -11,7 +12,8 @@ use rein_run::{FixQueue, start_location};
 
 fn main() {
     let queue: FixQueue = Arc::new(Mutex::new(Vec::new()));
-    match start_location(queue.clone()) {
+    let stop = Arc::new(AtomicBool::new(false));
+    match start_location(queue.clone(), stop.clone()) {
         Ok(()) => println!("location thread started"),
         Err(error) => {
             eprintln!("location unavailable: {error}");
@@ -32,4 +34,5 @@ fn main() {
         }
         println!("{second}s fixes={count}");
     }
+    stop.store(true, Ordering::Relaxed);
 }

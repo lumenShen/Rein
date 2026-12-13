@@ -17,7 +17,7 @@ use rein_domain::ids::{AccountId, StreamId};
 
 use crate::AppState;
 use crate::routes_agenda::{FoldFailure, fold_stream};
-use crate::routes_agenda_write::{BlockingOutcome, UpsertDraft, parse_upsert, submit_upsert};
+use crate::routes_agenda_write::{BlockingOutcome, UpsertDraft, submit_upsert};
 
 /// 基于事件折叠的只读日程端口。
 pub(crate) struct ProjectionAgendaPort {
@@ -66,7 +66,7 @@ impl AgendaPort for ProjectionAgendaPort {
                 start_ms: item.start_at_utc.as_millis(),
                 end_ms: item.end_at_utc.as_millis(),
                 all_day: item.all_day,
-                status: serde_json::to_value(&item.status)
+                status: serde_json::to_value(item.status)
                     .ok()
                     .and_then(|value| value.as_str().map(str::to_owned))
                     .unwrap_or_else(|| "unknown".to_owned()),

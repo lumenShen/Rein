@@ -89,6 +89,8 @@ pub struct AppState {
     notes_path: std::path::PathBuf,
     /// 跑步轨迹目录（跨设备拉取；与 notes 同一个配置目录）。
     run_tracks_dir: std::path::PathBuf,
+    /// 跨设备活动会话 presence / 租约表（ADR 0004 §6）。
+    pub(crate) active_sessions: Mutex<crate::sessions_http::ActiveSessionStore>,
 }
 
 impl AppState {
@@ -160,8 +162,8 @@ impl AppState {
                 // 只注册"这台机器真的能执行"的工具：
                 // `utility_tools` 不依赖端口，`agenda.list_day` 由下面的端口支撑。
                 let mut tools = rein_agent_core::utility_tools();
-                tools.register(Box::new(rein_agent_core::ListAgendaDayTool));
-                tools.register(Box::new(rein_agent_core::AddAgendaItemTool));
+                let _ = tools.register(Box::new(rein_agent_core::ListAgendaDayTool));
+                let _ = tools.register(Box::new(rein_agent_core::AddAgendaItemTool));
                 tools
             },
             standing: Mutex::new(rein_agent_core::StandingTable::new()),
@@ -176,6 +178,7 @@ impl AppState {
             ),
             notes_path,
             run_tracks_dir,
+            active_sessions: Mutex::new(crate::sessions_http::ActiveSessionStore::default()),
         }
     }
 
@@ -236,6 +239,8 @@ impl AppState {
     ///
     /// 定序 / 落库 / 入队失败时返回字符串错误。第一条已写入时不回滚：
     /// 留下一条只有正文的消息，好过整段回复消失。
+    // 与发布器同名同参：两条事件用的就是这同一组字段，拆结构体只会多一层解包。
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn commit_message(
         &self,
         account: AccountId,

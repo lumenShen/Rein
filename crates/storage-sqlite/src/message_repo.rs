@@ -92,7 +92,7 @@ impl MessageRepository for SqliteStore {
             .map_err(|_| StorageError::Serialization("分页上限超出 i64 范围".to_owned()))?;
         // `after_seq_exclusive` 超过 i64 时不可能有更大的 `seq`，用 `i64::MAX` 表示“全部
         // 都比它小”：这比报错更符合读路径语义（用户看到的是空页，而不是会话打不开）。
-        let after_seq = i64::try_from(after_seq_exclusive).map_or(i64::MAX, |value| value);
+        let after_seq = i64::try_from(after_seq_exclusive).unwrap_or(i64::MAX);
         let conn = self.connection()?;
         let mut statement = conn
             .prepare(SELECT_MESSAGES_AFTER)
@@ -535,7 +535,7 @@ fn search_fts(
     let quoted = query.replace('"', "\"\"");
     let pattern = format!("\"{quoted}\"");
 
-    let mut sql = String::from(
+    let sql = String::from(
         "SELECT m.message_id, m.conversation_id, snippet(messages_fts, 0, '[', ']', '…', 12) \
          FROM messages_fts \
          JOIN messages m ON m.rowid = messages_fts.rowid \
@@ -574,7 +574,7 @@ fn search_like(
         .replace('_', "\\_");
     let pattern = format!("%{escaped}%");
 
-    let mut sql = String::from(
+    let sql = String::from(
         "SELECT message_id, conversation_id, substr(search_text, 1, 120) \
          FROM messages \
          WHERE account_id = ?1 AND search_text LIKE ?2 ESCAPE '\\' \

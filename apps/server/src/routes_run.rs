@@ -838,7 +838,7 @@ impl rein_agent_core::NotesPort for FileNotes {
 async fn run_tool_rounds(
     state: &Arc<AppState>,
     account: AccountId,
-    conversation: ConversationId,
+    _conversation: ConversationId,
     run_id: RunId,
     device: Option<DeviceId>,
     prompt: &mut String,
@@ -1102,7 +1102,7 @@ fn commit_user_message(
         None,
     )?;
     for seq in [created_seq, committed_seq] {
-        fanout_published(state, account, StreamId::conversation(conversation), seq)?;
+        fanout_published(state, account, &StreamId::conversation(conversation), seq)?;
     }
     Ok(())
 }
@@ -1130,6 +1130,7 @@ pub(crate) fn run_blocking<T>(work: impl FnOnce() -> T) -> T {
 /// - 配置了 `REIN_AI_BASE_URL` + `REIN_AI_API_KEY` → OpenAI 兼容远端模型；
 /// - 完全没配 → `EchoModel`（把 prompt 按字符块吐回来）；
 /// - 只配了地址没配钥匙 → **错误**（这是配置写了一半，不是"未启用"）。
+///
 /// 本轮实际执行过的一步（用于同时写事件与消息 parts）。
 #[derive(Debug, Clone)]
 struct StepRecord {
@@ -1273,7 +1274,7 @@ fn commit_assistant_message(
     )?;
 
     for seq in [created_seq, committed_seq] {
-        fanout_published(state, account, StreamId::conversation(conversation), seq)?;
+        fanout_published(state, account, &StreamId::conversation(conversation), seq)?;
     }
     tracing::info!(
         run_id = %run_id,
@@ -1288,11 +1289,11 @@ fn commit_assistant_message(
 fn fanout_published(
     state: &AppState,
     account: AccountId,
-    stream: StreamId,
+    stream: &StreamId,
     seq: u64,
 ) -> Result<(), String> {
     let outcome = state
-        .with_ports(|ports| ports.replay_page(account, &stream, seq - 1, 1))
+        .with_ports(|ports| ports.replay_page(account, stream, seq - 1, 1))
         .map_err(|error| error.to_string())?;
     match outcome {
         ReplayResult::Events(page) => match page.events.into_iter().next() {
@@ -1509,138 +1510,6 @@ fn bad_request(message: &str) -> Response {
         .into_response()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 直接读回某条 Run 流上的全部事件（测试辅助，上限 100 足够覆盖单测里的短 Run）。
-    fn run_events(state: &AppState, account: AccountId, run_id: RunId) -> Vec<EventEnvelope> {
-        match state
-            .with_ports(|ports| ports.replay_page(account, &StreamId::run(run_id), 0, 100))
-            .expect("内存后端补发不会失败")
-        {
-            ReplayResult::Events(page) => page.events,
-            other => panic!("已存在的 Run 应可增量读取，实际: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn publish_run_event_keeps_text_when_interrupted() {
-        let state = AppState::new();
-        let account = AccountId::new();
-        let conversation = ConversationId::new();
-        let run_id = RunId::new();
-
-        assert_eq!(
-            state
-                .publish_run_event(account, run_id, conversation, RunStep::Started)
-                .expect("写 started"),
-            1
-        );
-        assert_eq!(
-            state
-                .publish_run_event(
-                    account,
-                    run_id,
-                    conversation,
-                    RunStep::Delta("你好".to_owned())
-                )
-                .expect("写 delta"),
-            2
-        );
-        assert_eq!(
-            state
-                .publish_run_event(
-                    account,
-                    run_id,
-                    conversation,
-                    RunStep::Interrupted("模型调用失败".to_owned())
-                )
-                .expect("写 interrupted"),
-            3
-        );
-
-        let events = run_events(&state, account, run_id);
-        let kinds: Vec<&str> = events.iter().map(|event| event.kind.as_str()).collect();
-        assert_eq!(kinds, vec![RUN_STARTED, "run.delta", RUN_INTERRUPTED]);
-        // 中断不得伪装成完成，且已生成文本必须留在流里（delta 不被回滚）。
-        assert_eq!(events[1].payload["text"], "你好");
-        assert_eq!(events[2].payload["reason"], "模型调用失败");
-        assert_eq!(
-            derive_run_status(&state, account, &StreamId::run(run_id), 3),
-            "interrupted"
-        );
-    }
-
-    #[test]
-    fn derive_run_status_tracks_terminal_events_and_unknown_streams() {
-        let state = AppState::new();
-        let account = AccountId::new();
-        let conversation = ConversationId::new();
-
-        // 没有 started 的流（不是本端点建立的）：不能声称“在运行”。
-        let orphan = RunId::new();
-        state
-            .publish_run_event(
-                account,
-                orphan,
-                conversation,
-                RunStep::Delta("孤立增量".to_owned()),
-            )
-            .expect("写 delta");
-        assert_eq!(
-            derive_run_status(&state, account, &StreamId::run(orphan), 1),
-            "unknown"
-        );
-
-        // started + delta 仍在运行。
-        let running = RunId::new();
-        let stream = StreamId::run(running);
-        state
-            .publish_run_event(account, running, conversation, RunStep::Started)
-            .expect("写 started");
-        state
-            .publish_run_event(
-                account,
-                running,
-                conversation,
-                RunStep::Delta("进行中".to_owned()),
-            )
-            .expect("写 delta");
-        assert_eq!(derive_run_status(&state, account, &stream, 2), "running");
-
-        // completed 封存后变终态。
-        state
-            .publish_run_event(
-                account,
-                running,
-                conversation,
-                RunStep::Completed(Some("进行中".to_owned())),
-            )
-            .expect("写 completed");
-        assert_eq!(derive_run_status(&state, account, &stream, 3), "completed");
-
-        // 空流由调用方在 `last_seq == 0` 时短路（404），这里保证兜底不 panic。
-        assert_eq!(
-            derive_run_status(&state, account, &StreamId::run(RunId::new()), 0),
-            "unknown"
-        );
-    }
-
-    #[test]
-    fn read_limit_is_lenient_and_capped() {
-        assert_eq!(read_limit(""), REPLAY_PAGE_LIMIT);
-        assert_eq!(read_limit("limit=abc"), REPLAY_PAGE_LIMIT);
-        assert_eq!(read_limit("limit=0"), MAX_READ_LIMIT);
-        assert_eq!(read_limit("limit=3"), 3);
-        assert_eq!(read_limit("limit=99999"), MAX_READ_LIMIT);
-        assert_eq!(read_limit("after_seq=7&limit=5"), 5);
-        assert_eq!(query_number::<u64>("after_seq=7", "after_seq"), Some(7));
-        assert_eq!(query_number::<u64>("after_seq=-1", "after_seq"), None);
-        assert_eq!(query_number::<u64>("limit=5", "after_seq"), None);
-    }
-}
-
 /// `GET /v1/runs/{run_id}/approvals`：这次 Run 还等着用户点头的步骤。
 ///
 /// # 为什么不是事件推送
@@ -1807,4 +1676,136 @@ pub(crate) async fn revoke_standing_approval(
         })),
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 直接读回某条 Run 流上的全部事件（测试辅助，上限 100 足够覆盖单测里的短 Run）。
+    fn run_events(state: &AppState, account: AccountId, run_id: RunId) -> Vec<EventEnvelope> {
+        match state
+            .with_ports(|ports| ports.replay_page(account, &StreamId::run(run_id), 0, 100))
+            .expect("内存后端补发不会失败")
+        {
+            ReplayResult::Events(page) => page.events,
+            other => panic!("已存在的 Run 应可增量读取，实际: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn publish_run_event_keeps_text_when_interrupted() {
+        let state = AppState::new();
+        let account = AccountId::new();
+        let conversation = ConversationId::new();
+        let run_id = RunId::new();
+
+        assert_eq!(
+            state
+                .publish_run_event(account, run_id, conversation, RunStep::Started)
+                .expect("写 started"),
+            1
+        );
+        assert_eq!(
+            state
+                .publish_run_event(
+                    account,
+                    run_id,
+                    conversation,
+                    RunStep::Delta("你好".to_owned())
+                )
+                .expect("写 delta"),
+            2
+        );
+        assert_eq!(
+            state
+                .publish_run_event(
+                    account,
+                    run_id,
+                    conversation,
+                    RunStep::Interrupted("模型调用失败".to_owned())
+                )
+                .expect("写 interrupted"),
+            3
+        );
+
+        let events = run_events(&state, account, run_id);
+        let kinds: Vec<&str> = events.iter().map(|event| event.kind.as_str()).collect();
+        assert_eq!(kinds, vec![RUN_STARTED, "run.delta", RUN_INTERRUPTED]);
+        // 中断不得伪装成完成，且已生成文本必须留在流里（delta 不被回滚）。
+        assert_eq!(events[1].payload["text"], "你好");
+        assert_eq!(events[2].payload["reason"], "模型调用失败");
+        assert_eq!(
+            derive_run_status(&state, account, &StreamId::run(run_id), 3),
+            "interrupted"
+        );
+    }
+
+    #[test]
+    fn derive_run_status_tracks_terminal_events_and_unknown_streams() {
+        let state = AppState::new();
+        let account = AccountId::new();
+        let conversation = ConversationId::new();
+
+        // 没有 started 的流（不是本端点建立的）：不能声称“在运行”。
+        let orphan = RunId::new();
+        state
+            .publish_run_event(
+                account,
+                orphan,
+                conversation,
+                RunStep::Delta("孤立增量".to_owned()),
+            )
+            .expect("写 delta");
+        assert_eq!(
+            derive_run_status(&state, account, &StreamId::run(orphan), 1),
+            "unknown"
+        );
+
+        // started + delta 仍在运行。
+        let running = RunId::new();
+        let stream = StreamId::run(running);
+        state
+            .publish_run_event(account, running, conversation, RunStep::Started)
+            .expect("写 started");
+        state
+            .publish_run_event(
+                account,
+                running,
+                conversation,
+                RunStep::Delta("进行中".to_owned()),
+            )
+            .expect("写 delta");
+        assert_eq!(derive_run_status(&state, account, &stream, 2), "running");
+
+        // completed 封存后变终态。
+        state
+            .publish_run_event(
+                account,
+                running,
+                conversation,
+                RunStep::Completed(Some("进行中".to_owned())),
+            )
+            .expect("写 completed");
+        assert_eq!(derive_run_status(&state, account, &stream, 3), "completed");
+
+        // 空流由调用方在 `last_seq == 0` 时短路（404），这里保证兜底不 panic。
+        assert_eq!(
+            derive_run_status(&state, account, &StreamId::run(RunId::new()), 0),
+            "unknown"
+        );
+    }
+
+    #[test]
+    fn read_limit_is_lenient_and_capped() {
+        assert_eq!(read_limit(""), REPLAY_PAGE_LIMIT);
+        assert_eq!(read_limit("limit=abc"), REPLAY_PAGE_LIMIT);
+        assert_eq!(read_limit("limit=0"), MAX_READ_LIMIT);
+        assert_eq!(read_limit("limit=3"), 3);
+        assert_eq!(read_limit("limit=99999"), MAX_READ_LIMIT);
+        assert_eq!(read_limit("after_seq=7&limit=5"), 5);
+        assert_eq!(query_number::<u64>("after_seq=7", "after_seq"), Some(7));
+        assert_eq!(query_number::<u64>("after_seq=-1", "after_seq"), None);
+        assert_eq!(query_number::<u64>("limit=5", "after_seq"), None);
+    }
 }

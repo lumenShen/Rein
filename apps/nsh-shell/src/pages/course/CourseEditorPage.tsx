@@ -21,7 +21,7 @@
 import { Scroll, Text, View } from "nsh";
 import type { ViewStyle } from "nsh";
 import { palette } from "../../theme";
-import { homeBarSlot, realTopInset, sideInsets } from "../../lib/systemBars";
+import { homeBarSlot, realTopInset, sideInsets, workoutTopInset } from "../../lib/systemBars";
 import { EditPane } from "../session/EditPane";
 import type { EditPaneProps } from "../session/EditPane";
 import { ExerciseLibraryView } from "../session/ExerciseLibraryView";
@@ -173,7 +173,7 @@ export function CourseEditorPage(props: { readonly view: () => CourseEditorView 
   );
 
   const libraryTree = () => (
-    <ExerciseLibraryView view={view().library} />
+    <ExerciseLibraryView view={() => ({ ...view().library(), onClose: view().onCloseLibrary })} />
   );
 
   return (
@@ -198,7 +198,7 @@ export function CourseEditorPage(props: { readonly view: () => CourseEditorView 
           position: "absolute",
           left: sideInsets().left,
           right: sideInsets().right,
-          top: realTopInset(),
+          top: view().libraryOpen ? workoutTopInset() : realTopInset(),
           bottom: homeBarSlot(),
           overflow: "hidden",
         }}

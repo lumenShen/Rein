@@ -2870,10 +2870,10 @@ async fn completed_run_writes_two_message_events_with_parts() {
     // created 与 committed 必须指向同一条消息，否则客户端会多出一条孤儿消息。
     let created_message_id = events
         .iter()
-        .filter(|event| {
+        .rev()
+        .find(|event| {
             event.kind.as_str() == "message.created" && event.payload["role"] == "assistant"
         })
-        .last()
         .and_then(|event| event.payload["message_id"].as_str())
         .expect("assistant created 必须有 message_id");
     assert_eq!(

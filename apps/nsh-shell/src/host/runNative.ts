@@ -11,7 +11,14 @@ import { Storage } from "nsh";
 import { RunTracker } from "rein-run";
 
 import { runSummaryFromWire, type RunPoint, type RunSummary } from "../lib/run";
-import { toRunPoint, type RunBridge, type RunLiveDto, type RunStartOptions, type RunStatusDto } from "./run";
+import {
+  toRunPoint,
+  type RunBridge,
+  type RunLiveDto,
+  type RunRecoveryDto,
+  type RunStartOptions,
+  type RunStatusDto,
+} from "./run";
 
 interface NativeError {
   readonly error?: string;
@@ -86,6 +93,31 @@ class NativeRunBridge implements RunBridge {
 
   async cancel(): Promise<void> {
     parse(this.tracker.cancelRun());
+  }
+
+  async recover(): Promise<RunRecoveryDto | null> {
+    const dir = process.dataDir ?? "";
+    const result = parse<
+      | { recovered: false }
+      | {
+          recovered: true;
+          run_id: string;
+          track_id: string;
+          points: number;
+          distance_m: number;
+          elapsed_ms: number;
+        }
+    >(this.tracker.recoverRun(dir));
+    if (!result.recovered) return null;
+    this.runId = result.run_id;
+    this.trackId = result.track_id;
+    return {
+      run_id: result.run_id,
+      track_id: result.track_id,
+      points: result.points,
+      distance_m: result.distance_m,
+      elapsed_ms: result.elapsed_ms,
+    };
   }
 
   status(): RunStatusDto {

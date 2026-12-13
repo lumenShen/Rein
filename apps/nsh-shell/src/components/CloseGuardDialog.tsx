@@ -27,6 +27,8 @@ export interface CloseGuardDialogProps {
   readonly onConfirm: () => void;
   readonly onForce: () => void;
   readonly onDismiss: () => void;
+  /** 桌面端隐藏到系统托盘继续记录（不退出进程）；可选。 */
+  readonly onHideToTray?: () => void;
 }
 
 function resultOf(results: readonly StopResult[], id: string): StopResult | null {
@@ -204,6 +206,20 @@ export function CloseGuardDialog(props: CloseGuardDialogProps) {
           >
             <Text style={{ color: c().danger, fontSize: 11, fontWeight: "600" }}>
               强制关闭（可能丢失未保存的样本）
+            </Text>
+          </View>
+        </If>
+
+        <If when={props.mode === "close" && props.onHideToTray !== undefined}>
+          <View
+            role="button"
+            accessibilityLabel="隐藏到托盘继续记录"
+            onPress={() => props.onHideToTray?.()}
+            class="items-center justify-center"
+            style={{ height: 34, borderRadius: 8, backgroundColor: c().fill3 }}
+          >
+            <Text style={{ color: c().label1, fontSize: 12, fontWeight: "600" }}>
+              隐藏到托盘，后台继续记录
             </Text>
           </View>
         </If>

@@ -15,7 +15,7 @@
 // 性能：只发增量点；页面内用一个 GeoJSON MultiLineString 更新；相机只在
 // 「跟随」时 easeTo，其它时候不动，避免和用户手势打架。
 
-import { Text, View, WebView, signal } from "nsh";
+import { Text, View, WebView, effect, signal } from "nsh";
 import type { WebViewRef } from "nsh";
 
 import type { RunPoint } from "../../lib/run";
@@ -66,12 +66,12 @@ const MAP_HTML = String.raw`<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <style>
   html,body,#map{margin:0;padding:0;height:100%;width:100%;background:#eef1f4}
   .maplibregl-ctrl-attrib{font-size:9px}
 </style>
-<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 </head>
 <body>
 <div id="map"></div>
@@ -85,6 +85,17 @@ const MAP_HTML = String.raw`<!doctype html>
 
   function send(obj) {
     try { window.nsh.postMessage(JSON.stringify(obj)); } catch (e) {}
+  }
+
+  window.onerror = function (msg, src, line) {
+    send({ type: 'error', message: 'js:' + msg + '@' + line });
+  };
+
+  send({ type: 'diag', message: 'boot maplibregl=' + (typeof maplibregl) });
+
+  if (typeof maplibregl === 'undefined') {
+    send({ type: 'error', message: 'maplibregl script failed to load' });
+    return;
   }
 
   function coordinates() {
@@ -169,30 +180,48 @@ const MAP_HTML = String.raw`<!doctype html>
     return;
   }
 
-  map.on('load', function () {
-    map.addSource('track', { type: 'geojson', data: featureCollection() });
-    map.addLayer({
-      id: 'track-line',
-      type: 'line',
-      source: 'track',
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: { 'line-color': '#0078f0', 'line-width': 4, 'line-opacity': 0.92 }
-    });
-    map.addSource('ends', { type: 'geojson', data: endpoints() });
-    map.addLayer({
-      id: 'ends-dot', type: 'circle', source: 'ends',
-      paint: {
-        'circle-radius': ['case', ['==', ['get', 'role'], 'start'], 6, 5],
-        'circle-color': ['case', ['==', ['get', 'role'], 'start'], '#ffffff', '#0078f0'],
-        'circle-stroke-color': '#0078f0',
-        'circle-stroke-width': 2
+  var readySent = false;
+  function ensureLayersAndReady() {
+    if (readySent || !map) return;
+    try {
+      if (!map.getSource('track')) {
+        map.addSource('track', { type: 'geojson', data: featureCollection() });
+        map.addLayer({
+          id: 'track-line',
+          type: 'line',
+          source: 'track',
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-color': '#0078f0', 'line-width': 4, 'line-opacity': 0.92 }
+        });
       }
-    });
-    send({ type: 'ready' });
-  });
+      if (!map.getSource('ends')) {
+        map.addSource('ends', { type: 'geojson', data: endpoints() });
+        map.addLayer({
+          id: 'ends-dot', type: 'circle', source: 'ends',
+          paint: {
+            'circle-radius': ['case', ['==', ['get', 'role'], 'start'], 6, 5],
+            'circle-color': ['case', ['==', ['get', 'role'], 'start'], '#ffffff', '#0078f0'],
+            'circle-stroke-color': '#0078f0',
+            'circle-stroke-width': 2
+          }
+        });
+      }
+      readySent = true;
+      send({ type: 'ready' });
+    } catch (e) {
+      send({ type: 'diag', message: 'layer_err:' + String(e) });
+    }
+  }
+
+  map.on('style.load', ensureLayersAndReady);
+  map.on('load', ensureLayersAndReady);
 
   map.on('error', function (event) {
-    send({ type: 'error', message: (event && event.error && event.error.message) || 'map error' });
+    var msg = (event && event.error && event.error.message) || 'map error';
+    send({ type: 'diag', message: 'map_error:' + msg });
+    if (!readySent) {
+      send({ type: 'error', message: msg });
+    }
   });
 
   map.on('dragstart', function () { follow = false; });
@@ -228,21 +257,26 @@ export function RunMapLibre(props: RunMapLibreProps) {
   const height = () => props.height ?? 190;
   const immersive = () => props.immersive === true;
 
-  // 只起一次兜底计时：8 秒没有 ready 就认为底图不可用。
+  // 只起一次兜底计时：10 秒没有 ready 就切换到 Canvas 兜底（响应式 If 立即生效）。
   if (mapTimer === null && !mapReady() && !mapFailed()) {
     mapTimer = setTimeout(() => {
       mapTimer = null;
       if (!mapReady()) {
+        console.warn("RunMapLibre timeout waiting for map ready");
         mapFailed.set(true);
         if (props.onReady) props.onReady(null);
       }
-    }, 8_000);
+    }, 10_000);
   }
 
-  // 帧内同步：组件每次随 App 重跑，把新增点交给已就绪的地图（API 内部去重）。
-  if (mapReady() && props.points.length > 0) {
-    mapApi()?.setPoints(props.points);
-  }
+  // 响应式同步轨迹点：NSH 组件只执行一次，必须用 effect 监听 props.points / mapReady。
+  effect(() => {
+    const ready = mapReady();
+    const pts = props.points;
+    if (ready && pts.length > 0) {
+      mapApi()?.setPoints(pts);
+    }
+  });
 
   const buildApi = (node: WebViewRef): RunMapApi => {
     let sent = -1;
@@ -278,19 +312,6 @@ export function RunMapLibre(props: RunMapLibreProps) {
     };
   };
 
-  if (mapFailed()) {
-    return (
-      <RunMap
-        points={props.points}
-        height={height()}
-        immersive={immersive()}
-        bottomInset={props.bottomInset}
-        mode={props.mode}
-        accessibilityLabel="底图不可用，显示轨迹"
-      />
-    );
-  }
-
   return (
     <View
       style={
@@ -299,45 +320,64 @@ export function RunMapLibre(props: RunMapLibreProps) {
           : { width: "100%", height: height(), borderRadius: 10, overflow: "hidden" }
       }
     >
-      <WebView
-        ref={(node: WebViewRef | null) => {
-          if (node !== null && !mapBuilt) {
-            mapBuilt = true;
-            const next = buildApi(node);
-            mapApi.set(next);
-            if (props.onReady) props.onReady(next);
-          }
-        }}
-        html={MAP_HTML}
-        style={{ flex: 1, backgroundColor: c().fill1 }}
-        scrollable={false}
-        zoomable={false}
-        onMessage={(event) => {
-          let message: { type?: string } = {};
-          try {
-            message = JSON.parse(event.data) as { type?: string };
-          } catch {
-            return;
-          }
-          if (message.type === "ready") {
-            mapReady.set(true);
-            if (mapTimer !== null) {
-              clearTimeout(mapTimer);
-              mapTimer = null;
+      <If when={mapFailed()}>
+        <RunMap
+          points={props.points}
+          height={height()}
+          immersive={immersive()}
+          bottomInset={props.bottomInset}
+          mode={props.mode}
+          accessibilityLabel="底图不可用，显示轨迹"
+        />
+      </If>
+      <If when={!mapFailed()}>
+        <WebView
+          ref={(node: WebViewRef | null) => {
+            if (node !== null && !mapBuilt) {
+              mapBuilt = true;
+              const next = buildApi(node);
+              mapApi.set(next);
+              if (props.onReady) props.onReady(next);
             }
-            // 页面就绪后补发当前轨迹并全览一次。
-            mapApi()?.setPoints(props.points);
-            mapApi()?.fit();
-          } else if (message.type === "error") {
+          }}
+          html={MAP_HTML}
+          baseUrl="https://tiles.openfreemap.org/"
+          style={{ flex: 1, backgroundColor: c().fill1 }}
+          scrollable={false}
+          zoomable={false}
+          onLoadStart={(e) => console.warn("RunMapLibre onLoadStart:", e.url)}
+          onLoad={(e) => console.warn("RunMapLibre onLoad:", e.url)}
+          onMessage={(event) => {
+            let message: { type?: string; message?: string } = {};
+            try {
+              message = JSON.parse(event.data) as { type?: string; message?: string };
+            } catch {
+              return;
+            }
+            if (message.type === "diag") {
+              console.warn("RunMapLibre diag:", message.message ?? "");
+            } else if (message.type === "ready") {
+              mapReady.set(true);
+              if (mapTimer !== null) {
+                clearTimeout(mapTimer);
+                mapTimer = null;
+              }
+              // 页面就绪后补发当前轨迹并全览一次。
+              mapApi()?.setPoints(props.points);
+              mapApi()?.fit();
+            } else if (message.type === "error") {
+              console.warn("RunMapLibre page error:", message.message ?? "unknown");
+              mapFailed.set(true);
+              if (props.onReady) props.onReady(null);
+            }
+          }}
+          onError={(event) => {
+            console.warn("RunMapLibre WebView error:", JSON.stringify(event));
             mapFailed.set(true);
             if (props.onReady) props.onReady(null);
-          }
-        }}
-        onError={() => {
-          mapFailed.set(true);
-          if (props.onReady) props.onReady(null);
-        }}
-      />
+          }}
+        />
+      </If>
       <If when={props.hideControls !== true}>
         <View
           class="flex-row items-center"

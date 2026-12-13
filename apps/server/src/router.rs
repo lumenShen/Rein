@@ -72,6 +72,19 @@ pub fn app(state: Arc<AppState>) -> Router {
                     tracks_http::MAX_TRACK_BYTES,
                 )),
         )
+        // 跨设备活动会话 presence / 租约 / 代管关闭（ADR 0004 §6）。
+        .route(
+            "/v1/active-sessions",
+            get(crate::sessions_http::list_sessions),
+        )
+        .route(
+            "/v1/active-sessions/{session_id}/heartbeat",
+            post(crate::sessions_http::heartbeat_session),
+        )
+        .route(
+            "/v1/active-sessions/{session_id}/stop",
+            post(crate::sessions_http::stop_session),
+        )
         // 番茄钟读写端点：账号来自 `AccountAuth`，流固定为 `timer:main`。
         // 读：服务端把 `timer.changed` 快照流折叠成当前状态，并由**服务端**算
         // `remaining_ms` / `server_now_ms`（客户端时钟不可信，倒计时以

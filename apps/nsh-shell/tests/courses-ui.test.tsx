@@ -62,6 +62,12 @@ test("新建课程：编辑页加动作 → 存为课程 → 首页多出一门"
   // 空课程存不了：保存键在，但是灰的（有名字 + 至少一个动作才亮）。
   expect(app.shows("id:course-editor-save")).toBe(true);
 
+  await app.press("id:course-editor-add");
+  await app.waitFor("id:library-close");
+  expect((app.layout("id:library-close")?.y ?? 0) >= 52).toBe(true);
+  await app.press("id:library-close");
+  await app.waitFor("id:course-editor-add");
+
   // 加一个动作：动作库整屏（训练里那一屏，同一个组件）。
   await app.press("id:course-editor-add");
   await app.waitFor("id:library-list");

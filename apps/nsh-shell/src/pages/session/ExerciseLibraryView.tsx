@@ -1,16 +1,11 @@
 // 动作库：选动作的那一屏。
 //
 // 版式照用户给的参考图：顶栏（关闭 · 搜索 · 标题）→ 左侧「部位 → 肌群」折叠树 +
-// 右侧内容（页签 · 计数 · 已选块 · 按器械分组的卡片）→ 底部主按钮。
+// 右侧内容（计数 · 按器械分组的卡片）→ 底部已选抽屉入口与主按钮。
 //
 // 左栏为什么是树而不是「部位横排 + 当前部位的肌群」：那样默认落在胸部时，左栏只看得见
 // 胸大肌与前锯肌，其余 17 个肌群要先把横排往右滑才看得到，像「数据缺了一大半」。
 // 现在部位是文件夹（带条数），点开才列出该部位下的肌群，一屏能扫到 10 个部位。
-//
-// 与参考图的两处有意不同：
-//   - 页签是「全部动作 / 已选」，不是「精选动作 / 常用动作」：v3 没有动作级的使用
-//     记录，编一个「精选」出来只是把排序偏好伪装成数据。
-//   - 没有「临时超级组」：超级组是另一套训练结构，这一轮没有做。
 //
 // 页面只做展示与上抛：筛选、分组、搜索都在 `src/data/exerciseLibrary.ts`，
 // 视图模型由 `src/demo/session.ts` 投出来。组件体只跑一次，所有数据通过 `view()`
@@ -25,6 +20,7 @@
 import { Input } from "nsh/base";
 import { List, Scroll, Text, View, computed, effect, signal } from "nsh";
 import type { TextStyle } from "nsh";
+import { DrawerGrabber, createDrawerDrag, sheetSurface } from "../../components/Drawer";
 import { Icon } from "../../components/Icon";
 import { prefetchExerciseMedia } from "../../lib/exerciseMedia";
 import { palette } from "../../theme";
@@ -71,11 +67,9 @@ export interface LibraryMuscleView {
   readonly count: number;
 }
 
-export interface LibraryTabView {
-  readonly id: "all" | "chosen";
-  readonly label: string;
-  readonly count: number;
-}
+type SelectedItem = Pick<LibraryCardView, "id" | "name" | "meta" | "imageUrl" | "locked" | "lockedLabel"> & {
+  readonly custom?: boolean;
+};
 
 export interface ExerciseLibraryViewProps {
   readonly title: string;
@@ -88,14 +82,9 @@ export interface ExerciseLibraryViewProps {
   readonly onSelectPart?: (id: string) => void;
   readonly muscleId: string | null;
   readonly onSelectMuscle?: (id: string | null) => void;
-  readonly tabs: readonly LibraryTabView[];
-  readonly tabId: "all" | "chosen";
-  readonly onSelectTab?: (id: "all" | "chosen") => void;
   /** `胸部 · 5 个动作` */
   readonly countLabel: string;
-  /** 已选块（只在「全部动作」页签下画） */
-  readonly featuredTitle: string;
-  readonly featured: readonly (readonly LibraryCardView[])[];
+  readonly selected: readonly SelectedItem[];
   readonly sections: readonly LibrarySectionView[];
   readonly emptyHint: string;
   readonly mediaReady: boolean;
@@ -286,37 +275,41 @@ function Card(props: CardProps) {
   );
 }
 
-interface FeaturedProps {
-  readonly item: LibraryCardView;
+interface SelectedRowProps {
+  readonly item: SelectedItem;
   readonly mediaReady: boolean;
   readonly onToggle?: (id: string) => void;
   readonly onOpenDetail?: (id: string) => void;
 }
 
-/** 已选块里的一条：横向的「缩略图 + 名称 + 器械」+ 加号。整条也是「看要点」。 */
-function FeaturedItem(props: FeaturedProps) {
+function SelectedRow(props: SelectedRowProps) {
   const c = () => palette();
   const item = () => props.item;
   return (
     <View
-      role="button"
-      testID={`library-featured-open-${item().id}`}
-      accessibilityLabel={`查看 ${item().name} 的要点`}
-      onPress={() => props.onOpenDetail?.(item().id)}
       class="flex-row items-center"
-      activeStyle={{ opacity: 0.72 }}
-      style={{ flex: 1, gap: 8, minWidth: 0 }}
+      style={{ gap: 8, minWidth: 0 }}
     >
-      <View style={{ width: 56, height: 56, borderRadius: 10, overflow: "hidden" }}>
-        <ExerciseMedia src={item().imageUrl} ready={props.mediaReady} height={56} />
-      </View>
-      <View class="flex-col" style={{ flex: 1, gap: 2, minWidth: 0 }}>
-        <Text class="line-clamp-1" style={{ color: c().label1, fontSize: 13, fontWeight: "600" }}>
-          {item().name}
-        </Text>
-        <Text class="line-clamp-1" style={{ color: c().label3, fontSize: 11 }}>
-          {item().meta}
-        </Text>
+      <View
+        role="button"
+        testID={`library-featured-open-${item().id}`}
+        accessibilityLabel={item().name}
+        disabled={!props.onOpenDetail || item().custom}
+        onPress={() => props.onOpenDetail?.(item().id)}
+        class="flex-row items-center"
+        style={{ flex: 1, gap: 10, minWidth: 0 }}
+      >
+        <View style={{ width: 56, height: 56, borderRadius: 10, overflow: "hidden" }}>
+          <ExerciseMedia src={item().imageUrl} ready={props.mediaReady} height={56} />
+        </View>
+        <View class="flex-col" style={{ flex: 1, gap: 2, minWidth: 0 }}>
+          <Text class="line-clamp-1" style={{ color: c().label1, fontSize: 13, fontWeight: "600" }}>
+            {item().name}
+          </Text>
+          <Text class="line-clamp-1" style={{ color: c().label3, fontSize: 11 }}>
+            {item().meta}
+          </Text>
+        </View>
       </View>
       {/* 与卡片上的加号同一套：28pt 的圆，外面 40pt 的按压区。 */}
       <View
@@ -336,14 +329,14 @@ function FeaturedItem(props: FeaturedProps) {
             width: FEATURED_ADD_DOT,
             height: FEATURED_ADD_DOT,
             borderRadius: FEATURED_ADD_DOT / 2,
-            backgroundColor: item().chosen ? c().accent : c().fill3,
+            backgroundColor: c().accent,
             opacity: item().locked ? 0.45 : 1,
           }}
         >
           <Icon
-            name={item().chosen ? "check" : "plus"}
+            name="check"
             size={13}
-            color={item().chosen ? c().accentContrast : c().label1}
+            color={c().accentContrast}
             strokeWidth={2.2}
           />
         </View>
@@ -435,88 +428,20 @@ export function ExerciseLibraryView(props: ExerciseLibraryViewComponentProps) {
     prefetchExerciseMedia(urls);
   };
 
+  const previewOpen = signal(false);
+  const closePreview = () => previewOpen.set(false);
+  const drag = createDrawerDrag({ onDismiss: closePreview });
   const libraryHeader = (
-    <View class="flex-col">
-      {/* 页签 */}
-      <View class="flex-row items-center" style={{ gap: 20, height: 44 }}>
-        <Each of={v().tabs}>
-          {(tab) => (
-            <View
-              role="button"
-              testID={`library-tab-${tab().id}`}
-              accessibilityLabel={`${tab().label}（${tab().count}）`}
-              onPress={() => v().onSelectTab?.(tab().id)}
-              class="items-center justify-center"
-              style={{
-                height: 44,
-                borderBottomWidth: 2,
-                borderBottomColor: tab().id === v().tabId ? c().accent : "transparent",
-              }}
-            >
-              <Text
-                style={{
-                  color: tab().id === v().tabId ? c().label1 : c().label3,
-                  fontSize: 15,
-                  fontWeight: tab().id === v().tabId ? "600" : "400",
-                }}
-              >
-                {tab().label}
-              </Text>
-            </View>
-          )}
-        </Each>
-      </View>
-
-      <Text style={{ color: c().label3, fontSize: 12, paddingTop: 6, paddingBottom: 10 }}>
-        {v().countLabel}
-      </Text>
-
-      {/* 已选块：这一场已经有哪些动作，一眼看到。 */}
-      <If when={v().tabId === "all" && v().featured.length > 0}>
-        <View
-          class="flex-col"
-          style={{
-            gap: 10,
-            padding: 12,
-            marginBottom: 16,
-            borderRadius: 14,
-            backgroundColor: c().winBg,
-            boxShadow: c().hairlineShadow,
-          }}
-        >
-          <Text style={{ color: c().label2, fontSize: 12, fontWeight: "600" }}>
-            {v().featuredTitle}
-          </Text>
-          <Each of={v().featured}>
-            {(row) => (
-              <View class="flex-row items-center" style={{ gap: 12 }}>
-                <Each of={row()}>
-                  {(item) => (
-                    <FeaturedItem
-                      item={item()}
-                      mediaReady={v().mediaReady}
-                      onToggle={v().onToggle}
-                      onOpenDetail={v().onOpenDetail}
-                    />
-                  )}
-                </Each>
-                {/* 奇数个时补一个占位，保证两列对齐。 */}
-                <If when={row().length === 1}>
-                  <View style={{ flex: 1 }} />
-                </If>
-              </View>
-            )}
-          </Each>
-        </View>
-      </If>
-    </View>
+    <Text style={{ color: c().label3, fontSize: 12, paddingTop: 6, paddingBottom: 10 }}>
+      {v().countLabel}
+    </Text>
   );
 
   const content = (
     <List
       testID="library-list"
       style={{ flex: 1 }}
-      contentStyle={{ paddingLeft: 12, paddingRight: 12, paddingBottom: 96 }}
+      contentStyle={{ paddingLeft: 12, paddingRight: 12, paddingBottom: 16 }}
       each={rows()}
       keyExtractor={(row) => row.id}
       stickyHeaderIndices={sticky()}
@@ -594,7 +519,7 @@ export function ExerciseLibraryView(props: ExerciseLibraryViewComponentProps) {
           accessibilityLabel="关闭动作库"
           onPress={() => v().onClose?.()}
           class="items-center justify-center"
-          style={{ width: 32, height: 32, borderRadius: 16 }}
+          style={{ width: 44, height: 44, borderRadius: 22 }}
         >
           <Icon name="x" size={18} color={c().label1} strokeWidth={2} />
         </View>
@@ -728,10 +653,6 @@ export function ExerciseLibraryView(props: ExerciseLibraryViewComponentProps) {
       <View
         class="flex-row items-center"
         style={{
-          position: "absolute",
-          left: 0,
-          right: 0,
-          bottom: 0,
           height: 64,
           gap: 12,
           paddingLeft: 16,
@@ -741,7 +662,17 @@ export function ExerciseLibraryView(props: ExerciseLibraryViewComponentProps) {
           borderTopColor: c().separator,
         }}
       >
-        <Text style={{ flex: 1, color: c().label2, fontSize: 13 }}>{v().summaryLabel}</Text>
+        <View
+          role="button"
+          testID="library-preview"
+          accessibilityLabel={`${v().summaryLabel}，查看已选动作`}
+          onPress={() => previewOpen.set(true)}
+          class="flex-row items-center"
+          style={{ flex: 1, minWidth: 0, height: 44, gap: 6 }}
+        >
+          <Text style={{ color: c().accent, fontSize: 13, fontWeight: "600" }}>{v().summaryLabel}</Text>
+          <Icon name="chevR" size={12} color={c().accent} />
+        </View>
         <View
           role="button"
           testID="library-primary"
@@ -769,6 +700,56 @@ export function ExerciseLibraryView(props: ExerciseLibraryViewComponentProps) {
           </Text>
         </View>
       </View>
+
+      <If when={previewOpen()}>
+        <View
+          testID="library-preview-backdrop"
+          onPress={closePreview}
+          style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0,
+            backgroundColor: "rgba(0,0,0,0.28)", zIndex: 1 }}
+        />
+        <View
+          class="flex-col"
+          onLayout={drag.onLayout}
+          style={[sheetSurface(), {
+            position: "absolute", left: 8, right: 8, bottom: 8, zIndex: 2,
+            maxWidth: 560, maxHeight: "80%", borderRadius: 26,
+            paddingLeft: 16, paddingRight: 16, paddingBottom: 16,
+          }, drag.panelStyle()]}
+        >
+          <DrawerGrabber drag={drag} />
+          <View class="flex-row items-center" style={{ marginBottom: 8 }}>
+            <Text style={{ flex: 1, color: c().label1, fontSize: 17, fontWeight: "600" }}>
+              {`已选动作（${v().selected.length}）`}
+            </Text>
+            <View
+              role="button"
+              testID="library-preview-close"
+              accessibilityLabel="关闭已选动作"
+              onPress={closePreview}
+              class="items-center justify-center"
+              style={{ width: 44, height: 44 }}
+            >
+              <Icon name="x" size={18} color={c().label1} />
+            </View>
+          </View>
+          <Scroll style={{ flexShrink: 1, minHeight: 0 }} contentStyle={{ gap: 12 }}>
+            <If when={v().selected.length === 0}>
+              <Text style={{ color: c().label2, fontSize: 14 }}>还没选动作，点卡片右下角的加号添加。</Text>
+            </If>
+            <Each of={v().selected}>
+              {(item) => (
+                <SelectedRow
+                  item={item()}
+                  mediaReady={v().mediaReady}
+                  onToggle={v().onToggle}
+                  onOpenDetail={v().onOpenDetail}
+                />
+              )}
+            </Each>
+          </Scroll>
+        </View>
+      </If>
     </View>
   );
 }

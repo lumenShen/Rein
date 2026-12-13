@@ -1372,6 +1372,58 @@ export class HttpHostApi {
     return this.request("GET", `/v1/run-tracks/${encodeURIComponent(trackId)}`);
   }
 
+  /** 列出当前账号的跨设备活动会话与租约状态（ADR 0004 §6）。 */
+  async listActiveSessions(): Promise<{
+    server_now_ms: number;
+    sessions: import("../lib/remoteSessions").ActiveSessionDto[];
+  }> {
+    return this.request("GET", "/v1/active-sessions");
+  }
+
+  /** 发送活动会话心跳（执行端续租 / 观看端报到）。 */
+  async heartbeatActiveSession(
+    sessionId: string,
+    payload: {
+      device_id: string;
+      role: "owner" | "viewer";
+      kind?: string;
+      title?: string;
+      lease_epoch?: number;
+      ttl_ms?: number;
+    },
+  ): Promise<{
+    server_now_ms: number;
+    session: import("../lib/remoteSessions").ActiveSessionDto;
+  }> {
+    return this.request(
+      "POST",
+      `/v1/active-sessions/${encodeURIComponent(sessionId)}/heartbeat`,
+      payload,
+    );
+  }
+
+  /** 幂等停止活动会话（执行端自停或代管端停止，带 lease_epoch fencing）。 */
+  async stopActiveSession(
+    sessionId: string,
+    payload: {
+      device_id: string;
+      expected_epoch?: number;
+      reason?: string;
+    },
+  ): Promise<{
+    ok: boolean;
+    session_id: string;
+    already_stopped: boolean;
+    lease_epoch: number;
+    server_now_ms: number;
+  }> {
+    return this.request(
+      "POST",
+      `/v1/active-sessions/${encodeURIComponent(sessionId)}/stop`,
+      payload,
+    );
+  }
+
   async listAgenda(from?: number, to?: number, offset?: number): Promise<AgendaSnapshot> {
     const params: string[] = [];
     if (from !== undefined) {

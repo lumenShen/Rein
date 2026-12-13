@@ -39,5 +39,8 @@ test("动作库左栏：部位是文件夹，点开才列出细分肌群", async
   // 子项可以点：选「背阔肌」后计数条收窄成这个肌群。
   await app.press("id:library-muscle-lats");
   await app.waitUntil(() => app.texts().some((text) => text.startsWith("背部 · 背阔肌")));
+  expect((app.layout("id:library-close")?.y ?? 0) >= 52).toBe(true);
   await app.press("id:library-close");
+  await app.waitFor("text:本周运动");
+  expect(app.shows("id:library-close")).toBe(false);
 });

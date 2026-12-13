@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### 变更（行为）
+
+- **动作演示动画默认启用**：`apps/nsh-shell/src/data/exerciseMedia.ts` 新增「本地已同步资产」这一层
+  （`setLocalExerciseMedia` / `localAssetExerciseMediaUrl`，来源 `local`）。同步过
+  `assets/exercises/` 之后，`src/lib/exerciseMedia.ts` 的启动探针先用三个部位各一条 **GIF** 实测
+  `asset:/assets/exercises/…` 能不能读：读到就走本地（离线、零网络、进动作库/训练状态板直接播动画），
+  读不到再退回远程 raw + NSH 图片磁盘缓存；打包后文件不随包发出，探针失败自动回退，行为不变。
+- 探测顺序因此变成「包内清单 → 本地同步资产 → 远程」；`exerciseMediaSource` 多一个 `"local"`，
+  占位处的「重试」会重跑同一套顺序。`tests/exercise-media.test.mjs` 补三条本地层用例。
+
 ## [0.1.0] - 2026-12-13
 
 首个发布：Rein v3 的框架 / SDK 与三端壳骨架。发布口径以 [`docs/release-readiness.md`](docs/release-readiness.md) 为准（L1 可发预发布，L2 服务端与 L3 三端仍不可发布）。

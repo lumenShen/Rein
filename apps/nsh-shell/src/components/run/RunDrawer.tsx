@@ -8,6 +8,7 @@
 // - 遵守 NSH §7.1 响应式约束：组件只创建一次，信号活在组件体里，每秒 GPS tick 不打断拖动。
 
 import {
+  Easing,
   PanResponder,
   Scroll,
   Text,
@@ -58,25 +59,32 @@ export function RunDrawer(props: RunDrawerProps): JSX.Element {
 
   const initialOffset = geometry().offsets[props.detent];
   const offset = createAnimatedValue(initialOffset);
-  let settledY = initialOffset;
+  let currentY = initialOffset;
   let dragOriginY = initialOffset;
+  let didDrag = false;
   let lastExternalDetent: SheetDetent = props.detent;
 
-  const snapTo = (target: SheetDetent, velocityPtPerMs = 0) => {
+  const snapTo = (target: SheetDetent, velocityPtPerSec = 0) => {
     const geom = geometry();
     const targetY = geom.offsets[target];
-    settledY = targetY;
+    const distance = Math.abs(targetY - currentY);
+    currentY = targetY;
+    lastExternalDetent = target;
     currentDetent.set(target);
     props.onDetentChange?.(target);
-    void offset.spring(targetY, {
-      stiffness: 320,
-      damping: 32,
-      mass: 1,
-      velocity: velocityPtPerMs * 1_000,
+    // 用 timing + cubic-out（与 Drawer.tsx / AgendaPager.tsx 一致）：
+    // 从当前 offset.set(clamped) 所在位置直接平滑落位，不在 Android 上闪回初始原点。
+    const speedBoost = Math.min(80, Math.abs(velocityPtPerSec) * 0.04);
+    const duration = Math.round(
+      Math.max(150, Math.min(280, 180 + distance * 0.25 - speedBoost)),
+    );
+    void offset.timing(targetY, {
+      duration,
+      easing: Easing.out(Easing.cubic),
     });
   };
 
-  // 外部阶段切换时（如进入结算自动展开）同步弹簧到位；窗口尺寸变化时修正位置。
+  // 外部阶段切换时（如进入结算自动展开）同步到位；窗口尺寸变化时修正位置。
   effect(() => {
     const ext = props.detent;
     const geom = geometry();
@@ -89,8 +97,8 @@ export function RunDrawer(props: RunDrawerProps): JSX.Element {
     }
     if (!dragging()) {
       const targetY = geom.offsets[currentDetent()];
-      if (Math.abs(targetY - settledY) > 1) {
-        settledY = targetY;
+      if (Math.abs(targetY - currentY) > 1) {
+        currentY = targetY;
         offset.set(targetY);
       }
     }
@@ -102,12 +110,9 @@ export function RunDrawer(props: RunDrawerProps): JSX.Element {
       Math.abs(gesture.dy) > DRAG_START_PX && Math.abs(gesture.dy) > Math.abs(gesture.dx),
     onPanResponderGrant: () => {
       dragging.set(true);
-      dragOriginY = settledY;
-      void offset.stop().then(({ value }) => {
-        if (dragging()) {
-          dragOriginY = value;
-        }
-      });
+      didDrag = true;
+      void offset.stop();
+      dragOriginY = currentY;
     },
     onPanResponderMove: (_event, gesture) => {
       const geom = geometry();
@@ -118,18 +123,25 @@ export function RunDrawer(props: RunDrawerProps): JSX.Element {
         geom.offsets.peek,
         geom.sheetHeight,
       );
-      settledY = clamped;
+      currentY = clamped;
       offset.set(clamped);
     },
     onPanResponderRelease: (_event, gesture) => {
       dragging.set(false);
       const geom = geometry();
-      const next = resolveSnapDetent(settledY, gesture.vy, geom.offsets);
+      // NSH PanResponder 的 gesture.vy 单位是 pt/s；runSheet.resolveSnapDetent 期望 pt/ms。
+      const next = resolveSnapDetent(currentY, gesture.vy / 1_000, geom.offsets);
       snapTo(next, gesture.vy);
+      setTimeout(() => {
+        didDrag = false;
+      }, 120);
     },
     onPanResponderTerminate: () => {
       dragging.set(false);
       snapTo(currentDetent(), 0);
+      setTimeout(() => {
+        didDrag = false;
+      }, 120);
     },
     onPanResponderTerminationRequest: () => false,
   });
@@ -174,49 +186,48 @@ export function RunDrawer(props: RunDrawerProps): JSX.Element {
           },
         ]}
       >
-        {/* 顶部拖动把手 + 档位提示（点按循环切换，拖动自由停靠） */}
-        <View
-          {...responder.panHandlers}
-          role="button"
-          testID="run-drawer-grabber"
-          accessibilityLabel={`拖动调节抽屉高度，当前${DETENT_HINT[currentDetent()]}`}
-          onPress={() => snapTo(nextDetent(currentDetent()), 0)}
-          class="flex-col items-center justify-center"
-          style={{
-            width: "100%",
-            paddingTop: 8,
-            paddingBottom: 4,
-            gap: 4,
-            flexShrink: 0,
-          }}
-        >
+        {/* 顶部拖动热区：把把手与常驻头部合并到同一个 PanResponder 容器，避免跨子视图丢手势 */}
+        <View {...responder.panHandlers} style={{ flexShrink: 0 }}>
           <View
-            style={{
-              width: 38,
-              height: 5,
-              borderRadius: 3,
-              backgroundColor: c().sheetGrabber,
+            role="button"
+            testID="run-drawer-grabber"
+            accessibilityLabel={`拖动调节抽屉高度，当前${DETENT_HINT[currentDetent()]}`}
+            onPress={() => {
+              if (!didDrag) snapTo(nextDetent(currentDetent()), 0);
             }}
-          />
-          <Text style={{ color: c().label3, fontSize: 9 }}>
-            {DETENT_HINT[currentDetent()]}
-          </Text>
-        </View>
-
-        {/* 常驻头部（Hero 数据区）：同样挂拖动响应器，手指按在核心数据区也能直接拉起/拉下 */}
-        <If when={props.header !== undefined}>
-          <View
-            {...responder.panHandlers}
+            class="flex-col items-center justify-center"
             style={{
-              paddingLeft: 16,
-              paddingRight: 16,
-              paddingBottom: 10,
-              flexShrink: 0,
+              width: "100%",
+              paddingTop: 8,
+              paddingBottom: 4,
+              gap: 4,
             }}
           >
-            {props.header}
+            <View
+              style={{
+                width: 38,
+                height: 5,
+                borderRadius: 3,
+                backgroundColor: c().sheetGrabber,
+              }}
+            />
+            <Text style={{ color: c().label3, fontSize: 9 }}>
+              {DETENT_HINT[currentDetent()]}
+            </Text>
           </View>
-        </If>
+
+          <If when={props.header !== undefined}>
+            <View
+              style={{
+                paddingLeft: 16,
+                paddingRight: 16,
+                paddingBottom: 10,
+              }}
+            >
+              {props.header}
+            </View>
+          </If>
+        </View>
 
         {/* 中段可滚动内容：给底部固定操控栏留出 86pt 内边距 */}
         <Scroll

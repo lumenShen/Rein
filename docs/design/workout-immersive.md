@@ -128,18 +128,23 @@
 
 ## 5.2 演示媒体（GIF / 缩略图）
 
-媒体分三层，按「先能显示、再不联网、最后才留空」的顺序：
+媒体分四层，按「先能显示、再不联网、最后才留空」的顺序：
 
 1. **包内资产**（离线）：`assets/exercises/<相对路径>` 被 `src/data/exerciseMediaBundled.ts`
    静态 import 过，构建时随包发出 → `asset:/assets/exercises/…`。这份清单由
    `node scripts/build-exercise-media-bundle.mjs` 生成（`--all` / `--images-only` / `--limit N` /
    `--ids …` / `--clear`），**默认是空表**：不给清单就是「不带媒体安装包」。
-2. **远程按需 + 磁盘缓存**（默认）：相对路径拼到 `EXERCISE_MEDIA_REMOTE_BASE`
+2. **本地已同步资产**（默认启用）：`node scripts/sync-exercise-media.mjs --all` 把媒体放进
+   `apps/nsh-shell/assets/exercises/`，它们没有被 import、所以不在包内清单里，但**开发宿主和手工
+   组装的包仍按 `asset:/assets/exercises/…` 读得到**（NSH：未被 import 的路径在开发宿主可用、
+   打包后缺失，见 <https://nsh.dev/docs/images-and-assets>）。所以探针在小样上读一次文件，
+   读到就优先走本地——`nsh run` 起来就是动画，不联网、断网也能播；打包后探针失败，自动退回第 3 层。
+3. **远程按需 + 磁盘缓存**：相对路径拼到 `EXERCISE_MEDIA_REMOTE_BASE`
    （数据集仓库的 raw 地址），也可以在 embedding 里用 `__REIN_HOST__.mediaBaseUrl` 换成自建镜像。
    NSH 的 `<Image>` 自带磁盘缓存（每应用 256 MiB、按 HTTP 缓存头复用、离线回退到已有副本，
    见 <https://nsh.dev/docs/images-and-assets> 的「Kept on disk」），所以**应用侧没有一行下载/缓存代码**：
    同一条动作只下一次，之后断网也能看。
-3. **没有**：两层都给不出地址 → 返回 `null`，界面画占位 + 署名，不发请求。
+4. **没有**：三层都给不出地址 → 返回 `null`，界面画占位 + 署名，不发请求。
 
 - 数据集只给相对路径（`videos/0001-2gPfomN.gif`、`images/0001-2gPfomN.jpg`），媒体文件**不在 git 里**：
   版权属于 Gym visual，不在数据集的 MIT 之内。
@@ -153,8 +158,10 @@
   `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`，自己落盘这条路走不通。省流量靠的是两件事：
   这套缓存 + `prefetchExerciseMedia()` 在状态板显示某个动作时就把它的 GIF 预取进内存/磁盘，
   点开详情不再等一次下载。
-- 探测：`src/lib/exerciseMedia.ts` 启动时试 3 张（不同部位各一张），任意一张成功才让卡片去加载，
-  避免来源不可用时为 1300 多张卡片各发一次请求；探测成功后 `exerciseMediaSource` 记住是包内还是远程。
+- 探测（`src/lib/exerciseMedia.ts`，启动时一次，失败可在占位处重试）：包内清单非空 → 直接用；
+  否则试 3 条**动画**（不同部位各一）的本地 `asset:` 地址，读到就开本地；再不行试 3 张远程缩略图。
+  任意一层成功才让卡片去加载，避免来源不可用时为 1300 多张卡片各发一次请求；
+  探测成功后 `exerciseMediaSource` 记住是 `bundled` / `local` / `remote`。
 - **署名**：详情抽屉里只要留了媒体位就写着 `© Gym visual — https://gymvisual.com/`。
 - **动画节奏：运动帧统一 200 ms，定格帧不动**。官方 GIF（媒体 © Gym visual）实测 1324/1324 个文件，`ffprobe -show_entries frame=duration_time` 逐帧读出来是同一个套路：**每个循环里只有 1 秒在动（10 帧 × 100 ms），另外 2 秒是人不动 1 s 的定格**——也就是一次下放只有 0.5 秒，俯卧撑 0.5 秒做完一次，快到不真实。官方 README 与 `data/exercises.schema.json` 都没有声明帧率或时长（字段只有 `image` / `gif_url` / `media_id`），帧延时是唯一口径。
   `scripts/normalize-gif-timing.mjs` 把 `< 500 ms` 的帧统一抬到 **200 ms**、把 ≥ 500 ms 的定格原样保留：一次动作变 2 s、循环 ~4 s（中位数 3.0 s → 4.0 s），幂等、只改延时字节（像素 / 帧数 / 文件大小都不变），`scripts/sync-exercise-media.mjs` 每次写入媒体后自动跑。要换标准只有 `--motion-ms` 一个旋钮。
@@ -292,7 +299,8 @@ NSH 的**组件体只跑一次**，属性表达式是 getter。由此：
 - 口径偏好的跨训练持久化、心率数据源、动作库拆包，均未接入。
 - 演示媒体按需同步（`scripts/sync-exercise-media.mjs`），不随 git 提交：版权 © Gym visual，**使用前确认你有权使用该媒体**；界面已保留署名。
 - `nsh package` 只打包**被 import 的资产**（实测 web 包里没有 `assets/exercises/`）。现在有两条路：
-  - 默认：`exerciseMediaBundled.ts` 是空表，媒体走远程按需 + NSH 的图片磁盘缓存（§5.2），安装包不变大；
+  - 默认：`exerciseMediaBundled.ts` 是空表，**同步过媒体就按本地 `asset:` 走**（探针实测可读，
+    见 §5.2 第 2 层），没同步就退回远程按需 + NSH 的图片磁盘缓存，安装包不变大；
   - 离线安装包：`node scripts/build-exercise-media-bundle.mjs --all` 生成 2648 个静态 import（清单 220 KB），
     `nsh build` 实测 +549 KB js / +340 KB bytecode、139 MB 资产，装进 `assets/nsh/assets/exercises/`。
     用 `--clear` 还原。**随包分发等于再分发 Gym visual 的媒体，先确认授权。**

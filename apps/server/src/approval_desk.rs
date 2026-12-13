@@ -157,6 +157,12 @@ impl ApprovalDesk {
             .unwrap_or_else(|error| error.into_inner());
         pending.len()
     }
+
+    /// 是否没有任何登记（与 `len` 配对，clippy::len_without_is_empty）。
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 /// 等待一次审批的上限。

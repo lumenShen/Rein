@@ -115,6 +115,27 @@ test("沉浸模式：动作库选动作 → 状态板 / 编辑页 → 完成一�
   await app.waitFor("text:继续训练 · 自选训练");
 });
 
+test("动作库：底栏抽屉跨筛选保留全部已选动作，可取消选择", async () => {
+  const app = await open("../App.tsx", { platform: "windows", width: 390, height: 844 });
+  await app.press("运动");
+  await app.waitFor("text:本周运动");
+  await app.press("label:开始训练");
+  await app.waitFor("id:library-preview");
+  await app.press("label:添加 深度俯卧撑");
+  await app.type("label:搜索动作", "高杠深蹲");
+  await app.waitFor("id:library-points-1436");
+  await app.press(`label:添加 ${THIRD}`);
+  await app.press("id:library-preview");
+  await app.waitFor("text:已选动作（2）");
+  expect(app.texts()).toContain("深度俯卧撑");
+  expect(app.texts()).toContain(THIRD);
+  await app.press("label:取消选择 深度俯卧撑");
+  await app.waitFor("text:已选动作（1）");
+  await app.press("id:library-preview-close");
+  await app.waitFor("text:已选 1 个动作");
+  expect(app.shows("id:library-points-1436")).toBe(true);
+});
+
 test("编辑页右下角的加号：从动作库往这一场里补动作", async () => {
   const app = await open("../App.tsx", { platform: "windows", width: 390, height: 844 });
   await startPickedSession(app);

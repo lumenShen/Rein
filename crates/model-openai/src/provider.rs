@@ -308,7 +308,7 @@ mod tests {
 // 持久化：环境变量是基线，配置文件是覆盖层
 // ---------------------------------------------------------------------------
 
-use crate::store::{SecretStore, StoredConfig, StoredProvider};
+use crate::store::{SecretStore, StoredProvider};
 
 impl ProviderRegistry {
     /// 从**环境变量 + 配置文件**装载。
@@ -385,24 +385,34 @@ impl ProviderRegistry {
     ///
     /// 校验失败或写盘失败时返回人话错误。
     pub fn upsert(store: &dyn SecretStore, draft: StoredProvider) -> Result<Self, String> {
-        let id = draft.id.trim().to_ascii_lowercase();
+        // 先解构把草稿拆开：每个字段都要读一遍，留着整个 draft 只是让 clippy 认为
+        // 按值传入没被消费（needless_pass_by_value）。
+        let StoredProvider {
+            id,
+            name,
+            base_url,
+            api_key,
+            model_list,
+            enabled,
+        } = draft;
+        let id = id.trim().to_ascii_lowercase();
         validate_provider_id(&id)?;
-        let base_url = draft.base_url.trim().trim_end_matches('/').to_owned();
+        let base_url = base_url.trim().trim_end_matches('/').to_owned();
         validate_base_url(&base_url)?;
 
         let mut config = store.load()?.unwrap_or_default();
         let entry = StoredProvider {
             id: id.clone(),
-            name: if draft.name.trim().is_empty() {
+            name: if name.trim().is_empty() {
                 id
             } else {
-                draft.name.trim().to_owned()
+                name.trim().to_owned()
             },
             base_url,
             // 空密钥的含义是"不改动已有的"：界面回填时不显示明文，用户也不会重输。
-            api_key: draft.api_key.trim().to_owned(),
-            model_list: draft.model_list.trim().to_owned(),
-            enabled: draft.enabled,
+            api_key: api_key.trim().to_owned(),
+            model_list: model_list.trim().to_owned(),
+            enabled,
         };
         match config.providers.iter_mut().find(|item| item.id == entry.id) {
             Some(existing) => {

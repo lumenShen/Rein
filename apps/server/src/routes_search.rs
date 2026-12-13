@@ -270,9 +270,8 @@ fn read_limit(query: &str) -> usize {
     const DEFAULT: usize = 20;
     const MAX: usize = 50;
     for pair in query.split('&') {
-        let (key, value) = match pair.split_once('=') {
-            Some((key, value)) => (key, value),
-            None => continue,
+        let Some((key, value)) = pair.split_once('=') else {
+            continue;
         };
         if key != "limit" {
             continue;

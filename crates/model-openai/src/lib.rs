@@ -25,6 +25,8 @@
 //!    它与会话绑定（便于对方做路由与计费）。这里生成一个进程内稳定的会话 ID，
 //!    可用配置覆盖。
 
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+
 pub mod model_list;
 pub mod provider;
 pub mod store;
@@ -129,6 +131,7 @@ impl OpenAiConfig {
 }
 
 /// OpenAI 兼容客户端。
+#[derive(Debug)]
 pub struct OpenAiModel {
     config: OpenAiConfig,
     agent: ureq::Agent,
@@ -600,7 +603,7 @@ pub fn ping_provider(
                     if body.chars().count() > 300 {
                         trimmed.push('…');
                     }
-                    (code as u16, format!("服务商返回 HTTP {code}：{trimmed}"))
+                    (code, format!("服务商返回 HTTP {code}：{trimmed}"))
                 }
                 ureq::Error::Transport(transport) => (0_u16, format!("连不上：{transport}")),
             };

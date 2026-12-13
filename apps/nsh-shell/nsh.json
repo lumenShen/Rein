@@ -60,8 +60,11 @@
     },
     "webview": {
       "hosts": [
+        "cdn.jsdelivr.net",
+        "fastly.jsdelivr.net",
         "unpkg.com",
-        "tiles.openfreemap.org"
+        "tiles.openfreemap.org",
+        "*.openfreemap.org"
       ]
     }
   },

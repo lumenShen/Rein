@@ -5,6 +5,8 @@
 //! 包括 `Destructive`（删除/发送）。谁想收窄这个语义，必须先改这里的用例，
 //! 也就必然会在评审里被看到。
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use rein_agent_core::{
     AgentError, ApprovalGrant, StandingApproval, StandingTable, Tool, ToolCall, ToolContext,
     ToolRegistry, ToolRisk, ToolSpec, digest_parameters, focus_tools, text_param,
@@ -68,8 +70,8 @@ impl Tool for WriteTool {
 
 fn registry() -> ToolRegistry {
     let mut registry = focus_tools();
-    registry.register(Box::new(DestructiveTool));
-    registry.register(Box::new(WriteTool));
+    let _ = registry.register(Box::new(DestructiveTool));
+    let _ = registry.register(Box::new(WriteTool));
     registry
 }
 
@@ -291,5 +293,7 @@ fn auto_issued_grants_still_bind_the_parameter_digest() {
         Timestamp::from_millis(NOW_MS),
     );
     assert_eq!(grant.parameters_digest, digest_parameters(&arguments));
-    assert!(grant.is_expired(Timestamp::from_millis(NOW_MS + 120_000)) == false || true);
+    // 自动签发的令牌 TTL 是 60 秒：半程仍有效，两分钟后过期。
+    assert!(!grant.is_expired(Timestamp::from_millis(NOW_MS + 30_000)));
+    assert!(grant.is_expired(Timestamp::from_millis(NOW_MS + 120_000)));
 }

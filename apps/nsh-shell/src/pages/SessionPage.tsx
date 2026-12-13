@@ -51,7 +51,7 @@ import {
 import type { ScrollRef, ViewStyle } from "nsh";
 import { Icon } from "../components/Icon";
 import { palette } from "../theme";
-import { homeBarSlot, realTopInset, sideInsets } from "../lib/systemBars";
+import { homeBarSlot, realTopInset, sideInsets, workoutTopInset } from "../lib/systemBars";
 import { EditPane } from "./session/EditPane";
 import { ExerciseLibraryView } from "./session/ExerciseLibraryView";
 import type { ExerciseLibraryViewProps } from "./session/ExerciseLibraryView";
@@ -957,7 +957,7 @@ export function SessionPage(props: SessionPageProps) {
           // 横屏时挖孔在侧边：左右也要让位，否则按钮会落在挖孔带里。
           left: sideInsets().left,
           right: sideInsets().right,
-          top: realTopInset(),
+          top: mode() === "pick" || libraryOpen() ? workoutTopInset() : realTopInset(),
           bottom: homeBarSlot(),
           overflow: "hidden",
         }}

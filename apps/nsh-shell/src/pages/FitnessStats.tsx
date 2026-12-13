@@ -17,6 +17,7 @@ import { palette, sourceColor, withAlpha } from "../theme";
 import { AgendaPager } from "./agenda/Pager";
 import { PeriodSwitch } from "./agenda/PeriodSwitch";
 import { EmptyHint, cardStyle, percent } from "./agenda/shared";
+import type { FitnessStatsRunning } from "../demo/runStats";
 
 export type FitnessStatsScale = "day" | "week" | "month" | "year" | "total";
 
@@ -144,6 +145,8 @@ export interface FitnessStatsPeriod {
   readonly sessions: readonly FitnessStatsSession[];
   readonly sessionsNote: string;
   readonly emptyHint: string;
+  /** 跑步统计（独立分流，不污染力量训练组数/容量）。 */
+  readonly running?: FitnessStatsRunning | null;
 }
 
 export interface FitnessStatsPeriodSet {
@@ -166,6 +169,8 @@ export interface FitnessStatsPageProps extends FitnessStatsContent {
   readonly onToday: () => void;
   /** 点某天 / 某周 / 某月 / 某年：切到对应视角并定位到那一天。 */
   readonly onOpenPeriod: (dateKey: string, scale: FitnessStatsScale) => void;
+  /** 点跑步记录：打开跑步详情（拉取轨迹与地图）。 */
+  readonly onOpenRun?: (itemId: string) => void;
 }
 
 /* ───────── 小部件 ───────── */
@@ -667,6 +672,161 @@ function Sessions(props: {
   );
 }
 
+/** 跑步统计区：KPI + 距离分布柱状图 + 配速趋势图 + 跑步历史明细。 */
+function RunningSection(props: {
+  readonly running: FitnessStatsRunning;
+  readonly narrow: boolean;
+  readonly accent: string;
+  readonly onOpenRun?: (itemId: string) => void;
+}) {
+  const c = () => palette();
+  const maxKm = Math.max(0.5, ...props.running.distanceBars.map((bar) => bar.km));
+  const barArea = props.narrow ? 44 : 54;
+  return (
+    <View class="flex-col" style={{ gap: 10 }}>
+      <View class="flex-row items-baseline" style={{ gap: 8 }}>
+        <Text style={{ color: c().label1, fontSize: 15, fontWeight: 600 }}>跑步统计</Text>
+        <View style={{ flex: 1 }} />
+        <Text style={{ color: c().label3, fontSize: 10.5 }}>
+          {props.running.count > 0 ? `本段 ${props.running.count} 次` : "本段无跑步记录"}
+        </Text>
+      </View>
+
+      <Metrics metrics={props.running.metrics} narrow={props.narrow} />
+
+      {props.running.distanceBars.length === 0 ? null : (
+        <View class="flex-col" style={[cardStyle(props.narrow), { gap: 8 }]}>
+          <View class="flex-row items-baseline" style={{ gap: 8 }}>
+            <Text style={{ color: c().label1, fontSize: 14, fontWeight: 600 }}>
+              {props.running.chartTitle}
+            </Text>
+            <View style={{ flex: 1 }} />
+            <Text style={{ color: c().label3, fontSize: 10.5 }}>{props.running.chartNote}</Text>
+          </View>
+          <View class="flex-row items-end" style={{ gap: 6, height: barArea + 20 }}>
+            {props.running.distanceBars.map((bar) => {
+              const height = bar.km > 0 ? Math.max(6, Math.round((bar.km / maxKm) * barArea)) : 2;
+              return (
+                <View class="flex-col items-center" style={{ flex: 1, gap: 4 }}>
+                  <View style={{ flex: 1 }} />
+                  <View
+                    style={{
+                      width: "70%",
+                      maxWidth: 26,
+                      height,
+                      borderRadius: 4,
+                      backgroundColor:
+                        bar.km > 0
+                          ? bar.active
+                            ? props.accent
+                            : withAlpha(props.accent, 0.52)
+                          : c().fill4,
+                    }}
+                  />
+                  <Text style={{ color: bar.active ? c().label1 : c().label3, fontSize: 9.5 }}>
+                    {bar.label}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+      )}
+
+      {props.running.paceTrend.length < 2 ? null : (
+        <View class="flex-col" style={[cardStyle(props.narrow), { gap: 8 }]}>
+          <View class="flex-row items-baseline" style={{ gap: 8 }}>
+            <Text style={{ color: c().label1, fontSize: 14, fontWeight: 600 }}>配速趋势</Text>
+            <View style={{ flex: 1 }} />
+            <Text style={{ color: c().label3, fontSize: 10.5 }}>柱越高配速越快</Text>
+          </View>
+          <View class="flex-row items-end" style={{ gap: 6, height: barArea + 28 }}>
+            {props.running.paceTrend.map((pt) => {
+              const height = Math.max(8, Math.round(pt.ratio * barArea));
+              return (
+                <View
+                  role={props.onOpenRun ? "button" : undefined}
+                  onPress={() => props.onOpenRun?.(pt.id)}
+                  class="flex-col items-center"
+                  style={{ flex: 1, gap: 2 }}
+                >
+                  <View style={{ flex: 1 }} />
+                  <Text style={{ color: c().label2, fontSize: 8.5, fontVariant: ["tabular-nums"] }}>
+                    {pt.paceLabel}
+                  </Text>
+                  <View
+                    style={{
+                      width: "70%",
+                      maxWidth: 24,
+                      height,
+                      borderRadius: 4,
+                      backgroundColor: withAlpha(c().success, 0.78),
+                    }}
+                  />
+                  <Text style={{ color: c().label3, fontSize: 9 }}>{pt.dateLabel}</Text>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+      )}
+
+      {props.running.runs.length === 0 ? null : (
+        <View class="flex-col" style={[cardStyle(props.narrow), { gap: 8 }]}>
+          <View class="flex-row items-baseline" style={{ gap: 8 }}>
+            <Text style={{ color: c().label1, fontSize: 14, fontWeight: 600 }}>跑步记录</Text>
+            <View style={{ flex: 1 }} />
+            <Text style={{ color: c().label3, fontSize: 10.5 }}>点一条查看轨迹详情</Text>
+          </View>
+          <View class="flex-col" style={{ gap: 6 }}>
+            {props.running.runs.map((row) => (
+              <View
+                role="button"
+                accessibilityLabel={`打开跑步详情 ${row.title}`}
+                onPress={() => props.onOpenRun?.(row.id)}
+                class="flex-row items-center"
+                style={{
+                  gap: 10,
+                  paddingTop: 8,
+                  paddingBottom: 8,
+                  paddingLeft: 10,
+                  paddingRight: 10,
+                  borderRadius: 10,
+                  backgroundColor: c().fill2,
+                }}
+              >
+                <View class="flex-col" style={{ flex: 1, gap: 2 }}>
+                  <Text style={{ color: c().label1, fontSize: 13, fontWeight: 600 }}>
+                    {row.title}
+                  </Text>
+                  <Text style={{ color: c().label3, fontSize: 10.5 }}>
+                    {`${row.dateLabel} ${row.timeLabel} · ${row.durationLabel}${row.elevationLabel ? ` · 爬升 ${row.elevationLabel}` : ""}`}
+                  </Text>
+                </View>
+                <View class="flex-col items-end" style={{ gap: 1 }}>
+                  <Text
+                    style={{
+                      color: props.accent,
+                      fontSize: 13.5,
+                      fontWeight: 600,
+                      fontVariant: ["tabular-nums"],
+                    }}
+                  >
+                    {row.distanceLabel}
+                  </Text>
+                  <Text style={{ color: c().label2, fontSize: 10.5, fontVariant: ["tabular-nums"] }}>
+                    {row.paceLabel}
+                  </Text>
+                </View>
+              </View>
+            ))}
+          </View>
+        </View>
+      )}
+    </View>
+  );
+}
+
 /* ───────── 页面 ───────── */
 
 export function FitnessStatsPage(props: FitnessStatsPageProps) {
@@ -717,6 +877,14 @@ export function FitnessStatsPage(props: FitnessStatsPageProps) {
         />
       )}
       {period.records.length === 0 ? null : <Records rows={period.records} narrow={narrow()} />}
+      {period.running ? (
+        <RunningSection
+          running={period.running}
+          narrow={narrow()}
+          accent={accent()}
+          onOpenRun={props.onOpenRun}
+        />
+      ) : null}
       <Sessions
         period={period}
         narrow={narrow()}

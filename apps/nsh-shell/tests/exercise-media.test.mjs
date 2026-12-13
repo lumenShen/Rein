@@ -1,8 +1,9 @@
-// 媒体来源的三层解析（`src/data/exerciseMedia.ts`）。
+// 媒体来源的分层解析（`src/data/exerciseMedia.ts`）。
 //
-// 这里测的是「地址怎么来」，不测网络：包内清单 → 远程根 → null。包内清单在仓库里默认
-// 是空的（`exerciseMediaBundled.ts` 由脚本生成），所以包内分支由生成器 + 端到端的
-// `nsh build` 覆盖（见 `docs/design/workout-immersive.md` §9），这里覆盖远程与关闭两条。
+// 这里测的是「地址怎么来」，不测网络：包内清单 → 本地资产（探针打开后）→ 远程根 → null。
+// 包内清单在仓库里默认是空的（`exerciseMediaBundled.ts` 由脚本生成），所以包内分支由生成器
+// + 端到端的 `nsh build` 覆盖（见 `docs/design/workout-immersive.md` §9），这里覆盖本地、
+// 远程与关闭三条。
 //
 // 转译钩子与 `exercise-library.test.mjs` / `load-basis.test.mjs` 同一套：node 直接跑 .ts
 // 需要把无扩展名的相对路径补成 `.ts`。
@@ -35,11 +36,14 @@ registerHooks({
 const {
   EXERCISE_MEDIA_ATTRIBUTION,
   EXERCISE_MEDIA_REMOTE_BASE,
+  localAssetExerciseMediaUrl,
+  localExerciseMediaAvailable,
   exerciseMediaBase,
   exerciseMediaUrl,
   normalizeExerciseMediaPath,
   resolveExerciseMedia,
   setExerciseMediaBase,
+  setLocalExerciseMedia,
 } = await import("../src/data/exerciseMedia.ts");
 
 test("相对路径归一化：去空白与前导斜杠，空路径是 null", () => {
@@ -50,11 +54,44 @@ test("相对路径归一化：去空白与前导斜杠，空路径是 null", () 
 
 test("默认来源是远程：给出 raw 地址并标明 source", () => {
   setExerciseMediaBase(EXERCISE_MEDIA_REMOTE_BASE);
+  assert.equal(localExerciseMediaAvailable(), false, "本地资产默认关闭，要探针实测后才打开");
   assert.deepEqual(resolveExerciseMedia("videos/0001-2gPfomN.gif"), {
     url: "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0001-2gPfomN.gif",
     source: "remote",
   });
   assert.equal(exerciseMediaBase(), EXERCISE_MEDIA_REMOTE_BASE);
+});
+
+test("本地资产地址：拼在 asset:/assets/exercises/ 下，空路径是 null", () => {
+  assert.equal(
+    localAssetExerciseMediaUrl("videos/0001-2gPfomN.gif"),
+    "asset:/assets/exercises/videos/0001-2gPfomN.gif",
+  );
+  assert.equal(localAssetExerciseMediaUrl(" /images/0001-2gPfomN.jpg "), "asset:/assets/exercises/images/0001-2gPfomN.jpg");
+  assert.equal(localAssetExerciseMediaUrl("   "), null);
+});
+
+test("本地媒体可用（探针测到文件）后默认走 asset:，不再联网", () => {
+  setExerciseMediaBase(EXERCISE_MEDIA_REMOTE_BASE);
+  setLocalExerciseMedia(true);
+  try {
+    assert.equal(localExerciseMediaAvailable(), true);
+    assert.deepEqual(resolveExerciseMedia("videos/0001-2gPfomN.gif"), {
+      url: "asset:/assets/exercises/videos/0001-2gPfomN.gif",
+      source: "local",
+    });
+    // 关掉远程来源也照样有地址：本地这一层不依赖网络。
+    setExerciseMediaBase(null);
+    assert.equal(
+      exerciseMediaUrl("images/0001-2gPfomN.jpg"),
+      "asset:/assets/exercises/images/0001-2gPfomN.jpg",
+    );
+  } finally {
+    setLocalExerciseMedia(false);
+    setExerciseMediaBase(EXERCISE_MEDIA_REMOTE_BASE);
+  }
+  // 关掉本地：回到远程。
+  assert.equal(resolveExerciseMedia("videos/a.gif")?.source, "remote");
 });
 
 test("自建镜像：结尾斜杠归一化，不拼出双斜杠", () => {

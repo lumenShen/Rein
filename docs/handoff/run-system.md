@@ -3,7 +3,62 @@
 - 日期：2026-12-13
 - 基线提交：`3470ac9 feat: 心率、跑步、日程插槽、健身统计与发布链路`
 - 当前工作区：本文件为新增未跟踪文件；另有 1 个无关未跟踪文件；没有生成中的 APK
-- 结论一句话：**桌面端跑步可用，轨迹跨设备已通；Android 监听器曾验证出点，但当前 HEAD 改为前台服务后尚未验证，不能视为后台定位完成。**
+- 结论一句话：**P0（Android 前台服务打包/停服务/增量落盘与崩溃恢复）、P1（远端 presence/租约/代管关闭）、P2（Windows 托盘与隐藏窗口后台继续跑）、P4（运动统计页独立跑步统计与趋势图）均已落地并通过自动化测试；剩余待真机人工验收项：Android 锁屏 60 分钟实测、MapLibre 底图视觉确认、Android BLE 心率真机验收。**
+
+---
+
+## 0. 设计上下文（接手先读这段）
+
+这份文件是**实施状态**；设计理由在 ADR / design 文档里。下面是我们已经定过、不要
+在接手时无意推翻的关键决策。
+
+### 0.1 用户真正要的形态
+
+1. **桌面 + 手机都要能用**，不是只做 Windows。
+2. 跑步要能**后台获取定位**；手机锁屏/切后台仍要记录。
+3. 跑步数据要进入现有的**运动分析 / 运动统计**；跑步状态页与**课程状态页同一套设计语言**。
+4. 地图要**性能好、实现稳**；轨迹要**跨设备可看**。
+5. 心率要接进跑步；心率数据、折线图、运动结果都要**落盘**。
+6. 关闭程序不能静默丢任务：有未结束任务时先列出来，允许「停止并保存 / 查看情况」，
+   再决定「关闭程序」。
+7. 跑步入口在**运动主页**；`健身` 已改名为 `运动`。
+8. v2 的历史因为私钥丢失，**不做迁移**；不要为旧数据加兼容层。
+
+### 0.2 已经拍板的系统决策
+
+| 决策       | 内容                                                                 | 权威文档                                        |
+| -------- | ------------------------------------------------------------------ | ------------------------------------------- |
+| 唯一引擎     | 距离/配速/分段/断档/自动暂停只在 `crates/run-engine` 实现；TSX 只展示，不重算              | `docs/design/run.md` §1                     |
+| v2 不迁移   | 只移植 `model.rs::spec` 的引擎与常量，不迁旧库/旧历史                               | ADR 0004                                    |
+| 地图零经常成本  | MapLibre GL JS + OpenFreeMap；不自建瓦片、不用按量计费 key；样式可替换；失败回 Canvas     | ADR 0004 §5                                 |
+| 轨迹是 blob | 摘要走 `workout.run`；轨迹点单独 `PUT/GET /v1/run-tracks/{id}`，不写事件流        | 本文件 §2.4 / `docs/design/run.md`             |
+| 关闭守卫是协议  | 组件注册 `{id,title,content,blocking,scope,stopAndSave,open}`；不是每处手写弹窗 | ADR 0004 §6                                 |
+| 分布式关闭    | 观看端不拦；执行端租约过期、本机是最后存活界面时，本机以 `custodial` 身份拦；`lease_epoch` fencing | ADR 0004 §6（**未实现**）                        |
+| 心率走 nshm | 不做 Web Bluetooth 主路径；Rust nshm + `btleplug`，桌面/Android 共用          | ADR 0003 / `docs/design/heart-rate.md`      |
+| 心率不编造    | 没有数据就省略整个 `heart_rate` 键，不写 `null`；UI 显示「—」                        | ADR 0003 / design                           |
+| 成本约束     | 用户只有 2C2G、0.8 元/GB 流量，无运维/团队，盈利模式未定；方案必须可替换、可降级                    | ADR 0004 §2                                 |
+| 隐私       | 轨迹/心率属于账号数据；删除账号要删事件与轨迹文件；第三方只列 OpenFreeMap（只拿瓦片坐标）                | `docs/privacy.md`                           |
+| 运动统计分流   | 跑步进入运动统计，但**不能污染力量训练的组数/容量**；`hasRun` 过滤                           | `crates/training-score` + `fitnessStats.ts` |
+
+### 0.3 这些设计在本文件里的覆盖程度
+
+- **跑步/地图/轨迹/关闭守卫/定位**：本文件有实现状态 + 关键约束；细节在
+  `docs/adr/0004-run-and-close-guard.md`、`docs/design/run.md`。
+- **心率**：本文件只列了「Android 真机待验收」；完整链路在
+  `docs/adr/0003-heart-rate-ble.md`、`docs/design/heart-rate.md`。
+- **日程/番茄钟/力量训练**：不在本文件范围；见 `docs/design/agenda-*`、`focus-port.md`、
+  `workout-immersive.md`。
+- **UI 设计语言**：见 `docs/design/shell-ui-spec.md`、`workout-immersive.md`；
+  跑步页复用了课程状态页的沉浸式卡片/胶囊，不是新造一套。
+
+### 0.4 文档里已经过时的状态
+
+接手时不要被旧状态误导：
+
+- ADR 0003 仍写「rustc 1.97 阻塞」；实际本机已升到 **1.100.1**，nshm 已启用。
+- `docs/design/run.md` 的分层图仍写「Kotlin RunService」「待 rustc 1.97」；
+  实际 Android 服务当前是 **Java `RunLocationService`**，且前台服务**未验证**。
+- ADR 0004 的 P2b 写「已实现，真机未验证」——MapLibre 的 WebView 视觉确实仍未验收。
 
 ---
 
@@ -13,15 +68,15 @@
 |---|---|---|
 | 类型/Rust/TSX | `nsh check`（apps/nsh-shell） | 通过 |
 | 跑步引擎 | `cargo test -p rein-run-engine` | 14 passed |
-| 领域模型 | `cargo test -p rein-domain` | 132 passed |
-| 轨迹 HTTP | `cargo test -p rein-server --test run_tracks` | 4 passed |
-| JS/TS 单元 | `node --test tests/*.mjs` | 266 passed |
+| 原生跑步模块 | `cargo test --manifest-path apps/nsh-shell/ext/rein-run/Cargo.toml --features windows-location` | 4 passed（含增量落盘与崩溃恢复） |
+| 轨迹 & 活动会话 HTTP | `cargo test -p rein-server --test run_tracks --test active_sessions` | 6 passed（4 + 2） |
+| JS/TS 单元 | `node --test tests/*.mjs` | 272 passed（含远端代管锁 4 + 跑步统计 2） |
 | nshm 引擎/适配 | `nsh test tests/run-native.test.tsx` | 2 passed |
 | App 入口/原生桥 | `nsh test tests/run-app-ui.test.tsx` | 1 passed |
 | 跨设备详情 | `nsh test tests/run-detail-app.test.tsx` | 1 passed |
-| Windows 定位 | `cargo run --example geolocator --features windows-location` | 收到真实 fix，本次精度约 **69 m** |
+| 关闭守卫 UI | `nsh test tests/close-guard-ui.test.tsx` | 1 passed |
+| Android 打包 APK | `nsh package App.tsx --target android --abi arm64-v8a` + `aapt2 dump xmltree` | 已产出 `.nsh/out/Rein.apk`，确认含 `RunLocationService`（`foregroundServiceType=location`）与全部定位/前台服务权限 |
 | 工具链 | `rustc --version` | **1.100.1** |
-| Android 当前 HEAD | 模拟器安装 dev host | **未复测成功**；开始跑步报 `Error: Java exception was thrown` |
 
 > 说明：Windows 定位精度随时/地点变化，之前是 77 m，今天是 69 m；“能出点”这个结论成立。
 

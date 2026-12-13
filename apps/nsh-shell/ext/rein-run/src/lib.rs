@@ -11,8 +11,13 @@
 #![allow(clippy::missing_errors_doc)]
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::fs::{File, OpenOptions};
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+#[cfg(target_os = "android")]
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rein_run_engine::{
@@ -35,6 +40,28 @@ pub struct RawFix {
 /// 平台定位线程把 fix 推进这个队列；`poll()` 在 UI 线程消费。
 pub type FixQueue = Arc<Mutex<Vec<RawFix>>>;
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct ActiveRunMeta {
+    run_id: String,
+    track_id: String,
+    started_at_ms: i64,
+    auto_pause: bool,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct StoredTrackLine {
+    t: i64,
+    lat: f64,
+    lon: f64,
+    acc: f64,
+    #[serde(default)]
+    alt: Option<f64>,
+    #[serde(default, rename = "altAcc")]
+    alt_acc: Option<f64>,
+    #[serde(default)]
+    brk: bool,
+}
+
 /// 一场跑步的运行时。
 #[class]
 pub struct RunTracker {
@@ -44,16 +71,22 @@ pub struct RunTracker {
     pending: VecDeque<TrackPoint>,
     started_at_ms: i64,
     ended_at_ms: i64,
+    active_wall_ms: i64,
+    active_since_ms: Option<i64>,
+    manual_pause_started_ms: Option<i64>,
+    auto_pause: bool,
     manual_paused: bool,
     manual_paused_s: u32,
     gap_credit_m: u32,
     run_id: String,
     data_dir: PathBuf,
     track_id: String,
+    track_file: Option<File>,
     last_fix_ms: i64,
     last_acc_m: Option<f64>,
     location_error: Option<String>,
     last_platform_fix: i64,
+    location_stop: Option<Arc<AtomicBool>>,
 }
 
 impl Default for RunTracker {
@@ -65,17 +98,29 @@ impl Default for RunTracker {
             pending: VecDeque::new(),
             started_at_ms: 0,
             ended_at_ms: 0,
+            active_wall_ms: 0,
+            active_since_ms: None,
+            manual_pause_started_ms: None,
+            auto_pause: true,
             manual_paused: false,
             manual_paused_s: 0,
             gap_credit_m: 0,
             run_id: String::new(),
             data_dir: PathBuf::new(),
             track_id: String::new(),
+            track_file: None,
             last_fix_ms: 0,
             last_acc_m: None,
             location_error: None,
             last_platform_fix: 0,
+            location_stop: None,
         }
+    }
+}
+
+impl Drop for RunTracker {
+    fn drop(&mut self) {
+        self.stop_platform_location();
     }
 }
 
@@ -91,6 +136,8 @@ impl RunTracker {
         if !valid_id(&run_id) {
             return error_json("run_id 只允许字母数字、-、_");
         }
+        self.stop_platform_location();
+        self.track_file = None;
         self.engine = Some(RunEngine::new(
             if auto_pause { 600 } else { 0 },
             if auto_pause { 540 } else { 0 },
@@ -102,6 +149,10 @@ impl RunTracker {
         self.fixes.lock().map(|mut queue| queue.clear()).ok();
         self.started_at_ms = now_ms();
         self.ended_at_ms = 0;
+        self.active_wall_ms = 0;
+        self.active_since_ms = Some(self.started_at_ms);
+        self.manual_pause_started_ms = None;
+        self.auto_pause = auto_pause;
         self.last_fix_ms = 0;
         self.last_acc_m = None;
         self.location_error = None;
@@ -116,6 +167,8 @@ impl RunTracker {
             PathBuf::from(data_dir)
         };
         self.track_id = track_id;
+        self.open_track_file(false);
+        self.write_active_meta();
         json_string(&serde_json::json!({ "ok": true }))
     }
 
@@ -143,7 +196,14 @@ impl RunTracker {
         };
         self.last_fix_ms = t_ms;
         self.last_acc_m = Some(acc);
+        let was_auto_paused = engine.auto_paused;
         let outcome = engine.on_fix(fix);
+        let is_auto_paused = engine.auto_paused;
+        if !was_auto_paused && is_auto_paused {
+            self.flush_active_wall();
+        } else if was_auto_paused && !is_auto_paused && !self.manual_paused {
+            self.active_since_ms = Some(now_ms());
+        }
         if matches!(outcome.gap, Some(rein_run_engine::GapKind::Fast)) {
             self.gap_credit_m = self
                 .gap_credit_m
@@ -155,6 +215,7 @@ impl RunTracker {
         point = point.with_alt(alt_m, alt_acc_m);
         self.track.push(point);
         self.pending.push_back(point);
+        self.append_track_point(&point);
         true
     }
 
@@ -164,12 +225,26 @@ impl RunTracker {
             return error_json("没有进行中的跑步");
         }
         if paused && !self.manual_paused {
+            self.flush_active_wall();
             self.manual_paused = true;
+            self.manual_pause_started_ms = Some(now_ms());
             if let Some(engine) = self.engine.as_mut() {
                 engine.set_manual_paused(true);
             }
         } else if !paused && self.manual_paused {
+            if let Some(pause_start) = self.manual_pause_started_ms.take() {
+                let paused_delta = (now_ms().saturating_sub(pause_start).max(0) / 1_000) as u32;
+                self.manual_paused_s = self.manual_paused_s.saturating_add(paused_delta);
+            }
             self.manual_paused = false;
+            let auto_paused = self
+                .engine
+                .as_ref()
+                .map(|engine| engine.auto_paused)
+                .unwrap_or(false);
+            if !auto_paused {
+                self.active_since_ms = Some(now_ms());
+            }
             if let Some(engine) = self.engine.as_mut() {
                 engine.set_manual_paused(false);
             }
@@ -219,15 +294,24 @@ impl RunTracker {
         let Some(_) = self.engine.as_mut() else {
             return error_json("没有进行中的跑步");
         };
+        self.stop_platform_location();
         self.drain_fixes();
+        self.flush_active_wall();
+        if let Some(pause_start) = self.manual_pause_started_ms.take() {
+            let paused_delta = (now_ms().saturating_sub(pause_start).max(0) / 1_000) as u32;
+            self.manual_paused_s = self.manual_paused_s.saturating_add(paused_delta);
+        }
         self.ended_at_ms = now_ms();
         let engine = self.engine.take().expect("checked above");
+        self.track_file = None;
+        self.remove_active_meta();
         if self.track.is_empty() {
+            let elapsed = engine.elapsed_ms.max(self.active_wall_ms).max(0) as u64;
             return json_string(&manual_summary(
                 &self.track_id,
                 self.started_at_ms,
                 self.ended_at_ms,
-                engine.elapsed_ms.max(0) as u64,
+                elapsed,
                 self.manual_paused_s,
             ));
         }
@@ -248,8 +332,10 @@ impl RunTracker {
         };
         match summarize(&engine, input) {
             Ok(summary) => {
-                let path = self.data_dir.join(format!("{}.jsonl", self.run_id));
-                let _ = write_track(&path, &self.track);
+                let path = self.track_path();
+                if !path.exists() {
+                    let _ = write_track(&path, &self.track);
+                }
                 json_string(&summary)
             }
             Err(error) => error_json(&summary_error(&error)),
@@ -258,11 +344,186 @@ impl RunTracker {
 
     /// 放弃本场。
     pub fn cancel(&mut self) -> String {
+        self.stop_platform_location();
         self.engine = None;
         self.track.clear();
         self.pending.clear();
         self.fixes.lock().map(|mut queue| queue.clear()).ok();
+        self.track_file = None;
+        self.remove_active_meta();
+        if !self.run_id.is_empty() {
+            let _ = std::fs::remove_file(self.track_path());
+        }
         json_string(&serde_json::json!({ "ok": true }))
+    }
+
+    /// 进程异常重启后从 `active_run.json` 与增量 JSONL 恢复未完成的跑步。
+    pub fn recover(&mut self, data_dir: String) -> String {
+        let dir = if data_dir.is_empty() {
+            default_data_dir()
+        } else {
+            PathBuf::from(data_dir)
+        };
+        let meta_path = dir.join("active_run.json");
+        let Ok(raw_meta) = std::fs::read_to_string(&meta_path) else {
+            return json_string(&serde_json::json!({ "recovered": false }));
+        };
+        let Ok(meta) = serde_json::from_str::<ActiveRunMeta>(&raw_meta) else {
+            return json_string(&serde_json::json!({ "recovered": false }));
+        };
+        if !valid_id(&meta.run_id) {
+            return json_string(&serde_json::json!({ "recovered": false }));
+        }
+        self.stop_platform_location();
+        self.track_file = None;
+        self.data_dir = dir;
+        self.run_id = meta.run_id.clone();
+        self.track_id = meta.track_id.clone();
+        self.started_at_ms = meta.started_at_ms;
+        self.ended_at_ms = 0;
+        self.auto_pause = meta.auto_pause;
+        self.manual_paused = false;
+        self.manual_paused_s = 0;
+        self.gap_credit_m = 0;
+        self.last_fix_ms = 0;
+        self.last_acc_m = None;
+        self.location_error = None;
+        self.last_platform_fix = 0;
+        self.track.clear();
+        self.pending.clear();
+        self.fixes.lock().map(|mut queue| queue.clear()).ok();
+
+        let mut engine = RunEngine::new(
+            if meta.auto_pause { 600 } else { 0 },
+            if meta.auto_pause { 540 } else { 0 },
+            0,
+            0.0,
+        );
+        let track_path = self.track_path();
+        if let Ok(file) = File::open(&track_path) {
+            for line in BufReader::new(file).lines().map_while(Result::ok) {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let Ok(stored) = serde_json::from_str::<StoredTrackLine>(trimmed) else {
+                    continue;
+                };
+                let t_ms = meta.started_at_ms.saturating_add(stored.t);
+                let fix = rein_run_engine::Fix {
+                    t: t_ms,
+                    lat: stored.lat,
+                    lon: stored.lon,
+                    acc: stored.acc,
+                };
+                let outcome = engine.on_fix(fix);
+                if matches!(outcome.gap, Some(rein_run_engine::GapKind::Fast)) {
+                    self.gap_credit_m = self
+                        .gap_credit_m
+                        .saturating_add(outcome.gap_credit_m.round().max(0.0) as u32);
+                }
+                let point = TrackPoint {
+                    t_ms: stored.t,
+                    lat: stored.lat,
+                    lon: stored.lon,
+                    acc_m: stored.acc,
+                    alt_m: stored.alt,
+                    alt_acc_m: stored.alt_acc,
+                    brk: stored.brk,
+                };
+                self.last_fix_ms = t_ms;
+                self.last_acc_m = Some(stored.acc);
+                self.track.push(point);
+                self.pending.push_back(point);
+            }
+        }
+        if self.track.is_empty() {
+            self.remove_active_meta();
+            return json_string(&serde_json::json!({ "recovered": false }));
+        }
+        let dist_m = engine.dist_m.max(0.0);
+        let elapsed_ms = engine.elapsed_ms.max(0);
+        self.active_wall_ms = elapsed_ms;
+        self.active_since_ms = Some(now_ms());
+        self.manual_pause_started_ms = None;
+        self.engine = Some(engine);
+        self.open_track_file(true);
+        json_string(&serde_json::json!({
+            "recovered": true,
+            "run_id": self.run_id,
+            "track_id": self.track_id,
+            "points": self.track.len(),
+            "distance_m": dist_m,
+            "elapsed_ms": elapsed_ms,
+        }))
+    }
+
+    fn track_path(&self) -> PathBuf {
+        self.data_dir.join(format!("{}.jsonl", self.run_id))
+    }
+
+    fn active_meta_path(&self) -> PathBuf {
+        self.data_dir.join("active_run.json")
+    }
+
+    fn open_track_file(&mut self, append: bool) {
+        if self.run_id.is_empty() {
+            return;
+        }
+        let path = self.track_path();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let mut opts = OpenOptions::new();
+        opts.create(true).write(true);
+        if append {
+            opts.append(true);
+        } else {
+            opts.truncate(true);
+        }
+        self.track_file = opts.open(path).ok();
+    }
+
+    fn append_track_point(&mut self, point: &TrackPoint) {
+        let Some(file) = self.track_file.as_mut() else {
+            return;
+        };
+        if write_track_line(file, point).is_ok() {
+            let _ = file.flush();
+        }
+    }
+
+    fn write_active_meta(&self) {
+        if self.run_id.is_empty() {
+            return;
+        }
+        let path = self.active_meta_path();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let meta = ActiveRunMeta {
+            run_id: self.run_id.clone(),
+            track_id: self.track_id.clone(),
+            started_at_ms: self.started_at_ms,
+            auto_pause: self.auto_pause,
+        };
+        if let Ok(bytes) = serde_json::to_vec(&meta) {
+            let _ = std::fs::write(path, bytes);
+        }
+    }
+
+    fn remove_active_meta(&self) {
+        if self.data_dir.as_os_str().is_empty() {
+            return;
+        }
+        let _ = std::fs::remove_file(self.active_meta_path());
+    }
+
+    fn stop_platform_location(&mut self) {
+        if let Some(flag) = self.location_stop.take() {
+            flag.store(true, Ordering::Relaxed);
+        }
+        stop_location();
     }
 
     /// 状态/能力。
@@ -296,6 +557,24 @@ impl RunTracker {
         }
     }
 
+    fn flush_active_wall(&mut self) {
+        if let Some(since) = self.active_since_ms.take() {
+            self.active_wall_ms = self
+                .active_wall_ms
+                .saturating_add(now_ms().saturating_sub(since).max(0));
+        }
+    }
+
+    fn live_elapsed_ms(&self, engine: &RunEngine) -> i64 {
+        let wall = match self.active_since_ms {
+            Some(since) if !self.manual_paused && !engine.auto_paused => self
+                .active_wall_ms
+                .saturating_add(now_ms().saturating_sub(since).max(0)),
+            _ => self.active_wall_ms,
+        };
+        engine.elapsed_ms.max(wall).max(0)
+    }
+
     fn live_json(&self) -> String {
         let Some(engine) = self.engine.as_ref() else {
             return json_string(&serde_json::json!({ "active": false }));
@@ -303,7 +582,7 @@ impl RunTracker {
         json_string(&serde_json::json!({
             "active": true,
             "phase": if self.manual_paused { "paused" } else { "running" },
-            "elapsed_ms": engine.elapsed_ms.max(0),
+            "elapsed_ms": self.live_elapsed_ms(engine),
             "distance_m": engine.dist_m.max(0.0),
             "disp_m": engine.disp_m.max(0.0),
             "pace_s_per_km": engine.pace_sec_per_km,
@@ -430,9 +709,31 @@ pub extern "system" fn Java_dev_rein_run_RunLocationService_nativeOnFix(
     }
 }
 
+/// 通过应用的 `ClassLoader` 加载 Java 类：后台线程上直接 `env.find_class`
+/// 只会查系统 bootstrap classloader，找不到打包进 APK 的 `dev.rein.run.*`。
+#[cfg(target_os = "android")]
+fn load_app_class<'a>(
+    env: &mut nsh::jni::JNIEnv<'a>,
+    app_context: &nsh::jni::objects::JObject<'a>,
+    dot_name: &str,
+) -> nsh::jni::errors::Result<nsh::jni::objects::JObject<'a>> {
+    use nsh::jni::objects::JValue;
+    let loader = env
+        .call_method(app_context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?
+        .l()?;
+    let class_name = env.new_string(dot_name)?;
+    env.call_method(
+        &loader,
+        "loadClass",
+        "(Ljava/lang/String;)Ljava/lang/Class;",
+        &[JValue::Object(&class_name)],
+    )?
+    .l()
+}
+
 /// 平台定位：Android 前台服务 + `LocationManager`。
 #[cfg(target_os = "android")]
-pub fn start_location(queue: FixQueue) -> Result<(), String> {
+pub fn start_location(queue: FixQueue, _stop: Arc<AtomicBool>) -> Result<(), String> {
     let _ = ANDROID_SINK.set(queue);
     let result = nsh::with_env(|env| {
         use nsh::jni::objects::{JObject, JValue};
@@ -457,11 +758,18 @@ pub fn start_location(queue: FixQueue) -> Result<(), String> {
             return Ok(Some("permission"));
         }
 
-        let class = env.find_class("dev/rein/run/RunLocationService")?;
+        let class = load_app_class(env, &app_context, "dev.rein.run.RunLocationService")?;
         let intent = env.new_object(
             "android/content/Intent",
             "(Landroid/content/Context;Ljava/lang/Class;)V",
             &[JValue::Object(&app_context), JValue::Object(&class)],
+        )?;
+        let action = env.new_string("dev.rein.run.START")?;
+        env.call_method(
+            &intent,
+            "setAction",
+            "(Ljava/lang/String;)Landroid/content/Intent;",
+            &[JValue::Object(&action)],
         )?;
         env.call_method(
             &app_context,
@@ -482,9 +790,36 @@ pub fn start_location(queue: FixQueue) -> Result<(), String> {
     }
 }
 
+/// 停止 Android 前台服务（finish / cancel / Drop 时调用，避免后台继续耗电）。
+#[cfg(target_os = "android")]
+pub fn stop_location() {
+    let result = nsh::with_env(|env| {
+        use nsh::jni::objects::{JObject, JValue};
+
+        let android = ndk_context::android_context();
+        let app_context = unsafe { JObject::from_raw(android.context().cast()) };
+        let class = load_app_class(env, &app_context, "dev.rein.run.RunLocationService")?;
+        let intent = env.new_object(
+            "android/content/Intent",
+            "(Landroid/content/Context;Ljava/lang/Class;)V",
+            &[JValue::Object(&app_context), JValue::Object(&class)],
+        )?;
+        let _ = env.call_method(
+            &app_context,
+            "stopService",
+            "(Landroid/content/Intent;)Z",
+            &[JValue::Object(&intent)],
+        )?;
+        Ok(())
+    });
+    if let Err(error) = result {
+        eprintln!("android stop RunLocationService failed: {error}");
+    }
+}
+
 /// 平台定位：Windows 用 WinRT `Geolocator` 轮询；其它平台返回不支持。
 #[cfg(all(feature = "windows-location", target_os = "windows"))]
-pub fn start_location(queue: FixQueue) -> Result<(), String> {
+pub fn start_location(queue: FixQueue, stop: Arc<AtomicBool>) -> Result<(), String> {
     use windows::Devices::Geolocation::{
         GeolocationAccessStatus, Geolocator, PositionAccuracy,
     };
@@ -509,13 +844,16 @@ pub fn start_location(queue: FixQueue) -> Result<(), String> {
             };
             let _ = geolocator.SetDesiredAccuracy(PositionAccuracy::High);
             let _ = geolocator.SetReportInterval(1_000);
-            loop {
+            while !stop.load(Ordering::Relaxed) {
                 if let Ok(operation) = geolocator.GetGeopositionAsync()
                     && let Ok(position) = wait_op(operation)
                     && let Ok(coordinate) = position.Coordinate()
                     && let Ok(point) = coordinate.Point()
                     && let Ok(basic) = point.Position()
                 {
+                    if stop.load(Ordering::Relaxed) {
+                        break;
+                    }
                     let accuracy = coordinate.Accuracy().unwrap_or(999.0);
                     let altitude = coordinate
                         .Altitude()
@@ -538,12 +876,20 @@ pub fn start_location(queue: FixQueue) -> Result<(), String> {
                         });
                     }
                 }
-                std::thread::sleep(std::time::Duration::from_millis(1_000));
+                for _ in 0..10 {
+                    if stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
             }
         })
         .map(|_| ())
         .map_err(|error| error.to_string())
 }
+
+#[cfg(not(target_os = "android"))]
+pub fn stop_location() {}
 
 
 /// WinRT 的异步操作没有阻塞 `get`，用状态轮询等它完成。
@@ -562,7 +908,7 @@ where
 }
 
 #[cfg(not(any(all(feature = "windows-location", target_os = "windows"), target_os = "android")))]
-pub fn start_location(_queue: FixQueue) -> Result<(), String> {
+pub fn start_location(_queue: FixQueue, _stop: Arc<AtomicBool>) -> Result<(), String> {
     Err("平台定位尚未接入；请先用 inject_fix/回放".into())
 }
 
@@ -620,26 +966,29 @@ fn default_data_dir() -> PathBuf {
     std::env::temp_dir().join("rein-runs")
 }
 
-fn write_track(path: &std::path::Path, points: &[TrackPoint]) -> std::io::Result<()> {
-    use std::io::Write;
+fn write_track_line(writer: &mut impl Write, point: &TrackPoint) -> std::io::Result<()> {
+    writeln!(
+        writer,
+        "{{\"t\":{},\"lat\":{},\"lon\":{},\"acc\":{},\"alt\":{},\"altAcc\":{},\"brk\":{}}}",
+        point.t_ms,
+        point.lat,
+        point.lon,
+        point.acc_m,
+        point.alt_m.map_or("null".to_string(), |value| value.to_string()),
+        point
+            .alt_acc_m
+            .map_or("null".to_string(), |value| value.to_string()),
+        point.brk
+    )
+}
+
+fn write_track(path: &Path, points: &[TrackPoint]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let mut file = std::fs::File::create(path)?;
+    let mut file = File::create(path)?;
     for point in points {
-        writeln!(
-            file,
-            "{{\"t\":{},\"lat\":{},\"lon\":{},\"acc\":{},\"alt\":{},\"altAcc\":{},\"brk\":{}}}",
-            point.t_ms,
-            point.lat,
-            point.lon,
-            point.acc_m,
-            point.alt_m.map_or("null".to_string(), |value| value.to_string()),
-            point
-                .alt_acc_m
-                .map_or("null".to_string(), |value| value.to_string()),
-            point.brk
-        )?;
+        write_track_line(&mut file, point)?;
     }
     Ok(())
 }
@@ -694,13 +1043,26 @@ impl RunTracker {
     ) -> String {
         let result = self.start(data_dir, run_id, track_id, auto_pause);
         if result.contains("\"ok\":true") {
-            self.location_error = start_location(self.fixes.clone()).err();
+            let stop = Arc::new(AtomicBool::new(false));
+            self.location_stop = Some(stop.clone());
+            self.location_error = start_location(self.fixes.clone(), stop).err();
         }
         serde_json::json!({
             "ok": result.contains("\"ok\":true"),
             "location_error": self.location_error,
         })
         .to_string()
+    }
+
+    /// 进程重启后恢复未结束的跑步，并重新启动平台定位。
+    pub fn recover_run(&mut self, data_dir: String) -> String {
+        let result = self.recover(data_dir);
+        if result.contains("\"recovered\":true") {
+            let stop = Arc::new(AtomicBool::new(false));
+            self.location_stop = Some(stop.clone());
+            self.location_error = start_location(self.fixes.clone(), stop).err();
+        }
+        result
     }
 
     /// 实时快照。
@@ -804,5 +1166,49 @@ mod tests {
             serde_json::from_str(&tracker.start("x".into(), "../bad".into(), "t".into(), true))
                 .expect("json");
         assert!(result["error"].is_string());
+    }
+
+    #[test]
+    fn incremental_persistence_and_crash_recovery() {
+        let dir = std::env::temp_dir().join(format!("rein-run-recover-{}", now_ms()));
+        let dir_str = dir.to_string_lossy().to_string();
+        let meta_path = dir.join("active_run.json");
+        let track_path = dir.join("run_crash.jsonl");
+
+        {
+            let mut tracker = RunTracker::default();
+            tracker.start(dir_str.clone(), "run_crash".into(), "trk_crash".into(), true);
+            assert!(meta_path.exists());
+            let start = 1_700_000_000_000_i64;
+            for second in 0..=120 {
+                tracker.inject_fix(
+                    start + second * 1_000,
+                    0.0,
+                    (second as f64 * 3.0) / 111_194.9,
+                    5.0,
+                    Some(12.0),
+                    Some(2.0),
+                );
+            }
+            // 未调用 finish，但轨迹文件应已经增量落盘。
+            let contents = std::fs::read_to_string(&track_path).expect("incremental jsonl");
+            assert!(contents.lines().count() > 50);
+        }
+
+        // 模拟进程重启后的新实例恢复。
+        let mut recovered = RunTracker::default();
+        let info: serde_json::Value =
+            serde_json::from_str(&recovered.recover(dir_str.clone())).expect("recover json");
+        assert_eq!(info["recovered"], true);
+        assert_eq!(info["run_id"], "run_crash");
+        assert!(info["points"].as_u64().unwrap_or(0) > 50);
+        assert!(info["distance_m"].as_f64().unwrap_or(0.0) > 300.0);
+
+        let summary: serde_json::Value =
+            serde_json::from_str(&recovered.finish(70.0)).expect("summary json");
+        assert!(summary["distance_m"].as_u64().unwrap_or(0) > 300);
+        assert!(!meta_path.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

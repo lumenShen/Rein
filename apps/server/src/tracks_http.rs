@@ -40,9 +40,8 @@ pub(crate) async fn put_track(
     Path(track_id): Path<String>,
     body: Bytes,
 ) -> Response {
-    let track_id = match RunTrackId::parse(&track_id) {
-        Ok(track_id) => track_id,
-        Err(_) => return bad_request("track_id 必须是 trk_<uuid>"),
+    let Ok(track_id) = RunTrackId::parse(&track_id) else {
+        return bad_request("track_id 必须是 trk_<uuid>");
     };
     if body.len() > MAX_TRACK_BYTES {
         return too_large();
@@ -107,9 +106,8 @@ pub(crate) async fn get_track(
     AccountAuth { account_id }: AccountAuth,
     Path(track_id): Path<String>,
 ) -> Response {
-    let track_id = match RunTrackId::parse(&track_id) {
-        Ok(track_id) => track_id,
-        Err(_) => return bad_request("track_id 必须是 trk_<uuid>"),
+    let Ok(track_id) = RunTrackId::parse(&track_id) else {
+        return bad_request("track_id 必须是 trk_<uuid>");
     };
     let path = track_path(&state, account_id, &track_id);
     let bytes = match std::fs::read(&path) {

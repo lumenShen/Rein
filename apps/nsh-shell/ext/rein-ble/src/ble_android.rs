@@ -75,6 +75,29 @@ struct RawError {
     error: String,
 }
 
+/// 通过应用 `ClassLoader` 加载 `dev.rein.ble.BleHeartRateHelper`：
+/// 后台 JNI 线程直接按字符串调 `call_static_method` 会走系统 bootstrap classloader，
+/// 找不到打包进 APK 的类并抛 `ClassNotFoundException`。
+fn load_ble_helper_class<'a>(
+    env: &mut nsh::jni::JNIEnv<'a>,
+    app_context: &nsh::jni::objects::JObject<'a>,
+) -> nsh::jni::errors::Result<nsh::jni::objects::JClass<'a>> {
+    use nsh::jni::objects::{JClass, JValue};
+    let loader = env
+        .call_method(app_context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?
+        .l()?;
+    let name = env.new_string("dev.rein.ble.BleHeartRateHelper")?;
+    let cls = env
+        .call_method(
+            &loader,
+            "loadClass",
+            "(Ljava/lang/String;)Ljava/lang/Class;",
+            &[JValue::Object(&name)],
+        )?
+        .l()?;
+    Ok(JClass::from(cls))
+}
+
 fn check_ble_permissions(
     env: &mut nsh::jni::JNIEnv<'_>,
     app_context: &nsh::jni::objects::JObject<'_>,
@@ -140,9 +163,10 @@ impl Transport for BleTransport {
                 return Ok(Err(msg));
             }
 
+            let helper = load_ble_helper_class(env, &app_context)?;
             let ret = env
                 .call_static_method(
-                    "dev/rein/ble/BleHeartRateHelper",
+                    &helper,
                     "scan",
                     "(Landroid/content/Context;I)Ljava/lang/String;",
                     &[JValue::Object(&app_context), JValue::Int(timeout_ms)],
@@ -182,10 +206,11 @@ impl Transport for BleTransport {
                 return Ok(Err(msg));
             }
 
+            let helper = load_ble_helper_class(env, &app_context)?;
             let jid = env.new_string(device_id)?;
             let ret = env
                 .call_static_method(
-                    "dev/rein/ble/BleHeartRateHelper",
+                    &helper,
                     "connect",
                     "(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;",
                     &[JValue::Object(&app_context), JValue::Object(&jid)],
@@ -214,12 +239,11 @@ impl Transport for BleTransport {
 
     fn disconnect(&mut self) {
         let _ = nsh::with_env(|env| {
-            let _ = env.call_static_method(
-                "dev/rein/ble/BleHeartRateHelper",
-                "disconnect",
-                "()V",
-                &[],
-            );
+            use nsh::jni::objects::JObject;
+            let android = ndk_context::android_context();
+            let app_context = unsafe { JObject::from_raw(android.context().cast()) };
+            let helper = load_ble_helper_class(env, &app_context)?;
+            let _ = env.call_static_method(&helper, "disconnect", "()V", &[]);
             Ok(())
         });
         self.device = None;
@@ -237,13 +261,12 @@ impl Transport for BleTransport {
 
     fn connected(&self) -> Option<&Device> {
         let still_connected = nsh::with_env(|env| {
+            use nsh::jni::objects::JObject;
+            let android = ndk_context::android_context();
+            let app_context = unsafe { JObject::from_raw(android.context().cast()) };
+            let helper = load_ble_helper_class(env, &app_context)?;
             let val = env
-                .call_static_method(
-                    "dev/rein/ble/BleHeartRateHelper",
-                    "isConnected",
-                    "()Z",
-                    &[],
-                )?
+                .call_static_method(&helper, "isConnected", "()Z", &[])?
                 .z()?;
             Ok(val)
         })
@@ -257,13 +280,12 @@ impl Transport for BleTransport {
 
     fn battery(&self) -> Option<u8> {
         let level = nsh::with_env(|env| {
+            use nsh::jni::objects::JObject;
+            let android = ndk_context::android_context();
+            let app_context = unsafe { JObject::from_raw(android.context().cast()) };
+            let helper = load_ble_helper_class(env, &app_context)?;
             let val = env
-                .call_static_method(
-                    "dev/rein/ble/BleHeartRateHelper",
-                    "battery",
-                    "()I",
-                    &[],
-                )?
+                .call_static_method(&helper, "battery", "()I", &[])?
                 .i()?;
             Ok(val)
         })

@@ -60,6 +60,15 @@ export interface RunStatusDto {
   readonly message: string | null;
 }
 
+/** 异常重启后的可恢复跑步信息。 */
+export interface RunRecoveryDto {
+  readonly run_id: string;
+  readonly track_id: string;
+  readonly points: number;
+  readonly distance_m: number;
+  readonly elapsed_ms: number;
+}
+
 /** nshm 注入的接口。 */
 export interface RunBridge {
   start(options: RunStartOptions): Promise<void>;
@@ -75,6 +84,8 @@ export interface RunBridge {
   points(since_t_ms: number): Promise<readonly RunPoint[]>;
   /** 权限/服务状态。 */
   status(): RunStatusDto;
+  /** 进程重启后恢复未完成的跑步；可选。 */
+  recover?(): Promise<RunRecoveryDto | null>;
   /** 打开系统设置（定位/通知）；可选。 */
   openSettings?(): Promise<void>;
 }
@@ -156,12 +167,13 @@ export function toRunLive(value: unknown): RunLiveDto {
   };
 }
 
-/** 信号档 → 卫星文案。 */
+/** 信号档 → 卫星文案（附水平精度米数，室内静止时能直观看到实时采样状态）。 */
 export function gpsLabel(level: number | null | undefined, accuracyM: number | null): string {
-  if (level === 0) return "卫星未连接";
-  if (level === 1) return "卫星弱";
-  if (level === 2) return "卫星良";
-  if (level === 3) return "卫星优";
-  if (accuracyM !== null) return `精度 ±${Math.round(accuracyM)} 米`;
+  const acc = accuracyM !== null && Number.isFinite(accuracyM) ? ` ±${Math.round(accuracyM)}m` : "";
+  if (level === 3) return `卫星优${acc}`;
+  if (level === 2) return `卫星良${acc}`;
+  if (level === 1) return `卫星弱${acc}`;
+  if (level === 0) return acc.length > 0 ? `信号弱${acc}` : "等待定位";
+  if (acc.length > 0) return `精度${acc}`;
   return "定位中";
 }

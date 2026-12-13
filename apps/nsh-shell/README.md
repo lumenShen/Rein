@@ -109,7 +109,7 @@ node scripts/sync-exercise-media.mjs --all     # 约 131 MB → assets/exercises
 node scripts/sync-exercise-media.mjs --check   # 检查缺多少
 ```
 
-文件落在 `assets/exercises/` 下（已被 `.gitignore` 排除），壳按 `asset:/assets/exercises/…` 读取；没同步时界面显示占位并署名。
+文件落在 `assets/exercises/` 下（已被 `.gitignore` 排除），壳按 `asset:/assets/exercises/…` 读取：启动时探针实测读得到就**默认走本地**（离线、零网络、`nsh run` 起来就是动画）；没同步时退回远程按需 + NSH 的图片磁盘缓存，再不行才显示占位并署名（`docs/design/workout-immersive.md` §5.2）。
 
 ## 设计基线
 

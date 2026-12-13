@@ -58,6 +58,13 @@ export function realTopInset(): number {
   return systemDrawsBars() ? safeArea().top : 0;
 }
 
+/** Windows 隐藏标题栏仍保留拖动区和窗口按钮，训练与课程浮层共用这个高度。 */
+export const WINDOW_TITLE_HEIGHT = 52;
+
+export function workoutTopInset(): number {
+  return platform.os === "windows" ? Math.max(WINDOW_TITLE_HEIGHT, safeArea().top) : realTopInset();
+}
+
 /** 横屏挖孔 / 圆角的左右让位；桌面与网页为 0。 */
 export function sideInsets(): { left: number; right: number } {
   if (!systemDrawsBars()) return { left: 0, right: 0 };

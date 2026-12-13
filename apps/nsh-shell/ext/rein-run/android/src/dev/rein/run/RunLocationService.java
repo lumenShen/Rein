@@ -7,14 +7,18 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.util.Log;
+
+import java.util.List;
 
 /**
  * 跑步前台服务：锁屏/切后台后仍保持 GPS。
@@ -56,11 +60,19 @@ public final class RunLocationService extends Service implements LocationListene
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+        if (intent == null || ACTION_STOP.equals(intent.getAction())) {
             stopSelf();
             return START_NOT_STICKY;
         }
-        startForeground(NOTIFICATION_ID, buildNotification());
+        Notification notification = buildNotification();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+        } else {
+            startForeground(NOTIFICATION_ID, notification);
+        }
         if (checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
                         != PackageManager.PERMISSION_GRANTED
                 && checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -72,6 +84,11 @@ public final class RunLocationService extends Service implements LocationListene
         if (manager == null) {
             manager = (LocationManager) getSystemService(LOCATION_SERVICE);
         }
+        if (manager == null) {
+            Log.w(TAG, "LocationManager unavailable");
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
         if (wakeLock == null && power != null) {
             wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "rein:run");
@@ -80,17 +97,25 @@ public final class RunLocationService extends Service implements LocationListene
         if (wakeLock != null && !wakeLock.isHeld()) {
             wakeLock.acquire();
         }
-        try {
-            manager.requestLocationUpdates(
-                    LocationManager.GPS_PROVIDER, 1_000L, 0f, this, Looper.getMainLooper());
-            manager.requestLocationUpdates(
-                    LocationManager.NETWORK_PROVIDER, 1_000L, 0f, this, Looper.getMainLooper());
-        } catch (SecurityException error) {
-            Log.w(TAG, "requestLocationUpdates denied", error);
+        boolean registered = false;
+        List<String> providers = manager.getAllProviders();
+        for (String provider : new String[] {LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER}) {
+            if (!providers.contains(provider)) {
+                continue;
+            }
+            try {
+                manager.requestLocationUpdates(provider, 1_000L, 0f, this, Looper.getMainLooper());
+                registered = true;
+            } catch (SecurityException | IllegalArgumentException error) {
+                Log.w(TAG, "requestLocationUpdates failed for " + provider, error);
+            }
+        }
+        if (!registered) {
+            Log.w(TAG, "no location provider registered");
             stopSelf();
             return START_NOT_STICKY;
         }
-        return START_STICKY;
+        return START_NOT_STICKY;
     }
 
     @Override
@@ -98,13 +123,17 @@ public final class RunLocationService extends Service implements LocationListene
         double altitude = location.hasAltitude() ? location.getAltitude() : Double.NaN;
         float altitudeAccuracy =
                 location.hasVerticalAccuracy() ? location.getVerticalAccuracyMeters() : Float.NaN;
-        nativeOnFix(
-                location.getTime(),
-                location.getLatitude(),
-                location.getLongitude(),
-                location.getAccuracy(),
-                altitude,
-                altitudeAccuracy);
+        try {
+            nativeOnFix(
+                    location.getTime(),
+                    location.getLatitude(),
+                    location.getLongitude(),
+                    location.getAccuracy(),
+                    altitude,
+                    altitudeAccuracy);
+        } catch (UnsatisfiedLinkError error) {
+            Log.w(TAG, "nativeOnFix not linked yet", error);
+        }
     }
 
     @Override
@@ -130,17 +159,19 @@ public final class RunLocationService extends Service implements LocationListene
 
     private Notification buildNotification() {
         Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
-        PendingIntent pending = PendingIntent.getActivity(
-                this,
-                0,
-                launch,
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        return new Notification.Builder(this, CHANNEL_ID)
+        Notification.Builder builder = new Notification.Builder(this, CHANNEL_ID)
                 .setContentTitle("正在记录跑步")
                 .setContentText("定位运行中；回到 App 结束后保存")
                 .setSmallIcon(android.R.drawable.ic_menu_mylocation)
-                .setOngoing(true)
-                .setContentIntent(pending)
-                .build();
+                .setOngoing(true);
+        if (launch != null) {
+            PendingIntent pending = PendingIntent.getActivity(
+                    this,
+                    0,
+                    launch,
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            builder.setContentIntent(pending);
+        }
+        return builder.build();
     }
 }

@@ -19,6 +19,8 @@
 import type { DemoItem } from "./types";
 import { collectionEntries } from "./collections";
 import type { CollectionEntry } from "./collections";
+import { buildRunningStats, runEntries } from "./runStats";
+import type { RunEntry } from "./runStats";
 import { setWorkload } from "../lib/workload";
 import {
   addDays,
@@ -756,6 +758,7 @@ function rowsFor(
 
 function buildPeriod(
   all: readonly TrainingEntry[],
+  allRuns: readonly RunEntry[],
   scale: FitnessStatsScale,
   dateKey: string,
   today: string,
@@ -773,6 +776,7 @@ function buildPeriod(
     scale === "day" ? Number.POSITIVE_INFINITY : scale === "week" || scale === "month" ? 8 : 6;
   const sessions = sessionsOf(entries, sessionLimit);
   const records = scale === "year" || scale === "total" ? recordsOf(scale, entries) : [];
+  const running = buildRunningStats(allRuns, scale, dateKey, today);
 
   return {
     scale,
@@ -794,6 +798,7 @@ function buildPeriod(
     sessions: sessions.sessions,
     sessionsNote: sessions.note,
     emptyHint: emptyHintOf(scale),
+    running,
   };
 }
 
@@ -810,19 +815,20 @@ export function fitnessStatsProps(
   narrow: boolean,
 ): FitnessStatsContent {
   const all = trainingEntries(items);
+  const allRuns = runEntries(items);
   const today = todayKey();
   const previousKey = stepFitnessStatsDate(view, dateKey, -1);
   const nextKey = stepFitnessStatsDate(view, dateKey, 1);
-  const current = buildPeriod(all, view, dateKey, today);
+  const current = buildPeriod(all, allRuns, view, dateKey, today);
   return {
     view,
     narrow,
     periods: {
-      prev: view === "total" ? current : buildPeriod(all, view, previousKey, today),
+      prev: view === "total" ? current : buildPeriod(all, allRuns, view, previousKey, today),
       current,
-      next: view === "total" ? current : buildPeriod(all, view, nextKey, today),
+      next: view === "total" ? current : buildPeriod(all, allRuns, view, nextKey, today),
     },
     footnote:
-      "只统计 rein.fitness 的训练记录。时长按条目起止计算；组数与容量只算正式组（热身不计），容量 = 重量 × 次数，单侧记录 ×2。",
+      "力量统计与跑步统计已分流：力量组数与容量只算正式组（热身不计），跑步单列距离、配速趋势与爬升。",
   };
 }

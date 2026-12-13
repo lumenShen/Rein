@@ -2830,7 +2830,7 @@ fn message_content_round_trips_and_feeds_the_full_text_index() {
     use rein_storage::repo::MessageContent;
 
     let store = {
-        let mut store = SqliteStore::open_in_memory().unwrap();
+        let store = SqliteStore::open_in_memory().unwrap();
         store.migrate().unwrap();
         store
     };

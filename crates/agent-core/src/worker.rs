@@ -243,6 +243,7 @@ impl RunWorker {
     /// - 模型客户端返回错误：原样向上传播，Run 保持 `running`，调用方随后应
     ///   [`RunWorker::interrupt`]。这里不自动转成 `interrupted`，因为“重试同一
     ///   逻辑 Run 的第二次尝试”还是“形成终态”属于上层产品语义。
+    ///
     /// 走一步：取一次模型输出，推进状态机。
     ///
     /// 参数是 `&mut dyn ModelClient` 而不是 `&mut impl ModelClient`：网关需要在"回显"

@@ -19,7 +19,7 @@
 
 use std::sync::Arc;
 
-use rein_agent_core::{MemorySource, ModelClient, ModelRequest};
+use rein_agent_core::{MemorySource, ModelRequest};
 use rein_domain::ids::{AccountId, RunId, StreamId};
 use rein_domain::time::Timestamp;
 use serde_json::{Value, json};

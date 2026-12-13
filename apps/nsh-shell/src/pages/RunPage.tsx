@@ -9,7 +9,7 @@
 //
 // 不做假数据：没有有效海拔/心率/定位时如实显示「—」，演示模式带「演示」角标。
 
-import { Text, View, computed, effect, signal } from "nsh";
+import { Text, View, computed, effect, safeAreaInsets, signal } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "../components/Icon";
 import { ElevationChart, PaceTrendChart } from "../components/run/RunCharts";
@@ -382,20 +382,26 @@ function SplitsTable(props: {
   );
 }
 
-export function RunPage(props: RunPageProps) {
+export type RunPageInput = RunPageProps | { readonly view: () => RunPageProps };
+
+export function RunPage(rawProps: RunPageInput) {
+  const p = (): RunPageProps =>
+    "view" in rawProps && typeof rawProps.view === "function"
+      ? rawProps.view()
+      : (rawProps as RunPageProps);
   const c = () => palette();
-  const phase = () => props.phase;
+  const phase = () => p().phase;
   const running = () => phase() === "running" || phase() === "paused";
-  const progress = () => goalProgress(props.goal, props.distanceM, props.elapsedMs);
+  const progress = () => goalProgress(p().goal, p().distanceM, p().elapsedMs);
 
   // 抽屉档位：阶段切换时自动建议，用户随时可拖动覆盖。
   const drawerDetent = signal<SheetDetent>("medium");
   const activeDetent = signal<SheetDetent>("medium");
   let localMapApi: RunMapApi | null = null;
 
-  let prevPhase: RunPhase = props.phase;
+  let prevPhase: RunPhase = p().phase;
   effect(() => {
-    const next = props.phase;
+    const next = p().phase;
     if (next !== prevPhase) {
       prevPhase = next;
       if (next === "summary") {
@@ -411,19 +417,19 @@ export function RunPage(props: RunPageProps) {
   // 专业跑步遥测聚合（computed 避免同一帧内重复算多次）
   const metrics = computed(() =>
     computeRunMetrics({
-      points: props.points,
-      distanceM: props.distanceM,
-      elapsedMs: props.elapsedMs,
-      paceSPerKm: props.paceSPerKm,
-      goal: props.goal,
-      summary: props.summary,
-      liveBpm: props.hr.liveBpm ?? null,
+      points: p().points,
+      distanceM: p().distanceM,
+      elapsedMs: p().elapsedMs,
+      paceSPerKm: p().paceSPerKm,
+      goal: p().goal,
+      summary: p().summary,
+      liveBpm: p().hr.liveBpm ?? null,
     }),
   );
 
   // 窄屏时把当前抽屉高度传给地图，让轨迹居中在抽屉上方的可见地图区；宽屏抽屉靠左，地图底部不遮挡。
   const mapBottomInset = () => {
-    if (!props.narrow) return 24;
+    if (!p().narrow) return 24;
     const d = activeDetent();
     if (d === "peek") return 230;
     if (d === "medium") return 390;
@@ -431,7 +437,7 @@ export function RunPage(props: RunPageProps) {
   };
 
   const intensityBadge = () => {
-    const pace = props.paceSPerKm ?? metrics().avgPaceSPerKm;
+    const pace = p().paceSPerKm ?? metrics().avgPaceSPerKm;
     if (pace === null) return null;
     switch (intensityOf(pace)) {
       case "high":
@@ -444,11 +450,11 @@ export function RunPage(props: RunPageProps) {
   };
 
   const gpsDotColor = () => {
-    if (props.autoPaused || phase() === "paused") return c().warning;
-    if (props.gpsText.includes("优") || props.gpsText.includes("良") || props.gpsText.includes("实时")) {
+    if (p().autoPaused || phase() === "paused") return c().warning;
+    if (p().gpsText.includes("优") || p().gpsText.includes("良") || p().gpsText.includes("实时")) {
       return c().success;
     }
-    if (props.gpsText.includes("弱") || props.gpsText.includes("失败")) return c().warning;
+    if (p().gpsText.includes("弱") || p().gpsText.includes("失败")) return c().warning;
     return c().label3;
   };
 
@@ -474,11 +480,12 @@ export function RunPage(props: RunPageProps) {
             class="items-center justify-center"
           >
             <Text style={{ color: c().label2, fontSize: 10 }}>
-              {props.goal.kind === "open"
-                ? "自由跑"
-                : props.goal.kind === "time"
-                  ? `${props.goal.minutes} 分钟`
-                  : `${props.goal.km.toFixed(1)} 公里`}
+              {(() => {
+                const g = p().goal;
+                if (g.kind === "open") return "自由跑";
+                if (g.kind === "time") return `${g.minutes} 分钟`;
+                return `${g.km.toFixed(1)} 公里`;
+              })()}
             </Text>
           </View>
         </View>
@@ -495,7 +502,7 @@ export function RunPage(props: RunPageProps) {
               letterSpacing: -1.2,
             }}
           >
-            {formatKm(props.distanceM)}
+            {formatKm(p().distanceM)}
           </Text>
           <Text style={{ color: c().label3, fontSize: 13 }}>公里</Text>
           <View style={{ flex: 1 }} />
@@ -508,7 +515,7 @@ export function RunPage(props: RunPageProps) {
                 fontVariant: ["tabular-nums"],
               }}
             >
-              {formatPace(props.paceSPerKm ?? metrics().avgPaceSPerKm)}
+              {formatPace(p().paceSPerKm ?? metrics().avgPaceSPerKm)}
             </Text>
             <Text style={{ color: c().label3, fontSize: 10 }}>
               {phase() === "summary" ? "平均配速 /km" : "瞬时配速 /km"}
@@ -546,7 +553,7 @@ export function RunPage(props: RunPageProps) {
         </If>
 
         {/* 暂停 / 自动暂停即时提示条 */}
-        <If when={phase() === "paused" || props.autoPaused}>
+        <If when={phase() === "paused" || p().autoPaused}>
           <View
             class="flex-row items-center"
             style={{
@@ -561,7 +568,7 @@ export function RunPage(props: RunPageProps) {
           >
             <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: c().warning }} />
             <Text style={{ color: c().warning, fontSize: 11, fontWeight: "600" }}>
-              {props.autoPaused ? "自动暂停 · 继续移动即自动恢复" : "已暂停 · 计时停止"}
+              {p().autoPaused ? "自动暂停 · 继续移动即自动恢复" : "已暂停 · 计时停止"}
             </Text>
           </View>
         </If>
@@ -577,7 +584,7 @@ export function RunPage(props: RunPageProps) {
           role="button"
           testID="run-start"
           accessibilityLabel="开始跑步"
-          onPress={() => props.onStart()}
+          onPress={() => p().onStart()}
           class="items-center justify-center"
           style={{ flex: 1, height: 50, borderRadius: 12, backgroundColor: c().accent }}
           hoverStyle={{ opacity: 0.92 }}
@@ -591,13 +598,12 @@ export function RunPage(props: RunPageProps) {
           role="button"
           testID="run-pause"
           accessibilityLabel="暂停"
-          onPress={() => props.onPause()}
+          onPress={() => p().onPause()}
           class="items-center justify-center"
           style={{ flex: 1, height: 50, borderRadius: 12, backgroundColor: c().fill4 }}
         >
           <Text style={{ color: c().label1, fontSize: 15, fontWeight: "600" }}>暂停</Text>
         </View>
-        <HoldToEnd disabled={false} onComplete={() => props.onFinish()} />
       </If>
 
       <If when={phase() === "paused"}>
@@ -605,20 +611,20 @@ export function RunPage(props: RunPageProps) {
           role="button"
           testID="run-resume"
           accessibilityLabel="继续"
-          onPress={() => props.onResume()}
+          onPress={() => p().onResume()}
           class="items-center justify-center"
           style={{ flex: 1, height: 50, borderRadius: 12, backgroundColor: c().accent }}
         >
           <Text style={{ color: "#fff", fontSize: 15, fontWeight: "600" }}>继续</Text>
         </View>
-        <HoldToEnd disabled={false} onComplete={() => props.onFinish()} />
+        <HoldToEnd disabled={false} onComplete={() => p().onFinish()} />
       </If>
 
       <If when={phase() === "summary"}>
         <View
           role="button"
           accessibilityLabel="放弃不保存"
-          onPress={() => props.onDiscard()}
+          onPress={() => p().onDiscard()}
           class="items-center justify-center"
           style={{ flex: 1, height: 50, borderRadius: 12, backgroundColor: c().fill4 }}
         >
@@ -628,12 +634,12 @@ export function RunPage(props: RunPageProps) {
           role="button"
           testID="run-save"
           accessibilityLabel="保存训练"
-          onPress={() => props.onSave()}
+          onPress={() => p().onSave()}
           class="items-center justify-center"
           style={{ flex: 1.4, height: 50, borderRadius: 12, backgroundColor: c().accent }}
         >
           <Text style={{ color: "#fff", fontSize: 15, fontWeight: "600" }}>
-            {props.saving ? "正在保存…" : "保存训练"}
+            {p().saving ? "正在保存…" : "保存训练"}
           </Text>
         </View>
       </If>
@@ -664,14 +670,14 @@ export function RunPage(props: RunPageProps) {
         }}
       >
         <RunMapLibre
-          points={props.points}
+          points={p().points}
           immersive
           hideControls
           bottomInset={mapBottomInset()}
           mode={phase() === "summary" ? "summary" : "live"}
           onReady={(api) => {
             localMapApi = api;
-            props.onMapReady?.(api);
+            p().onMapReady?.(api);
           }}
         />
       </View>
@@ -683,7 +689,7 @@ export function RunPage(props: RunPageProps) {
           position: "absolute",
           left: 12,
           right: 12,
-          top: 10,
+          top: safeAreaInsets()().top + 10,
           zIndex: 4,
           gap: 8,
           pointerEvents: "box-none",
@@ -699,6 +705,7 @@ export function RunPage(props: RunPageProps) {
               paddingRight: 12,
               borderRadius: 20,
               gap: 6,
+              flexShrink: 0,
             },
           ]}
         >
@@ -706,7 +713,7 @@ export function RunPage(props: RunPageProps) {
             role="button"
             testID="run-close"
             accessibilityLabel="收起跑步"
-            onPress={() => props.onClose()}
+            onPress={() => p().onClose()}
             class="items-center justify-center"
             style={{ width: 32, height: 32, borderRadius: 16 }}
             hoverStyle={{ backgroundColor: c().fill4 }}
@@ -714,7 +721,7 @@ export function RunPage(props: RunPageProps) {
             <Icon name="chevD" size={16} color={c().label1} />
           </View>
           <Text style={{ color: c().label1, fontSize: 14, fontWeight: "600" }}>户外跑</Text>
-          <If when={props.demo}>
+          <If when={p().demo}>
             <View
               style={{
                 paddingLeft: 6,
@@ -752,7 +759,7 @@ export function RunPage(props: RunPageProps) {
           </If>
         </View>
 
-        <View style={{ flex: 1 }} />
+        <View style={{ flex: 1, minWidth: 4 }} />
 
         <View
           class="flex-row items-center"
@@ -764,6 +771,10 @@ export function RunPage(props: RunPageProps) {
               paddingRight: 10,
               borderRadius: 18,
               gap: 6,
+              flexShrink: 1,
+              minWidth: 0,
+              maxWidth: p().narrow ? 172 : 260,
+              overflow: "hidden",
             },
           ]}
         >
@@ -772,10 +783,13 @@ export function RunPage(props: RunPageProps) {
               width: 7,
               height: 7,
               borderRadius: 4,
+              flexShrink: 0,
               backgroundColor: gpsDotColor(),
             }}
           />
-          <Text style={{ color: c().label2, fontSize: 11 }}>{props.gpsText}</Text>
+          <Text style={{ color: c().label2, fontSize: 11, flexShrink: 1 }}>
+            {p().gpsText}
+          </Text>
         </View>
       </View>
 
@@ -785,7 +799,7 @@ export function RunPage(props: RunPageProps) {
         style={{
           position: "absolute",
           right: 12,
-          top: 56,
+          top: safeAreaInsets()().top + 56,
           zIndex: 4,
           gap: 6,
         }}
@@ -794,7 +808,8 @@ export function RunPage(props: RunPageProps) {
           role="button"
           accessibilityLabel="跟随当前位置"
           onPress={() => {
-            const last = props.points[props.points.length - 1];
+            const pts = p().points;
+            const last = pts[pts.length - 1];
             if (last !== undefined) localMapApi?.follow(last.lat, last.lon);
           }}
           class="items-center justify-center"
@@ -831,7 +846,7 @@ export function RunPage(props: RunPageProps) {
 
       {/* 4. 可上下拖动的多档位信息抽屉 */}
       <RunDrawer
-        narrow={props.narrow}
+        narrow={p().narrow}
         detent={drawerDetent()}
         onDetentChange={(next) => activeDetent.set(next)}
         header={drawerHeader}
@@ -840,20 +855,23 @@ export function RunPage(props: RunPageProps) {
         {/* 准备阶段：目标 + 自动暂停 */}
         <If when={phase() === "ready"}>
           <View style={[drawerCard(), { gap: 14 }]}>
-            <GoalPicker {...props} />
+            <GoalPicker
+              {...p()}
+              onGoal={(goal) => p().onGoal(goal)}
+            />
             <View style={{ height: 0.5, backgroundColor: c().separator }} />
             <View class="flex-row items-center" style={{ gap: 10 }}>
               <View
                 role="switch"
                 accessibilityLabel="自动暂停"
-                onPress={() => props.onAutoPause(!props.autoPause)}
+                onPress={() => p().onAutoPause(!p().autoPause)}
                 style={{
                   width: 40,
                   height: 24,
                   borderRadius: 12,
                   padding: 2,
-                  backgroundColor: props.autoPause ? c().success : c().fill4,
-                  alignItems: props.autoPause ? "flex-end" : "flex-start",
+                  backgroundColor: p().autoPause ? c().success : c().fill4,
+                  alignItems: p().autoPause ? "flex-end" : "flex-start",
                 }}
               >
                 <View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: "#fff" }} />
@@ -873,7 +891,7 @@ export function RunPage(props: RunPageProps) {
           {/* 核心四宫格：时长 / 平均配速 / 消耗 / 爬升 */}
           <View class="flex-col" style={{ gap: 8 }}>
             <View class="flex-row" style={{ gap: 8 }}>
-              <MetricCell label="时长" value={formatRunTime(props.elapsedMs)} large />
+              <MetricCell label="时长" value={formatRunTime(p().elapsedMs)} large />
               <MetricCell
                 label="平均配速"
                 value={formatPace(metrics().avgPaceSPerKm)}
@@ -926,7 +944,20 @@ export function RunPage(props: RunPageProps) {
           </If>
 
           {/* 心率卡（点击展开心率抽屉） */}
-          <HeartRateCard {...props.hr} narrow={props.narrow} open onOpen={() => props.onOpenHr()} />
+          <HeartRateCard
+            samples={p().hr.samples}
+            liveBpm={p().hr.liveBpm}
+            state={p().hr.state}
+            deviceName={p().hr.deviceName}
+            message={p().hr.message}
+            summary={p().hr.summary}
+            maxHrBpm={p().hr.maxHrBpm}
+            onConnect={() => p().hr.onConnect?.()}
+            onDisconnect={() => p().hr.onDisconnect?.()}
+            narrow={p().narrow}
+            open
+            onOpen={() => p().onOpenHr()}
+          />
 
           {/* 专业数据面板：GAP / 速度 / 坡度 / 海拔 / 有氧效率 / GPS 精度 */}
           <View style={[drawerCard(), { gap: 8 }]}>
@@ -934,7 +965,7 @@ export function RunPage(props: RunPageProps) {
               <SectionLabel>专业数据</SectionLabel>
               <View style={{ flex: 1 }} />
               <Text style={{ color: c().label3, fontSize: 10, fontVariant: ["tabular-nums"] }}>
-                {props.points.length > 0 ? `${props.points.length} 轨迹点` : "等待采样"}
+                {p().points.length > 0 ? `${p().points.length} 轨迹点` : "等待采样"}
               </Text>
             </View>
             <View class="flex-row" style={{ gap: 8 }}>
@@ -1013,45 +1044,45 @@ export function RunPage(props: RunPageProps) {
           </View>
 
           {/* 结算专属卡：本次结果 + 手填距离 */}
-          <If when={phase() === "summary" && props.summary !== null}>
+          <If when={phase() === "summary" && p().summary !== null}>
             <View style={[drawerCard(), { gap: 10 }]}>
               <SectionLabel>本次结果</SectionLabel>
               <View class="flex-row" style={{ gap: 8 }}>
                 <MetricCell
                   label="总时长"
-                  value={formatRunTime((props.summary?.durationS ?? 0) * 1_000)}
+                  value={formatRunTime((p().summary?.durationS ?? 0) * 1_000)}
                 />
                 <MetricCell
                   label="运动时长"
-                  value={formatRunTime((props.summary?.movingS ?? 0) * 1_000)}
+                  value={formatRunTime((p().summary?.movingS ?? 0) * 1_000)}
                 />
               </View>
               <View class="flex-row" style={{ gap: 8 }}>
                 <MetricCell
                   label="暂停时长"
-                  value={formatRunTime((props.summary?.pausedS ?? 0) * 1_000)}
+                  value={formatRunTime((p().summary?.pausedS ?? 0) * 1_000)}
                   sub={
-                    (props.summary?.autoPauseCount ?? 0) > 0
-                      ? `自动暂停 ${props.summary?.autoPauseCount} 次`
+                    (p().summary?.autoPauseCount ?? 0) > 0
+                      ? `自动暂停 ${p().summary?.autoPauseCount} 次`
                       : undefined
                   }
                 />
                 <MetricCell
                   label="最快分段"
-                  value={formatPace(props.summary?.bestPaceSPerKm ?? null)}
+                  value={formatPace(p().summary?.bestPaceSPerKm ?? null)}
                   unit="/km"
                 />
               </View>
-              <If when={(props.summary?.gaps.count ?? 0) > 0}>
+              <If when={(p().summary?.gaps.count ?? 0) > 0}>
                 <Text style={{ color: c().label3, fontSize: 10 }}>
-                  定位中断 {props.summary?.gaps.count} 段 · 未计入 {props.summary?.gaps.seconds} 秒
+                  定位中断 {p().summary?.gaps.count} 段 · 未计入 {p().summary?.gaps.seconds} 秒
                 </Text>
               </If>
               <View class="flex-row items-center" style={{ gap: 8, paddingTop: 2 }}>
                 <Text style={{ color: c().label2, fontSize: 11 }}>距离（公里）</Text>
                 <Input
-                  value={props.manualKm}
-                  onChange={(event) => props.onManualKm(event.value)}
+                  value={p().manualKm}
+                  onChange={(event) => p().onManualKm(event.value)}
                   placeholder="可补填"
                   style={{
                     flex: 1,
@@ -1076,17 +1107,25 @@ export function RunPage(props: RunPageProps) {
           </If>
         </If>
 
-        <If when={props.error !== null}>
-          <Text style={{ color: c().danger, fontSize: 11 }}>{props.error}</Text>
+        <If when={p().error !== null}>
+          <Text style={{ color: c().danger, fontSize: 11 }}>{p().error}</Text>
         </If>
       </RunDrawer>
 
       {/* 5. 心率详情抽屉（z=9，盖在跑步抽屉之上） */}
       <HeartRateSheet
-        {...props.hr}
-        narrow={props.narrow}
-        open={props.hrOpen}
-        onClose={() => props.onCloseHr()}
+        samples={p().hr.samples}
+        liveBpm={p().hr.liveBpm}
+        state={p().hr.state}
+        deviceName={p().hr.deviceName}
+        message={p().hr.message}
+        summary={p().hr.summary}
+        maxHrBpm={p().hr.maxHrBpm}
+        onConnect={() => p().hr.onConnect?.()}
+        onDisconnect={() => p().hr.onDisconnect?.()}
+        narrow={p().narrow}
+        open={p().hrOpen}
+        onClose={() => p().onCloseHr()}
       />
     </View>
   );

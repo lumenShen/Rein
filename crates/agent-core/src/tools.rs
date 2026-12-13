@@ -521,6 +521,7 @@ const ADD_AGENDA_PARAMS: &[ToolParam] = &[
     int_param("duration_minutes"),
 ];
 
+#[derive(Debug)]
 pub struct AddAgendaItemTool;
 
 impl Tool for AddAgendaItemTool {
@@ -580,6 +581,7 @@ impl Tool for AddAgendaItemTool {
 /// `agenda.list_day` 的参数声明。
 const LIST_DAY_PARAMS: &[ToolParam] = &[int_param("day_offset")];
 
+#[derive(Debug)]
 pub struct ListAgendaDayTool;
 
 impl Tool for ListAgendaDayTool {
@@ -667,6 +669,7 @@ pub trait NotesPort: Send + Sync {
 /// `notes.save` 的参数声明。
 const SAVE_NOTE_PARAMS: &[ToolParam] = &[text_param("text")];
 
+#[derive(Debug)]
 pub struct SaveNoteTool;
 
 impl Tool for SaveNoteTool {
@@ -817,6 +820,7 @@ impl Tool for SaveFocusRecord {
 ///
 /// 它也是**第一个不依赖任何存储端口**的工具，用来把"模型 → 工具 → 结果回灌 → 回答"
 /// 这条链跑通：不需要账号数据、不需要网络、不写任何东西。
+#[derive(Debug)]
 pub struct TimeNowTool;
 
 impl Tool for TimeNowTool {
@@ -844,8 +848,9 @@ impl Tool for TimeNowTool {
 #[must_use]
 pub fn utility_tools() -> ToolRegistry {
     let mut registry = ToolRegistry::new();
-    registry.register(Box::new(TimeNowTool));
-    registry.register(Box::new(SaveNoteTool));
+    // 两条都是常量 spec，注册不会失败；真失败了说明代码里重名，属于编译期问题。
+    let _ = registry.register(Box::new(TimeNowTool));
+    let _ = registry.register(Box::new(SaveNoteTool));
     registry
 }
 

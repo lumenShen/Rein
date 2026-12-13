@@ -44,7 +44,7 @@ import { NARROW_BREAK, METRICS, palette } from "./src/theme";
 import * as demo from "./src/demo";
 import { SOURCE_LABEL } from "./src/theme";
 import { parseDateKey } from "./src/agenda/model";
-import { statusBarSlot } from "./src/lib/systemBars";
+import { statusBarSlot, WINDOW_TITLE_HEIGHT } from "./src/lib/systemBars";
 import {
   annotationsEditable,
   businessEditable,
@@ -82,9 +82,12 @@ import {
   type HeartRateSample,
   type HeartRateSummary,
 } from "./src/lib/heartRate";
-import { Application } from "nsh/desktop";
+import process from "process";
+import { Application, Tray } from "nsh/desktop";
+import type { WindowRef } from "nsh/desktop";
 import { closeGuard } from "./src/lib/closeGuard";
 import type { CloseLock, StopResult } from "./src/lib/closeGuard";
+import { SESSION_HEARTBEAT_MS, syncCustodialLocks } from "./src/lib/remoteSessions";
 import { CloseGuardDialog } from "./src/components/CloseGuardDialog";
 import { heartRateBridge } from "./src/host/ble";
 import { installNativeBleBridge } from "./src/host/bleNative";
@@ -410,8 +413,7 @@ const TARGET_BY_NAME = new Map<string, string>();
     query: string;
     part: string;
     muscle: string | null;
-    tab: "all" | "chosen";
-  }>({ query: "", part: "chest", muscle: null, tab: "all" });
+  }>({ query: "", part: "chest", muscle: null });
 
   // ---- 训练课程 ----
   //
@@ -427,8 +429,7 @@ const TARGET_BY_NAME = new Map<string, string>();
     query: string;
     part: string;
     muscle: string | null;
-    tab: "all" | "chosen";
-  }>({ query: "", part: "chest", muscle: null, tab: "all" });
+  }>({ query: "", part: "chest", muscle: null });
 
   // 读一次就够了：课程只在壳里改。读不到（首次启动 / 存储被拒）当作没有课程，
   // 首页仍会从历史记录派生几门出来，页面不会因此空掉。
@@ -2659,10 +2660,30 @@ const TARGET_BY_NAME = new Map<string, string>();
       return;
     }
     resetRunState();
+    const bridge = runBridge();
     runGpsText.set(
-      runBridge() === null ? "未接入定位 · 将用演示轨迹" : "定位已接入 · 开跑后请求权限",
+      bridge === null ? "演示轨迹" : "GPS 就绪",
     );
     runMounted.set(true);
+    // 若上次进程异常退出留下未完成跑步，自动恢复轨迹与状态并续跑。
+    if (bridge?.recover !== undefined) {
+      void bridge.recover().then(async (recovered) => {
+        if (recovered === null || !runMounted() || runPhase() !== "ready") return;
+        const source = new BridgeRunSource(bridge);
+        runSource = source;
+        runDemo.set(false);
+        runStartedAt.set(Date.now() - recovered.elapsed_ms);
+        runElapsedMs.set(recovered.elapsed_ms);
+        runDistanceM.set(recovered.distance_m);
+        runPhase.set("running");
+        runGpsText.set(`已恢复未完成跑步（${recovered.points} 个轨迹点）`);
+        beginHeartRate();
+        await tickRun();
+        runTimer = setInterval(() => {
+          void tickRun();
+        }, 1_000);
+      }).catch(() => {});
+    }
   };
 
   const tickRun = async () => {
@@ -2673,18 +2694,17 @@ const TARGET_BY_NAME = new Map<string, string>();
       runDistanceM.set(tick.distanceM);
       runPace.set(tick.paceSPerKm);
       runGpsText.set(
-        tick.locationError !== null
-          ? tick.locationError
-          : tick.lastFixMs === null || tick.lastFixMs === 0
-            ? "正在准备定位…"
-            : gpsLabel(tick.gpsLevel, tick.accuracyM),
+        runSource.demo
+          ? "演示轨迹"
+          : tick.locationError !== null
+            ? tick.locationError
+            : tick.lastFixMs === null || tick.lastFixMs === 0
+              ? "正在定位…"
+              : gpsLabel(tick.gpsLevel, tick.accuracyM),
       );
       runAutoPaused.set(tick.autoPaused);
       runPoints.set(tick.points);
       runMapApi?.setPoints(tick.points);
-      runGpsText.set(
-        runSource.demo ? "演示轨迹 · 未接入定位" : gpsLabel(tick.gpsLevel, tick.accuracyM),
-      );
       // 心率与跑步同频：跑步页没有训练会话的 tick，必须在这里拉。
       if (heartRecorder.recording) void pollHeartRate();
     } catch (error) {
@@ -2989,7 +3009,7 @@ const TARGET_BY_NAME = new Map<string, string>();
       sessionPage: "status",
       sessionChosen: [],
     }));
-    sessionLibrary.set({ query: "", part: "chest", muscle: null, tab: "all" });
+    sessionLibrary.set({ query: "", part: "chest", muscle: null });
   };
 
   /**
@@ -3033,7 +3053,7 @@ const TARGET_BY_NAME = new Map<string, string>();
     sessionMachine.set(createSession(exercises, { title: item?.title ?? "训练" }));
     sessionMounted.set(true);
     // 开练后动作库的筛选从头来：上一场的搜索词留在输入框里只会让人以为搜不到东西。
-    sessionLibrary.set({ query: "", part: "chest", muscle: null, tab: "all" });
+    sessionLibrary.set({ query: "", part: "chest", muscle: null });
     update((current) => ({
       ...current,
       sessionOrigin: origin,
@@ -3205,7 +3225,7 @@ const TARGET_BY_NAME = new Map<string, string>();
     courseDraft.set(draft);
     courseListOpen.set(false);
     courseLibraryOpen.set(false);
-    courseLibrary.set({ query: "", part: "chest", muscle: null, tab: "all" });
+    courseLibrary.set({ query: "", part: "chest", muscle: null });
   };
 
   const newCourse = () => {
@@ -3326,7 +3346,7 @@ const TARGET_BY_NAME = new Map<string, string>();
     }
     sessionMachine.set(createSession(exercises, { title: entry.course.name }));
     sessionMounted.set(true);
-    sessionLibrary.set({ query: "", part: "chest", muscle: null, tab: "all" });
+    sessionLibrary.set({ query: "", part: "chest", muscle: null });
     update((current) => ({ ...current, sessionOrigin: origin, sessionPage: "status" }));
     storeCourses(touchCourse(courses(), entry.course.id, Date.now()));
     beginHeartRate();
@@ -3350,8 +3370,7 @@ const TARGET_BY_NAME = new Map<string, string>();
       query: courseLibrary().query,
       part: courseLibrary().part,
       muscle: courseLibrary().muscle,
-      tab: courseLibrary().tab,
-      chosenIds: (courseDraft()?.exercises ?? []).map((exercise) => exercise.id),
+      chosen: courseDraft()?.exercises ?? [],
       locked: true,
       context: "course",
       mediaReady: exerciseMediaReady(),
@@ -3359,7 +3378,6 @@ const TARGET_BY_NAME = new Map<string, string>();
       onSelectPart: (part) =>
         courseLibrary.update((current) => ({ ...current, part, muscle: null })),
       onSelectMuscle: (muscle) => courseLibrary.update((current) => ({ ...current, muscle })),
-      onSelectTab: (tab) => courseLibrary.update((current) => ({ ...current, tab })),
       onToggle: toggleCourseExercise,
       onPrimary: () => courseLibraryOpen.set(false),
     });
@@ -3476,7 +3494,7 @@ const TARGET_BY_NAME = new Map<string, string>();
     sessionMachine.set(
       createSession(sessionExercisesFromLibrary(state().sessionChosen), { title: "自选训练" }),
     );
-    sessionLibrary.set({ query: "", part: "chest", muscle: null, tab: "all" });
+    sessionLibrary.set({ query: "", part: "chest", muscle: null });
     update((current) => ({
       ...current,
       sessionOrigin: null,
@@ -4946,6 +4964,10 @@ const TARGET_BY_NAME = new Map<string, string>();
             fitnessStatsDate: dateKey,
             pane: "content",
           })),
+        onOpenRun: (itemId: string) => {
+          const target = state().items.find((item) => item.id === itemId);
+          if (target?.run) void openRunDetail(target.run);
+        },
       },
       fitness: {
         // 热力图落在主页里（用户要求）：桌面与窄屏同一份，不再往左二栏塞一份。
@@ -5066,7 +5088,6 @@ const TARGET_BY_NAME = new Map<string, string>();
       library.query,
       library.part,
       library.muscle,
-      library.tab,
       ids,
       running,
       exerciseMediaReady(),
@@ -5089,15 +5110,13 @@ const TARGET_BY_NAME = new Map<string, string>();
         query: library.query,
         part: library.part,
         muscle: library.muscle,
-        tab: library.tab,
-        chosenIds: running ? machine.exercises.map((exercise) => exercise.id) : state().sessionChosen,
+        chosen: running ? machine.exercises : state().sessionChosen.map((id) => ({ id })),
         locked: running,
         mediaReady: exerciseMediaReady(),
         onQueryChange: (query) => sessionLibrary.update((current) => ({ ...current, query })),
         onSelectPart: (part) =>
           sessionLibrary.update((current) => ({ ...current, part, muscle: null })),
         onSelectMuscle: (muscle) => sessionLibrary.update((current) => ({ ...current, muscle })),
-        onSelectTab: (tab) => sessionLibrary.update((current) => ({ ...current, tab })),
         onToggle: toggleLibraryExercise,
         // 训练中这个按钮只是「关掉动作库」（`SessionPage` 自己收口），自选时才是开练。
         onPrimary: () => {
@@ -5146,58 +5165,61 @@ const TARGET_BY_NAME = new Map<string, string>();
   const sessionOverlay = () =>
     sessionMounted() ? <SessionPage view={sessionView} /> : null;
 
-  /** 跑步浮层：与训练互斥，挂在同一层。 */
+  /**
+   * 跑步浮层：与 `sessionView` 同理，`computed` 保证每秒 GPS/心率 tick
+   * 只更新属性而不重建整棵 `<RunPage>` / `<RunDrawer>` / `<RunMapLibre>`。
+   */
+  const runView = computed(() => ({
+    narrow: narrow(),
+    phase: runPhase(),
+    elapsedMs: runElapsedMs(),
+    distanceM: runDistanceM(),
+    paceSPerKm: runPace(),
+    autoPaused: runAutoPaused(),
+    gpsText: runGpsText(),
+    points: runPoints(),
+    goal: runGoal(),
+    autoPause: runAutoPause(),
+    summary: runSummary(),
+    demo: runDemo(),
+    error: runError(),
+    saving: runSaving(),
+    manualKm: runManualKm(),
+    hr: {
+      samples: heartSamples(),
+      liveBpm: heartBpm(),
+      state: heartStatus().bridge.state,
+      deviceName: heartStatus().bridge.device?.name ?? null,
+      message: heartStatus().bridge.message ?? heartStatus().storageError,
+      summary: heartSummary(),
+      maxHrBpm: HEART_MAX_HR_BPM,
+      onConnect: connectHeartRate,
+      onDisconnect: stopHeartRate,
+    },
+    hrOpen: runHrOpen(),
+    onGoal: (goal: Parameters<typeof runGoal.set>[0]) => runGoal.set(goal),
+    onAutoPause: (enabled: boolean) => runAutoPause.set(enabled),
+    onStart: () => void startRun(),
+    onPause: () => void pauseRun(),
+    onResume: () => void resumeRun(),
+    onFinish: () => void finishRun(),
+    onDiscard: () => void discardRun(),
+    onSave: () => void saveRun(),
+    onManualKm: (value: string) => runManualKm.set(value),
+    onClose: closeRun,
+    onOpenHr: () => runHrOpen.set(true),
+    onCloseHr: () => runHrOpen.set(false),
+    onMapReady: (api: RunMapApi | null) => {
+      runMapApi = api;
+      if (api !== null) {
+        api.setPoints(runPoints());
+        if (runPhase() === "summary") api.fit();
+      }
+    },
+  }));
+
   const runOverlay = () =>
-    runMounted() ? (
-      <RunPage
-        narrow={narrow()}
-        phase={runPhase()}
-        elapsedMs={runElapsedMs()}
-        distanceM={runDistanceM()}
-        paceSPerKm={runPace()}
-        autoPaused={runAutoPaused()}
-        gpsText={runGpsText()}
-        points={runPoints()}
-        goal={runGoal()}
-        autoPause={runAutoPause()}
-        summary={runSummary()}
-        demo={runDemo()}
-        error={runError()}
-        saving={runSaving()}
-        manualKm={runManualKm()}
-        hr={{
-          samples: heartSamples(),
-          liveBpm: heartBpm(),
-          state: heartStatus().bridge.state,
-          deviceName: heartStatus().bridge.device?.name ?? null,
-          message: heartStatus().bridge.message ?? heartStatus().storageError,
-          summary: heartSummary(),
-          maxHrBpm: HEART_MAX_HR_BPM,
-          onConnect: connectHeartRate,
-          onDisconnect: stopHeartRate,
-        }}
-        hrOpen={runHrOpen()}
-        onGoal={(goal) => runGoal.set(goal)}
-        onAutoPause={(enabled) => runAutoPause.set(enabled)}
-        onStart={() => void startRun()}
-        onPause={() => void pauseRun()}
-        onResume={() => void resumeRun()}
-        onFinish={() => void finishRun()}
-        onDiscard={() => void discardRun()}
-        onSave={() => void saveRun()}
-        onManualKm={(value) => runManualKm.set(value)}
-        onClose={closeRun}
-        onOpenHr={() => runHrOpen.set(true)}
-        onCloseHr={() => runHrOpen.set(false)}
-        onMapReady={(api) => {
-          runMapApi = api;
-          if (api !== null) {
-            api.setPoints(runPoints());
-            if (runPhase() === "summary") api.fit();
-          }
-        }}
-      />
-    ) : null;
+    runMounted() ? <RunPage view={runView} /> : null;
 
   /**
    * 桌面左二栏「浏览」的数据源。
@@ -5283,9 +5305,71 @@ const TARGET_BY_NAME = new Map<string, string>();
     return <DemoPlaceholderPage label={demo.navLabel(state(), managedPlugins())} narrow={narrow()} />;
   };
 
+  // 桌面托盘与隐藏窗口（P2）：跑步进行中时允许隐藏窗口在托盘继续记录。
+  let mainWindowRef: WindowRef | null = null;
+  const isDesktopPlatform =
+    process.platform === "windows" || process.platform === "macos" || process.platform === "linux";
+
+  const showMainWindow = () => {
+    mainWindowRef?.show();
+    mainWindowRef?.focus();
+  };
+
+  const hideToTray = () => {
+    if (!isDesktopPlatform) return;
+    closeMode.set(null);
+    Application.cancelQuitRequest();
+    Application.setQuitMode("explicit");
+    mainWindowRef?.hide();
+  };
+
+  effect(() => {
+    if (!isDesktopPlatform) return;
+    const running = runMounted() && (runPhase() === "running" || runPhase() === "paused");
+    if (!running) {
+      Application.setQuitMode("platform");
+      Tray.set(null);
+      return;
+    }
+    const paused = runPhase() === "paused";
+    const summaryText = `Rein 跑步中 · ${formatKm(runDistanceM())} km · ${formatRunTime(runElapsedMs())}`;
+    Application.setQuitMode("explicit");
+    Tray.set({
+      tooltip: paused ? `${summaryText}（已暂停）` : summaryText,
+      onClick: () => showMainWindow(),
+      menu: [
+        { label: "显示窗口", onSelect: () => showMainWindow() },
+        {
+          label: paused ? "继续跑步" : "暂停跑步",
+          onSelect: () => {
+            if (paused) void resumeRun();
+            else void pauseRun();
+          },
+        },
+        {
+          label: "结束并保存",
+          onSelect: () => {
+            showMainWindow();
+            void stopRunAndSave();
+          },
+        },
+        { type: "separator" },
+        {
+          label: "退出 Rein",
+          onSelect: () => {
+            showMainWindow();
+            requestQuit();
+          },
+        },
+      ],
+    });
+  });
+
   // 只接线一次：窗口关闭/退出都先走守卫；没有任务就直接退出。
   if (!closeGuardWired) {
     closeGuardWired = true;
+    let activeRemoteSessionId: string | null = null;
+    let activeRemoteEpoch: number | undefined;
     closeGuard.register({
       id: "live-task",
       title: () =>
@@ -5311,20 +5395,105 @@ const TARGET_BY_NAME = new Map<string, string>();
       },
       open: () => {
         // 两个浮层已经在最上层；关闭守卫后就能看到。
+        showMainWindow();
         closeMode.set(null);
       },
     });
+    // P1：远端 presence 心跳（5 秒）+ 观看端报到 + 执行端租约过期后代管锁同步。
+    setInterval(() => {
+      const api = createHostApi();
+      const deviceId = configuredDeviceId();
+      if (api === null || deviceId === null || deviceId.length === 0) return;
+      const liveRun = runMounted() && (runPhase() === "running" || runPhase() === "paused");
+      const liveWorkout = sessionMounted();
+      const currentId = liveRun
+        ? `run_${runStartedAt() || "live"}`
+        : liveWorkout
+          ? "workout_live"
+          : null;
+      if (currentId !== null) {
+        const title = liveRun
+          ? `户外跑 · ${formatKm(runDistanceM())} km`
+          : "力量训练";
+        const kind = liveRun ? "run" : "workout";
+        activeRemoteSessionId = currentId;
+        void api
+          .heartbeatActiveSession(currentId, {
+            device_id: deviceId,
+            role: "owner",
+            kind,
+            title,
+            lease_epoch: activeRemoteEpoch,
+          })
+          .then((res) => {
+            activeRemoteEpoch = res.session.lease_epoch;
+          })
+          .catch(() => {
+            // 离线或服务端未启用 presence 时静默降级，不影响本地记录。
+          });
+      } else if (activeRemoteSessionId !== null) {
+        const stoppedId = activeRemoteSessionId;
+        const stoppedEpoch = activeRemoteEpoch;
+        activeRemoteSessionId = null;
+        activeRemoteEpoch = undefined;
+        void api
+          .stopActiveSession(stoppedId, {
+            device_id: deviceId,
+            expected_epoch: stoppedEpoch,
+            reason: "local_finished",
+          })
+          .catch(() => {});
+      }
+
+      void api
+        .listActiveSessions()
+        .then(async (res) => {
+          // 对远端仍在进行的会话报到为 viewer，以便在执行端离线后成为唯一存活查看者时接管。
+          for (const session of res.sessions) {
+            if (session.status === "active" && session.owner_device !== deviceId) {
+              await api
+                .heartbeatActiveSession(session.session_id, {
+                  device_id: deviceId,
+                  role: "viewer",
+                })
+                .catch(() => {});
+            }
+          }
+          syncCustodialLocks({
+            guard: closeGuard,
+            sessions: res.sessions,
+            localDeviceId: deviceId,
+            serverNowMs: res.server_now_ms,
+            stopRemote: async (session) => {
+              await api.stopActiveSession(session.session_id, {
+                device_id: deviceId,
+                expected_epoch: session.lease_epoch,
+                reason: "custodial_close",
+              });
+            },
+            openRemote: () => {
+              showMainWindow();
+              update((current) => ({ ...current, page: "fitness" }));
+            },
+          });
+        })
+        .catch(() => {});
+    }, SESSION_HEARTBEAT_MS);
     Application.on("quitRequest", () => requestQuit());
     Application.setQuitRequestOptions({ system: true });
+    Application.on("reopen", () => showMainWindow());
   }
 
   return (
     <Window
       id="main"
       title="Rein"
+      ref={(win) => {
+        mainWindowRef = win;
+      }}
       defaultSize={{ width: 1280, height: 820 }}
       minSize={{ width: 360, height: 520 }}
-      titleBar={{ style: "hidden", height: 52 }}
+      titleBar={{ style: "hidden", height: WINDOW_TITLE_HEIGHT }}
       closeOnPress={false}
       onClosePress={() => requestClose()}
       // 🔒 强制模式只在用户开了它之后才把「离开窗口」当作结束本段（见 handleWindowFocus）。
@@ -5607,6 +5776,13 @@ const TARGET_BY_NAME = new Map<string, string>();
           onConfirm={() => void confirmClose()}
           onForce={forceClose}
           onDismiss={dismissClose}
+          onHideToTray={
+            isDesktopPlatform &&
+            runMounted() &&
+            (runPhase() === "running" || runPhase() === "paused")
+              ? hideToTray
+              : undefined
+          }
         />
       )}
       {courseOverlay()}

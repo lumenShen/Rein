@@ -65,9 +65,8 @@ export interface SessionLibraryInput {
   readonly query: string;
   readonly part: string;
   readonly muscle: string | null;
-  readonly tab: "all" | "chosen";
   /** 这一场里已有的动作库 id（自选：已选；训练中：状态机里的动作） */
-  readonly chosenIds: readonly string[];
+  readonly chosen: readonly { id: string; name?: string }[];
   /** 训练中：已经加入的动作不能再加 */
   readonly locked: boolean;
   /**
@@ -79,7 +78,6 @@ export interface SessionLibraryInput {
   readonly onQueryChange: (query: string) => void;
   readonly onSelectPart: (part: string) => void;
   readonly onSelectMuscle: (muscle: string | null) => void;
-  readonly onSelectTab: (tab: "all" | "chosen") => void;
   readonly onToggle: (id: string) => void;
   readonly onPrimary: () => void;
 }
@@ -223,29 +221,30 @@ export function buildLibraryProps(lib: SessionLibraryInput): ExerciseLibraryView
   /** 草稿（课程）里的措辞不能说「这一场」：那里根本没有「场」。 */
   const course = lib.context === "course";
   const part = LIBRARY_PARTS.find((item) => item.id === lib.part) ?? LIBRARY_PARTS[0];
-  const chosen = new Set(lib.chosenIds);
-  const chosenEntries = lib.chosenIds
-    .map((id) => libraryEntry(id))
-    .filter((entry): entry is LibraryExercise => entry !== undefined);
+  const chosen = new Set(lib.chosen.map((item) => item.id));
+  // 按加入顺序展示；历史训练或课程中的自建动作也要保留。
+  const selected = lib.chosen.map(({ id, name }) => {
+    const entry = libraryEntry(id);
+    if (entry) return libraryCard(entry, true, running, course ? "这门课" : "这一场");
+    return {
+      id, name: name || id, meta: "自建动作", imageUrl: null,
+      locked: running, lockedLabel: "已添加", custom: true,
+    };
+  });
   const searching = lib.query.trim().length > 0;
   const items = filterLibrary({ part: part.id, muscle: lib.muscle, query: lib.query });
   const cards = (entries: readonly LibraryExercise[]): LibraryCardView[] =>
     entries.map((entry) =>
       libraryCard(entry, chosen.has(entry.id), lib.locked, course ? "这门课" : "这一场"),
     );
-  const sections: LibrarySectionView[] = groupByEquipment(
-    lib.tab === "chosen" ? chosenEntries : items,
-  ).map((section) => ({
+  const sections: LibrarySectionView[] = groupByEquipment(items).map((section) => ({
     id: section.id,
     title: section.title,
     rows: chunk(cards(section.items), 2),
   }));
-  const countLabel =
-    lib.tab === "chosen"
-      ? `已选 · ${chosenEntries.length} 个动作`
-      : searching
-        ? `搜索「${lib.query.trim()}」· ${items.length} 个动作`
-        : `${part.label}${lib.muscle === null ? "" : ` · ${targetLabel(lib.muscle)}`} · ${items.length} 个动作`;
+  const countLabel = searching
+    ? `搜索「${lib.query.trim()}」· ${items.length} 个动作`
+    : `${part.label}${lib.muscle === null ? "" : ` · ${targetLabel(lib.muscle)}`} · ${items.length} 个动作`;
   return {
     title: running ? "添加动作" : "自选动作",
     context: lib.context,
@@ -262,33 +261,19 @@ export function buildLibraryProps(lib: SessionLibraryInput): ExerciseLibraryView
     onSelectPart: lib.onSelectPart,
     muscleId: lib.muscle,
     onSelectMuscle: lib.onSelectMuscle,
-    tabs: [
-      { id: "all", label: "全部动作", count: items.length },
-      { id: "chosen", label: "已选", count: chosenEntries.length },
-    ],
-    tabId: lib.tab,
-    onSelectTab: lib.onSelectTab,
     countLabel,
-    featuredTitle: running ? (course ? "这门课已有" : "这一场已有") : "已选动作",
-    featured: lib.tab === "all" ? chunk(cards(chosenEntries), 2) : [],
+    selected,
     sections,
-    emptyHint:
-      lib.tab === "chosen"
-        ? running
-          ? course
-            ? "这门课还没有动作。"
-            : "这一场还没有动作。"
-          : "还没选动作：点卡片右下角的加号。"
-        : "没有匹配的动作，换个词试试。",
+    emptyHint: "没有匹配的动作，换个词试试。",
     mediaReady: lib.mediaReady,
     onToggle: lib.onToggle,
     summaryLabel: running
       ? course
-        ? `这门课已有 ${chosenEntries.length} 个动作`
-        : `这一场已有 ${chosenEntries.length} 个动作`
-      : `已选 ${chosenEntries.length} 个动作`,
+        ? `这门课已有 ${selected.length} 个动作`
+        : `这一场已有 ${selected.length} 个动作`
+      : `已选 ${selected.length} 个动作`,
     primaryLabel: running ? "完成" : "开始训练",
-    primaryDisabled: !running && chosenEntries.length === 0,
+    primaryDisabled: !running && selected.length === 0,
     onPrimary: lib.onPrimary,
   };
 }
@@ -612,6 +597,7 @@ export function buildSessionProps(input: SessionViewInput): SessionView {
   if (machine === null || machine.phase === "done") {
     return {
       mode: "pick",
+      onMinimize: input.onMinimize,
       narrow: input.narrow,
       origin: input.origin,
       elapsedLabel: "00:00",

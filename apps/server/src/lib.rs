@@ -135,6 +135,7 @@ pub mod routes_reflect;
 pub mod routes_run;
 pub mod routes_search;
 pub mod routes_timer;
+pub mod sessions_http;
 pub mod store_config;
 pub mod tls_config;
 
