@@ -313,6 +313,9 @@ impl<P: CommandPorts> RunPublisher<P> {
     ///
     /// 定序、落库或入队任一步失败时返回 [`ServerError`]；已写入的第一条不会回滚——
     /// 这正是"两条事件"的取舍：宁可多一条只有正文的消息，也不要丢整段回复。
+    // 两条事件共用同一组字段（会话、消息、角色、正文、Run），拆成结构体只会在调用方
+    // 多一层解包、并把「同一份内容写两次」这件事藏起来；保留平铺参数。
+    #[allow(clippy::too_many_arguments)]
     pub fn commit_message(
         &mut self,
         account: AccountId,
