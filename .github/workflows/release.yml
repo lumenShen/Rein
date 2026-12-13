@@ -239,6 +239,13 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      # ext/rein-ble 的桌面后端（btleplug）在 Linux 宿主上要链接 dbus，
+      # `nsh package` 会为宿主编一遍，没有 libdbus-1-dev 会直接 panic。
+      - name: 安装蓝牙构建依赖（dbus / pkg-config）
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
+
       - name: 检查 Android 签名密钥
         id: keystore
         run: |
