@@ -1,31 +1,62 @@
 // Rein 壳的 NSH 入口：声明窗口、持有演示状态、把交互接到壳的视图模型上。
 // 真实实现里状态来自宿主（Rust 领域层 + Host API）；这里用 src/demo 的演示投影让壳跑起来。
 
-import { View, computed, effect, keymap, mount, setColorScheme, signal, windowSize } from "nsh";
+import { Notifications, Storage, Text, View, computed, effect, keymap, mount, openUrl, setColorScheme, signal, windowSize } from "nsh";
 import { Window } from "nsh/desktop";
-import { BodyHeatmap } from "./src/components/BodyHeatmap";
+import { AlertDialog } from "nsh/base";
 import { AppShell } from "./src/app";
+import { AGENDA_PERIOD_ITEMS } from "./src/pages/agenda/PeriodSwitch";
+
+import { FocusFloatBar } from "./src/components/FocusFloatBar";
+import { FocusImmersive } from "./src/components/FocusImmersive";
+import { FocusPlanSheet } from "./src/components/FocusPlanSheet";
+import type { FocusPlanMode } from "./src/components/FocusPlanSheet";
+import {
+  ensureNotificationPermission,
+  notifyPhaseDone,
+  phaseNotice,
+} from "./src/notify";
 import type { ShellActions } from "./src/app";
 import { RoutesView } from "./src/routes";
 import { PeriodSwitch } from "./src/pages/agenda/PeriodSwitch";
+import { FITNESS_STATS_SCALES } from "./src/pages/FitnessStats";
 import { DemoPlaceholderPage } from "./src/pages/DemoPlaceholder";
 import { createRouter } from "./src/router";
 import {
   detailPath,
   pageForRoute,
+  parseRoute,
   rootPath,
   routeHasDetail,
 } from "./src/routeTable";
 import type { ShellRouteLocation } from "./src/routeTable";
-import { NARROW_BREAK, METRICS } from "./src/theme";
+import { NARROW_BREAK, METRICS, palette } from "./src/theme";
 import * as demo from "./src/demo";
 import { SOURCE_LABEL } from "./src/theme";
+import { parseDateKey } from "./src/agenda/model";
+import { statusBarSlot } from "./src/lib/systemBars";
+import {
+  annotationsEditable,
+  businessEditable,
+  effectiveSyncMode,
+} from "./src/lib/agendaBinding";
+import {
+  NO_RECURRENCE,
+  dateKeyOfMs,
+  draftToRule,
+  ruleToDraft,
+} from "./src/lib/agendaRecurrence";
+import { AgendaItemSheet } from "./src/pages/agenda/ItemSheet";
+import type { AgendaSheetDraft } from "./src/pages/agenda/types";
 import {
   DEFAULT_REP_SECONDS,
   DEFAULT_REST_SECONDS,
+  MAX_SETS_PER_EXERCISE,
   createSession,
+  applyAdviceWeight,
   currentExercise,
   defaultSet,
+  loadSetupFor,
   sessionReducer,
   sessionStats,
 } from "./src/lib/sessionMachine";
@@ -35,29 +66,134 @@ import type {
   SessionState,
 } from "./src/lib/sessionMachine";
 import { SessionPage } from "./src/pages/SessionPage";
+import { HeartRateRecorder } from "./src/lib/heartRateRecorder";
+import {
+  resolveMaxHr,
+  type HeartRateSample,
+  type HeartRateSummary,
+} from "./src/lib/heartRate";
+import { Application } from "nsh/desktop";
+import { closeGuard } from "./src/lib/closeGuard";
+import type { CloseLock, StopResult } from "./src/lib/closeGuard";
+import { CloseGuardDialog } from "./src/components/CloseGuardDialog";
+import { heartRateBridge } from "./src/host/ble";
+import { RunPage } from "./src/pages/RunPage";
+import type { RunPhase } from "./src/pages/RunPage";
+import { RunDetail } from "./src/pages/RunDetail";
+import { RunMapLibre, resetRunMap } from "./src/components/run/RunMapLibre";
+import type { RunMapApi } from "./src/components/run/RunMapLibre";
+import {
+  formatKm,
+  formatRunTime,
+  runPayloadFromSummary,
+  runSummaryFromWire,
+  runTrackPoints,
+  type RunGoalConfig,
+  type RunPoint,
+  type RunSummary,
+} from "./src/lib/run";
+import {
+  BridgeRunSource,
+  ReplayRunSource,
+  demoRunTrack,
+  type RunSource,
+} from "./src/lib/runSession";
+import { gpsLabel, runBridge, toRunPoint } from "./src/host/run";
+import { installNativeRunBridge } from "./src/host/runNative";
 import {
   buildLibraryProps,
   buildSessionProps,
+  pendingEditRows,
   sessionExerciseFromLibrary,
   sessionExercisesFromLibrary,
 } from "./src/demo/session";
 import type { SessionLibraryInput } from "./src/demo/session";
-import { exerciseMediaReady, probeExerciseMedia } from "./src/lib/exerciseMedia";
+import { configureExerciseMedia, exerciseMediaReady, probeExerciseMedia } from "./src/lib/exerciseMedia";
 import type { SessionOrigin } from "./src/pages/session/origin";
 import { EXERCISE_LIBRARY } from "./src/data/exercises";
 import type { DemoItem, DemoPlugin, DemoState, SettingsSyncFacts } from "./src/demo";
 import type { TimerCommand, TimerPlanView } from "./src/pages/TimerPage";
 import { toAgendaRows } from "./src/host/agendaSource";
-import { createHostApi } from "./src/host/config";
+import { createHostApi, resolveHostConfig } from "./src/host/config";
+import type { MessageDto, MessagePartDto } from "./src/host/http";
+import type { HistHitView } from "./src/view";
+import type { AiModelBadge } from "./src/pages/AiPage";
+import type {
+  ApprovalRequestView,
+  MemoriesResponse,
+  ProvidersResponse,
+} from "./src/host/http";
+import { subscribeRun } from "./src/host/ws";
 import type { ConversationRow, DeviceDto, HttpHostApi } from "./src/host/http";
-import type { AgendaBrowseLayout, AgendaMonthMode, AgendaScale } from "./src/pages/AgendaPage";
+import { BrowsePane } from "./src/pages/agenda/BrowseView";
+import type { BrowsePaneSource } from "./src/pages/agenda/BrowseView";
+import type { AgendaMonthMode, AgendaScale } from "./src/pages/AgendaPage";
 import type { ListRowView } from "./src/view";
+import {
+  HOME_COURSE_LIMIT,
+  addCourseExercise,
+  courseOfDraft,
+  courseOfRecord,
+  courseStats,
+  courseUsable,
+  draftAddSet,
+  draftMove,
+  draftSetKind,
+  draftSetReps,
+  draftSetWeight,
+  newCourseId,
+  recentFirst,
+  removeCourse,
+  removeCourseExercise,
+  sessionOfCourse,
+  touchCourse,
+  uniqueCourseName,
+  upsertCourse,
+} from "./src/lib/courses";
+import type { TrainingCourse } from "./src/lib/courses";
+import { COURSE_STORE_KEY, parseCourses, serializeCourses } from "./src/lib/courseStore";
+import { targetLabel } from "./src/data/exerciseLabels";
+import { courseName as recordCourseName } from "./src/demo/fitnessStats";
+import { CourseEditorPage } from "./src/pages/course/CourseEditorPage";
+import type { CourseEditorView } from "./src/pages/course/CourseEditorPage";
+import { CourseListPage } from "./src/pages/course/CourseListPage";
+import type { CourseListView } from "./src/pages/course/CourseListPage";
 
 function pad(value: number): string {
   return String(value).padStart(2, "0");
 }
+/**
+ * 桌面端没有把「浏览」放进主内容区：它常驻左二栏。
+ *
+ * 视图状态里仍可能是 `browse`（窄屏切过去、或被路由恢复），桌面按「日」渲染内容列——
+ * 工具栏与页内分段因此不会出现一个按空的「浏览」。
+ */
+function agendaViewFor(state: DemoState, narrow: boolean): AgendaScale {
+  return !narrow && state.agendaView === "browse" ? "day" : state.agendaView;
+}
 
 /** 把毫秒时间戳格式化成 `HH:mm`（AI 气泡的时间标签）。 */
+/**
+ * 消息日期标签。
+ *
+ * 之前所有历史消息都写死 `dayLabel(0)`（"今天"），于是三周前的对话也顶着"今天"。
+ * 这里按**本地日历日**比较：今天 / 昨天 / `M月D日`（跨年再加年份）。
+ */
+function dayLabelFor(atMs: number): string {
+  const at = new Date(atMs);
+  const now = new Date();
+  const startOf = (value: Date) =>
+    new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
+  const dayMs = 24 * 60 * 60 * 1000;
+  const diffDays = Math.round((startOf(now) - startOf(at)) / dayMs);
+  if (diffDays === 0) return "今天";
+  if (diffDays === 1) return "昨天";
+  const month = at.getMonth() + 1;
+  const day = at.getDate();
+  if (at.getFullYear() === now.getFullYear()) return `${month}月${day}日`;
+  return `${at.getFullYear()}年${month}月${day}日`;
+}
+
 function formatClock(atMs: number): string {
   const date = new Date(atMs);
   const pad = (value: number) => String(value).padStart(2, "0");
@@ -67,6 +203,8 @@ function formatClock(atMs: number): string {
 // AI 页共用一个会话：每次发消息都新建会话会把上下文拆散，用户看到的是互不相干的两条对话。
 // 这里用模块级缓存，第一次发消息时创建，之后复用。
 let aiConversation: string | null = null;
+// 当前正在生成的 Run。停止按钮要拿它去请求取消，而不是只把本地布尔翻成 false。
+let aiRunId: string | null = null;
 const ensureAiConversation = async (api: HttpHostApi): Promise<string> => {
   if (aiConversation) {
     return aiConversation;
@@ -129,7 +267,34 @@ function sessionOpId(startedAt: number): string {
   return `op_${body.slice(0, 8)}-${body.slice(8, 12)}-${body.slice(12, 16)}-${hex4()}-${hex4()}${hex4()}${hex4()}`;
 }
 
+/** 编辑页里的课程草稿：一门课在保存之前的样子。 */
+interface CourseDraftState {
+  readonly id: string;
+  readonly isNew: boolean;
+  readonly name: string;
+  readonly exercises: readonly SessionExercise[];
+  readonly lastUsedAt: number | null;
+  readonly sourceItemId: string | null;
+}
+
+/** 首页 / 全部课程里的一行：用户存的课程，或从历史记录派生出来的一门。 */
+interface CourseEntry {
+  readonly course: TrainingCourse;
+  /** true = 用户存的（可编辑、可删、可整份开练）；false = 从记录派生（只读，开练走那条记录） */
+  readonly saved: boolean;
+}
+
+/** 关闭守卫只接线一次：信号与处理函数在首次渲染时闭包住。 */
+let closeGuardWired = false;
+
 function App() {
+
+  // 已启用 nshm 时挂上真实定位/引擎；失败/无 dataDir 时 runBridge() 仍为 null，
+  // 跑步页自动走回放（带「演示」角标）。
+  installNativeRunBridge();
+
+/** 动作名/英文名 → 动作库英文 target，懒建一次（1324 条，别每次重扫）。 */
+const TARGET_BY_NAME = new Map<string, string>();
   const state = signal<DemoState>(demo.initialDemoState());
 
   // 沉浸模式的状态机单独放一个 signal：它每秒 tick 一次，放进 DemoState 会让整份
@@ -138,6 +303,66 @@ function App() {
   // 浮层挂不挂着单独一个信号：`sessionOverlay()` 只读它，训练中每秒 tick 不会让浮层
   // 重建——重建会重跑 `SessionPage` 的组件体，展开的卡片、打开的抽屉都会被清掉。
   const sessionMounted = signal(false);
+
+  // ---- 心率 ----
+  //
+  // 桥接层由应用自带的 Rust nshm（`ext/rein-ble`）注入；没有时记录器就是
+  // 「未接入」，训练与计时完全不受影响。样本每秒落盘（`nsh/storage`），
+  // 摘要随训练结果进服务端（`workout.heart_rate`）——两者分工见
+  // `docs/design/heart-rate.md` §6。
+  const HEART_MAX_HR_BPM = resolveMaxHr({ kind: "default" }).bpm;
+  const heartRecorder = new HeartRateRecorder({
+    bridge: heartRateBridge(),
+    storage: Storage,
+    maxHr: { kind: "default" },
+  });
+  const heartSamples = signal<readonly HeartRateSample[]>([]);
+  const heartBpm = signal<number | null>(null);
+  const heartStatus = signal(heartRecorder.status());
+  const heartSummary = signal<HeartRateSummary | null>(null);
+
+  // ---- 跑步 ----
+  //
+  // 浮层与力量训练互斥；真实数据由 `__REIN_RUN__` 注入，未注入时用带角标的
+  // 回放轨迹把页面跑通（不冒充 GPS）。落盘在 `saveRun`，与训练结果同一条
+  // `POST /v1/agenda`，摘要放 `workout.run`，轨迹 id 另存。
+  const runMounted = signal(false);
+  const runPhase = signal<RunPhase>("ready");
+  const runElapsedMs = signal(0);
+  const runDistanceM = signal(0);
+  const runPace = signal<number | null>(null);
+  const runAutoPaused = signal(false);
+  const runPoints = signal<readonly RunPoint[]>([]);
+  const runGpsText = signal("定位中");
+  const runGoal = signal<RunGoalConfig>({ kind: "open" });
+  const runAutoPause = signal(true);
+  const runSummary = signal<RunSummary | null>(null);
+  const runDemo = signal(false);
+  const runError = signal<string | null>(null);
+  const runSaving = signal(false);
+  const runManualKm = signal("");
+  const runHrOpen = signal(false);
+  let runSource: RunSource | null = null;
+  let runMapApi: RunMapApi | null = null;
+  let runTimer: ReturnType<typeof setInterval> | null = null;
+  const runStartedAt = signal<number | null>(null);
+
+  // ---- 关闭守卫 ----
+  //
+  // 一把「当前活动任务」的锁：标题/说明/阻塞都是 getter，任务结束后自动失效。
+  // 关闭窗口（closePress）与退出（quitRequest）都走同一个弹窗；保存完成才
+  // 调 Application.quit()。
+  const closeMode = signal<"close" | "quit" | null>(null);  const closeLocks = signal<readonly CloseLock[]>([]);
+  const closeBusyId = signal<string | null>(null);
+  const closeConfirming = signal(false);
+  const closeResults = signal<readonly StopResult[]>([]);
+  const closeErrors = signal<readonly string[]>([]);
+
+  // ---- 跑步详情（跨设备按需拉轨迹） ----
+  const runDetail = signal<RunSummary | null>(null);
+  const runDetailPoints = signal<readonly RunPoint[]>([]);
+  const runDetailLoading = signal(false);
+  const runDetailError = signal<string | null>(null);
   // 动作库视图的筛选状态：单独一个 signal，和状态机一样不塞进 DemoState。
   const sessionLibrary = signal<{
     query: string;
@@ -145,6 +370,33 @@ function App() {
     muscle: string | null;
     tab: "all" | "chosen";
   }>({ query: "", part: "chest", muscle: null, tab: "all" });
+
+  // ---- 训练课程 ----
+  //
+  // 课程 = 用户自己的处方（动作 + 每组计划重量 / 次数），存设备侧（见
+  // `src/lib/courseStore.ts`），不跟着服务端同步。这里留三份状态：课程清单、
+  // 正在编辑的草稿、两个浮层开关；动作库的筛选单独一份，和训练浮层互不干扰
+  // （一边在挑课程动作，一边在训练里翻动作库，互不覆盖）。
+  const courses = signal<readonly TrainingCourse[]>([]);
+  const courseDraft = signal<CourseDraftState | null>(null);
+  const courseListOpen = signal(false);
+  const courseLibraryOpen = signal(false);
+  const courseLibrary = signal<{
+    query: string;
+    part: string;
+    muscle: string | null;
+    tab: "all" | "chosen";
+  }>({ query: "", part: "chest", muscle: null, tab: "all" });
+
+  // 读一次就够了：课程只在壳里改。读不到（首次启动 / 存储被拒）当作没有课程，
+  // 首页仍会从历史记录派生几门出来，页面不会因此空掉。
+  void Storage.getItem(COURSE_STORE_KEY)
+    .then((raw) => courses.set(parseCourses(raw)))
+    .catch((error: unknown) => {
+      console.warn("课程读取失败：", error);
+    });
+  // 媒体来源：先读 embedding 的覆盖（`__REIN_HOST__.mediaBaseUrl`），再探一次可用性。
+  configureExerciseMedia();
   probeExerciseMedia();
   // 真实日程单独放一个 signal：在异步回调里改 `DemoState` 不会触发重绘，
   // 而这个 signal 在渲染时被读取，更新它就会重跑读取它的表达式。
@@ -166,8 +418,89 @@ function App() {
    * 日程与当前时刻，本地估出来的数字与真跑起来不一致时，用户会以为计划坏了。
    */
   const focusPlan = signal<TimerPlanView | null>(null);
+
+  /**
+   * 安排抽屉的状态。
+   *
+   * 参数只留「用户能改的那一个」：颗数 / 缓冲 / 到点偏移。**计划本身不在这里**——
+   * 每次参数变化都重新问一次 `GET /v1/timer/plan`，规则只有服务端那份。
+   */
+  const planSheetOpen = signal(false);
+  const planMode = signal<FocusPlanMode>("smart");
+  const planCount = signal(4);
+  const planBufferMin = signal(20);
+  /**
+   * 缓冲是否已经从「上次的设置」里读回来过。
+   *
+   * 抽屉里那句「✓ 已记住，下次自动沿用 N 分钟」必须只在**真的记住了**之后才显示：
+   * 没落地就写「已记住」，用户下次打开发现还是 20 分钟，会以为这个开关坏了。
+   */
+  const bufferRemembered = signal(false);
+  /**
+   * 到点目标：今天/明天 + 时:分。
+   *
+   * 默认「一小时后、按 5 分钟向上取整」——比默认 09:00 更接近「我刚坐下，打算做一小时」。
+   */
+  const planUntil = signal<demo.UntilValueShape>(
+    // 对齐到 5 分钟格子：分钟列是 5 分钟一格，默认值落在 24 分会让每动一格都跳。
+    demo.snapUntilToStep(demo.untilFromMs(Date.now() + 60 * 60_000 + 5 * 60_000), 5),
+  );
+  /** 正在输入哪一列（`null` = 滚轮形态）。 */
+  const untilEditing = signal<"hour" | "minute" | null>(null);
+  /** 输入框里的草稿。 */
+  const untilDraft = signal("");
+  /** 抽屉里那份草案计划（与页面上那份分开：改参数时不该抖动正在显示的主计划）。 */
+  const planDraft = signal<TimerPlanView | null>(null);
+  const planBusy = signal(false);
+  /**
+   * 本次暂停的起始时刻（本机毫秒），用于暂停看门狗。
+   *
+   * 不进服务端文档：它约束的是「这一台设备前有没有人」，而两台设备的暂停计时一旦同步就会
+   * 互相打架（A 暂停、B 续跑，累计值该算谁的）。所以它只是壳里的运行期状态。
+   */
+  const pauseStartedAt = signal<number | null>(null);
+  /** 暂停看门狗是否已经触发过：避免每秒都发一条 `skip`。 */
+  const pauseAutoEnded = signal(false);
+  /**
+   * 已经自动收尾过的阶段（用该阶段的 `endsAt` 认领）。
+   *
+   * 每秒的检查会反复看到「读数为 0」，没有这个标记就会连发多条 `skip`，把一整个计划跑完。
+   */
+  const autoAdvancedFor = signal<number | null>(null);
+  /** 通知没送达时的界面兜底文案（`null` = 没有提示）。 */
+  const focusNotice = signal<string | null>(null);
+  /** 沉浸层：0 = 关闭，1 = 专注层，2 = 完全沉浸。 */
+  const immersiveLevel = signal<0 | 1 | 2>(0);
+  /** 🔒 强制模式：开启后专注中离开窗口会结束本段（默认关，破坏性动作不默认开）。 */
+  const forcedMode = signal(false);
   // 会话列表：壳没有独立的侧栏，顶部 chips 用它渲染。
   const aiConversations = signal<readonly ConversationRow[]>([]);
+  // 历史搜索命中。之前这个面板读的是 `state.messages`（演示数据），
+  // 于是真实会话里搜出来的全是假消息。现在走服务端 `/v1/messages/search`。
+  const aiHistHits = signal<readonly HistHitView[]>([]);
+  // 模型服务商：徽章与详情面板的数据源。
+  // 它回答的是"我现在用的是什么模型、支不支持工具"——用户改完配置最想看到的东西。
+  const aiProviders = signal<ProvidersResponse | null>(null);
+  // 读模型配置失败的原因。不吞掉：静默失败会让用户以为"这个版本没有模型信息"。
+  const aiModelError = signal<string | null>(null);
+  const aiModelPanelOpen = signal(false);
+  // 模型面板的请求状态与结果。`notice.ok=false` 时显示的是**上游原文**，
+  // 不是"操作失败"——用户要的是"401 invalid api key"这句话。
+  const aiModelBusy = signal(false);
+  // 审批：当前 Run、待办、以及"以后都不用问"的确认态。
+  // `aiActiveRunId` 单独用信号而不是复用模块变量 `aiRunId`：effect 只在信号变化时重跑。
+  const aiActiveRunId = signal<string | null>(null);
+  const aiApproval = signal<ApprovalRequestView | null>(null);
+  const aiApprovalConfirming = signal(false);
+  const aiApprovalBusy = signal(false);
+  // 记忆：看得见才敢让它记。
+  const aiMemories = signal<MemoriesResponse | null>(null);
+  const aiMemoryOpen = signal(false);
+  const aiMemoryBusy = signal(false);
+  const aiMemoryNotice = signal<string | null>(null);
+  const aiModelNotice = signal<{ ok: boolean; text: string } | null>(null);
+  /** 上次查询的序号：用来丢弃"后发先至"的旧响应。 */
+  let histQuerySeq = 0;
   // 设置页的真实数据：设备列表与三条流的游标。
   // 三者都用 `null` 表示「还没读到」，而不是拿空数组 / 0 兜底：
   // 「0 台设备」「0 条事件」都是具体断言，读不到不是 0。
@@ -188,6 +521,15 @@ function App() {
     return windowSize().width - rail - METRICS.listW < 760;
   });
   const update = (next: (current: DemoState) => DemoState) => state.update(next);
+  /**
+   * 窄屏浏览列表的时间跳转器要抬到底部浮层之上：Tab Bar + 周期切换行 +（AI 常驻输入区）。
+   * 与 `AppShell` 的 `bottomBarInset` 同一套叠放顺序，这里只需要一个够用的数值。
+   */
+  const browseBottomInset = (): number => {
+    if (!narrow()) return 12;
+    const dock = demo.demoDock(state()).enabled ? 64 : 0;
+    return METRICS.tabBarH + METRICS.periodBarH + 8 + dock + 8;
+  };
 
   /**
    * 读取设置页要显示的真实数据：设备列表 + 三条流的游标。
@@ -277,8 +619,25 @@ function App() {
    * 对着一个早已过期的计划按开始。
    */
   const loadFocusPlan = async (api: HttpHostApi): Promise<TimerPlanView | null> => {
-    const dto = await api.getTimerPlan("mode=smart");
+    // 页面上的计划条与抽屉共用同一条查询（含夜间终点），否则两处会排出不同的计划。
+    const dto = await api.getTimerPlan(
+      `mode=smart&buffer_ms=${planBufferMin() * 60_000}&cutoff_ms=${nightCutoffMs()}`,
+    );
     return demo.toFocusPlanView(dto);
+  };
+
+  /**
+   * 日程变了就重排计划：计划条读的是「现在有哪些安排」，日程一改，那份摘要就过期了。
+   *
+   * 失败时**保留**上一次的计划而不是清空：日程写入本身已经成功，此时把计划条整块抹掉会让
+   * 用户以为连日程也坏了。留一行日志，下一轮刷新会自愈。
+   */
+  const refreshFocusPlanQuietly = async (api: HttpHostApi) => {
+    try {
+      focusPlan.set(await loadFocusPlan(api));
+    } catch (error) {
+      console.log(`日程变化后重排计划失败：${String(error)}`);
+    }
   };
 
   // 启动时尝试连一次宿主，把日程换成真实投影。
@@ -350,9 +709,13 @@ function App() {
           if (latest) {
             aiConversation = latest.conversation_id;
             const page = await api.listMessages(latest.conversation_id, 0, 200);
-            if (page.messages.length > 0) {
-              aiMessages.set(page.messages.map(toAiMessage));
-            }
+            // 即使为空也要写入 `[]`：留 `null` 会让 AI 页落回演示数据（demo.tsx），
+            // 用户第一次打开会看到一堆"训练完有点累"之类的假对话，以为是自己说过的。
+            // 空态由 AiPage 自己渲染（"还没有消息。直接在下面说一句。"）。
+            aiMessages.set(page.messages.map(toAiMessage));
+          } else {
+            // 一个会话都没有：同样要显式清空，否则默认演示消息会顶上来。
+            aiMessages.set([]);
           }
         } catch {
           // 历史恢复失败不算「宿主未连接」：日程已经读到了，AI 历史是加分项。
@@ -389,7 +752,18 @@ function App() {
           // 手机上「日程」必须直接落到视角页（日 / 周 / 月 / 四象限 / 浏览 + 前后翻页 + 今天）。
           // 落到列表屏会让这五个视角与日期导航整体消失——用户看到的是「只有今天的一张清单」，
           // 切一次标签就再也回不来。清单屏在窄屏日程里只作为「搜索」的结果屏存在。
-          (narrow() && (page === "agenda" || page === "fitness" || page === "nutrition"))
+          //
+          // 「番茄钟」同理：它的列表屏是**预设列表**（经典 / 深度 / 冲刺 + 今日记录），而用户
+          // 在番茄钟标签下要看的是计时本身。落到列表屏的结果是——手机点了番茄钟只看到一串
+          // 预设，环形读数、计划条与「开始专注」全体消失，要再点一个预设才出现，看起来就像
+          // 「这个功能在手机上不存在」。预设仍然可达：再点一次标签会切回列表屏（见 navigate），
+          // 选一个预设又回到计时页。
+          (narrow() &&
+            (page === "agenda" ||
+              page === "fitness" ||
+              page === "fitness-stats" ||
+              page === "nutrition" ||
+              page === "timer"))
             ? "content"
             : "list",
         query: "",
@@ -397,7 +771,6 @@ function App() {
         mobileSearchOpen: false,
         aiHistOpen: false,
         aiHistQuery: "",
-        inspectorOpen: false,
         aiSettingsOpen: false,
         selAgenda: null,
         selAgendaDate: null,
@@ -406,7 +779,7 @@ function App() {
       if (location.name === "agenda-item") {
         const itemId = location.params.itemId;
         return s.items.some((item) => item.id === itemId)
-          ? { ...next, selAgenda: itemId, selAgendaDate: null, inspectorOpen: true }
+          ? { ...next, selAgenda: itemId }
           : { ...next, page: "not-found" };
       }
       if (location.name === "timer-preset") {
@@ -449,7 +822,16 @@ function App() {
 
   router.subscribe((location) => {
     historyVersion.update((version) => version + 1);
+    // 换页就收起详情面板：面板是模态的，留在别的页面上只会挡住内容。
+    if (location.name !== "agenda-item") {
+      agendaSheet.set(null);
+      agendaSheetError.set(null);
+    }
     applyRoute(location);
+    // 深链 `/agenda/items/:itemId` 直接把详情面板打开。
+    if (location.name === "agenda-item") {
+      openAgendaItem(location.params.itemId, demo.dateKeyForOffset(state().dayOffset));
+    }
     // 设置页每次打开都重读一次设备与游标：这些值只在设置页被看见，没必要轮询；
     // 但复用上一次的数字会让用户以为设备/游标没变过。
     if (location.name === "settings") {
@@ -457,13 +839,217 @@ function App() {
     }
   });
 
+  /**
+   * 一段跑满之后自动收尾：记一段完整历史、进下一个阶段，并通知用户。
+   *
+   * v3 的服务端**不会自己推进**（`ends_at` 过了之后文档仍是 `running`），壳若不接手，
+   * 用户就会对着一个停在 `00:00` 的计时器发呆。旧版与离线演示态都是自动接着走的，
+   * 这里把线上这条路径补齐，语义与按「结束这一段」完全一致（历史由服务端按实际 elapsed
+   * 记账，所以跑满的段是完整段）。
+   */
+  const completePhase = async () => {
+    const api = createHostApi();
+    if (api === null) {
+      return;
+    }
+    try {
+      await api.sendTimerCommand("skip");
+      const snapshot = await api.getTimer();
+      timerSnapshot.set(toDemoTimer(snapshot));
+      const minutes =
+        snapshot.mode === "short_break"
+          ? Math.round(snapshot.config.short_break_ms / 60_000)
+          : snapshot.mode === "long_break"
+            ? Math.round(snapshot.config.long_break_ms / 60_000)
+            : Math.round(snapshot.config.focus_ms / 60_000);
+      // 计划跑完 = 回 idle 且文档里已经没有计划（下一颗去哪由计划决定）。
+      const planDone = snapshot.plan === null && snapshot.status === "idle";
+      const notice = phaseNotice(snapshot.mode, minutes, planDone);
+      const delivered = await notifyPhaseDone(notice);
+      if (!delivered) {
+        // 通知是尽力而为的：发不出去就把结果留在界面上（旧版 FocusNotice.delivered 同义）。
+        focusNotice.set(`${notice.title} · ${notice.body}`);
+      }
+      try {
+        focusRecords.set(await loadFocusRecords(api));
+      } catch (error) {
+        console.log(`阶段收尾后读记录失败：${String(error)}`);
+      }
+      try {
+        focusPlan.set(await loadFocusPlan(api));
+      } catch (error) {
+        console.log(`阶段收尾后重排计划失败：${String(error)}`);
+      }
+    } catch (error) {
+      console.log(`阶段收尾失败：${String(error)}`);
+    }
+  };
+
+  /**
+   * 本次暂停已经过去的毫秒数（没有暂停时为 `null`）。
+   *
+   * 读 `clock()` 而不是自己 `Date.now()`：时钟信号每秒变一次，`hint` 因此会跟着刷新；
+   * 用 `Date.now()` 的话页面不会重算，用户看到的暂停计时会停在「0:00」。
+   */
+  const pauseElapsedMs = (): number | null => {
+    const started = pauseStartedAt();
+    return started === null ? null : Math.max(0, clock().getTime() - started);
+  };
+
+  /* 读回界面偏好：空档缓冲是「记住了就用」的（旧版同样记在本地）。 */
+  /* 记忆：进 AI 页或展开面板时读一次；删除后就地刷新 */
+  effect(() => {
+    const open = aiMemoryOpen();
+    const onAiPage = state().page === "ai";
+    if (!open && !onAiPage) return;
+    const api = createHostApi();
+    if (!api) return;
+    void api
+      .listMemories()
+      .then((view) => aiMemories.set(view))
+      .catch(() => {
+        // 读不到就保留上一次的视图：显示"上次已知的"比显示"未知"有用。
+      });
+  });
+
+  /* 审批轮询：有活跃 Run 时每秒问一次"有没有步骤等我点头" */
+  //
+  // 为什么是轮询而不是事件：审批要的是一次可靠问答，而壳还没有消费事件流的通道。
+  // 服务端提供了 GET /v1/runs/{id}/approvals，这是唯一不要求客户端先实现事件消费的方式。
+  effect(() => {
+    const runId = aiActiveRunId();
+    if (!runId) {
+      aiApproval.set(null);
+      return;
+    }
+    const api = createHostApi();
+    if (!api) return;
+    const timer = setInterval(() => {
+      void api
+        .listApprovals(runId)
+        .then((list) => {
+          // 一次只处理一条：同时弹两张卡会让用户不知道自己在同意什么。
+          aiApproval.set(list.length > 0 ? list[0] : null);
+        })
+        .catch(() => {
+          // 轮询失败不打断对话：下一轮还会再问。
+        });
+    }, 1000);
+    return () => clearInterval(timer);
+  });
+
+  /* 模型服务商：进 AI 页、或每次展开详情时重新读一次（服务端每次请求都会重读环境） */
+  effect(() => {
+    const open = aiModelPanelOpen();
+    const onAiPage = state().page === "ai";
+    if (!open && !onAiPage) return;
+    const api = createHostApi();
+    if (!api) return;
+    void api
+      .getProviders()
+      .then((view) => {
+        aiProviders.set(view);
+        aiModelError.set(null);
+      })
+      .catch((error: unknown) => {
+        // 读不到就保持旧值；但如果连旧值都没有，必须把原因说出来。
+        aiModelError.set(String(error).slice(0, 120));
+      });
+  });
+
+  /* 历史搜索：输入变化后防抖 250ms 再请求，并用序号丢弃过期响应 */
+  effect(() => {
+    const query = state().aiHistQuery.trim();
+    const open = state().aiHistOpen;
+    if (!open || query.length === 0) {
+      histQuerySeq += 1;
+      aiHistHits.set([]);
+      return;
+    }
+    histQuerySeq += 1;
+    const seq = histQuerySeq;
+    const timer = setTimeout(() => {
+      const api = createHostApi();
+      if (!api) return;
+      void api
+        .searchMessages(query, { limit: 30 })
+        .then((result) => {
+          // 后发先至：只有最新一次查询的结果才允许写入，否则用户会看到
+          // "上一个关键词的结果"排在当前关键词下面。
+          if (seq !== histQuerySeq) return;
+          aiHistHits.set(
+            result.hits.map((hit) => ({
+              id: hit.message_id,
+              role: hit.role === "user" || hit.role === "system" ? hit.role : "assistant",
+              roleLabel: hit.role === "user" ? "我" : hit.role === "system" ? "系统" : "AI",
+              whenLabel: "",
+              // 服务端已经用 `[]` 标出命中词；去掉括号后交给面板自己按关键词高亮，
+              // 两套高亮叠在一起会出现 [[爬山]] 这种重复标记。
+              text: hit.snippet.replace(/[\[\]]/g, ""),
+              highlight: query,
+            })),
+          );
+        })
+        .catch(() => {
+          if (seq !== histQuerySeq) return;
+          aiHistHits.set([]);
+        });
+    }, 250);
+    return () => clearTimeout(timer);
+  });
+
+  effect(() => {
+    void loadRememberedBuffer();
+  });
+
   /* 番茄钟走时 + 状态栏时钟 */
   effect(() => {
     const id = setInterval(() => {
       clock.set(new Date());
-      if (state().timer.status === "running") update(demo.demoTimerTick);
+      // 读数自己走：连上宿主时按锚点推进，离线演示时才在本地状态上走。
+      // 不这么做的话，快照里的 `remaining_ms` 会一直停在取到它的那一刻。
+      const ticking = timerSnapshot();
+      if (ticking !== null) {
+        timerSnapshot.set(demo.liveTimerTick(ticking, Date.now()));
+      } else if (state().timer.status === "running") {
+        update(demo.demoTimerTick);
+      }
+
+      // 跑满即收尾（见 completePhase 的文档）。正计时没有终点，永远不走这条。
+      const current = timerSnapshot();
+      if (
+        current !== null &&
+        current.status === "running" &&
+        current.mode !== "count_up" &&
+        current.remainingMs === 0 &&
+        current.endsAt !== null &&
+        autoAdvancedFor() !== current.endsAt
+      ) {
+        autoAdvancedFor.set(current.endsAt);
+        void completePhase();
+      }
+      // 暂停看门狗：暂停会自己结束（累计 9 分钟），否则一段专注可以停一整天。
+      // 判据用**服务端快照**的状态，不用本地 demo 状态——后者可能是上一次的残留。
+      const live = timerSnapshot();
+      if (live === null || live.status !== "paused") {
+        if (pauseStartedAt() !== null) {
+          pauseStartedAt.set(null);
+          pauseAutoEnded.set(false);
+        }
+      } else {
+        const started = pauseStartedAt();
+        if (started === null) {
+          pauseStartedAt.set(Date.now());
+        } else if (Date.now() - started >= demo.MAX_PAUSE_MS && !pauseAutoEnded()) {
+          pauseAutoEnded.set(true);
+          console.log("暂停已累计超过 9 分钟，自动结束本段");
+          void runTimerCommand("skip");
+        }
+      }
       // 收起时计时照走：浮层藏起来了，训练并没有停。
       if (sessionMachine() !== null) dispatchSession({ type: "tick", seconds: 1 });
+      // 心率与训练同频：每秒拉一次桥接层缓冲，样本落盘由记录器自己控频。
+      if (heartRecorder.recording) void pollHeartRate();
     }, 1000);
     return () => clearInterval(id);
   });
@@ -503,43 +1089,111 @@ function App() {
     const page = state().page;
     const previous = router.entries[router.index - 1];
     if (previous && pageForRoute(previous) === page && !routeHasDetail(previous)) router.back();
-    else router.replace(rootPath(page));
+    // 统计页的根屏是内容页（窄屏直接给统计）：返回键把人送到历史训练清单，
+    // 而不是 replace 回同一个根路由——那样看起来就是「点了没反应」。
+    else if (narrow() && page === "fitness-stats") {
+      update((s) => ({ ...s, pane: "list", moreOpen: false }));
+    } else router.replace(rootPath(page));
   };
 
-  // AI 回复现在来自服务端的 Run，而不是 900ms 后的一句演示文案。
+  // AI 回复走服务端 Run。**实时通道是 WebSocket**（`src/host/ws.ts`）。
   //
-  // 轮询而不是推送：NSH 只有 `fetch`，没有 WebSocket。`getRun` 的 `status` 由整条流
-  // 推导，所以即使某一页全是 delta 也能正确判断是否已经结束。
-  const pollRun = async (api: HttpHostApi, runId: string): Promise<string> => {
+  // 这里曾经因为一句错误的注释（"NSH 没有 WebSocket"）改成轮询：每轮 300ms、最多 60 轮，
+  // 于是回复到 18 秒就被当成结束，还会往正文里追加「（回复尚未结束）」。那是伪造内容。
+  // 现在的规则：
+  // 1. 有 WS 就用 WS，增量到达即渲染；
+  // 2. WS 建不起来才退回轮询，且轮询**不设轮数上限**，只在"连续两分钟没有任何新事件"
+  //    时判定连接已死并报错——不截断、不编造；
+  // 3. 终态只认服务端的 `run.completed` / `run.interrupted`。
+  const runStream = async (
+    api: HttpHostApi,
+    runId: string,
+    onChunk: (chunk: string) => void,
+    onReplace: (text: string) => void,
+  ): Promise<{ status: "completed" | "interrupted"; text: string | null; reason: string | null }> => {
+    try {
+      return await new Promise((resolve, reject) => {
+        let settled = false;
+        subscribeRun(resolveHostConfig(), runId, {
+          onDelta: onChunk,
+          onSnapshot: onReplace,
+          onEnded: (status, text, reason) => {
+            settled = true;
+            resolve({ status, text, reason });
+          },
+          onError: (error) => {
+            if (settled) return;
+            settled = true;
+            reject(error);
+          },
+        });
+      });
+    } catch {
+      // WS 不可用（被能力表拦、握手失败、重连 3 次仍不通）→ 降级轮询。
+      // 不再重试 WS：ws.ts 内部已经重连过，再等只会让用户看着转圈。
+      return pollRun(api, runId, onChunk);
+    }
+  };
+
+  // 轮询降级路径：**没有轮数上限**，只有"空闲多久算死"。
+  const pollRun = async (
+    api: HttpHostApi,
+    runId: string,
+    onChunk: (chunk: string) => void,
+  ): Promise<{ status: "completed" | "interrupted"; text: string | null; reason: string | null }> => {
+    const idleLimitMs = 120_000;
     let cursor = 0;
     let text = "";
-    for (let round = 0; round < 60; round += 1) {
+    let lastEventAt = Date.now();
+    for (;;) {
       const page = await api.getRun(runId, cursor);
       cursor = page.cursor;
       for (const event of page.events) {
-        if (event.kind !== "run.delta") {
-          continue;
-        }
-        // 服务端的 delta 载荷字段是 `text`（见 server-core::run 的 `run.delta`）。
-        // 同时接受 `text_append` 是为了兼容未来可能的重命名，而不是猜。
+        lastEventAt = Date.now();
         const payload = event.payload as
-          | { text?: unknown; text_append?: unknown }
+          | { text?: unknown; text_append?: unknown; reason?: unknown }
           | null;
-        const chunk = payload?.text_append ?? payload?.text;
-        if (typeof chunk === "string") {
-          text += chunk;
+        if (event.kind === "run.delta") {
+          const chunk = payload?.text_append ?? payload?.text;
+          if (typeof chunk === "string" && chunk.length > 0) {
+            text += chunk;
+            onChunk(chunk);
+          }
+        } else if (event.kind === "run.snapshot") {
+          const full = payload?.text;
+          if (typeof full === "string") text = full;
         }
       }
+      if (page.status === "completed") return { status: "completed", text, reason: null };
+      if (page.status === "interrupted") return { status: "interrupted", text, reason: null };
       if (page.status !== "running") {
-        return text;
+        throw new Error(`Run 状态异常：${page.status}`);
+      }
+      if (Date.now() - lastEventAt > idleLimitMs) {
+        throw new Error("Run 长时间没有新事件，已放弃等待（可重试）");
       }
       await new Promise((resolve) => setTimeout(resolve, 300));
     }
-    // 到上限仍 running：把已经收到的内容交给用户，并说明它可能不完整。
-    return text.length > 0 ? `${text}
-
-（回复尚未结束）` : "";
   };
+
+  // 就地更新一条 AI 消息。用 signal 而不是重设整个数组，是为了让流式增量到达时不闪。
+  const patchAiMessage = (id: string, patch: (m: DemoState["messages"][number]) => DemoState["messages"][number]) => {
+    const current = aiMessages();
+    if (!current) return;
+    aiMessages.set(current.map((message) => (message.id === id ? patch(message) : message)));
+  };
+  const appendAiText = (id: string, chunk: string) =>
+    patchAiMessage(id, (m) => ({ ...m, text: m.text + chunk }));
+  const replaceAiText = (id: string, text: string) =>
+    patchAiMessage(id, (m) => ({ ...m, text }));
+  // 收尾：`stopped` 为真时显示「已停止」，`text` 为 null 表示保留已生成的正文。
+  const endAiMessage = (id: string, text: string | null, stopped: boolean) =>
+    patchAiMessage(id, (m) => ({
+      ...m,
+      text: text ?? m.text,
+      streaming: false,
+      stopped,
+    }));
 
   const send = async () => {
     const text = state().composer.trim();
@@ -550,9 +1204,15 @@ function App() {
     const at = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
     const base = aiMessages() ?? state().messages;
     const dayLabel = demo.dayLabel(0);
+    const stamp = now.getTime();
+    const userId = `u${stamp}`;
+    const assistantId = `a${stamp}`;
+    // 先把用户消息 + 一条空的 assistant 消息放进去：后者是流式的落点，
+    // 增量到达时只改它的 text，不再"等全部生成完再追加一条"。
     aiMessages.set([
       ...base,
-      { id: `m${base.length}`, role: "user", text, timeLabel: at, dayLabel },
+      { id: userId, role: "user", text, timeLabel: at, dayLabel },
+      { id: assistantId, role: "assistant", text: "", timeLabel: at, dayLabel, streaming: true },
     ]);
     update((s) => ({
       ...s,
@@ -565,37 +1225,37 @@ function App() {
 
     const api = createHostApi();
     if (!api) {
+      endAiMessage(assistantId, "（未配置宿主地址，无法连接 AI 服务）", true);
       update((s) => ({ ...s, aiStreaming: false }));
       return;
     }
     try {
       const conversationId = await ensureAiConversation(api);
       const created = await api.createRun(conversationId, text);
-      const reply = await pollRun(api, created.run_id);
-      const current = aiMessages() ?? base;
-      aiMessages.set([
-        ...current,
-        {
-          id: `m${current.length}`,
-          role: "assistant",
-          text: reply.length > 0 ? reply : "（服务端没有返回内容）",
-          timeLabel: at,
-          dayLabel,
-        },
-      ]);
+      aiRunId = created.run_id;
+      aiActiveRunId.set(created.run_id);
+      const result = await runStream(
+        api,
+        created.run_id,
+        (chunk) => appendAiText(assistantId, chunk),
+        (full) => replaceAiText(assistantId, full),
+      );
+      // 终态：完成时用服务端的权威全文覆盖（它可能包含 delta 之外的收尾内容）；
+      // 中断时保留已生成的部分并标「已停止」——但不追加任何解释性文字，
+      // 那会把"我说的话"和"系统提示"混在同一条气泡里。
+      if (result.status === "completed") {
+        endAiMessage(assistantId, result.text, false);
+      } else {
+        endAiMessage(assistantId, result.text, true);
+      }
     } catch (error) {
-      const current = aiMessages() ?? base;
-      aiMessages.set([
-        ...current,
-        {
-          id: `m${current.length}`,
-          role: "assistant",
-          text: `（请求失败：${String(error)}）`,
-          timeLabel: at,
-          dayLabel,
-        },
-      ]);
+      // 失败要说清楚原因，但同样不伪造正文：这条气泡本身就是"这次没成"。
+      endAiMessage(assistantId, `没有拿到回复：${String(error)}`, true);
     } finally {
+      aiRunId = null;
+      aiActiveRunId.set(null);
+      aiApproval.set(null);
+      aiApprovalConfirming.set(false);
       update((s) => ({ ...s, aiStreaming: false }));
     }
   };
@@ -608,8 +1268,8 @@ function App() {
         ? { ...s, moreOpen: false }
         : s.aiHistOpen
           ? { ...s, aiHistOpen: false }
-          : s.inspectorOpen || s.aiSettingsOpen
-            ? { ...s, inspectorOpen: false, aiSettingsOpen: false, selAgenda: null, selAgendaDate: null }
+          : s.selAgenda !== null || s.aiSettingsOpen
+            ? { ...s, aiSettingsOpen: false, selAgenda: null, selAgendaDate: null }
             : s,
     ),
   );
@@ -624,44 +1284,330 @@ function App() {
     update((s) => ({ ...s, demoTabCount: (s.demoTabCount + 1) % 3, moreOpen: false })),
   );
 
-  // 「新建日程」：在当前时间的下一个整点建一条一小时的日程并写进服务端。
+  /* ───────── 日程：看 / 改 / 删 / 新建 ───────── */
   //
-  // 为什么先不去做完整表单：写路径最需要先验证的是「壳 -> 服务端 -> 权威回读」这条链路，
-  // 而表单的字段校验、时间选择器、重复规则各是一次独立工作。这里给出最小可用的写入，
-  // 用户能看到一条真实日程出现在列表里，再逐步把这个入口换成正式表单。
-  const createAgendaItem = async () => {
+  // 详情面板（`pages/agenda/ItemSheet.tsx`）只负责画草稿；草稿、写入与结果提示都在这里。
+  // 草稿放 signal 而不是 `DemoState`：写入是异步的，回调里改 signal 才稳定触发重绘。
+
+  /** 详情面板的草稿；null = 面板关闭。 */
+  const agendaSheet = signal<AgendaSheetDraft | null>(null);
+  /** 面板里最近一次写入失败的原因；下一次操作开始时清空。 */
+  const agendaSheetError = signal<string | null>(null);
+  /** 顶部的结果提示（保存 / 删除成功）。 */
+  const agendaNotice = signal<string | null>(null);
+  let agendaNoticeTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const showAgendaNotice = (text: string) => {
+    agendaNotice.set(text);
+    if (agendaNoticeTimer !== null) clearTimeout(agendaNoticeTimer);
+    agendaNoticeTimer = setTimeout(() => agendaNotice.set(null), 2400);
+  };
+
+  /** 某天的某个分钟 → 本地时刻的毫秒时间戳。按日历推算，跨夏令时的那一天也不会偏一小时。 */
+  const minuteAt = (dateKey: string, minute: number): number => {
+    const date = parseDateKey(dateKey);
+    const days = Math.floor(minute / 1440);
+    const rest = minute - days * 1440;
+    return new Date(
+      date.getFullYear(),
+      date.getMonth(),
+      date.getDate() + days,
+      Math.floor(rest / 60),
+      rest % 60,
+    ).getTime();
+  };
+
+  const agendaRows = () => agendaItems() ?? state().items;
+
+  const closeAgendaSheet = () => {
+    agendaSheet.set(null);
+    agendaSheetError.set(null);
+    update((current) => ({ ...current, selAgenda: null, selAgendaDate: null }));
+  };
+
+  /** 点开一条：先进「看」的模式，草稿用条目的当前值填好。 */
+  /** 打开一条跑步记录的详情；轨迹按需从服务端拉。 */
+  const openRunDetail = async (summary: RunSummary) => {
+    runDetail.set(summary);
+    runDetailPoints.set([]);
+    runDetailError.set(null);
+    runDetailLoading.set(false);
+    if (summary.track.points === 0) return;
     const api = createHostApi();
-    if (!api) {
-      console.log("新建日程失败：宿主配置非法");
+    if (api === null) {
+      runDetailError.set("未连接 Service，无法拉取轨迹。");
       return;
     }
-    const now = new Date();
-    const start = new Date(now.getTime());
-    start.setHours(now.getHours() + 1, 0, 0, 0);
-    const end = new Date(start.getTime() + 60 * 60 * 1000);
+    runDetailLoading.set(true);
     try {
-      await api.saveAgendaItem({
-        title: "新日程",
-        start_at_utc: start.getTime(),
-        end_at_utc: end.getTime(),
-        status: "confirmed",
+      const track = await api.downloadRunTrack(summary.track.id);
+      const points: RunPoint[] = [];
+      for (const row of track.points) {
+        const point = toRunPoint(row);
+        if (point !== null) points.push(point);
+      }
+      runDetailPoints.set(points);
+      if (points.length === 0) runDetailError.set("轨迹为空或格式不兼容。");
+    } catch (error) {
+      runDetailError.set("轨迹未同步；摘要仍可查看。");
+      console.warn("拉取轨迹失败：", error);
+    } finally {
+      runDetailLoading.set(false);
+    }
+  };
+
+  const openAgendaItem = (itemId: string, dateKey: string) => {
+    const row = agendaRows().find((candidate) => candidate.id === itemId);
+    if (!row) return;
+    if (row.run != null) {
+      void openRunDetail(row.run);
+      return;
+    }
+    const allDay = row.allDay === true;
+    const mode = effectiveSyncMode(row.syncMode, row.source);
+    agendaSheetError.set(null);
+    agendaSheet.set({
+      mode: "view",
+      itemId,
+      title: row.title,
+      dateKey,
+      startMinute: allDay ? 0 : row.start,
+      endMinute: allDay ? 1440 : row.end,
+      allDay,
+      priority: row.priority ?? "normal",
+      note: row.note ?? "",
+      location: row.location ?? "",
+      // 截止日期只在编辑时用它；查看模式的标签由 `toAgendaSheetItem` 翻译。
+      recurrence: {
+        ...ruleToDraft(row.recurrence),
+        untilKey:
+          row.recurrence?.until === null || row.recurrence?.until === undefined
+            ? null
+            : dateKeyOfMs(row.recurrence.until),
+      },
+      checkIn: {
+        enabled: row.checkIn !== undefined,
+        need: row.checkIn?.need ?? 1,
+      },
+      attachments: (row.attachments ?? []).map((attachment) => ({
+        id: attachment.id,
+        name: attachment.name,
+        uri: attachment.uri,
+      })),
+      businessEditable: businessEditable(mode),
+      annotationsEditable: annotationsEditable(mode),
+      saving: false,
+    });
+    update((current) => ({
+      ...current,
+      selAgenda: itemId,
+      selAgendaDate: dateKey,
+      aiSettingsOpen: false,
+    }));
+  };
+
+  const openAgendaCreate = (dateKey: string, startMinute: number) => {
+    agendaSheetError.set(null);
+    agendaSheet.set({
+      mode: "create",
+      itemId: null,
+      title: "",
+      dateKey,
+      startMinute,
+      endMinute: Math.min(1440, startMinute + 60),
+      allDay: false,
+      priority: "normal",
+      note: "",
+      location: "",
+      recurrence: NO_RECURRENCE,
+      // 新建默认不打卡：给每条日程默认挂一个打卡按钮只会制造噪声，
+      // 需要的人自己打开「打卡」开关。
+      checkIn: { enabled: false, need: 1 },
+      attachments: [],
+      // 用户自己建的条目全部可改。
+      businessEditable: true,
+      annotationsEditable: true,
+      saving: false,
+    });
+    update((current) => ({ ...current, aiSettingsOpen: false }));
+  };
+
+  const patchAgendaDraft = (patch: Partial<AgendaSheetDraft>) => {
+    agendaSheet.update((current) => (current === null ? null : { ...current, ...patch }));
+  };
+
+  /**
+   * 保存草稿：新建时省略 `item_id`，编辑时带上它（同一 id 再 POST 就是 upsert）。
+   *
+   * 更新是整体替换，所以备注、来源、分类都要显式带上——不带就会把备注清空、
+   * 把来源改成缺省的「课表」、把分类丢掉。
+   */
+  const saveAgendaDraft = async () => {
+    const draft = agendaSheet();
+    if (draft === null || draft.saving) return;
+    const api = createHostApi();
+    if (!api) {
+      agendaSheetError.set("宿主配置非法，无法保存");
+      return;
+    }
+    const row =
+      draft.itemId === null ? undefined : agendaRows().find((candidate) => candidate.id === draft.itemId);
+    const start = draft.allDay ? 0 : draft.startMinute;
+    const end = draft.allDay ? 1440 : draft.endMinute;
+    const title = draft.title.trim();
+    const note = draft.note.trim();
+    // 重复规则要落成线上形状；截止日期按当天 23:59 算，避免「选了 3 月 1 日却在
+    // 3 月 1 日 00:00 就停止」。onOrAfter 语义由服务端展开器决定，这里只给边界。
+    const untilMs =
+      draft.recurrence.untilKey === null
+        ? null
+        : minuteAt(draft.recurrence.untilKey, 23 * 60 + 59);
+    const recurrenceRule = draftToRule(
+      draft.recurrence,
+      untilMs,
+      parseDateKey(draft.dateKey).getDay(),
+    );
+    // 系列标识：第一次开启重复时生成一个，之后换规则沿用同一个——
+    // 换了系列就等于「老系列取消、新系列开始」，用户看到的是「重复没了」。
+    const seriesId =
+      recurrenceRule === null
+        ? null
+        : (row?.seriesId ?? `series:${crypto.randomUUID()}`);
+    const attachments = draft.attachments
+      .map((attachment) => {
+        // 表单只编辑名称与地址；MIME 与大小是来源给的事实，按 id 从旧值带回来，
+        // 否则「改个附件名」会把 `1.2 MB` 与文件类型一起抹掉。
+        const known = row?.attachments?.find((candidate) => candidate.id === attachment.id);
+        return {
+          id: attachment.id,
+          name: attachment.name.trim(),
+          uri: attachment.uri.trim(),
+          mime: known?.mime ?? null,
+          size_bytes: known?.sizeBytes ?? null,
+        };
+      })
+      .filter((attachment) => attachment.name.length > 0 && attachment.uri.length > 0);
+    patchAgendaDraft({ saving: true });
+    agendaSheetError.set(null);
+    try {
+      const result = await api.saveAgendaItem({
+        item_id: draft.itemId,
+        title: title.length > 0 ? title : "新日程",
+        start_at_utc: minuteAt(draft.dateKey, start),
+        end_at_utc: minuteAt(draft.dateKey, end),
+        all_day: draft.allDay,
+        status: row?.status ?? "confirmed",
+        priority: draft.priority,
+        note: note.length > 0 ? note : null,
         // 显式标注来源：服务端缺省是 `rein.timetable`（课表），
         // 不传的话用户手动建的日程会显示成"来源 课表"，与事实不符。
-        source_plugin: "rein.manual",
+        source_plugin: row?.source ?? "rein.manual",
+        // 绑定三段必须原样带回：少了 `source_entity_id`，服务端会按 `item_id` 重新派生一个，
+        // 下一次插件投影就用同一个投影键写回另一条条目（同一条日程变成两条）。
+        source_entity_id: row?.entityId ?? null,
+        action_route: row?.route ?? null,
+        recurrence: recurrenceRule,
+        series_id: seriesId,
+        location: draft.location.trim().length > 0 ? draft.location.trim() : null,
+        attachments,
+        check_in: draft.checkIn.enabled
+          ? {
+              // 已打卡次数不由编辑表单改（那是打卡按钮的事），这里沿用旧值，
+              // 只允许调整目标次数。
+              count: row?.checkIn?.done ?? 0,
+              need: Math.max(1, Math.trunc(draft.checkIn.need)),
+              last_completed_at: row?.checkIn?.lastAtMs ?? null,
+            }
+          : null,
+        // 插件插槽与关联不是壳编辑的字段：把读到的原样带回，避免整体替换的后端丢字段。
+        detail: row?.detail ?? null,
+        related_item_id: entityIdLike(row?.relatedItemId),
       });
       const rows = await fetchAllAgendaRows(api);
       setAgendaRows(rows);
-      // 跳到新日程所在的那一天。
-      //
-      // 不这么做的话，深夜里点「新建日程」会把它放在次日 00:00，而界面仍停在今天，
-      // 用户看到「0 项」以为自己点失败了。这不是数据问题，是反馈问题。
-      const created = rows.find((row) => row.title === "新日程");
-      if (created) {
-        update((current) => ({ ...current, dayOffset: created.day }));
-      }
+      // 新建后跳到它所在的那一天：界面还停在前一天的话，用户会以为没建上。
+      const saved = rows.find((candidate) => candidate.id === result.item_id);
+      agendaSheet.set(null);
+      agendaSheetError.set(null);
+      update((current) => ({
+        ...current,
+        dayOffset: saved !== undefined ? saved.day : current.dayOffset,
+        selAgenda: null,
+        selAgendaDate: null,
+      }));
+      showAgendaNotice(draft.mode === "create" ? "已新建日程" : "已保存");
     } catch (error) {
-      // 失败时不清空列表：用户至少还能看到上一次成功读到的数据。
-      console.log(`新建日程失败：${String(error)}`);
+      // 失败时保留草稿：用户改的内容还在面板里，可以直接再点一次保存。
+      patchAgendaDraft({ saving: false });
+      agendaSheetError.set(`保存失败：${String(error)}`);
+      console.log(`保存日程失败：${String(error)}`);
+    }
+  };
+
+  /** 删除前先确认：删除不可逆，而手机上误触的概率不低。 */
+  const confirmDeleteAgendaItem = async (itemId: string) => {
+    const row = agendaRows().find((candidate) => candidate.id === itemId);
+    if (!row) return;
+    // AI 建议在界面上写作「忽略」：同一个删除动作，两处说法要一致。
+    const proposal = row.status === "proposed";
+    const result = await AlertDialog.show({
+      title: proposal ? "忽略这条建议？" : "删除这条日程？",
+      description: `「${row.title}」${proposal ? "将不再出现在日程里。" : "删除后无法恢复。"}`,
+      actions: [
+        { id: "cancel", label: "取消", role: "cancel" },
+        { id: "delete", label: proposal ? "忽略" : "删除", role: "destructive" },
+      ],
+      presentation: narrow() ? "actionSheet" : "alert",
+    });
+    if (result.action !== "delete") return;
+    const api = createHostApi();
+    if (!api) {
+      agendaSheetError.set("宿主配置非法，无法删除");
+      return;
+    }
+    try {
+      await api.deleteAgendaItem(itemId);
+      setAgendaRows(await fetchAllAgendaRows(api));
+      // 删掉一条安排会改变「接下来做什么」，计划条必须跟着重排。
+      void refreshFocusPlanQuietly(api);
+      // 关掉面板：条目已经不存在了，留着一个指向已删除对象的面板只会让人以为删失败了。
+      closeAgendaSheet();
+      showAgendaNotice(proposal ? "已忽略" : "已删除");
+    } catch (error) {
+      agendaSheetError.set(`删除失败：${String(error)}`);
+      console.log(`删除日程失败：${String(error)}`);
+    }
+  };
+
+  /** 接受 AI 建议：把状态从 proposed 改成 confirmed，其余字段原样回写。 */
+  const acceptAgendaProposal = async (itemId: string) => {
+    const row = agendaRows().find((candidate) => candidate.id === itemId);
+    if (!row) return;
+    const api = createHostApi();
+    if (!api) {
+      agendaSheetError.set("宿主配置非法，无法接受建议");
+      return;
+    }
+    const allDay = row.allDay === true;
+    const dateKey = demo.dateKeyForOffset(row.day);
+    try {
+      await api.saveAgendaItem({
+        item_id: itemId,
+        title: row.title,
+        start_at_utc: minuteAt(dateKey, allDay ? 0 : row.start),
+        end_at_utc: minuteAt(dateKey, allDay ? 1440 : row.end),
+        all_day: allDay,
+        status: "confirmed",
+        priority: row.priority,
+        note: row.note ?? null,
+        source_plugin: row.source,
+        action_route: row.route ?? null,
+      });
+      setAgendaRows(await fetchAllAgendaRows(api));
+      showAgendaNotice("已接受建议");
+    } catch (error) {
+      agendaSheetError.set(`接受失败：${String(error)}`);
+      console.log(`接受建议失败：${String(error)}`);
     }
   };
 
@@ -671,14 +1617,37 @@ function App() {
     cycle_index: number;
     remaining_ms: number | null;
     ends_at_server_ms: number | null;
+    elapsed_ms?: number | null;
+    plan?: {
+      index: number;
+      rounds: readonly { focus_ms: number; break_after_ms: number | null; long_break: boolean }[];
+    } | null;
     config: { focus_ms: number; short_break_ms: number; long_break_ms: number; cycles_before_long_break: number };
   }): demo.DemoTimerState => ({
     status: snap.status as demo.DemoTimerState["status"],
     mode: snap.mode as demo.DemoTimerState["mode"],
     cycle: snap.cycle_index,
-    // 服务端在 idle 时没有 remaining：退回该模式的完整时长，避免显示 0。
-    remainingMs: snap.remaining_ms ?? snap.config.focus_ms,
+    // 正计时没有「剩余」，读数在 `elapsed_ms` 里；其它模式在 idle 时没有 remaining，
+    // 退回该模式的完整时长，避免显示 0。
+    remainingMs:
+      snap.mode === "count_up" ? (snap.elapsed_ms ?? 0) : (snap.remaining_ms ?? snap.config.focus_ms),
+    // 读数是「哪一刻的」：`liveTimerTick` 靠它把读数推着走（见 demo/timer.ts）。
+    syncedAtMs: Date.now(),
     endsAt: snap.ends_at_server_ms,
+    // 执行中的计划：页面上的「第 N 颗 / 共 M 颗」必须说真的那份，
+    // 而不是「如果现在开始会怎么排」的预览。
+    plan:
+      snap.plan === null || snap.plan === undefined
+        ? null
+        : {
+            index: snap.plan.index,
+            rounds: snap.plan.rounds.map((round) => ({
+              focusMs: round.focus_ms,
+              breakAfterMs: round.break_after_ms,
+              longBreak: round.long_break,
+            })),
+          },
+    elapsedMs: snap.elapsed_ms ?? null,
     cfg: {
       focus: Math.round(snap.config.focus_ms / 60000),
       short: Math.round(snap.config.short_break_ms / 60000),
@@ -706,6 +1675,11 @@ function App() {
     } catch {
       return;
     }
+    // 权限只在用户按下「开始」时问一次：浏览器拒绝非用户动作触发的权限请求，
+    // iOS / Android 也只会问一次。
+    if (command === "start") {
+      void ensureNotificationPermission();
+    }
     try {
       await api.sendTimerCommand(command);
       await refreshTimer(api);
@@ -729,69 +1703,370 @@ function App() {
     }
   };
 
-  const removeAgendaItem = async (itemId: string) => {
-    const api = createHostApi();
-    if (!api) {
-      return;
-    }
+  /** 缓冲的持久化键（旧版把它记在本地，v3 用同一套思路：这是界面偏好，不是业务数据）。 */
+  const BUFFER_STORAGE_KEY = "rein.focus.bufferMin.v1";
+  const MAX_BUFFER_MIN = 60;
+
+  /**
+   * 读回上次记住的缓冲。
+   *
+   * 读不到就保持默认 20 分钟，并且**不**显示「已记住」——`Storage` 在网页端被禁用、隐私模式
+   * 下会抛 `ERR_ACCESS_DENIED`，都不该让抽屉打不开。
+   */
+  const loadRememberedBuffer = async () => {
     try {
-      await api.deleteAgendaItem(itemId);
-      setAgendaRows(await fetchAllAgendaRows(api));
-      // 关掉详情：条目已经不存在了，留着一个指向已删除对象的浮层只会让人以为删失败了。
-      update((current) => ({ ...current, inspectorOpen: false, selAgenda: null }));
+      const raw = await Storage.getItem(BUFFER_STORAGE_KEY);
+      const parsed = raw === null ? Number.NaN : Number.parseInt(raw, 10);
+      if (Number.isFinite(parsed) && parsed >= 0 && parsed <= MAX_BUFFER_MIN) {
+        planBufferMin.set(parsed);
+        bufferRemembered.set(true);
+      }
     } catch (error) {
-      console.log(`删除日程失败：${String(error)}`);
+      console.log(`读回空档缓冲失败（本次用 ${planBufferMin()} 分钟）：${String(error)}`);
     }
   };
 
-  // 整体平移一条日程。
-  //
-  // 用「同一 item_id 再 POST」实现更新：服务端会把它当作 upsert 并 revision+1，
-  // 不需要单独的 PATCH 端点。这里的 `day`/`start` 是壳的本地投影（相对今天的偏移 +
-  // 当天分钟数），必须先转成 UTC 毫秒再发出去。
-  const shiftAgendaItem = async (itemId: string, deltaMinutes: number) => {
-    const api = createHostApi();
-    if (!api) {
-      return;
-    }
-    const rows = agendaItems() ?? state().items;
-    const row = rows.find((candidate) => candidate.id === itemId);
-    if (!row) {
-      return;
-    }
-    const now = new Date();
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    const dayStart = todayStart + row.day * 86_400_000;
-    const shift = deltaMinutes * 60_000;
+  /** 记住这次改的缓冲；写失败不影响本次使用，只是下次回到默认值。 */
+  const rememberBuffer = async (minutes: number) => {
     try {
-      await api.saveAgendaItem({
-        item_id: itemId,
-        title: row.title,
-        start_at_utc: dayStart + row.start * 60_000 + shift,
-        end_at_utc: dayStart + row.end * 60_000 + shift,
-        status: row.status,
-        // 更新是整体替换：不带这两项就会把备注清空、把来源改成缺省的「课表」。
-        note: row.note ?? null,
-        source_plugin: row.source,
-      });
-      setAgendaRows(await fetchAllAgendaRows(api));
+      await Storage.setItem(BUFFER_STORAGE_KEY, String(minutes));
+      bufferRemembered.set(true);
     } catch (error) {
-      console.log(`调整日程失败：${String(error)}`);
+      console.log(`记住空档缓冲失败：${String(error)}`);
     }
   };
 
-  const toAiMessage = (message: {
-    message_id: string;
-    role: string;
-    text: string;
-    created_at: number;
-  }): DemoState["messages"][number] => ({
-    id: message.message_id,
-    role: message.role === "assistant" ? "assistant" : "user",
-    text: message.text,
-    timeLabel: formatClock(message.created_at),
-    dayLabel: demo.dayLabel(0),
+  /** 到点目标的显示文案（`今天 16:40`）。 */
+  const planUntilLabel = (): string => {
+    const value = planUntil();
+    return `${value.day === 0 ? "今天" : "明天"} ${pad(value.hour)}:${pad(value.minute)}`;
+  };
+
+  /** 选中的时刻是否已经过去（过去就不发请求，只提示往后调）。 */
+  const planUntilPast = (): boolean => demo.untilToMs(planUntil()) <= Date.now();
+
+  /** 从「现在」起算的快捷键（+30 / +45 / +60 分钟）。 */
+  const setUntilOffset = (minutes: number) => {
+    planUntil.set(demo.snapUntilToStep(demo.untilFromMs(Date.now() + minutes * 60_000 + 5 * 60_000), 5));
+    void refreshPlanDraft();
+  };
+
+  /**
+   * 把输入框里的数字落到目标时刻。
+   *
+   * 不合法（超出范围、分钟不在 5 的格子上）就**原样保留**并退出编辑，而不是悄悄改成最近的
+   * 值：用户输入 12 被改成 15，会以为这个输入框不听话。
+   */
+  const commitUntilInput = () => {
+    const column = untilEditing();
+    if (column === null) {
+      return;
+    }
+    const parsed = demo.parseWheelInput(column, untilDraft(), 5);
+    if (parsed !== null) {
+      const current = planUntil();
+      planUntil.set(column === "hour" ? { ...current, hour: parsed } : { ...current, minute: parsed });
+      void refreshPlanDraft();
+    }
+    untilEditing.set(null);
+  };
+
+  /**
+   * 到点选择器的一组 props。
+   *
+   * 桌面左二栏与手机抽屉是同一个组件的两种形态，props 必须完全一致——两处各写一遍，
+   * 「抽屉里能拖、栏里不能拖」这类差异迟早会冒出来。
+   */
+  const untilProps = () => ({
+    until: planUntil(),
+    untilPast: planUntilPast(),
+    untilEditing: untilEditing(),
+    untilDraft: untilDraft(),
+    onUntil: (next: demo.UntilValueShape) => {
+      planUntil.set(next);
+      untilEditing.set(null);
+      void refreshPlanDraft();
+    },
+    onUntilEdit: (column: "hour" | "minute" | null) => {
+      if (column === null) {
+        untilEditing.set(null);
+        return;
+      }
+      // 草稿从空开始：预填当前值会让「想输 09」变成「1709」再被截断成别的东西。
+      untilEditing.set(column);
+      untilDraft.set("");
+    },
+    // 最多两位：多点一位就把最早的那位挤掉，而不是让输入框无声地吞掉多余按键。
+    onUntilDigit: (digit: string) => untilDraft.set(`${untilDraft()}${digit}`.slice(-2)),
+    onUntilBackspace: () => untilDraft.set(untilDraft().slice(0, -1)),
+    onUntilCommit: commitUntilInput,
+    onUntilOffset: setUntilOffset,
   });
+
+  /**
+   * 夜间终点：本地今天 22:00。
+   *
+   * 由**壳**算而不是服务端：只有客户端知道用户的时区与作息。服务端拿到一个绝对时刻，
+   * 只负责「计划终点不晚于它」，不负责猜。
+   */
+  const NIGHT_CUTOFF_HOUR = 22;
+  const nightCutoffMs = (): number => {
+    const at = new Date();
+    at.setHours(NIGHT_CUTOFF_HOUR, 0, 0, 0);
+    return at.getTime();
+  };
+
+  /** 当前抽屉参数对应的查询串。`count_up` 不排，直接返回 `null`。 */
+  const planQuery = (): string | null => {
+    switch (planMode()) {
+      case "count_up":
+        return null;
+      case "until": {
+        const deadline = demo.untilToMs(planUntil());
+        // 已经过去的时刻不发请求：服务端会 400，而界面要说的是「往后调一点」。
+        return deadline <= Date.now() ? null : `mode=until&until=${deadline}`;
+      }
+      case "count":
+        return `mode=count&count=${planCount()}`;
+      default:
+        // 智能排程必须带夜间终点：不带的话它会把次日 8 点的课当成「下一个安排」，
+        // 一口气排到第二天早上（线上真的排过 48 颗）。
+        return `mode=smart&buffer_ms=${planBufferMin() * 60_000}&cutoff_ms=${nightCutoffMs()}`;
+    }
+  };
+
+  /**
+   * 重新排一份草案计划。
+   *
+   * 三类失败都落到 `null`（不显示数字）：宿主没连上、请求失败、服务端排不出来。
+   * 自己估一份出来只会让用户按着一个跑不起来的计划开始。
+   */
+  const refreshPlanDraft = async () => {
+    const query = planQuery();
+    if (query === null) {
+      planDraft.set(null);
+      return;
+    }
+    const api = createHostApi();
+    if (!api) {
+      planDraft.set(null);
+      return;
+    }
+    planBusy.set(true);
+    try {
+      planDraft.set(demo.toFocusPlanView(await api.getTimerPlan(query)));
+    } catch (error) {
+      console.log(`排计划失败：${String(error)}`);
+      planDraft.set(null);
+    } finally {
+      planBusy.set(false);
+    }
+  };
+
+  /**
+   * 改专注 / 休息时长。
+   *
+   * 与旧版一致：抽屉里直接调的就是**配置**。所以这里必须写服务端（`update_config`）再重排，
+   * 壳里留一份本地草稿会在下一次 `get_timer()` 被权威快照覆盖，表现为「改了没反应」。
+   */
+  const applyTimerDurations = async (focusMin: number, breakMin: number) => {
+    const api = createHostApi();
+    const current = timerSnapshot() ?? state().timer;
+    // 判据用「有没有权威快照」而不是「客户端对象是否构造成功」：离线时 HTTP 客户端
+    // 照样会被 `createHostApi()` 造出来，只是第一次请求才失败。
+    if (api === null || timerSnapshot() === null) {
+      // 离线演示：改本地演示状态。线上路径必须写服务端（见函数文档），但离线时让旋钮
+      // 一动不动，用户会以为这个控件坏了。
+      update((s) => ({
+        ...s,
+        timer: { ...s.timer, cfg: { ...s.timer.cfg, focus: focusMin, short: breakMin } },
+      }));
+      return;
+    }
+    try {
+      await api.sendTimerCommand("update_config", {
+        focus_ms: focusMin * 60_000,
+        short_break_ms: breakMin * 60_000,
+        // 长休与轮数不在抽屉里调，保持原值原样带过去（`update_config` 是整份替换）。
+        long_break_ms: current.cfg.long * 60_000,
+        cycles_before_long_break: current.cfg.cycles,
+      });
+      await refreshTimer(api);
+      // 配置变了，颗数与末颗全变——草案必须按新配置重排。
+      await refreshPlanDraft();
+    } catch (error) {
+      console.log(`改时长失败：${String(error)}`);
+      await refreshTimer(api).catch(() => undefined);
+    }
+  };
+
+  /** 打开/关闭抽屉；打开时立刻排一份。 */
+  const openPlanSheet = () => {
+    planSheetOpen.set(true);
+    void refreshPlanDraft();
+  };
+
+  /**
+   * 按抽屉里的计划开始。
+   *
+   * 把**预览里的那份颗列表**原样交给服务端（`start_plan`），不再重排：否则用户按下之后
+   * 跑的是另一份计划。
+   */
+  const startPlannedFocus = async () => {
+    const draft = planDraft();
+    if (draft === null || draft.planRounds.length === 0) {
+      return;
+    }
+    const api = createHostApi();
+    if (!api) {
+      return;
+    }
+    planBusy.set(true);
+    try {
+      await api.startTimerPlan(
+        draft.planRounds.map((round) => ({
+          focus_ms: round.focusMs,
+          break_after_ms: round.breakAfterMs,
+          long_break: round.longBreak,
+        })),
+      );
+      await refreshTimer(api);
+      planSheetOpen.set(false);
+      // 计划已经进文档：页面上的计划条改成按「执行中的计划」显示。
+      focusPlan.set(await loadFocusPlan(api));
+      immersiveLevel.set(1);
+    } catch (error) {
+      console.log(`按计划开始失败：${String(error)}`);
+      await refreshTimer(api).catch(() => undefined);
+    } finally {
+      planBusy.set(false);
+    }
+  };
+
+  /** 开始正计时。 */
+  const startCountUpFocus = async () => {
+    const api = createHostApi();
+    if (!api) {
+      return;
+    }
+    planBusy.set(true);
+    try {
+      await api.startTimerCountUp();
+      await refreshTimer(api);
+      planSheetOpen.set(false);
+      immersiveLevel.set(1);
+    } catch (error) {
+      console.log(`开始正计时失败：${String(error)}`);
+      await refreshTimer(api).catch(() => undefined);
+    } finally {
+      planBusy.set(false);
+    }
+  };
+
+  /**
+   * 窗口失焦时执行 🔒 强制模式。
+   *
+   * 只在「用户显式开了强制」+「正在专注」时生效：旧版是无条件生效的，切出去看一眼课表
+   * 就被判作中途停下——那是个破坏性默认值，v3 不照抄。
+   */
+  const handleWindowFocus = (event: { focused: boolean }) => {
+    if (event.focused || !forcedMode()) {
+      return;
+    }
+    const snapshot = timerSnapshot();
+    if (snapshot === null || snapshot.status !== "running" || snapshot.mode !== "focus") {
+      return;
+    }
+    console.log("强制模式：离开窗口，结束本段专注");
+    void runTimerCommand("skip");
+  };
+
+  /**
+   * 应用一个时长预设：写服务端配置，再把权威状态与计划读回来。
+   *
+   * 与 `runTimerCommand` 同一条纪律——**不先本地乐观改**：配置的权威值在服务端，
+   * 本地改一份只会在下一次 `getTimer()` 覆盖后表现成「点了没反应」。
+   */
+  const applyTimerPreset = async (preset: (typeof demo.DEMO_PRESETS)[number]) => {
+    const api = createHostApi();
+    if (!api) {
+      return;
+    }
+    try {
+      await api.sendTimerCommand("update_config", {
+        focus_ms: preset.focus * 60_000,
+        short_break_ms: preset.short * 60_000,
+        long_break_ms: preset.long * 60_000,
+        cycles_before_long_break: preset.cycles,
+      });
+      await refreshTimer(api);
+      // 配置变了，颗数与末颗全变——计划条必须跟着重排，否则还写着旧配置的数字。
+      focusPlan.set(await loadFocusPlan(api));
+    } catch (error) {
+      console.log(`应用预设失败：${String(error)}`);
+      await refreshTimer(api).catch(() => undefined);
+    }
+  };
+
+  // 服务端消息 → 视图模型。
+  //
+  // 三个曾经的问题在这里一并修掉：
+  // 1. `system` 角色被静默降级成 `user`（于是系统提示会显示成"你"说的话）；
+  // 2. 日期标签恒为"今天"（历史消息全挤在同一天）；
+  // 3. `parts` 完全没被读取（结构化内容永远渲染不出来）。
+  const toAiMessage = (message: MessageDto): DemoState["messages"][number] => ({
+    id: message.message_id,
+    role: message.role,
+    text: message.text,
+    parts: toAiParts(message.parts),
+    timeLabel: formatClock(message.created_at),
+    dayLabel: dayLabelFor(message.created_at),
+  });
+
+  // 协议 part → 页面 part。未知 kind 直接丢掉：宁可少显示一段，
+  // 也不要把"工具调用"当成正文念给用户（服务端加了新 part 时旧壳不会崩）。
+  const toAiParts = (
+    parts: readonly MessagePartDto[] | undefined,
+  ): DemoState["messages"][number]["parts"] => {
+    if (!parts || parts.length === 0) return undefined;
+    type ViewPart = NonNullable<DemoState["messages"][number]["parts"]>[number];
+    const mapped: ViewPart[] = [];
+    for (const part of parts) {
+      // 逐个 push 而不是 flatMap：联合类型的推断在 flatMap 里会塌成 `unknown`，
+      // 而这里的"未知 kind 丢弃"必须保持类型安全。
+      if (part.kind === "text") {
+        mapped.push({ kind: "text", text: part.text });
+      } else if (part.kind === "step") {
+        mapped.push({
+          kind: "step",
+          title: part.title,
+          tool: part.tool,
+          status: part.status,
+        });
+      } else if (part.kind === "approval") {
+        mapped.push({
+          kind: "approval",
+          name: part.name,
+          risk: part.risk,
+          state: part.state,
+        });
+      } else if (part.kind === "card") {
+        mapped.push({
+          kind: "card",
+          title: part.card.title,
+          body: part.card.body,
+          route: part.card.route,
+        });
+      } else if (part.kind === "attachment") {
+        mapped.push({
+          kind: "attachment",
+          name: part.attachment.name,
+          size: part.attachment.size,
+        });
+      }
+    }
+    return mapped.length > 0 ? mapped : undefined;
+  };
 
   const switchConversation = async (conversationId: string) => {
     const api = createHostApi();
@@ -807,70 +2082,442 @@ function App() {
     }
   };
 
-  const renameAgendaItem = async (itemId: string, title: string) => {
-    const api = createHostApi();
-    if (!api) {
-      return;
-    }
-    const rows = agendaItems() ?? state().items;
-    const row = rows.find((candidate) => candidate.id === itemId);
-    if (!row) {
-      return;
-    }
-    const now = new Date();
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    const dayStart = todayStart + row.day * 86_400_000;
-    try {
-      await api.saveAgendaItem({
-        item_id: itemId,
-        title,
-        status: row.status,
-        start_at_utc: dayStart + row.start * 60_000,
-        end_at_utc: dayStart + row.end * 60_000,
-        // 同上：不带就会丢备注与来源。
-        note: row.note ?? null,
-        source_plugin: row.source,
-      });
-      setAgendaRows(await fetchAllAgendaRows(api));
-    } catch (error) {
-      console.log(`修改标题失败：${String(error)}`);
-    }
-  };
-
-  /** 保存备注。空串写成 `null`，让「没有备注」只有一种表示。 */
-  const saveAgendaNote = async (itemId: string, note: string) => {
-    const api = createHostApi();
-    if (!api) {
-      return;
-    }
-    const rows = agendaItems() ?? state().items;
-    const row = rows.find((candidate) => candidate.id === itemId);
-    if (!row) {
-      return;
-    }
-    const now = new Date();
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    const dayStart = todayStart + row.day * 86_400_000;
-    try {
-      await api.saveAgendaItem({
-        item_id: itemId,
-        title: row.title,
-        status: row.status,
-        start_at_utc: dayStart + row.start * 60_000,
-        end_at_utc: dayStart + row.end * 60_000,
-        note: note.length > 0 ? note : null,
-        source_plugin: row.source,
-      });
-      setAgendaRows(await fetchAllAgendaRows(api));
-    } catch (error) {
-      console.log(`保存备注失败：${String(error)}`);
-    }
-  };
-
   // ---- 沉浸模式 ----
   //
   // 浮层（`SessionPage`）盖在壳之上：点播放键时从被点的那张卡片长到全屏，收起时缩回去。
   // 这里只管状态与宿主往返；展示字段由 `src/demo/session.ts` 投影。
+
+  /** 把摘要转成服务端 `workout.heart_rate` 的线上形状（snake_case）。 */
+  const toHeartRatePayload = (summary: HeartRateSummary) => ({
+    sample_count: summary.sampleCount,
+    started_at_ms: summary.startedAtMs,
+    ended_at_ms: summary.endedAtMs,
+    min_bpm: summary.minBpm,
+    max_bpm: summary.maxBpm,
+    avg_bpm: summary.avgBpm,
+    max_hr_bpm: summary.maxHrBpm,
+    max_hr_source: summary.maxHrSource,
+    zone_seconds: [...summary.zoneSeconds],
+    gap_seconds: summary.gapSeconds,
+    contact_lost_samples: summary.contactLostSamples,
+  });
+
+  /** 把记录器的当前样本投到信号里（图表与卡片都读它）。 */
+  const syncHeartState = (samples: readonly HeartRateSample[]) => {
+    const latest = samples[samples.length - 1] ?? null;
+    heartSamples.set(samples);
+    heartBpm.set(latest?.bpm ?? null);
+    heartSummary.set(heartRecorder.currentSummary());
+    heartStatus.set(heartRecorder.status());
+  };
+
+  /** 开场时开始记录；没有桥接层就只刷新状态（界面显示「未接入」）。 */
+  const beginHeartRate = () => {
+    heartSummary.set(null);
+    heartSamples.set([]);
+    heartBpm.set(null);
+    heartStatus.set(heartRecorder.status());
+    if (!heartRecorder.available || heartRecorder.recording) {
+      return;
+    }
+    void heartRecorder
+      .start()
+      .then(() => syncHeartState([]))
+      .catch((error: unknown) => {
+        console.log(`心率连接失败：${String(error)}`);
+        heartStatus.set(heartRecorder.status());
+      });
+  };
+
+  /**
+   * 每秒拉一次新样本。
+   *
+   * 心率断了不该打断计时，所以这里不抛、不弹提示：状态在 `heartStatus` 里，
+   * 用户打开心率抽屉才看得到。
+   */
+  const pollHeartRate = async () => {
+    const result = await heartRecorder.poll();
+    if (result.added > 0 || result.dropped > 0) {
+      syncHeartState(heartRecorder.currentSamples.slice());
+    } else {
+      heartStatus.set(heartRecorder.status());
+    }
+  };
+
+  /** 手动断开：把已记录的样本收进历史，停掉这一场的心率。 */
+  const stopHeartRate = () => {
+    void heartRecorder
+      .finish(null)
+      .then((meta) => {
+        syncHeartState([]);
+        if (meta !== null) {
+          heartSummary.set(meta.summary);
+        }
+      })
+      .catch((error: unknown) => {
+        console.log(`心率断开失败：${String(error)}`);
+        heartStatus.set(heartRecorder.status());
+      });
+  };
+
+  // 启动时把上次进程被回收时留下的半场记录并入历史：只保存，不续记。
+  void heartRecorder.recover().then(() => heartStatus.set(heartRecorder.status()));
+
+  /** 跑步摘要 → 服务端 workout.run（契约与测试在 lib/run.ts）。 */
+  const toRunPayload = (run: RunSummary) => runPayloadFromSummary(run);
+
+  const stopRunTimer = () => {
+    if (runTimer !== null) {
+      clearInterval(runTimer);
+      runTimer = null;
+    }
+  };
+
+  const resetRunState = () => {
+    stopRunTimer();
+    runSource = null;
+    runMapApi = null;
+    resetRunMap();
+    runStartedAt.set(null);
+    runPhase.set("ready");
+    runElapsedMs.set(0);
+    runDistanceM.set(0);
+    runPace.set(null);
+    runAutoPaused.set(false);
+    runPoints.set([]);
+    runSummary.set(null);
+    runError.set(null);
+    runSaving.set(false);
+    runManualKm.set("");
+    runDemo.set(false);
+    runGpsText.set("定位中");
+  };
+
+  const openRun = () => {
+    if (sessionMounted()) {
+      return;
+    }
+    resetRunState();
+    runGpsText.set(
+      runBridge() === null ? "未接入定位 · 将用演示轨迹" : "定位已接入 · 开跑后请求权限",
+    );
+    runMounted.set(true);
+  };
+
+  const tickRun = async () => {
+    if (runSource === null) return;
+    try {
+      const tick = await runSource.tick();
+      runElapsedMs.set(tick.elapsedMs);
+      runDistanceM.set(tick.distanceM);
+      runPace.set(tick.paceSPerKm);
+      runGpsText.set(
+        tick.locationError !== null
+          ? tick.locationError
+          : tick.lastFixMs === null || tick.lastFixMs === 0
+            ? "正在准备定位…"
+            : gpsLabel(tick.gpsLevel, tick.accuracyM),
+      );
+      runAutoPaused.set(tick.autoPaused);
+      runPoints.set(tick.points);
+      runMapApi?.setPoints(tick.points);
+      runGpsText.set(
+        runSource.demo ? "演示轨迹 · 未接入定位" : gpsLabel(tick.gpsLevel, tick.accuracyM),
+      );
+      // 心率与跑步同频：跑步页没有训练会话的 tick，必须在这里拉。
+      if (heartRecorder.recording) void pollHeartRate();
+    } catch (error) {
+      runError.set(`读取跑步数据失败：${String(error)}`);
+    }
+  };
+
+  const startRun = async () => {
+    if (sessionMounted()) {
+      runError.set("先结束当前力量训练，再开始跑步。");
+      return;
+    }
+    if (runPhase() !== "ready") return;
+    runError.set(null);
+    runSummary.set(null);
+    runPoints.set([]);
+    let source: RunSource;
+    const bridge = runBridge();
+    if (bridge === null) {
+      source = new ReplayRunSource(demoRunTrack());
+      runDemo.set(true);
+      runGpsText.set("演示轨迹 · 未接入定位");
+    } else {
+      source = new BridgeRunSource(bridge);
+      runDemo.set(false);
+      runGpsText.set("正在准备定位…");
+    }
+    runSource = source;
+    runStartedAt.set(Date.now());
+    try {
+      await source.start({
+        goal: runGoal(),
+        auto_pause: runAutoPause(),
+      });
+    } catch (error) {
+      runSource = null;
+      runError.set(`无法开始跑步：${String(error)}`);
+      return;
+    }
+    runPhase.set("running");
+    beginHeartRate();
+    runTimer = setInterval(() => {
+      void tickRun();
+    }, 1_000);
+  };
+
+  const pauseRun = async () => {
+    if (runSource === null || runPhase() !== "running") return;
+    try {
+      await runSource.pause();
+      runPhase.set("paused");
+      runGpsText.set("已暂停 · 计时停止");
+    } catch (error) {
+      runError.set(`暂停失败：${String(error)}`);
+    }
+  };
+
+  const resumeRun = async () => {
+    if (runSource === null || runPhase() !== "paused") return;
+    try {
+      await runSource.resume();
+      runPhase.set("running");
+      runGpsText.set("实时");
+    } catch (error) {
+      runError.set(`继续失败：${String(error)}`);
+    }
+  };
+
+  const finishRun = async () => {
+    if (runSource === null || runPhase() === "summary") return;
+    stopRunTimer();
+    try {
+      const summary = await runSource.finish();
+      runSummary.set(summary);
+      runElapsedMs.set(summary.movingS * 1_000);
+      runDistanceM.set(summary.distanceM);
+      runPace.set(summary.avgPaceSPerKm);
+      runManualKm.set(formatKm(summary.distanceM));
+      runPhase.set("summary");
+      runMapApi?.setPoints(runPoints());
+      runMapApi?.fit();
+      // 心率在结算时再拉一次，摘要里尽量包含完整样本。
+      if (heartRecorder.recording) await pollHeartRate();
+      heartSummary.set(heartRecorder.currentSummary());
+    } catch (error) {
+      runError.set(`结算失败：${String(error)}`);
+    }
+  };
+
+  const saveRun = async (): Promise<boolean> => {
+    const summary = runSummary();
+    const api = createHostApi();
+    if (summary === null) return false;
+    if (api === null) {
+      runError.set("没有连接 Service，无法保存这次跑步。");
+      return false;
+    }
+    const manualM = Math.round(Number(runManualKm()) * 1_000);
+    const final: RunSummary =
+      Number.isFinite(manualM) && manualM > 0 && Math.abs(manualM - summary.distanceM) > 50
+        ? {
+            ...summary,
+            distanceM: manualM,
+            avgPaceSPerKm:
+              summary.movingS > 0
+                ? Math.round((summary.movingS * 1_000) / manualM)
+                : null,
+            track: { ...summary.track, distanceM: manualM },
+            source: "manual",
+          }
+        : summary;
+    runSaving.set(true);
+    runError.set(null);
+    let trackSynced = false;
+    try {
+      // 先传轨迹，再写摘要：`track.synced` 才是真的。失败只提示，不推翻摘要。
+      const trackPoints = runPoints();
+      if (trackPoints.length > 0) {
+        try {
+          await api.uploadRunTrack(final.track.id, runTrackPoints(trackPoints));
+          trackSynced = true;
+        } catch (error) {
+          console.warn("轨迹上传失败：", error);
+          runError.set("训练摘要将保存，但轨迹未同步；可在记录里重试。");
+        }
+      }
+      const persisted: RunSummary = {
+        ...final,
+        track: { ...final.track, synced: trackSynced },
+      };
+      if (heartRecorder.recording) await pollHeartRate();
+      const hr = heartRecorder.currentSummary();
+      const saved = await api.saveAgendaItem(
+        {
+          title: `户外跑 · ${formatKm(persisted.distanceM)} km`,
+          start_at_utc: persisted.startedAtMs,
+          end_at_utc: persisted.endedAtMs,
+          status: "completed",
+          source_plugin: "rein.fitness",
+          source_entity_id: `app:run:${persisted.startedAtMs}`,
+          workout: {
+            exercises: [],
+            run: toRunPayload(persisted),
+            ...(hr === null ? {} : { heart_rate: toHeartRatePayload(hr) }),
+          },
+        },
+        sessionOpId(persisted.startedAtMs),
+      );
+      await heartRecorder.finish(saved.item_id);
+      heartSummary.set(hr);
+      setAgendaRows(await fetchAllAgendaRows(api));
+      runMounted.set(false);
+      resetRunState();
+      return true;
+    } catch (error) {
+      console.warn("跑步保存失败：", error);
+      runError.set(`保存失败：${String(error)}`);
+      return false;
+    } finally {
+      runSaving.set(false);
+    }
+  };
+
+  const discardRun = async () => {
+    stopRunTimer();
+    try {
+      await runSource?.cancel();
+    } catch {
+      // 放弃失败不阻塞关闭：本地轨迹由 nshm 自己决定是否保留。
+    }
+    await heartRecorder.discard();
+    runMounted.set(false);
+    resetRunState();
+  };
+
+  const closeRun = () => {
+    if (runPhase() === "running" || runPhase() === "paused") {
+      runError.set("跑步进行中，请先暂停并结束，或保存/放弃。");
+      return;
+    }
+    runMounted.set(false);
+    resetRunState();
+  };
+
+  /** 停止当前跑步并保存；失败抛错，交给关闭守卫显示。 */
+  const stopRunAndSave = async () => {
+    if (!runMounted()) return;
+    if (runPhase() === "running" || runPhase() === "paused") {
+      await finishRun();
+    }
+    if (runPhase() !== "summary" || runSummary() === null) {
+      throw new Error(runError() ?? "跑步结算失败");
+    }
+    const ok = await saveRun();
+    if (!ok) throw new Error(runError() ?? "跑步保存失败");
+  };
+
+  /** 停止当前力量训练并保存。 */
+  const stopSessionAndSave = async () => {
+    if (!sessionMounted()) return;
+    const machine = sessionMachine();
+    if (machine !== null) {
+      await saveSession(machine);
+    }
+    sessionMounted.set(false);
+  };
+
+  /** 打开守卫弹窗并快照当前阻塞锁。 */
+  const openCloseDialog = (mode: "close" | "quit") => {
+    closeLocks.set(closeGuard.blocking());
+    closeResults.set([]);
+    closeErrors.set([]);
+    closeBusyId.set(null);
+    closeConfirming.set(false);
+    closeMode.set(mode);
+  };
+
+  const requestClose = () => {
+    if (!closeGuard.hasBlocking()) {
+      Application.quit();
+      return;
+    }
+    openCloseDialog("close");
+  };
+
+  const requestQuit = () => {
+    if (!closeGuard.hasBlocking()) {
+      Application.quit();
+      return;
+    }
+    openCloseDialog("quit");
+  };
+
+  const dismissClose = () => {
+    closeMode.set(null);
+    Application.cancelQuitRequest();
+  };
+
+  const forceClose = () => {
+    closeMode.set(null);
+    Application.cancelQuitRequest();
+    Application.quit();
+  };
+
+  const stopOneLock = async (id: string) => {
+    const lock = closeLocks().find((item) => item.id === id);
+    if (lock === undefined) return;
+    closeBusyId.set(id);
+    const result = await closeGuard.stopOne(lock, 12_000);
+    closeBusyId.set(null);
+    closeResults.set([...closeResults().filter((item) => item.id !== id), result]);
+    if (!result.ok) {
+      closeErrors.set([...closeErrors(), `${lockTitleOf(lock)}：${result.error ?? "保存失败"}`]);
+    }
+  };
+
+  const openLock = (id: string) => {
+    const lock = closeLocks().find((item) => item.id === id);
+    if (lock === undefined) {
+      dismissClose();
+      return;
+    }
+    lock.open();
+    dismissClose();
+  };
+
+  const confirmClose = async () => {
+    if (!closeGuard.hasBlocking()) {
+      closeMode.set(null);
+      Application.quit();
+      return;
+    }
+    closeConfirming.set(true);
+    closeErrors.set([]);
+    const results = await closeGuard.stopAll(12_000);
+    closeResults.set(results);
+    closeConfirming.set(false);
+    const failed = results.filter((result) => !result.ok);
+    if (failed.length === 0) {
+      closeMode.set(null);
+      Application.quit();
+      return;
+    }
+    const byId = new Map(closeLocks().map((lock) => [lock.id, lock]));
+    closeErrors.set(
+      failed.map((result) => {
+        const lock = byId.get(result.id);
+        return `${lock === undefined ? result.id : lockTitleOf(lock)}：${result.error ?? "保存失败"}`;
+      }),
+    );
+  };
+
+  const lockTitleOf = (lock: CloseLock): string =>
+    typeof lock.title === "function" ? lock.title() : lock.title;
 
   const openSession = () => {
     sessionMachine.set(null);
@@ -931,12 +2578,415 @@ function App() {
       sessionOrigin: origin,
       sessionPage: "status",
     }));
+    beginHeartRate();
     void loadAdvice(exercises[0]?.name ?? "");
   };
 
+  /* ───────── 训练课程 ───────── */
+
+  /** 一天的毫秒数：把记录的「第几天」折算成排序用的时间戳。 */
+  const DAY_MS = 24 * 60 * 60 * 1000;
+
+  /** 动作库索引（课程 ⇄ 动作互转要用），懒建一次：1324 条，别每次重扫。 */
+  const COURSE_LIBRARY = new Map<string, (typeof EXERCISE_LIBRARY)[number]>();
+  const libraryEntryOf = (id: string, name: string) => {
+    if (COURSE_LIBRARY.size === 0) {
+      for (const entry of EXERCISE_LIBRARY) {
+        COURSE_LIBRARY.set(entry.id, entry);
+        COURSE_LIBRARY.set(`name:${entry.name}`, entry);
+        COURSE_LIBRARY.set(`name:${entry.name_en}`, entry);
+      }
+    }
+    return COURSE_LIBRARY.get(id) ?? COURSE_LIBRARY.get(`name:${name}`);
+  };
+
+  /** `courseOfRecord` / `sessionOfCourse` 要的那一层解析（库里没有就给 null）。 */
+  const courseLibraryRef = (id: string, name: string) => {
+    const entry = libraryEntryOf(id, name);
+    return entry === undefined
+      ? null
+      : { id: entry.id, name: entry.name, equipment: entry.equipment };
+  };
+
+  /** 课程卡片上那一行「胸 · 肩 · 三头」：动作库的 target 去重取前三个。 */
+  const courseTargets = (course: TrainingCourse): string => {
+    const labels: string[] = [];
+    for (const exercise of course.exercises) {
+      const entry = libraryEntryOf(exercise.id, exercise.name);
+      if (entry === undefined) {
+        continue;
+      }
+      const label = targetLabel(entry.target);
+      if (!labels.includes(label)) {
+        labels.push(label);
+      }
+      if (labels.length >= 3) {
+        break;
+      }
+    }
+    return labels.length === 0 ? "未分类" : labels.join(" · ");
+  };
+
+  /** 课程落了库：内存 + 设备存储一起写；写失败只记日志（内存那份仍然可用）。 */
+  const storeCourses = (next: readonly TrainingCourse[]) => {
+    courses.set(next);
+    void Storage.setItem(COURSE_STORE_KEY, serializeCourses(next)).catch((error: unknown) => {
+      console.warn("课程保存失败：", error);
+    });
+  };
+
   /**
-   * 动作库里的加号。
+   * 历史记录 → 自动派生的课程。
    *
+   * 按课程名分组、取最近那一次的做法：这是**降级路径**——用户一门课都没存时首页
+   * 也不该空着。同名课程一旦被用户存下来，画面上以用户那份为准（见 `courseEntries`）。
+   */
+  const derivedCourses = (): CourseEntry[] => {
+    // 与列表、统计同一份数据源：没有宿主时退回演示种子，否则无宿主模式下课程永远是空的。
+    const items = agendaItems() ?? state().items;
+    const latest = new Map<string, DemoItem>();
+    for (const item of items) {
+      if (item.source !== "rein.fitness" || (item.workoutExercises?.length ?? 0) === 0) {
+        continue;
+      }
+      const name = recordCourseName(item.title);
+      const current = latest.get(name);
+      // `day` 是相对今天的天数（0 = 今天，负数 = 过去），越大越近。
+      if (current === undefined || item.day > current.day) {
+        latest.set(name, item);
+      }
+    }
+    const now = Date.now();
+    return [...latest.entries()].map(([name, item]) => {
+      const course = courseOfRecord(
+        { id: item.id, title: item.title, exercises: item.workoutExercises ?? [] },
+        now,
+        name,
+        (exerciseName) => libraryEntryOf("", exerciseName)?.id ?? null,
+      );
+      // 派生课的「最近使用」就是那次训练的时间：和用户存的课程进同一个排序。
+      return { course: { ...course, lastUsedAt: now + item.day * DAY_MS }, saved: false };
+    });
+  };
+
+  /** 用户存的 + 从记录派生的，按「最近用过」排；同名以用户那份为准。 */
+  const courseEntries = (): CourseEntry[] => {
+    const saved: CourseEntry[] = courses().map((course) => ({ course, saved: true }));
+    const takenNames = new Set(saved.map((entry) => entry.course.name));
+    const derived = derivedCourses().filter((entry) => !takenNames.has(entry.course.name));
+    const all = [...saved, ...derived];
+    const byId = new Map(all.map((entry) => [entry.course.id, entry]));
+    return recentFirst(all.map((entry) => entry.course))
+      .map((course) => byId.get(course.id))
+      .filter((entry): entry is CourseEntry => entry !== undefined);
+  };
+
+  const relativeDay = (stamp: number | null): string => {
+    if (stamp === null) {
+      return "还没练过";
+    }
+    const days = Math.round((Date.now() - stamp) / DAY_MS);
+    if (days <= 0) {
+      return "今天练过";
+    }
+    if (days === 1) {
+      return "昨天练过";
+    }
+    if (days < 30) {
+      return `${days} 天前`;
+    }
+    return `${Math.round(days / 30)} 个月前`;
+  };
+
+  /** 这门课练过几次：按记录标题（课程名）数。 */
+  const courseSessions = (name: string): number =>
+    (agendaItems() ?? state().items).filter(
+      (item) => item.source === "rein.fitness" && recordCourseName(item.title) === name,
+    ).length;
+
+  /** 首页那三张卡片（`HOME_COURSE_LIMIT` 门）。 */
+  const courseRows = () =>
+    courseEntries()
+      .slice(0, HOME_COURSE_LIMIT)
+      .map(({ course, saved }) => {
+        const stats = courseStats(course);
+        return {
+          id: course.id,
+          name: course.name,
+          muscles: courseTargets(course),
+          exerciseCount: stats.exerciseCount,
+          minutes: stats.minutes,
+          sessions: courseSessions(course.name),
+          editable: saved,
+          recent: relativeDay(course.lastUsedAt),
+        };
+      });
+
+  const patchDraft = (update: (current: CourseDraftState) => CourseDraftState) => {
+    courseDraft.update((current) => (current === null ? null : update(current)));
+  };
+
+  const setDraftExercises = (exercises: readonly SessionExercise[]) => {
+    patchDraft((current) => ({ ...current, exercises }));
+  };
+
+  /** 输入框文本 → 数字（空串 / 非法输入 = 没填，不是 0）。 */
+  const textToNumber = (text: string): number | null => {
+    const trimmed = text.trim();
+    if (trimmed.length === 0) {
+      return null;
+    }
+    const value = Number.parseFloat(trimmed);
+    return Number.isFinite(value) ? value : null;
+  };
+
+  const openCourseEditor = (draft: CourseDraftState) => {
+    courseDraft.set(draft);
+    courseListOpen.set(false);
+    courseLibraryOpen.set(false);
+    courseLibrary.set({ query: "", part: "chest", muscle: null, tab: "all" });
+  };
+
+  const newCourse = () => {
+    openCourseEditor({
+      id: newCourseId(courses()),
+      isNew: true,
+      name: uniqueCourseName("新课程", courses()),
+      exercises: [],
+      lastUsedAt: null,
+      sourceItemId: null,
+    });
+  };
+
+  const editCourse = (id: string) => {
+    const saved = courses().find((course) => course.id === id);
+    if (saved === undefined) {
+      // 派生课程属于那条记录，改不了：另存一份新的再编（与「存为课程」同一条路）。
+      const entry = courseEntries().find((item) => item.course.id === id);
+      if (entry === undefined) {
+        return;
+      }
+      openCourseEditor({
+        id: newCourseId(courses()),
+        isNew: true,
+        name: uniqueCourseName(entry.course.name, courses()),
+        exercises: sessionOfCourse(entry.course, courseLibraryRef),
+        lastUsedAt: null,
+        sourceItemId: entry.course.sourceItemId,
+      });
+      return;
+    }
+    openCourseEditor({
+      id: saved.id,
+      isNew: false,
+      name: saved.name,
+      exercises: sessionOfCourse(saved, courseLibraryRef),
+      lastUsedAt: saved.lastUsedAt,
+      sourceItemId: saved.sourceItemId,
+    });
+  };
+
+  const saveCourseDraft = () => {
+    const draft = courseDraft();
+    if (draft === null) {
+      return;
+    }
+    const course = courseOfDraft({
+      id: draft.id,
+      name: uniqueCourseName(draft.name, courses(), draft.isNew ? null : draft.id),
+      exercises: draft.exercises,
+      now: Date.now(),
+      lastUsedAt: draft.lastUsedAt,
+      sourceItemId: draft.sourceItemId,
+    });
+    if (!courseUsable(course)) {
+      return;
+    }
+    storeCourses(upsertCourse(courses(), course));
+    courseDraft.set(null);
+    courseLibraryOpen.set(false);
+    // 从记录页存过来就回健身主页看一眼（刚存下的那门课在「训练课程」里）；
+    // 本来就在主页时什么也不做——`navigate` 对「同一个页面」的处理是窄屏回退到
+    // 列表屏，那样刚存完课程反而会把人踢出主页。
+    if (state().page !== "fitness") {
+      navigate("fitness");
+    }
+  };
+
+  const deleteCourse = (id: string) => {
+    storeCourses(removeCourse(courses(), id));
+  };
+
+  /** 记录 → 课程草稿：先打开编辑页，改名 / 改处方都来得及，再存。 */
+  const saveRecordAsCourse = (itemId: string) => {
+    const item = (agendaItems() ?? state().items).find((row) => row.id === itemId);
+    const detail = item?.workoutExercises ?? [];
+    if (item === undefined || detail.length === 0) {
+      return;
+    }
+    const draft = courseOfRecord(
+      { id: item.id, title: item.title, exercises: detail },
+      Date.now(),
+      recordCourseName(item.title),
+      (exerciseName) => libraryEntryOf("", exerciseName)?.id ?? null,
+    );
+    openCourseEditor({
+      id: newCourseId(courses()),
+      isNew: true,
+      // 记录名可能已经是一门课的名字：加序号，别顶掉用户那门课。
+      name: uniqueCourseName(draft.name, courses()),
+      exercises: sessionOfCourse(draft, courseLibraryRef),
+      lastUsedAt: null,
+      sourceItemId: item.id,
+    });
+  };
+
+  /**
+   * 点课程的播放键。
+   *
+   * 用户存的课程：整份处方开练（`sessionOfCourse` → `createSession`），并记下「最近
+   * 使用」——首页那三门就是按它排的。从记录派生的一门没有自己的处方，直接走「照着
+   * 这条记录再练一遍」；两条路最后都落进同一个训练状态机。
+   */
+  const playCourse = (id: string, origin: SessionOrigin | null) => {
+    const entry = courseEntries().find((item) => item.course.id === id);
+    if (entry === undefined) {
+      return;
+    }
+    if (!entry.saved) {
+      if (entry.course.sourceItemId !== null) {
+        startSessionFromItem(entry.course.sourceItemId, origin);
+      }
+      return;
+    }
+    const exercises = sessionOfCourse(entry.course, courseLibraryRef);
+    if (exercises.length === 0) {
+      return;
+    }
+    sessionMachine.set(createSession(exercises, { title: entry.course.name }));
+    sessionMounted.set(true);
+    sessionLibrary.set({ query: "", part: "chest", muscle: null, tab: "all" });
+    update((current) => ({ ...current, sessionOrigin: origin, sessionPage: "status" }));
+    storeCourses(touchCourse(courses(), entry.course.id, Date.now()));
+    beginHeartRate();
+    void loadAdvice(exercises[0]?.name ?? "");
+  };
+
+  const toggleCourseExercise = (id: string) => {
+    const exercise = sessionExerciseFromLibrary(id);
+    if (exercise === null) {
+      return;
+    }
+    patchDraft((current) => ({
+      ...current,
+      exercises: addCourseExercise(current.exercises, exercise),
+    }));
+  };
+
+  /** 课程编辑页里的动作库（与训练浮层各一份筛选状态）。 */
+  const courseLibraryView = () =>
+    buildLibraryProps({
+      query: courseLibrary().query,
+      part: courseLibrary().part,
+      muscle: courseLibrary().muscle,
+      tab: courseLibrary().tab,
+      chosenIds: (courseDraft()?.exercises ?? []).map((exercise) => exercise.id),
+      locked: true,
+      context: "course",
+      mediaReady: exerciseMediaReady(),
+      onQueryChange: (query) => courseLibrary.update((current) => ({ ...current, query })),
+      onSelectPart: (part) =>
+        courseLibrary.update((current) => ({ ...current, part, muscle: null })),
+      onSelectMuscle: (muscle) => courseLibrary.update((current) => ({ ...current, muscle })),
+      onSelectTab: (tab) => courseLibrary.update((current) => ({ ...current, tab })),
+      onToggle: toggleCourseExercise,
+      onPrimary: () => courseLibraryOpen.set(false),
+    });
+
+  const courseEditorView = (): CourseEditorView => {
+    const draft = courseDraft();
+    const exercises = draft?.exercises ?? [];
+    const stats = courseStats(
+      courseOfDraft({ id: "draft", name: draft?.name ?? "", exercises, now: 0 }),
+    );
+    return {
+      narrow: narrow(),
+      heading: draft?.isNew === false ? "编辑课程" : "新建课程",
+      edit: {
+        narrow: narrow(),
+        title: draft?.name ?? "",
+        stats: [
+          { label: "动作", value: String(stats.exerciseCount) },
+          { label: "组", value: String(stats.setCount) },
+          { label: "约分钟", value: String(stats.minutes) },
+        ],
+        mediaReady: exerciseMediaReady(),
+        exercises: pendingEditRows(exercises),
+        onTitleChange: (title) => patchDraft((current) => ({ ...current, name: title })),
+        onWeightChange: (exerciseIndex, setIndex, text) =>
+          setDraftExercises(
+            draftSetWeight(exercises, exerciseIndex, setIndex, textToNumber(text)),
+          ),
+        onRepsChange: (exerciseIndex, setIndex, text) =>
+          setDraftExercises(draftSetReps(exercises, exerciseIndex, setIndex, textToNumber(text))),
+        onSetKind: (exerciseIndex, setIndex, kind) =>
+          setDraftExercises(draftSetKind(exercises, exerciseIndex, setIndex, kind)),
+        onAddSet: (exerciseIndex) =>
+          setDraftExercises(draftAddSet(exercises, exerciseIndex, MAX_SETS_PER_EXERCISE)),
+        onMove: (from, to) => setDraftExercises(draftMove(exercises, from, to)),
+        onRemoveExercise: (exerciseIndex) =>
+          setDraftExercises(removeCourseExercise(exercises, exerciseIndex)),
+      },
+      libraryOpen: courseLibraryOpen(),
+      library: courseLibraryView,
+      canSave: draft !== null && draft.name.trim().length > 0 && exercises.length > 0,
+      saveLabel: draft?.isNew === false ? "保存" : "存为课程",
+      onSave: saveCourseDraft,
+      onCancel: () => {
+        courseDraft.set(null);
+        courseLibraryOpen.set(false);
+      },
+      onOpenLibrary: () => courseLibraryOpen.set(true),
+      onCloseLibrary: () => courseLibraryOpen.set(false),
+    };
+  };
+
+  const courseListView = (): CourseListView => ({
+    narrow: narrow(),
+    rows: courseEntries().map(({ course, saved }) => {
+      const stats = courseStats(course);
+      return {
+        id: course.id,
+        name: course.name,
+        meta: `${stats.exerciseCount} 个动作 · ${stats.setCount} 组 · 约 ${stats.minutes} 分钟`,
+        hint: saved
+          ? relativeDay(course.lastUsedAt)
+          : `${relativeDay(course.lastUsedAt)} · 来自记录`,
+        editable: saved,
+        playable: saved ? courseUsable(course) : true,
+      };
+    }),
+    emptyHint: "还没有课程。点右上角「新建」，或到一条训练记录里点「存为课程」。",
+    onClose: () => courseListOpen.set(false),
+    onCreate: newCourse,
+    onPlay: (id) => playCourse(id, null),
+    onEdit: editCourse,
+    onDelete: deleteCourse,
+  });
+
+  /** 课程浮层：编辑页优先于列表（列表里点「新建」要能顶上来）。 */
+  const courseOverlay = () => {
+    if (courseDraft() !== null) {
+      return <CourseEditorPage view={courseEditorView} />;
+    }
+    if (courseListOpen()) {
+      return <CourseListPage view={courseListView} />;
+    }
+    return null;
+  };
+
+  /**
+   * 动作库里的加号。   *
    * 自选动作时是「选中 / 取消选中」；训练中直接往这一场里追加——已经在这场里的
    * 动作不再重复加（练到一半删动作会把记录弄乱，所以只加不删）。
    */
@@ -972,6 +3022,7 @@ function App() {
       sessionPage: "status",
     }));
     sessionMounted.set(true);
+    beginHeartRate();
     const first = sessionMachine()?.exercises[0]?.name;
     if (first !== undefined) {
       void loadAdvice(first);
@@ -997,7 +3048,11 @@ function App() {
       return;
     }
     try {
-      const response = await api.requestAdvice({ exercises: [], history: buildHistory() });
+      const response = await api.requestAdvice({
+        exercises: [],
+        targets: {},
+        history: buildHistory(),
+      });
       const heat = response.heatmap;
       const groups = heat?.groups;
       if (heat === undefined || groups === undefined) {
@@ -1015,6 +3070,9 @@ function App() {
             level: group.level ?? 0,
             band: group.band ?? "",
             sets: group.sets ?? 0,
+            mev: group.mev ?? null,
+            mav: group.mav ?? null,
+            mrv: group.mrv ?? null,
           })),
         },
       }));
@@ -1023,6 +3081,29 @@ function App() {
     }
   }
 
+  /**
+   * 动作名 → 动作库英文 target，供服务端定主攻肌群。
+   *
+   * 「器械推肩」这类 v2 口语名解析不到肌群，就靠这一步落到 `delts`；
+   * 顺带也覆盖了库里 1324 条动作的标准名。
+   */
+  const buildTargets = (names: readonly string[]): Record<string, string> => {
+    if (TARGET_BY_NAME.size === 0) {
+      for (const entry of EXERCISE_LIBRARY) {
+        TARGET_BY_NAME.set(entry.name, entry.target);
+        TARGET_BY_NAME.set(entry.name_en, entry.target);
+      }
+    }
+    const map: Record<string, string> = {};
+    for (const name of names) {
+      const target = TARGET_BY_NAME.get(name);
+      if (target !== undefined) {
+        map[name] = target;
+      }
+    }
+    return map;
+  };
+
   const buildHistory = () => {
     const history: {
       date: string;
@@ -1030,6 +3111,8 @@ function App() {
       weight_kg: number | null;
       reps: number | null;
       workout_id: number;
+      load_basis: string | null;
+      unilateral: boolean | null;
     }[] = [];
     let workoutId = 0;
     for (const item of agendaItems() ?? []) {
@@ -1046,6 +3129,8 @@ function App() {
             weight_kg: set.weight_kg,
             reps: set.reps,
             workout_id: workoutId,
+            load_basis: set.load_basis ?? null,
+            unilateral: set.unilateral ?? null,
           });
         }
       }
@@ -1063,10 +3148,25 @@ function App() {
       return;
     }
     try {
-      const response = await api.requestAdvice({ exercises: [name], history: buildHistory() });
+      const history = buildHistory();
+      // 历史里的动作名也要带 target：外推的**候选**必须是能解析到肌群的动作，
+      // 否则「库里查得到、名字猜不到」的历史动作会被漏掉。
+      const response = await api.requestAdvice({
+        exercises: [name],
+        targets: buildTargets([name, ...history.map((row) => row.name)]),
+        history,
+      });
       const first = response.per_exercise?.[0];
       if (first === undefined) {
         return;
+      }
+      // 建议必须真的变成重量，而不只是显示在卡片上。
+      const machine = sessionMachine();
+      if (machine !== null && currentExercise(machine)?.name === name) {
+        const applied = applyAdviceWeight(machine, first.suggested_weight ?? null);
+        if (applied !== machine) {
+          sessionMachine.set(applied);
+        }
       }
       update((current) => ({
         ...current,
@@ -1079,6 +3179,13 @@ function App() {
           lastDate: first.last_date ?? null,
           baselineE1rm: first.baseline_e1rm ?? null,
           note: (first.rationale ?? [])[0] ?? "",
+          confidence:
+            first.confidence === "transferred"
+              ? ("transferred" as const)
+              : first.confidence === "measured"
+                ? ("measured" as const)
+                : ("first" as const),
+          transferFrom: first.transfer_from ?? null,
         },
       }));
     } catch (error) {
@@ -1099,25 +3206,41 @@ function App() {
       exercise.sets.filter((set) => set.done && !set.skipped),
     );
     if (doneSets.length === 0) {
+      // 一组都没完成：不写训练，也不留半场心率（它没有可解释的训练对象）。
+      await heartRecorder.discard();
+      heartSamples.set([]);
+      heartBpm.set(null);
+      heartSummary.set(null);
+      heartStatus.set(heartRecorder.status());
       return;
     }
     const api = createHostApi();
     if (api === null) {
+      // 没有宿主就没有训练结果可写：心率样本也不该跨场累积。
+      await heartRecorder.discard();
+      heartStatus.set(heartRecorder.status());
       return;
     }
 
     // 按动作分组，保持计划里的顺序；只存**做完的**组：跳过的组不该出现在历史里。
     const exercises = machine.exercises
-      .map((exercise) => ({
-        name: exercise.name,
-        sets: exercise.sets
-          .filter((set) => set.done && !set.skipped)
-          .map((set) => ({
-            weight_kg: set.weightKg,
-            reps: set.reps,
-            warmup: set.kind === "warmup",
-          })),
-      }))
+      .map((exercise, index) => {
+        // 存下「这个数字怎么读」：杠铃 40 是含杠总重，哑铃 20 是每只。
+        // 不存的话，容量会把每只 20 当成总重 20 少算一倍。
+        const setup = loadSetupFor(machine, index);
+        return {
+          name: exercise.name,
+          sets: exercise.sets
+            .filter((set) => set.done && !set.skipped)
+            .map((set) => ({
+              weight_kg: set.weightKg,
+              reps: set.reps,
+              warmup: set.kind === "warmup",
+              load_basis: setup.basis,
+              unilateral: setup.unilateral,
+            })),
+        };
+      })
       .filter((exercise) => exercise.sets.length > 0);
 
     const first = machine.exercises[0]?.name ?? "训练";
@@ -1127,8 +3250,11 @@ function App() {
     // 编辑页改过标题就尊重用户的写法；留空才退回生成的那句。
     const title = machine.title.trim().length > 0 ? machine.title.trim() : generated;
     const endedAt = Date.now();
+    // 摘要先算：它要跟着训练结果一起提交，服务端不接受「先写训练、再补心率」
+    // 的两步写入（补写会多一条事件，还会让两次写入的 revision 互相打架）。
+    const hrSummary = heartRecorder.currentSummary();
     try {
-      await api.saveAgendaItem(
+      const saved = await api.saveAgendaItem(
         {
           title,
           status: "completed",
@@ -1138,17 +3264,32 @@ function App() {
           end_at_utc: Math.max(endedAt, machine.startedAt + 60_000),
           source_plugin: "rein.fitness",
           source_entity_id: `app:session:${machine.startedAt}`,
-          workout: { exercises },
+          workout: {
+            exercises,
+            ...(hrSummary === null ? {} : { heart_rate: toHeartRatePayload(hrSummary) }),
+          },
         },
         // 幂等键绑定开场时刻：重复点「结束」不会写出两条训练。
         // **必须是 `op_<uuid>`**：服务端会按格式拒绝其它形状（PROTOCOL_INVALID_FRAME），
         // 而且这个错误只出现在控制台，界面看不出失败。
         sessionOpId(machine.startedAt),
       );
+      // 样本落盘并把这一场并入历史；`item_id` 让「训练结果 ↔ 心率」直接对上。
+      const savedHeartRate = await heartRecorder.finish(saved.item_id);
+      heartSamples.set([]);
+      heartBpm.set(null);
+      heartSummary.set(savedHeartRate?.summary ?? hrSummary);
+      heartStatus.set(heartRecorder.status());
       setAgendaRows(await fetchAllAgendaRows(api));
       // 刚练完，热力图必须立刻变——否则用户看到的是上一次的状态。
       void loadHeatmap();
     } catch (error) {
+      // 训练没写成功，但心率样本仍要落盘：用户重试时至少还能看到那一场的曲线。
+      const savedHeartRate = await heartRecorder.finish(null);
+      heartSamples.set([]);
+      heartBpm.set(null);
+      heartSummary.set(savedHeartRate?.summary ?? hrSummary);
+      heartStatus.set(heartRecorder.status());
       console.warn("训练保存失败：", error);
     }
   };
@@ -1211,6 +3352,65 @@ function App() {
   };
 
   /**
+   * 服务端实体 ID 的形状：`ent_<uuid>` 或裸 UUID。
+   *
+   * 演示数据用的是可读 id（`algo-focus`），原样回传会让服务端 400（字段是 `EntityId`）。
+   * 与其让一次「改备注」因为一个关联 id 失败，不如只在形状正确时才带上它。
+   */
+  const entityIdLike = (raw: string | undefined): string | null =>
+    raw !== undefined &&
+    /^(ent_)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw)
+      ? raw
+      : null;
+
+  /**
+   * 投影行 → 写请求体。
+   *
+   * 服务端是 PATCH 语义（没给的字段保留旧值），但这里仍然把**已知字段全部带上**：
+   * 内存后端与部分测试桩会退化成整体替换（见 `apps/server/tests/agenda_patch.rs` 的说明），
+   * 少带一个字段就等于「切一下完成状态把教室、附件、打卡清空」。
+   */
+  const agendaWriteBody = (row: ReturnType<typeof agendaRows>[number]) => {
+    const allDay = row.allDay === true;
+    const dateKey = demo.dateKeyForOffset(row.day);
+    return {
+      item_id: row.id,
+      title: row.title,
+      start_at_utc: minuteAt(dateKey, allDay ? 0 : row.start),
+      end_at_utc: minuteAt(dateKey, allDay ? 1440 : row.end),
+      all_day: allDay,
+      status: row.status,
+      priority: row.priority ?? "normal",
+      note: row.note ?? null,
+      source_plugin: row.source,
+      // 绑定三段原样带回：改插件投影时丢了它们，服务端会派生新的来源实体。
+      source_entity_id: row.entityId ?? null,
+      action_route: row.route ?? null,
+      recurrence: row.recurrence ?? null,
+      series_id: row.seriesId ?? null,
+      location: row.location ?? null,
+      attachments: (row.attachments ?? []).map((attachment) => ({
+        id: attachment.id,
+        name: attachment.name,
+        uri: attachment.uri,
+        mime: attachment.mime ?? null,
+        size_bytes: attachment.sizeBytes ?? null,
+      })),
+      check_in:
+        row.checkIn === undefined
+          ? null
+          : {
+              count: row.checkIn.done,
+              need: row.checkIn.need,
+              last_completed_at: row.checkIn.lastAtMs ?? null,
+            },
+      // 插槽属于来源插件；壳回写时把读到的原样带回，不在编辑里改它。
+      detail: row.detail ?? null,
+      related_item_id: entityIdLike(row.relatedItemId),
+    };
+  };
+
+  /**
    * 切换「完成 / 未完成」。
    *
    * v3 在 2026-12-11 之前没有「已完成」状态，v2 里勾掉的待办只能显示成
@@ -1218,33 +3418,177 @@ function App() {
    * 这里把它暴露成一个可点的操作。
    */
   const toggleAgendaDone = async (itemId: string) => {
-    const api = createHostApi();
-    if (!api) {
-      return;
-    }
-    const rows = agendaItems() ?? state().items;
-    const row = rows.find((candidate) => candidate.id === itemId);
+    const row = agendaRows().find((candidate) => candidate.id === itemId);
     if (!row) {
       return;
     }
-    const now = new Date();
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    const dayStart = todayStart + row.day * 86_400_000;
+    const api = createHostApi();
+    if (!api) {
+      agendaSheetError.set("宿主配置非法，无法修改");
+      return;
+    }
     const nextStatus = row.status === "completed" ? "confirmed" : "completed";
     try {
-      await api.saveAgendaItem({
-        item_id: itemId,
-        title: row.title,
-        status: nextStatus,
-        start_at_utc: dayStart + row.start * 60_000,
-        end_at_utc: dayStart + row.end * 60_000,
-        note: row.note ?? null,
-        source_plugin: row.source,
-      });
+      await api.saveAgendaItem({ ...agendaWriteBody(row), status: nextStatus });
       setAgendaRows(await fetchAllAgendaRows(api));
+      showAgendaNotice(nextStatus === "completed" ? "已标记完成" : "已取消完成");
     } catch (error) {
+      // 面板还开着：把失败原因显示在里面，而不是只留在控制台里。
+      agendaSheetError.set(`修改失败：${String(error)}`);
       console.log(`切换完成状态失败：${String(error)}`);
     }
+  };
+
+  /**
+   * 打卡一次。
+   *
+   * 只动 `check_in.count / last_completed_at`，其余字段原样回写。打卡事实归用户，
+   * 来源插件（课表、v2 迁入）只提供「这条日程可以打卡」与目标次数。
+   */
+  const checkInAgendaItem = async (itemId: string) => {
+    const row = agendaRows().find((candidate) => candidate.id === itemId);
+    if (!row || row.checkIn === undefined) {
+      return;
+    }
+    const api = createHostApi();
+    if (!api) {
+      agendaSheetError.set("宿主配置非法，无法打卡");
+      return;
+    }
+    try {
+      await api.saveAgendaItem({
+        ...agendaWriteBody(row),
+        check_in: {
+          count: row.checkIn.done + 1,
+          need: Math.max(1, row.checkIn.need),
+          last_completed_at: Date.now(),
+        },
+      });
+      setAgendaRows(await fetchAllAgendaRows(api));
+      showAgendaNotice(
+        row.checkIn.done + 1 >= row.checkIn.need ? "已打卡 · 达成目标" : "已打卡",
+      );
+    } catch (error) {
+      agendaSheetError.set(`打卡失败：${String(error)}`);
+      console.log(`打卡失败：${String(error)}`);
+    }
+  };
+
+  /**
+   * 打开来源。
+   *
+   * 两种地址，两条路径，不要混：
+   * - 绝对 URL（附件、插件的外部页面）：交给系统 `openUrl`，失败时把地址说出来；
+   * - 应用内路由（`/timetable/course/42`）：交给壳的路由表，能不能进由 `parseRoute` 决定。
+   *
+   * 壳不猜「课表插件的课程详情页长什么样」：插件没给路由就明说，而不是假装跳成功了。
+   */
+  const openAgendaSource = (route: string | undefined, label: string) => {
+    const target = route?.trim();
+    if (target === undefined || target.length === 0) {
+      showAgendaNotice(`${label} 没有提供可打开的页面`);
+      return;
+    }
+    if (/^(https?|mailto|tel):/i.test(target)) {
+      void openUrl(target)
+        .then((result) => {
+          if (!result.opened) showAgendaNotice(`没有能打开「${label}」的应用`);
+        })
+        .catch(() => showAgendaNotice(`无法打开「${label}」：${target}`));
+      return;
+    }
+    const location = parseRoute(target);
+    if (location.name === "not-found") {
+      // 插件自己的页面可能还没注册进壳的路由表；这时不要假装跳成功。
+      showAgendaNotice(`「${label}」的页面暂不可用：${target}`);
+      return;
+    }
+    navigate(pageForRoute(location));
+  };
+
+  /** 查看模式下的条目（标签已翻译）；null = 没有草稿，或条目已经不在了。 */
+  const agendaSheetItem = computed(() => {
+    const draft = agendaSheet();
+    if (draft === null || draft.itemId === null) return null;
+    return (
+      demo.toAgendaSheetItem({ ...state(), items: agendaRows() }, draft.itemId, draft.dateKey) ?? null
+    );
+  });
+
+  /**
+   * 日程详情面板。只创建一次：元素若跟着 App 的重跑重建，面板里的输入框会被反复
+   * 卸载重建，光标与输入法状态跟着丢。草稿走访问器传进去。
+   */
+  const agendaSheetOverlay = (
+    <AgendaItemSheet
+      draft={agendaSheet}
+      item={agendaSheetItem}
+      narrow={narrow}
+      todayKey={() => demo.todayKey()}
+      error={agendaSheetError}
+      onChange={patchAgendaDraft}
+      onEdit={() => patchAgendaDraft({ mode: "edit" })}
+      onCancelEdit={() => {
+        // 取消编辑：已有的条目回到「看」（草稿重新按保存值填一遍），新建的直接关掉。
+        const draft = agendaSheet();
+        if (draft !== null && draft.itemId !== null) openAgendaItem(draft.itemId, draft.dateKey);
+        else closeAgendaSheet();
+      }}
+      onClose={closeAgendaSheet}
+      onSave={() => void saveAgendaDraft()}
+      onDelete={() => {
+        const itemId = agendaSheet()?.itemId;
+        if (itemId !== null && itemId !== undefined) void confirmDeleteAgendaItem(itemId);
+      }}
+      onToggleDone={() => {
+        const itemId = agendaSheet()?.itemId;
+        if (itemId !== null && itemId !== undefined) void toggleAgendaDone(itemId);
+      }}
+      onAccept={() => {
+        const itemId = agendaSheet()?.itemId;
+        if (itemId !== null && itemId !== undefined) void acceptAgendaProposal(itemId);
+      }}
+      onCheckIn={() => {
+        const itemId = agendaSheet()?.itemId;
+        if (itemId !== null && itemId !== undefined) void checkInAgendaItem(itemId);
+      }}
+      onOpenSource={openAgendaSource}
+    />
+  );
+
+  /** 结果提示：保存 / 删除成功后出现在顶部，2.4 秒后自己消失。 */
+  const agendaNoticeOverlay = () => {
+    const text = agendaNotice();
+    if (text === null) return null;
+    const c = palette();
+    return (
+      <View
+        accessibilityLiveRegion="polite"
+        style={{
+          position: "absolute",
+          left: 0,
+          right: 0,
+          top: statusBarSlot() + 10,
+          alignItems: "center",
+          pointerEvents: "none",
+          zIndex: 30,
+        }}
+      >
+        <View
+          style={{
+            height: 36,
+            paddingLeft: 16,
+            paddingRight: 16,
+            justifyContent: "center",
+            borderRadius: 18,
+            backgroundColor: c.label1,
+            boxShadow: c.glassShadow,
+          }}
+        >
+          <Text style={{ color: c.winBg, fontSize: 13, fontWeight: 600 }}>{text}</Text>
+        </View>
+      </View>
+    );
   };
 
   // 导出本账号数据。
@@ -1284,7 +3628,7 @@ function App() {
       aiMessages.set([]);
       aiConversations.set([]);
       aiConversation = null;
-      update((current) => ({ ...current, pendingWipe: false, inspectorOpen: false, selAgenda: null }));
+      update((current) => ({ ...current, pendingWipe: false, selAgenda: null }));
     } catch (error) {
       console.log(`删除账号失败：${String(error)}`);
       update((current) => ({ ...current, pendingWipe: false }));
@@ -1357,12 +3701,54 @@ function App() {
     return toAgendaRows(all, new Date());
   };
 
+  /**
+   * 新建一条日程：写下一条一小时的「新日程」，然后把选中切过去。
+   *
+   * 重构时这个处理器丢了（工具栏「新建日程」点了没反应），这里补回来：
+   * 先落库再选中，失败时在面板里报错而不是只写控制台。
+   */
+  const createAgendaItem = async () => {
+    const api = createHostApi();
+    if (api === null) {
+      agendaSheetError.set("宿主配置非法，无法新建");
+      return;
+    }
+    const dateKey = demo.dateKeyForOffset(0);
+    const startMinute = Math.min(23 * 60, Math.max(0, new Date().getHours() * 60));
+    try {
+      const created = await api.saveAgendaItem({
+        title: "新日程",
+        status: "confirmed",
+        priority: "normal",
+        all_day: false,
+        start_at_utc: minuteAt(dateKey, startMinute),
+        end_at_utc: minuteAt(dateKey, startMinute + 60),
+        source_plugin: "rein.app",
+        note: null,
+        action_route: null,
+      });
+      setAgendaRows(await fetchAllAgendaRows(api));
+      void refreshFocusPlanQuietly(api);
+      const id = (created as { item_id?: string }).item_id;
+      if (id !== undefined) {
+        update((s) => ({ ...s, selAgenda: id, selAgendaDate: dateKey, pane: "content" }));
+      }
+    } catch (error) {
+      agendaSheetError.set(`新建失败：${String(error)}`);
+      console.warn("新建日程失败：", error);
+    }
+  };
+
   const actions: ShellActions = {
     onNavigate: navigate,
     onToggleRail: () => update((s) => ({ ...s, railCollapsed: !s.railCollapsed })),
     onToolbarAction: (id) => {
       if (id === "newAgenda") {
-        void createAgendaItem();
+        // 打开新建面板，而不是直接写一条叫「新日程」的条目：用户得先能填标题和时间。
+        // 今天从下一个整点开始，其他日子从 9 点开始。
+        const s = state();
+        const start = s.dayOffset === 0 ? Math.min(22 * 60, (new Date().getHours() + 1) * 60) : 9 * 60;
+        openAgendaCreate(demo.dateKeyForOffset(s.dayOffset), start);
       } else if (id === "historyBack") {
         router.back();
       } else if (id === "historyForward") {
@@ -1373,7 +3759,6 @@ function App() {
           dayOffset: demo.stepAgendaOffset(s.agendaView, s.dayOffset, -1),
           selAgenda: null,
           selAgendaDate: null,
-          inspectorOpen: false,
         }));
       } else if (id === "today") {
         update((s) => ({
@@ -1381,7 +3766,6 @@ function App() {
           dayOffset: 0,
           selAgenda: null,
           selAgendaDate: null,
-          inspectorOpen: false,
         }));
       } else if (id === "nextPeriod") {
         update((s) => ({
@@ -1389,10 +3773,9 @@ function App() {
           dayOffset: demo.stepAgendaOffset(s.agendaView, s.dayOffset, 1),
           selAgenda: null,
           selAgendaDate: null,
-          inspectorOpen: false,
         }));
       } else if (id === "aiSettings") {
-        update((s) => ({ ...s, aiSettingsOpen: !s.aiSettingsOpen, inspectorOpen: false }));
+        update((s) => ({ ...s, aiSettingsOpen: !s.aiSettingsOpen }));
       } else if (id === "aiHistory") {
         update((s) => ({ ...s, aiHistOpen: !s.aiHistOpen }));
       } else if (id === "closeSearch") {
@@ -1400,8 +3783,8 @@ function App() {
           ...s,
           mobileSearchOpen: false,
           query: "",
-          // 窄屏日程的清单屏只因搜索而存在：关掉搜索就回到视角页。
-          pane: narrow() && s.page === "agenda" ? "content" : s.pane,
+          // 窄屏日程 / 统计的清单屏只因搜索而存在：关掉搜索就回到视角页。
+          pane: narrow() && (s.page === "agenda" || s.page === "fitness-stats") ? "content" : s.pane,
         }));
       } else if (id === "backToList") {
         backToList();
@@ -1417,7 +3800,6 @@ function App() {
           agendaView: view,
           selAgenda: null,
           selAgendaDate: null,
-          inspectorOpen: false,
         }));
       } else if (id.startsWith("pluginFilter:")) {
         const filter = id.slice("pluginFilter:".length) as DemoState["pluginFilter"];
@@ -1428,39 +3810,40 @@ function App() {
     onListRow: (row: ListRowView) => {
       const page = state().page;
       if (page === "agenda") {
-        update((s) => ({
-          ...s,
-          selAgenda: row.id,
-          selAgendaDate: demo.dateKeyForOffset(s.dayOffset),
-          inspectorOpen: true,
-          aiSettingsOpen: false,
-          pane: "content",
-        }));
+        // 清单屏（窄屏下只有搜索结果会落到这里）点一行，和视角页点条目一样：打开详情面板。
+        openAgendaItem(row.id, demo.dateKeyForOffset(state().dayOffset));
+        update((s) => ({ ...s, pane: "content" }));
       } else if (page === "fitness" && row.id === "__all_records") {
-      navigate("fitness-all");
-    } else if (page === "fitness" || page === "nutrition") {
-        // 选中项在页面顶部展开成详情卡，不打开侧边详情面板：
-        // 那套面板是日程的行内编辑器（改名/改时间），在这里出现会让人以为
+        navigate("fitness-all");
+      } else if (page === "fitness" && row.id === "__stats") {
+        navigate("fitness-stats");
+      } else if (page === "fitness-stats") {
+        // 左栏是历史训练：点一条 = 看那一天。
+        const entry = demo
+          .collectionEntries(agendaItems() ?? state().items, "rein.fitness")
+          .find((item) => item.item.id === row.id);
+        if (entry !== undefined) {
+          update((s) => ({
+            ...s,
+            fitnessStatsView: "day",
+            fitnessStatsDate: entry.dateKey,
+            pane: "content",
+          }));
+        }
+      } else if (page === "fitness" || page === "nutrition") {
+        // 选中项在页面顶部展开成详情卡，不打开日程的详情面板：
+        // 那套面板是为日程条目准备的（看 / 改 / 删），在这里出现会让人以为
         // 训练记录能被就地编辑。
         update((s) => ({ ...s, selAgenda: row.id, pane: "content" }));
       } else if (page === "timer") {
-        if (row.kind !== "preset") return;
+        // 2026-搬v2：旧版的「三档时长」是真改配置，v3 这边同样只能这么改——
+        // 壳里改一份本地 `cfg` 会被下一次 `getTimer()` 的权威快照直接覆盖，
+        // 用户看到的是「点了预设没反应」。所以预设 → `update_config`。
         const preset = demo.DEMO_PRESETS.find((item) => item.id === row.id);
-        update((s) => ({
-          ...s,
-          selTimer: row.id,
-          pane: "content",
-          timer: {
-            ...s.timer,
-            status: "idle",
-            mode: "focus",
-            cycle: 0,
-            cfg: preset
-              ? { focus: preset.focus, short: preset.short, long: preset.long, cycles: preset.cycles }
-              : s.timer.cfg,
-            remainingMs: (preset?.focus ?? s.timer.cfg.focus) * 60000,
-          },
-        }));
+        update((s) => ({ ...s, selTimer: row.id, pane: "content" }));
+        if (row.kind === "preset" && preset !== undefined) {
+          void applyTimerPreset(preset);
+        }
       } else if (page === "plugins") {
         update((s) => ({ ...s, selPlugin: row.id, pane: "content" }));
       } else if (page === "settings") {
@@ -1471,9 +3854,9 @@ function App() {
     onToggleMobileSearch: () =>
       update((s) => {
         const next = !s.mobileSearchOpen;
-        // 窄屏日程：搜索只对清单屏生效（视角页的周期投影不吃 query），所以开搜索要落到
+        // 窄屏日程 / 统计：搜索只对清单屏生效（视角页的周期投影不吃 query），所以开搜索要落到
         // 清单屏、关搜索回到视角页——否则搜索条是个点了没反应的死控件。
-        if (narrow() && s.page === "agenda") {
+        if (narrow() && (s.page === "agenda" || s.page === "fitness-stats")) {
           return { ...s, mobileSearchOpen: next, pane: next ? "list" : "content", moreOpen: false };
         }
         return { ...s, mobileSearchOpen: next };
@@ -1486,12 +3869,69 @@ function App() {
           ? s
           : { ...s, page: "ai", pane: "content", query: "", moreOpen: false, aiHistOpen: false },
       ),
-    onStopRun: () => update((s) => ({ ...s, aiStreaming: false })),
+    // 停止：先请服务端取消（幂等），再改本地状态。
+    // 只改本地会得到"界面说停了、服务端还在烧 token"的假象——这正是修复前的问题。
+    onStopRun: () => {
+      const api = createHostApi();
+      const runId = aiRunId;
+      if (api && runId) {
+        void api.cancelRun(runId).catch(() => {
+          // 取消失败不阻塞 UI：连接已断时后台任务也会在写失败后自行收尾。
+        });
+      }
+      update((s) => ({ ...s, aiStreaming: false }));
+    },
     onHistQueryChange: (query) => update((s) => ({ ...s, aiHistQuery: query })),
     onHistJump: (id) => update((s) => ({ ...s, aiHistOpen: false, highlightId: id })),
     onCloseHist: () => update((s) => ({ ...s, aiHistOpen: false })),
-    onCloseInspector: () =>
-      update((s) => ({ ...s, inspectorOpen: false, aiSettingsOpen: false, selAgenda: null, selAgendaDate: null })),
+    onCloseInspector: () => update((s) => ({ ...s, aiSettingsOpen: false })),
+  };
+
+  /**
+   * 健身历史统计的数据。
+   *
+   * 它要遍历全部训练并构造前 / 中 / 后三段，而 `pageProps()` 在一次渲染里会被
+   * 底部悬浮行、浮层与页面各读一次。用 `computed` 缓存：只有视角、锚点日期、
+   * 数据源或容器宽度变了才重算。
+   */
+  const fitnessStatsContent = computed(() =>
+    demo.fitnessStatsProps(
+      agendaItems() ?? state().items,
+      state().fitnessStatsView,
+      state().fitnessStatsDate,
+      narrow(),
+    ),
+  );
+
+  /**
+   * 把 `/v1/providers` 压成徽章需要的几个字段。
+   *
+   * 只挑"一眼要看到"的：名字、是否支持工具、上下文大小、有没有配置被忽略。
+   * 服务商、密钥尾号这些放进详情面板，不挤占徽章。
+   */
+  const aiModelBadge = (): AiModelBadge | undefined => {
+    const view = aiProviders();
+    if (!view) return undefined;
+    const active = view.active;
+    const provider = active
+      ? view.providers.find((item) => item.id === active.provider)
+      : view.providers[0];
+    const model = provider && active ? provider.models.find((m) => m.id === active.model) : undefined;
+    const formatContext = (tokens: number | null): string => {
+      if (!tokens || tokens <= 0) return "";
+      if (tokens >= 1_000_000) return `${Math.round(tokens / 100_000) / 10}M`;
+      if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}K`;
+      return String(tokens);
+    };
+    return {
+      configured: view.configured,
+      label: model ? model.display_name || model.id : (active?.model ?? ""),
+      providerName: provider ? provider.name || provider.id : "",
+      supportsTools: model?.supports_tools === true,
+      contextLabel: formatContext(model?.max_tokens ?? null),
+      warningCount: view.warnings.length,
+      requestedMissing: active?.requested_missing ?? null,
+    };
   };
 
   const pageProps = () => {
@@ -1500,31 +3940,20 @@ function App() {
     return {
       agenda: {
         ...demo.demoAgendaProps(
-          agendaItems() ? { ...s, items: agendaItems() ?? s.items } : s,
+          { ...s, items: agendaItems() ?? s.items, agendaView: agendaViewFor(s, isNarrow) },
           isNarrow,
           agendaCompact(),
         ),
-        onSelectItem: (id: string, dateKey: string) => {
-          // 顺手把标题草稿初始化成当前标题，用户点开就能直接改。
-          const current = (agendaItems() ?? state().items).find(
-            (candidate) => candidate.id === id,
-          );
-          update((prev) => ({
-            ...prev,
-            selAgenda: id,
-            selAgendaDate: dateKey,
-            inspectorOpen: true,
-            aiSettingsOpen: false,
-            inspectorTitle: current?.title ?? "",
-          }));
-        },
+        browseBottomInset: browseBottomInset(),
+        onSelectItem: (id: string, dateKey: string) => openAgendaItem(id, dateKey),
+        onCreateAt: (dateKey: string, startMinute: number) =>
+          openAgendaCreate(dateKey, startMinute),
         onSelectDay: (dateKey: string) =>
           update((current) => ({
             ...current,
             dayOffset: demo.offsetForKey(dateKey),
             selAgenda: null,
             selAgendaDate: null,
-            inspectorOpen: false,
           })),
         onOpenDay: (dateKey: string) =>
           update((current) => ({
@@ -1533,7 +3962,6 @@ function App() {
             dayOffset: demo.offsetForKey(dateKey),
             selAgenda: null,
             selAgendaDate: null,
-            inspectorOpen: false,
           })),
         onStep: (direction: -1 | 1) =>
           update((current) => ({
@@ -1541,7 +3969,6 @@ function App() {
             dayOffset: demo.stepAgendaOffset(current.agendaView, current.dayOffset, direction),
             selAgenda: null,
             selAgendaDate: null,
-            inspectorOpen: false,
           })),
         onViewChange: (view: AgendaScale) =>
           update((current) => ({
@@ -1549,19 +3976,15 @@ function App() {
             agendaView: view,
             selAgenda: null,
             selAgendaDate: null,
-            inspectorOpen: false,
           })),
         onMonthModeChange: (mode: AgendaMonthMode) =>
           update((current) => ({ ...current, agendaMonthMode: mode })),
-        onBrowseLayoutChange: (layout: AgendaBrowseLayout) =>
-          update((current) => ({ ...current, agendaBrowseLayout: layout })),
         onToday: () =>
           update((current) => ({
             ...current,
             dayOffset: 0,
             selAgenda: null,
             selAgendaDate: null,
-            inspectorOpen: false,
           })),
       },
       ai: {
@@ -1569,6 +3992,98 @@ function App() {
           aiMessages() ? { ...s, messages: aiMessages() ?? s.messages } : s,
           isNarrow,
         ),
+        // 模型徽章：没拿到数据前不渲染（`undefined`），避免先显示"未配置"再跳成已配置。
+        model: aiModelBadge(),
+        modelError: aiModelError(),
+        modelPanelOpen: aiModelPanelOpen(),
+        onToggleModelPanel: () => aiModelPanelOpen.set(!aiModelPanelOpen()),
+        modelProviders: aiProviders() ?? undefined,
+        modelBusy: aiModelBusy(),
+        modelNotice: aiModelNotice(),
+        onSelectModel: (modelId: string) => {
+          const api = createHostApi();
+          if (!api) return;
+          aiModelBusy.set(true);
+          void api
+            .setActiveModel(modelId)
+            .then((view) => {
+              aiProviders.set(view);
+              aiModelNotice.set({ ok: true, text: `已切换到 ${modelId}` });
+            })
+            .catch((error: unknown) => {
+              aiModelNotice.set({ ok: false, text: String(error) });
+            })
+            .finally(() => aiModelBusy.set(false));
+        },
+        memories: aiMemories() ?? undefined,
+        memoryOpen: aiMemoryOpen(),
+        memoryBusy: aiMemoryBusy(),
+        memoryNotice: aiMemoryNotice(),
+        onToggleMemory: () => {
+          aiMemoryOpen.set(!aiMemoryOpen());
+          aiMemoryNotice.set(null);
+        },
+        onDeleteMemory: (memoryId: string) => {
+          const api = createHostApi();
+          if (!api) return;
+          aiMemoryBusy.set(true);
+          void api
+            .deleteMemory(memoryId)
+            .then(() => api.listMemories())
+            .then((view) => {
+              aiMemories.set(view);
+              aiMemoryNotice.set(null);
+            })
+            .catch((error: unknown) => {
+              // 删不掉也要说清楚：静默失败会让用户以为已经删了。
+              aiMemoryNotice.set(`删除失败：${String(error)}`);
+            })
+            .finally(() => aiMemoryBusy.set(false));
+        },
+        approval: aiApproval(),
+        approvalConfirming: aiApprovalConfirming(),
+        approvalBusy: aiApprovalBusy(),
+        onCancelApprovalConfirm: () => aiApprovalConfirming.set(false),
+        onApproval: (decision: "once" | "always" | "deny") => {
+          // 「以后都不用问」是账号级且覆盖任何参数，必须先过一层确认：
+          // 误点一次的代价远大于多点一次的成本。
+          if (decision === "always" && !aiApprovalConfirming()) {
+            aiApprovalConfirming.set(true);
+            return;
+          }
+          aiApprovalConfirming.set(false);
+          const api = createHostApi();
+          const runId = aiActiveRunId();
+          const request = aiApproval();
+          if (!api || !runId || !request) return;
+          aiApprovalBusy.set(true);
+          void api
+            .decideApproval(runId, request.request_id, decision)
+            .then(() => {
+              aiApproval.set(null);
+            })
+            .catch(() => {
+              // 409（已处理/已超时）也算"清掉"：让下一轮轮询反映真实状态。
+              aiApproval.set(null);
+            })
+            .finally(() => aiApprovalBusy.set(false));
+        },
+        onTestProvider: (providerId: string) => {
+          const api = createHostApi();
+          if (!api || providerId.length === 0) return;
+          aiModelBusy.set(true);
+          void api
+            .testProvider(providerId)
+            .then((outcome) => {
+              // 接口本身 200，成败在 body 里：`ok=false` 是"上游不可用"，
+              // 不是"服务端出错"，所以照样把原文给用户。
+              aiModelNotice.set({ ok: outcome.ok, text: outcome.message });
+            })
+            .catch((error: unknown) => {
+              aiModelNotice.set({ ok: false, text: String(error) });
+            })
+            .finally(() => aiModelBusy.set(false));
+        },
         // 会话切换条：只显示最近 6 个，再多就挤占消息区。
         conversations: aiConversations()
           .slice(0, 6)
@@ -1586,6 +4101,13 @@ function App() {
         ),
         // 计划预览由服务端排（见 `loadFocusPlan`）；`null` 时不画计划条。
         plan: focusPlan(),
+        // 桌面端计划在左二栏，主内容不重复渲染（否则读屏会读到两份）。
+        planInSidebar: state().page === "timer" && !narrow(),
+        onOpenPlan: openPlanSheet,
+        onImmersive: () => immersiveLevel.set(1),
+        // 环内说明与相位提示跟着计时状态走；今日账跟着真实记录走（不是演示种子）。
+        caption: demo.timerCaption(timerSnapshot() ?? s.timer, focusPlan()),
+        hint: demo.timerHint(timerSnapshot() ?? s.timer, pauseElapsedMs()),
         onCommand: (command: TimerCommand) => void runTimerCommand(command),
       },
       // 插件页只显示可观测的事实（哪些 source_plugin 产出过条目）。
@@ -1606,25 +4128,67 @@ function App() {
           narrow(),
         ),
         onPlay: startSessionFromItem,
+        // 这条记录 → 一门课程：先开编辑页让人改名 / 改处方，再落库。
+        onSaveAsCourse: saveRecordAsCourse,
         resume: sessionResume(),
         onResume: resumeSession,
       },
+      "fitness-stats": {
+        ...fitnessStatsContent(),
+        onViewChange: (view: "day" | "week" | "month" | "year" | "total") =>
+          update((current) => ({ ...current, fitnessStatsView: view })),
+        onStep: (direction: -1 | 1) =>
+          update((current) => ({
+            ...current,
+            fitnessStatsDate: demo.stepFitnessStatsDate(
+              current.fitnessStatsView,
+              current.fitnessStatsDate,
+              direction,
+            ),
+          })),
+        // 「今天」在总视图里没有意义（它不属于某一天）：顺手切回日视图。
+        onToday: () =>
+          update((current) => ({
+            ...current,
+            fitnessStatsView: current.fitnessStatsView === "total" ? "day" : current.fitnessStatsView,
+            fitnessStatsDate: demo.todayKey(),
+          })),
+        // 点某天 / 某周 / 某月 / 某年：切到对应视角并定位到那一天。
+        onOpenPeriod: (dateKey: string, scale: "day" | "week" | "month" | "year" | "total") =>
+          update((current) => ({
+            ...current,
+            fitnessStatsView: scale,
+            fitnessStatsDate: dateKey,
+            pane: "content",
+          })),
+      },
       fitness: {
-        // 桌面端热力图在左二栏，主页面不再重复画一份；窄屏才落回主页。
+        // 热力图落在主页里（用户要求）：桌面与窄屏同一份，不再往左二栏塞一份。
+        // 左二栏是「清单」，健身没有清单可看——把它塞进左栏等于把主页拆成两半。
         ...demo.fitnessHomeProps(
           agendaItems() ?? s.items,
-          narrow() ? s.heatmap : null,
+          s.heatmap,
           narrow(),
         ),
         onQuickAction: (id: string) => {
+          if (id === "run") {
+            openRun();
+            return;
+          }
           if (id === "records") {
             navigate("fitness-all");
             return;
           }
           openSession();
         },
-        onPlay: startSessionFromItem,
-        onAllCourses: () => navigate("fitness-all"),
+        // 课程：用户存的 + 从记录派生的，混在一起按「最近用过」排，首页只放三门。
+        courses: courseRows(),
+        emptyHint: "还没有课程。点「＋ 新建」，或到一条训练记录里点「存为课程」。",
+        onPlay: playCourse,
+        onNewCourse: newCourse,
+        onEditCourse: editCourse,
+        onAllCourses: () => courseListOpen.set(true),
+        onStats: () => navigate("fitness-stats"),
         resume: sessionResume(),
         onResume: resumeSession,
       },
@@ -1750,6 +4314,17 @@ function App() {
       onMinimize: leaveSession,
       onFinish: finishSessionAndSave,
       onPageChange: (page) => update((current) => ({ ...current, sessionPage: page })),
+      heartRate: {
+        samples: heartSamples(),
+        liveBpm: heartBpm(),
+        state: heartStatus().bridge.state,
+        deviceName: heartStatus().bridge.device?.name ?? null,
+        message: heartStatus().bridge.message ?? heartStatus().storageError,
+        summary: heartSummary(),
+        maxHrBpm: HEART_MAX_HR_BPM,
+        onConnect: beginHeartRate,
+        onDisconnect: stopHeartRate,
+      },
     }),
   );
 
@@ -1757,12 +4332,102 @@ function App() {
   const sessionOverlay = () =>
     sessionMounted() ? <SessionPage view={sessionView} /> : null;
 
+  /** 跑步浮层：与训练互斥，挂在同一层。 */
+  const runOverlay = () =>
+    runMounted() ? (
+      <RunPage
+        narrow={narrow()}
+        phase={runPhase()}
+        elapsedMs={runElapsedMs()}
+        distanceM={runDistanceM()}
+        paceSPerKm={runPace()}
+        autoPaused={runAutoPaused()}
+        gpsText={runGpsText()}
+        points={runPoints()}
+        goal={runGoal()}
+        autoPause={runAutoPause()}
+        summary={runSummary()}
+        demo={runDemo()}
+        error={runError()}
+        saving={runSaving()}
+        manualKm={runManualKm()}
+        hr={{
+          samples: heartSamples(),
+          liveBpm: heartBpm(),
+          state: heartStatus().bridge.state,
+          deviceName: heartStatus().bridge.device?.name ?? null,
+          message: heartStatus().bridge.message ?? heartStatus().storageError,
+          summary: heartSummary(),
+          maxHrBpm: HEART_MAX_HR_BPM,
+          onConnect: beginHeartRate,
+          onDisconnect: stopHeartRate,
+        }}
+        hrOpen={runHrOpen()}
+        onGoal={(goal) => runGoal.set(goal)}
+        onAutoPause={(enabled) => runAutoPause.set(enabled)}
+        onStart={() => void startRun()}
+        onPause={() => void pauseRun()}
+        onResume={() => void resumeRun()}
+        onFinish={() => void finishRun()}
+        onDiscard={() => void discardRun()}
+        onSave={() => void saveRun()}
+        onManualKm={(value) => runManualKm.set(value)}
+        onClose={closeRun}
+        onOpenHr={() => runHrOpen.set(true)}
+        onCloseHr={() => runHrOpen.set(false)}
+        onMapReady={(api) => {
+          runMapApi = api;
+          if (api !== null) {
+            api.setPoints(runPoints());
+            if (runPhase() === "summary") api.fit();
+          }
+        }}
+      />
+    ) : null;
+
+  /**
+   * 桌面左二栏「浏览」的数据源。
+   *
+   * 列的元素只创建一次（见下面的 `agendaBrowsePane`），所以这里给的是访问器：
+   * 状态变了只更新列的属性，列表自身的滚动位置不会被重建。
+   */
+  const agendaBrowseSource = (): BrowsePaneSource => {
+    const s = state();
+    return {
+      browse: demo.browsePeriodOf({ ...s, items: agendaItems() ?? s.items }),
+      query: s.query,
+      selectedDateKey: demo.dateKeyForOffset(s.dayOffset),
+      onOpenDay: (dateKey: string) => {
+        update((current) => ({
+          ...current,
+          agendaView: "day",
+          dayOffset: demo.offsetForKey(dateKey),
+          selAgenda: null,
+          selAgendaDate: null,
+        }));
+      },
+      onSelectItem: (id: string, dateKey: string) => openAgendaItem(id, dateKey),
+    };
+  };
+
+  /**
+   * 桌面左二栏：日程页常驻的浏览列。
+   *
+   * 只创建一次：跟着 App 重跑重建的话，列表的滚动位置（用户正在翻的那一段历史）
+   * 会被打回今天。
+   */
+  const agendaBrowsePane = <BrowsePane source={agendaBrowseSource} />;
+
   const children = () => {
     const page = state().page;
     const props = pageProps();
     if (
       page === "agenda" ||
       page === "fitness" ||
+      // 二级页也得列在这里：pageProps 早就备好了 fitness-all，漏在这一行的话
+      // 点「全部记录」只会落到演示占位页（RoutesView 根本没被调用）。
+      page === "fitness-all" ||
+      page === "fitness-stats" ||
       page === "nutrition" ||
       page === "ai" ||
       page === "timer" ||
@@ -1774,6 +4439,41 @@ function App() {
     return <DemoPlaceholderPage label={demo.navLabel(state())} narrow={narrow()} />;
   };
 
+  // 只接线一次：窗口关闭/退出都先走守卫；没有任务就直接退出。
+  if (!closeGuardWired) {
+    closeGuardWired = true;
+    closeGuard.register({
+      id: "live-task",
+      title: () =>
+        runMounted()
+          ? `户外跑 · ${formatKm(runDistanceM())} km`
+          : sessionMounted()
+            ? "力量训练"
+            : "当前任务",
+      detail: () =>
+        runMounted()
+          ? runPhase() === "paused"
+            ? "已暂停 · 计时停止"
+            : `正在记录 · ${formatRunTime(runElapsedMs())}`
+          : sessionMounted()
+            ? "训练进行中 · 结束并保存后关闭"
+            : "",
+      blocking: () => runMounted() || sessionMounted(),
+      scope: "owned",
+      priority: 1,
+      stopAndSave: async () => {
+        if (runMounted()) await stopRunAndSave();
+        if (sessionMounted()) await stopSessionAndSave();
+      },
+      open: () => {
+        // 两个浮层已经在最上层；关闭守卫后就能看到。
+        closeMode.set(null);
+      },
+    });
+    Application.on("quitRequest", () => requestQuit());
+    Application.setQuitRequestOptions({ system: true });
+  }
+
   return (
     <Window
       id="main"
@@ -1781,10 +4481,26 @@ function App() {
       defaultSize={{ width: 1280, height: 820 }}
       minSize={{ width: 360, height: 520 }}
       titleBar={{ style: "hidden", height: 52 }}
+      closeOnPress={false}
+      onClosePress={() => requestClose()}
+      // 🔒 强制模式只在用户开了它之后才把「离开窗口」当作结束本段（见 handleWindowFocus）。
+      onFocusChange={handleWindowFocus}
     >
       <View class="flex-1 flex-col">
+      {/* 沉浸浮层是不透明整屏：底下的壳看不见，却照样会被布局与绘制一遍。
+          `display: "none"` 让它不参与布局也不绘制（比 `visibility: hidden` 干净：
+          后者会把命中测试也搞乱，长按拖动之类的做法会失灵），真机滚动因此从 12 ms
+          降到 8 ms 一帧（见 docs/performance.md）。浮层收起后它照常恢复，状态不丢。 */}
+      <View
+        style={{
+          flex: 1,
+          display: sessionMounted() ? "none" : "flex",
+        }}
+      >
       <AppShell
         page={state().page}
+        // 二级页（全部记录 / 历史统计）在导航里仍高亮「健身」。
+        navPage={demo.ownerPage(state().page)}
         pane={state().pane}
         railCollapsed={state().railCollapsed}
         statusTimeLabel={`${pad(clock().getHours())}:${pad(clock().getMinutes())}`}
@@ -1802,7 +4518,7 @@ function App() {
         searchQuery={state().query}
         mobileSearchOpen={state().mobileSearchOpen}
         moreOpen={state().moreOpen}
-        toolbar={demo.demoToolbarInput(state(), narrow(), agendaCompact())}
+        toolbar={demo.demoToolbarInput({ ...state(), agendaView: agendaViewFor(state(), narrow()) }, narrow(), agendaCompact())}
         list={demo.demoList(
           {
             ...state(),
@@ -1813,72 +4529,237 @@ function App() {
           },
           focusRecords(),
         )}
-        listHeader={(() => {
-          // 桌面端的左二栏显示肌肉热力图（用户要求）；窄屏时它落到主页面里。
-          const heat = state().heatmap;
-          if (state().page !== "fitness" || narrow() || heat === null) {
-            return undefined;
-          }
-          return (
-            <View style={{ paddingLeft: 12, paddingRight: 12, paddingTop: 8, paddingBottom: 4 }}>
-              <BodyHeatmap
-                groups={heat.groups}
-                average={heat.average}
-                summary={heat.summary}
-                narrow
+        listPane={
+          state().page === "timer" && !narrow()
+            ? // 桌面：安排就是左二栏本身（用户要求「直接放到左二栏」），
+              // 主内容区只留当前状态与操控控件，不再重复一张计划卡。
+              <FocusPlanSheet
+                variant="column"
+                open
+                narrow={false}
+                mode={planMode()}
+                plan={planDraft()}
+                count={planCount()}
+                bufferMin={planBufferMin()}
+                bufferRemembered={bufferRemembered()}
+                focusMin={(timerSnapshot() ?? state().timer).cfg.focus}
+                breakMin={(timerSnapshot() ?? state().timer).cfg.short}
+                {...untilProps()}
+                cyclesDone={timerSnapshot()?.cycle ?? 0}
+                busy={planBusy()}
+                status={timerSnapshot()?.status ?? "idle"}
+                onMode={(mode) => {
+                  planMode.set(mode);
+                  void refreshPlanDraft();
+                }}
+                onCount={(count) => {
+                  planCount.set(count);
+                  void refreshPlanDraft();
+                }}
+                onBuffer={(minutes) => {
+                  planBufferMin.set(minutes);
+                  void rememberBuffer(minutes);
+                  void refreshPlanDraft();
+                }}
+                onFocusMin={(minutes) =>
+                  void applyTimerDurations(minutes, (timerSnapshot() ?? state().timer).cfg.short)
+                }
+                onBreakMin={(minutes) =>
+                  void applyTimerDurations((timerSnapshot() ?? state().timer).cfg.focus, minutes)
+                }
+                onStart={() => void startPlannedFocus()}
+                onStartCountUp={() => void startCountUpFocus()}
+                onClose={() => undefined}
               />
-            </View>
-          );
-        })()}
+            : agendaBrowsePane
+        }
+
+        fill={narrow() && state().page === "agenda" && state().agendaView === "browse"}
         tabbar={demo.demoTabBar(state())}
         dock={demo.demoDock(state())}
-        hist={demo.demoHist(state())}
-        // 与 `list` / `periods` / `sections` 一样，必须传**带真实 items** 的 state：
-        // `demoInspector` 从 `state.items` 里按 id 找条目，传原始 state 就永远找不到，
-        // 表现为「点条目没反应」。
-        inspector={demo.demoInspector(
-          agendaItems() ? { ...state(), items: agendaItems() ?? state().items } : state(),
-        )}
-        inspectorContent={demo.demoInspectorContent(
-          agendaItems() ? { ...state(), items: agendaItems() ?? state().items } : state(),
-          update,
-          removeAgendaItem,
-          shiftAgendaItem,
-          renameAgendaItem,
-          toggleAgendaDone,
-          saveAgendaNote,
-        )}
+        hist={(() => {
+          const base = demo.demoHist(state());
+          const query = state().aiHistQuery.trim();
+          if (query.length === 0) {
+            return { ...base, hits: [], meta: "输入关键词搜索全部消息" };
+          }
+          const hits = aiHistHits();
+          return { ...base, hits, meta: `${hits.length} 条结果` };
+        })()}
+        inspector={demo.demoInspector(state())}
+        inspectorContent={demo.demoInspectorContent(state(), update)}
         bottomBar={(() => {
-          // 窄屏日程：视角切换与前后翻页放在底部悬浮行（Tab Bar 之上），拇指够得到。
-          // 清单屏（搜索）、详情浮层、收纳面板打开时都不显示——那三种状态下底部已经被占满。
+          // 窄屏：视角切换与前后翻页放在底部悬浮行（Tab Bar 之上），拇指够得到。
+          // 日程与健身历史统计共用这一颗切换条，只是视角清单不同。
+          // 清单屏（搜索）、收纳面板打开时都不显示——那两种状态下底部已经被占满。
+          // 详情面板是模态的，盖在上面，不需要为了它把这一行收起来。
           if (
             !narrow() ||
-            state().page !== "agenda" ||
             state().pane !== "content" ||
             state().mobileSearchOpen ||
-            state().inspectorOpen ||
             state().moreOpen ||
             sessionMounted()
           ) {
             return undefined;
           }
-          const agenda = pageProps().agenda;
-          return (
-            <PeriodSwitch
-              variant="floating"
-              view={agenda.view}
-              onViewChange={agenda.onViewChange}
-              onPrev={() => agenda.onStep(-1)}
-              onNext={() => agenda.onStep(1)}
-              onToday={agenda.onToday}
-            />
-          );
+          if (state().page === "agenda") {
+            const agenda = pageProps().agenda;
+            return (
+              <PeriodSwitch
+                variant="floating"
+                items={AGENDA_PERIOD_ITEMS}
+                view={agenda.view}
+                onViewChange={agenda.onViewChange}
+                onNext={() => agenda.onStep(1)}
+                onPrev={() => agenda.onStep(-1)}
+                onToday={agenda.onToday}
+                // 浏览的前后跳与「今天」在列表自己的时间跳转器里，浮层这一组不再重复。
+                steppable={agenda.view !== "browse"}
+                showToday={agenda.view !== "browse"}
+              />
+            );
+          }
+          if (state().page === "fitness-stats") {
+            const stats = pageProps()["fitness-stats"];
+            return (
+              <PeriodSwitch
+                variant="floating"
+                items={FITNESS_STATS_SCALES}
+                view={stats.view}
+                onViewChange={stats.onViewChange}
+                onPrev={() => stats.onStep(-1)}
+                onNext={() => stats.onStep(1)}
+                onToday={stats.onToday}
+                // 「总」没有前后可翻，也没有「今天」可回（它不属于某一天）。
+                steppable={stats.view !== "total"}
+                showToday={stats.view !== "total"}
+              />
+            );
+          }
+          return undefined;
         })()}
         actions={actions}
+        notice={focusNotice()}
+        onDismissNotice={() => focusNotice.set(null)}
+        overlay={
+          // 绝对定位 + `box-none`：这一层不参与排版（否则会把页面挤走），自己也不吃点击
+          // （否则底下的导航与页面全被挡住），只有内部的浮层自己接事件。
+          <View
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              top: 0,
+              bottom: 0,
+              pointerEvents: "box-none",
+            }}
+          >
+            <FocusFloatBar
+              // 只在「不在番茄钟页」且「计时在走」时出现：与页面本身重复只会占地方。
+              open={state().page !== "timer" && (timerSnapshot()?.status ?? "idle") !== "idle"}
+              narrow={narrow()}
+              modeLabel={pageProps().timer.modeLabel}
+              reading={pageProps().timer.remainingLabel}
+              status={pageProps().timer.status}
+              caption={pageProps().timer.caption ?? pageProps().timer.modeLabel}
+              onOpenTimer={() => navigate("timer")}
+              onCommand={(command) => void runTimerCommand(command)}
+            />
+            <FocusImmersive
+              open={immersiveLevel() !== 0}
+              level={immersiveLevel() === 2 ? 2 : 1}
+              narrow={narrow()}
+              modeLabel={pageProps().timer.modeLabel}
+              caption={pageProps().timer.caption ?? pageProps().timer.modeLabel}
+              reading={pageProps().timer.remainingLabel}
+              status={pageProps().timer.status}
+              nextLabel={focusPlan()?.endsAtLabel === null || focusPlan() === null
+                ? null
+                : `预计 ${focusPlan()?.endsAtLabel ?? ""} 结束`}
+              forced={forcedMode()}
+              forcedSupported={true}
+              onExit={() => immersiveLevel.set(0)}
+              onLevel={(level) => immersiveLevel.set(level)}
+              onForced={(forced) => forcedMode.set(forced)}
+              onCommand={(command) => void runTimerCommand(command)}
+            />
+            <FocusPlanSheet
+              open={planSheetOpen()}
+              narrow={narrow()}
+              mode={planMode()}
+              plan={planDraft()}
+              count={planCount()}
+              bufferMin={planBufferMin()}
+              bufferRemembered={bufferRemembered()}
+              focusMin={(timerSnapshot() ?? state().timer).cfg.focus}
+              breakMin={(timerSnapshot() ?? state().timer).cfg.short}
+              onFocusMin={(minutes) => void applyTimerDurations(minutes, (timerSnapshot() ?? state().timer).cfg.short)}
+              onBreakMin={(minutes) => void applyTimerDurations((timerSnapshot() ?? state().timer).cfg.focus, minutes)}
+              {...untilProps()}
+              cyclesDone={timerSnapshot()?.cycle ?? 0}
+              busy={planBusy()}
+              status={timerSnapshot()?.status ?? "idle"}
+              onMode={(mode) => {
+                planMode.set(mode);
+                void refreshPlanDraft();
+              }}
+              onCount={(count) => {
+                planCount.set(count);
+                void refreshPlanDraft();
+              }}
+              onBuffer={(minutes) => {
+                planBufferMin.set(minutes);
+                void rememberBuffer(minutes);
+                void refreshPlanDraft();
+              }}
+              onStart={() => void startPlannedFocus()}
+              onStartCountUp={() => void startCountUpFocus()}
+              onClose={() => planSheetOpen.set(false)}
+            />
+          </View>
+        }
       >
         {children()}
       </AppShell>
+      </View>
       {sessionOverlay()}
+      {runOverlay()}
+      {runDetail() === null ? null : (
+        <RunDetail
+          run={runDetail() as RunSummary}
+          points={runDetailPoints()}
+          loading={runDetailLoading()}
+          error={runDetailError()}
+          narrow={narrow()}
+          onClose={() => {
+            runDetail.set(null);
+            runDetailPoints.set([]);
+            runDetailError.set(null);
+          }}
+          onRetry={() => {
+            const current = runDetail();
+            if (current !== null) void openRunDetail(current);
+          }}
+        />
+      )}
+      {closeMode() === null ? null : (
+        <CloseGuardDialog
+          locks={closeLocks()}
+          mode={closeMode() as "close" | "quit"}
+          busyId={closeBusyId()}
+          confirming={closeConfirming()}
+          results={closeResults()}
+          errors={closeErrors()}
+          onStop={(id) => void stopOneLock(id)}
+          onOpen={openLock}
+          onConfirm={() => void confirmClose()}
+          onForce={forceClose}
+          onDismiss={dismissClose}
+        />
+      )}
+      {courseOverlay()}
+      {agendaSheetOverlay}
+      {agendaNoticeOverlay()}
       </View>
     </Window>
   );

@@ -20,9 +20,34 @@ const DEV_BASE_URL = "http://127.0.0.1:8080";
  * `production` 下会拒绝 `insecure-dev`，所以这个默认值不可能被误用到生产。
  */
 const DEV_ACCOUNT = "acc_01a25fe3-aee5-75d9-b28d-8231cd6bd813";
+/**
+ * 开发默认设备。
+ *
+ * WS 的 `hello` 帧必须带设备 ID：`insecure-dev` 下服务端用它给会话归因（不落库、不校验）；
+ * ticket 模式下它必须与票据里的设备一致，所以真实部署由 `__REIN_HOST__` 传入。
+ * 这里固定一个值而不是每次随机生成：随机设备 ID 会让服务端日志里的"设备"每次启动都变，
+ * 排障时无法把两次会话对上。
+ */
+const DEV_DEVICE = "dev_01a25fe3-aee5-75d9-b28d-8231cd6bd813";
 
 interface HostGlobal {
   __REIN_HOST__?: HostApiConfig;
+}
+
+/**
+ * 解析生效的宿主配置。
+ *
+ * WS 建连与 HTTP 请求必须用**同一份**配置：账号、票据、设备三者只要有一处不一致，
+ * 服务端就会把同一次操作看成两个身份。
+ */
+export function resolveHostConfig(): HostApiConfig {
+  const injected = (globalThis as unknown as HostGlobal).__REIN_HOST__;
+  if (injected) return injected;
+  return {
+    baseUrl: DEV_BASE_URL,
+    accountId: DEV_ACCOUNT,
+    deviceId: DEV_DEVICE,
+  };
 }
 
 /**
@@ -32,13 +57,8 @@ interface HostGlobal {
  * 否则一个配置错误会让整个应用白屏。
  */
 export function createHostApi(): HttpHostApi | null {
-  const injected = (globalThis as unknown as HostGlobal).__REIN_HOST__;
-  const config: HostApiConfig = injected ?? {
-    baseUrl: DEV_BASE_URL,
-    accountId: DEV_ACCOUNT,
-  };
   try {
-    return new HttpHostApi(config);
+    return new HttpHostApi(resolveHostConfig());
   } catch {
     return null;
   }

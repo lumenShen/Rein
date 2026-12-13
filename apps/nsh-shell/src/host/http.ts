@@ -1,8 +1,12 @@
 // Host API 的 HTTP 实现（设备列表已接 GET /v1/devices）。
 //
-// 为什么是轮询而不是 WebSocket：NSH 运行时只提供 `fetch`（见官方「网络」文档），
-// 没有 WebSocket。服务端的实时通道是 WS，因此壳侧唯一能用的接收方式是 HTTP 轮询。
-// 这不是「更好的方案」，是当前运行时能力下的唯一方案；轮询间隔与游标语义在下面写清。
+// 传输有两条：命令与查询走 HTTP（本文件），**实时事件走 WebSocket**（见 `ws.ts`）。
+//
+// 关于历史注释的纠正：这里曾写着「NSH 只提供 fetch，没有 WebSocket」，因此 AI 回复
+// 走轮询（每轮 300ms × 最多 60 轮 ≈ 18 秒）。那句话是错的——NSH 的类型里声明了
+// `WebSocket`，`docs/verification/2026-12-10-http-and-nsh-network.md` 第 25 节也专门
+// 纠正过。轮询现在只作为 **WS 连不上时的降级**，并且它限制的是"多久算死"，
+// 不是"多久算完"：一条跑 5 分钟的回复不该被截断，也不该被追加「（回复尚未结束）」。
 //
 // 边界：
 // - 本文件只做传输，不做权限判断、不做缓存、不做重试策略（由调用方决定）；
@@ -14,17 +18,132 @@ export interface HostApiConfig {
   baseUrl: string;
   /** insecure-dev 模式下用于 `x-rein-account` 头。 */
   accountId?: string;
+/**
+   * 设备 ID（WS `hello` 帧用）。`insecure-dev` 下由客户端自报；
+   * ticket 模式下必须与票据里的设备一致，否则握手被拒。
+   */
+  deviceId?: string;
   /** ticket 模式下用于 `?ticket=`。与 accountId 二选一。 */
   ticket?: string;
   /** 轮询间隔，默认 1000ms。低于 250ms 会被夹到 250ms，避免把服务端限流打满。 */
   pollIntervalMs?: number;
 }
 
+/**
+ * 消息的一部分。形状与服务端 `rein_domain::message::MessagePart` 一致。
+ *
+ * `kind` 是判别式：**未知 kind 必须整条跳过**，不能退化成正文渲染——
+ * 否则新服务端加了新 part，旧壳会把"工具调用"当成一段话念给用户。
+ */
+export type MessagePartDto =
+  | { kind: "text"; text: string; format?: "plain" | "markdown" }
+  | { kind: "step"; title: string; tool: string; status: "running" | "completed" | "failed" }
+  | {
+      kind: "approval";
+      grant_id: string;
+      name: string;
+      risk: "read_only" | "writes_own_data" | "destructive";
+      state: "pending" | "granted" | "denied" | "expired";
+    }
+  | {
+      kind: "card";
+      card: { kind: string; title: string; body: string; route?: string };
+    }
+  | {
+      kind: "attachment";
+      attachment: { kind: "image" | "file" | "voice" | "other"; name: string; size: number };
+    };
+
+/** 一条搜索命中。 */
+export interface MessageSearchHit {
+  message_id: string;
+  conversation_id: string;
+  role: string;
+  /** 命中词被 `[]` 包着——直接按它高亮，不要再自己找一遍。 */
+  snippet: string;
+}
+
+/** 搜索响应。`truncated` 为真表示"会话太多，只搜了一部分"。 */
+export interface MessageSearchResult {
+  hits: readonly MessageSearchHit[];
+  scanned_conversations: number;
+  truncated: boolean;
+}
+
+/** 一个模型（服务端 `/v1/providers` 的视图，不是配置本体）。 */
+export interface ProviderModelView {
+  id: string;
+  display_name: string;
+  deployment: string | null;
+  /** 上下文长度（token）。`null` 表示服务商没声明。 */
+  max_tokens: number | null;
+  supports_tools: boolean;
+  capabilities: string[];
+}
+
+/** 一个模型服务商。`api_key` 永远是打码后的值。 */
+export interface ProviderView {
+  id: string;
+  name: string;
+  base_url: string;
+  enabled: boolean;
+  has_key: boolean;
+  api_key: string;
+  models: ProviderModelView[];
+}
+
+/**
+ * `/v1/providers` 的响应。
+ *
+ * `warnings` 是被忽略的配置条目（写错的 `+`、未知能力标签）。界面**必须**显示它——
+ * 静默吞掉等于让用户配错了也不知道。
+ */
+/** 一条记忆（AI 记住的事实）。 */
+export interface MemoryEntryView {
+  memory_id: string;
+  kind: string;
+  content: string;
+  /** `user_explicit` / `imported` / `model_candidate`。 */
+  source: string;
+  confidence: number;
+  created_at: number;
+}
+
+/** `GET /v1/memories` 的响应。 */
+export interface MemoriesResponse {
+  memories: MemoryEntryView[];
+  /** 记忆文件位置——用户想手改或核对时要能找到它。 */
+  config_path: string;
+  /** 解析失败的行数。>0 必须显示：那意味着"有些记忆读不出来了"。 */
+  corrupt_lines: number;
+}
+/** 一条等待用户点头的步骤。 */
+export interface ApprovalRequestView {
+  request_id: string;
+  tool: string;
+  title: string;
+  /** `read_only` / `writes_own_data` / `destructive`。 */
+  risk: string;
+}
+export interface ProvidersResponse {
+  configured: boolean;
+  providers: ProviderView[];
+  active: { provider: string; model: string; requested_missing: string | null } | null;
+  warnings: string[];
+  /** 配置文件位置：用户手改时要知道它在哪。 */
+  config_path: string;
+}
+
 export interface MessageDto {
   message_id: string;
   conversation_id: string;
   role: "user" | "assistant" | "system";
+  /** 纯文本投影。`parts` 存在时以 `parts` 为准（同一份内容的旧视图）。 */
   text: string;
+  /** 结构化内容。只有正文的老消息可能没有它。 */
+  parts?: MessagePartDto[];
+  state?: "streaming" | "final" | "failed" | "stopped";
+  run_id?: string | null;
   seq: number;
   created_at: number;
 }
@@ -36,7 +155,7 @@ export interface AgendaItemDto {
   start_at_utc: number;
   /** UTC 毫秒。 */
   end_at_utc: number;
-  /** `proposed` / `confirmed` / `cancelled`。 */
+  /** `proposed` / `confirmed` / `cancelled` / `in_progress` / `completed`。 */
   status: string;
   all_day: boolean;
   revision: number;
@@ -53,6 +172,24 @@ export interface AgendaItemDto {
   note?: string | null;
   /** 关联的另一条日程（例如专注块指向它服务的待办）。 */
   related_item_id?: string | null;
+  /** 来源实体 ID：投影键的第二段，插件用它把自己的业务实体对上来。 */
+  source_entity_id?: string | null;
+  /** 系列标识：同一重复系列的多条 occurrence 共享它。 */
+  series_id?: string | null;
+  /** 原始 IANA 时区；`null` 表示按查看者本地时区显示。 */
+  time_zone?: string | null;
+  /** 重复规则（服务端已按它展开过 occurrence；这里只用于展示与编辑）。 */
+  recurrence?: AgendaRecurrenceDto | null;
+  /** 自定义位置。 */
+  location?: string | null;
+  /** 附件元数据。 */
+  attachments?: readonly AgendaAttachmentDto[] | null;
+  /** 打卡状态；`null` / 缺省 = 这条日程不支持打卡。 */
+  check_in?: AgendaCheckInDto | null;
+  /** 来源插件填写的详情插槽。 */
+  detail?: AgendaDetailDto | null;
+  /** 生效的字段归属（服务端已按来源推导）；缺省时壳自己推导。 */
+  sync_mode?: string | null;
   /** 训练明细（仅当这条日程代表一次训练时存在）。 */
   /** 三重得分（派生值，只有带训练明细的条目才有）。 */
   score?: {
@@ -67,8 +204,19 @@ export interface AgendaItemDto {
   workout?: {
     exercises?: readonly {
       name?: string;
-      sets?: readonly { weight_kg?: number | null; reps?: number | null; warmup?: boolean }[];
+      sets?: readonly {
+        weight_kg?: number | null;
+        reps?: number | null;
+        warmup?: boolean;
+        /** 负重读法（stack/side/total/hand/assist/band/bw） */
+        load_basis?: string | null;
+        /** 这一组只覆盖一侧（单臂 / 单腿） */
+        unilateral?: boolean | null;
+      }[];
     }[];
+    heart_rate?: HeartRateSummaryDto | null;
+    /** 跑步摘要；与 heart_rate 同一约定：没有就不写。 */
+    run?: RunSummaryDto | null;
   } | null;
 }
 
@@ -88,6 +236,20 @@ export interface TimerSnapshot {
   started_at_server_ms: number | null;
   ends_at_server_ms: number | null;
   remaining_ms: number | null;
+  /**
+   * 正计时已累计毫秒；其它模式为 `null`。
+   *
+   * 与 `remaining_ms` 互斥：正计时没有「还剩」，读数只能从这里来。少这个字段的结果是
+   * 正计时页永远显示配置时长，看起来像「没开始」。
+   */
+  elapsed_ms: number | null;
+  /**
+   * 正在执行的计划（颗列表 + 当前第几颗）；没有计划为 `null`。
+   *
+   * 有它，页面上的「第 2 颗 / 共 3 颗」说的就是**真正在跑的那份**计划；没有它，只能拿
+   * 「如果现在开始会怎么排」的预览去凑，于是跑 3 颗的计划会显示成「共 4 颗」。
+   */
+  plan: { rounds: TimerPlanRoundDto[]; index: number } | null;
   server_now_ms: number;
   updated_by: string | null;
   cursor: number;
@@ -99,6 +261,13 @@ export interface TimerWriteResult {
   ends_at_server_ms: number | null;
   remaining_ms: number | null;
   seq: number;
+}
+
+/** `start_plan` 里的一颗（毫秒，与领域层的 `FocusRound` 同形）。 */
+export interface TimerPlanRoundDto {
+  focus_ms: number;
+  break_after_ms: number | null;
+  long_break: boolean;
 }
 
 /** 计划里的一颗：专注多久、结束后休多久。 */
@@ -130,6 +299,16 @@ export interface TimerPlanDto {
   available_ms: number;
   buffer_ms: number | null;
   deadline_ms: number | null;
+  /**
+   * 夜间终点（本地 22:00，由壳换算成 UTC 毫秒后传上去）：智能排程的计划终点不晚于它。
+   * `null` = 这次没设（老客户端 / 显式模式）。
+   */
+  cutoff_ms: number | null;
+  /**
+   * 规则性拒绝的原因：`past_night_cutoff` = 会排进夜里（或已过终点）。
+   * 与「时间太短」不同——后者换个数就能排，前者要用户自己用「到点」选时间。
+   */
+  blocked: string | null;
   chosen: TimerPlanWindowDto | null;
   covered: readonly TimerPlanWindowDto[];
   next: TimerPlanWindowDto | null;
@@ -211,6 +390,53 @@ export interface RunPage {
   has_more: boolean;
   status: string;
 }
+/**
+ * 日程附件（元数据）。`uri` 可以是 `https://`、`file://` 或插件路由，
+ * 壳原样交给系统打开——解析前缀只会让未知协议变成打不开的附件。
+ */
+export interface AgendaAttachmentDto {
+  id: string;
+  name: string;
+  mime?: string | null;
+  size_bytes?: number | null;
+  uri: string;
+}
+
+/** 打卡状态：`count` 已打卡、`need` 目标次数。 */
+export interface AgendaCheckInDto {
+  count: number;
+  need: number;
+  last_completed_at?: number | null;
+}
+
+/** 来源插件插槽里的一个只读字段。 */
+export interface AgendaDetailFieldDto {
+  key: string;
+  label: string;
+  value: string;
+  tone?: string | null;
+}
+
+/** 来源插件插槽里的一个深链。 */
+export interface AgendaDetailLinkDto {
+  label: string;
+  route: string;
+}
+
+/** 来源插件填写的详情插槽；壳不解释字段内容。 */
+export interface AgendaDetailDto {
+  summary?: string | null;
+  fields?: readonly AgendaDetailFieldDto[] | null;
+  links?: readonly AgendaDetailLinkDto[] | null;
+}
+
+/** 重复规则（与 Rust `RecurrenceRule` 的 serde 形状一致，`weekdays` 用 ISO 1..7）。 */
+export interface AgendaRecurrenceDto {
+  interval_weeks: number;
+  weekdays: readonly number[];
+  until?: number | null;
+}
+
 export interface AgendaItemInput {
   title: string;
   start_at_utc: number;
@@ -219,7 +445,7 @@ export interface AgendaItemInput {
   status?: string;
   priority?: string;
   source_plugin?: string;
-  source_entity_id?: string;
+  source_entity_id?: string | null;
   time_zone?: string | null;
   action_route?: string | null;
   /**
@@ -239,7 +465,96 @@ export interface AgendaItemInput {
       name: string;
       sets: readonly { weight_kg: number | null; reps: number | null; warmup: boolean }[];
     }[];
+    /** 这次训练的心率摘要；没有设备或没有读数时省略。 */
+    heart_rate?: HeartRateSummaryDto | null;
+    /** 跑步摘要（与心率并存或二选一）。 */
+    run?: RunSummaryDto | null;
   } | null;
+  /**
+   * 重复规则。带上它就必须同时带 `series_id`（领域校验：单次实例不能冒充系列）。
+   * `null` = 取消重复。
+   */
+  recurrence?: AgendaRecurrenceDto | null;
+  /** 系列标识；换重复方式时保持同一个值，改系列才换。 */
+  series_id?: string | null;
+  /** 自定义位置；`null` = 清空。 */
+  location?: string | null;
+  /** 附件元数据；`[]` = 清空。 */
+  attachments?: readonly AgendaAttachmentDto[];
+  /** 打卡状态；`null` = 关掉打卡。 */
+  check_in?: AgendaCheckInDto | null;
+  /** 插件插槽（通常只由插件写入，壳编辑时不应改写）。 */
+  detail?: AgendaDetailDto | null;
+  /** 生效的字段归属；一般由服务端按来源推导，壳只在需要时显式声明。 */
+  sync_mode?: string | null;
+  /** 关联的另一条日程。 */
+  related_item_id?: string | null;
+}
+
+export interface HeartRateSummaryDto {
+  sample_count: number;
+  started_at_ms: number;
+  ended_at_ms: number;
+  min_bpm: number;
+  max_bpm: number;
+  avg_bpm: number;
+  max_hr_bpm: number;
+  max_hr_source: string;
+  zone_seconds: readonly number[];
+  gap_seconds: number;
+  contact_lost_samples: number;
+}
+
+/** 跑步摘要的线上形状（与 Rust RunSummary 一致）。 */
+export interface RunSummaryDto {
+  distance_m: number;
+  duration_s: number;
+  moving_s: number;
+  paused_s: number;
+  auto_paused_s: number;
+  auto_pause_count: number;
+  avg_pace_s_per_km: number | null;
+  best_pace_s_per_km: number | null;
+  elevation_gain_m: number | null;
+  elevation_loss_m: number | null;
+  kcal: number | null;
+  kcal_source: string | null;
+  splits: readonly {
+    index: number;
+    distance_m: number;
+    duration_s: number;
+    pace_s_per_km: number | null;
+    ascent_m: number | null;
+    suspect: boolean;
+  }[];
+  gaps: { count: number; seconds: number; meters: number };
+  track: {
+    id: string;
+    points: number;
+    encoding: string;
+    distance_m: number;
+    synced: boolean;
+    bytes: number | null;
+  };
+  goal:
+    | { kind: "open" }
+    | { kind: "time"; target_s: number }
+    | { kind: "distance"; target_m: number };
+  goal_achieved: boolean | null;
+  source: string;
+  algorithm: string;
+  started_at_ms: number;
+  ended_at_ms: number;
+}
+
+export interface RunTrackPointDto {
+  t_ms: number;
+  lat: number;
+  lon: number;
+  acc_m: number;
+  alt_m: number | null;
+  alt_acc_m: number | null;
+  brk: boolean;
 }
 
 export interface AgendaWriteResult {
@@ -377,6 +692,12 @@ export class HttpHostApi {
    */
   async requestAdvice(input: {
     readonly exercises: readonly string[];
+    /**
+     * 动作名 → 动作库英文 target。
+     *
+     * 服务端用它定主攻肌群：比从中文名猜准，「器械推肩」这类口语名只能靠它。
+     */
+    readonly targets?: Readonly<Record<string, string>>;
     readonly history: readonly {
       readonly date: string;
       readonly name: string;
@@ -398,6 +719,9 @@ export class HttpHostApi {
       /** 近几次训练 e1RM 的加权基线：状态板上的「个人 1RM」 */
       baseline_e1rm?: number | null;
       rationale?: readonly string[];
+      /** measured / transferred / first */
+      confidence?: string;
+      transfer_from?: string | null;
     }[];
     heatmap?: {
       average?: number;
@@ -411,6 +735,10 @@ export class HttpHostApi {
         level?: number;
         band?: string;
         sets?: number;
+        /** 该组本周目标区间的下限 / 最佳 / 上限（MEV / MAV / MRV） */
+        mev?: number | null;
+        mav?: number | null;
+        mrv?: number | null;
       }[];
     };
   }> {
@@ -470,6 +798,137 @@ export class HttpHostApi {
     return this.request<RunPage>("GET", path);
   }
 
+  /**
+   * 请求取消一条仍在生成的 Run。
+   *
+   * **幂等**：重复取消、取消一条已结束的 Run 都返回成功；服务端对未知 Run 也回 202
+   * （否则这个端点会变成 Run 枚举器）。真正的终态由后台任务写入，客户端靠
+   * `run.interrupted` 事件感知——**不要在这里本地伪造结束**，否则界面显示"已停止"
+   * 而服务端还在生成。
+   */
+  /**
+   * 全文搜索当前账号的消息。
+   *
+   * 服务端已经做过百分号解码与中文边界处理，`snippet` 里的 `[命中词]` 直接用于高亮。
+   */
+  /**
+   * 读当前配置的模型服务商。
+   *
+   * 服务端**每次请求都重新读环境**，所以改完配置刷新一次即可看到，不需要重启进程。
+   */
+  /**
+   * 新增或更新一个服务商。校验失败时抛出，`message` 是给人看的一句话（点明是哪一项）。
+   */
+  async upsertProvider(draft: {
+    id: string;
+    name: string;
+    baseUrl: string;
+    /** 留空表示不改动已有的密钥。 */
+    apiKey: string;
+    modelList: string;
+  }): Promise<ProvidersResponse> {
+    return this.request<ProvidersResponse>("POST", "/v1/providers", {
+      id: draft.id,
+      name: draft.name,
+      base_url: draft.baseUrl,
+      api_key: draft.apiKey,
+      model_list: draft.modelList,
+    });
+  }
+
+  /** 删除一个服务商（幂等）。 */
+  async deleteProvider(id: string): Promise<ProvidersResponse> {
+    return this.request<ProvidersResponse>(
+      "DELETE",
+      `/v1/providers/${encodeURIComponent(id)}`,
+    );
+  }
+
+  /** 切换当前使用的模型。传空串表示交回默认选择。 */
+  async setActiveModel(model: string): Promise<ProvidersResponse> {
+    return this.request<ProvidersResponse>("POST", "/v1/providers/active", { model });
+  }
+
+  /**
+   * 连通性测试：打一次 `{base}/models`。
+   *
+   * 注意：接口本身成功返回（HTTP 200），**结果在 body 里**——`ok=false` 表示
+   * "上游不可用"，不是"服务端出错"。这样界面可以把上游原文直接显示给用户。
+   */
+  async testProvider(id: string): Promise<{
+    ok: boolean;
+    status?: number;
+    model_count?: number;
+    message: string;
+  }> {
+    return this.request("POST", "/v1/providers/test", { id });
+  }
+  /** 这次 Run 当前等着用户点头的步骤。 */
+  async listApprovals(runId: string): Promise<ApprovalRequestView[]> {
+    const result = await this.request<{ approvals: ApprovalRequestView[] }>(
+      "GET",
+      `/v1/runs/${encodeURIComponent(runId)}/approvals`,
+    );
+    return result.approvals;
+  }
+
+  /**
+   * 交一个审批决定。
+   *
+   * `always` 的语义是**账号级**：这个工具以后任何操作都不再询问。界面必须先弹确认。
+   */
+  async decideApproval(
+    runId: string,
+    requestId: string,
+    decision: "once" | "always" | "deny",
+  ): Promise<void> {
+    await this.request<unknown>(
+      "POST",
+      `/v1/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(requestId)}`,
+      { decision },
+    );
+  }
+  /** 读本账号的记忆。 */
+  async listMemories(): Promise<MemoriesResponse> {
+    return this.request<MemoriesResponse>("GET", "/v1/memories");
+  }
+
+  /** 手动记一条。 */
+  async createMemory(content: string): Promise<{ memory_id: string }> {
+    return this.request("POST", "/v1/memories", { content });
+  }
+
+  /** 删除一条记忆。 */
+  async deleteMemory(memoryId: string): Promise<void> {
+    await this.request<unknown>(
+      "DELETE",
+      `/v1/memories/${encodeURIComponent(memoryId)}`,
+    );
+  }
+  async getProviders(): Promise<ProvidersResponse> {
+    return this.request<ProvidersResponse>("GET", "/v1/providers");
+  }
+
+  async searchMessages(
+    query: string,
+    options: { conversationId?: string; limit?: number } = {},
+  ): Promise<MessageSearchResult> {
+    const params = new URLSearchParams({ q: query });
+    if (options.conversationId) params.set("conversation_id", options.conversationId);
+    if (options.limit) params.set("limit", String(options.limit));
+    return this.request<MessageSearchResult>(
+      "GET",
+      `/v1/messages/search?${params.toString()}`,
+    );
+  }
+
+  async cancelRun(runId: string): Promise<void> {
+    await this.request<unknown>(
+      "POST",
+      `/v1/runs/${encodeURIComponent(runId)}/cancel`,
+      {},
+    );
+  }
   /**
    * 读取番茄钟状态。
    *
@@ -557,6 +1016,24 @@ export class HttpHostApi {
   }
 
   /** 发送番茄钟命令；`config` 只在 `update_config` 时可带。 */
+  /**
+   * 按一份计划起跑（`start_plan`）。
+   *
+   * 颗列表原样来自 `GET /v1/timer/plan`：服务端算好、服务端执行，壳只做搬运。
+   * 在壳里再排一次会出现「预览 3 颗、跑 2 颗」。
+   */
+  async startTimerPlan(rounds: readonly TimerPlanRoundDto[]): Promise<TimerWriteResult> {
+    return this.request<TimerWriteResult>("POST", "/v1/timer", {
+      command: "start_plan",
+      rounds,
+    });
+  }
+
+  /** 进入正计时（`start_count_up`）：不倒数，由用户主动结束。 */
+  async startTimerCountUp(): Promise<TimerWriteResult> {
+    return this.request<TimerWriteResult>("POST", "/v1/timer", { command: "start_count_up" });
+  }
+
   async sendTimerCommand(
     command: string,
     config?: TimerConfigDto,
@@ -571,6 +1048,25 @@ export class HttpHostApi {
       extra["idempotency-key"] = idempotencyKey;
     }
     return this.request<TimerWriteResult>("POST", "/v1/timer", body, extra);
+  }
+
+  /** 上传轨迹（幂等覆盖）；另一台设备用 {@link downloadRunTrack} 拉。 */
+  async uploadRunTrack(
+    trackId: string,
+    points: readonly RunTrackPointDto[],
+  ): Promise<{ track_id: string; points: number; bytes: number }> {
+    return this.request(
+      "PUT",
+      `/v1/run-tracks/${encodeURIComponent(trackId)}`,
+      { points },
+    );
+  }
+
+  /** 拉取轨迹；404 抛 `HostApiError`。 */
+  async downloadRunTrack(
+    trackId: string,
+  ): Promise<{ track_id: string; points: RunTrackPointDto[] }> {
+    return this.request("GET", `/v1/run-tracks/${encodeURIComponent(trackId)}`);
   }
 
   async listAgenda(from?: number, to?: number, offset?: number): Promise<AgendaSnapshot> {
@@ -643,7 +1139,7 @@ export class HttpHostApi {
   }
 
   private async request<T>(
-    method: "GET" | "POST" | "DELETE",
+    method: "GET" | "POST" | "PUT" | "DELETE",
     path: string,
     body?: unknown,
     extraHeaders?: Record<string, string>,

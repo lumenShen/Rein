@@ -11,6 +11,7 @@ export type ShellPageId =
   | "agenda"
   | "fitness"
   | "fitness-all"
+  | "fitness-stats"
   | "nutrition"
   | "ai"
   | "timer"
@@ -145,7 +146,8 @@ export interface AiDockView {
 
 export interface HistHitView {
   readonly id: string;
-  readonly role: "user" | "assistant";
+  /** `system` 与 `assistant` 同侧渲染，但角色标签不同（不把系统提示说成"你"）。 */
+  readonly role: "user" | "assistant" | "system";
   readonly roleLabel: string;
   readonly whenLabel: string;
   readonly text: string;

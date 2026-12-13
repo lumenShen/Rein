@@ -1,0 +1,149 @@
+// 真实跑步桥接：把 `rein-run` nshm 的 `RunTracker` 适配成 `RunBridge`。
+//
+// 只在 nshm 已启用、并且宿主有 dataDir 时可用；否则返回 null，App 退回
+// 回放/无定位模式。所有 JSON 解析都在这里做一次，UI 只认类型。
+//
+// 注意：nshm 的 `pollLive()` 是实时快照；`pollPoints()` 是增量点。两者都
+// 由 Rust 引擎算出，TSX **不再**计算距离/配速。
+
+import process from "process";
+import { Storage } from "nsh";
+import { RunTracker } from "rein-run";
+
+import { runSummaryFromWire, type RunPoint, type RunSummary } from "../lib/run";
+import { toRunPoint, type RunBridge, type RunLiveDto, type RunStartOptions, type RunStatusDto } from "./run";
+
+interface NativeError {
+  readonly error?: string;
+}
+
+function parse<T>(raw: string): T {
+  const value = JSON.parse(raw) as T & NativeError;
+  if (typeof value.error === "string") {
+    throw new Error(value.error);
+  }
+  return value;
+}
+
+class NativeRunBridge implements RunBridge {
+  private readonly tracker = new RunTracker();
+  private runId = "";
+  private trackId = "";
+  private weightKg = 70;
+
+  async start(options: RunStartOptions): Promise<void> {
+    const dir = process.dataDir ?? "";
+    this.weightKg = options.weight_kg ?? 70;
+    const stamp = Date.now();
+    this.runId = `run_${stamp}`;
+    this.trackId = "";
+    const started = parse<{ ok: boolean; location_error?: string | null }>(
+      this.tracker.startRun(
+        dir,
+        this.runId,
+        this.trackId,
+        options.auto_pause !== false,
+      ),
+    );
+    if (started.ok !== true) {
+      throw new Error("跑步引擎没有开始");
+    }
+    if (typeof started.location_error === "string" && started.location_error.length > 0) {
+      this.tracker.cancelRun();
+      throw new Error(started.location_error);
+    }
+  }
+
+  async pause(): Promise<void> {
+    this.tracker.setPausedState(true);
+  }
+
+  async resume(): Promise<void> {
+    this.tracker.setPausedState(false);
+  }
+
+  poll(): RunLiveDto {
+    return parse<RunLiveDto>(this.tracker.pollLive());
+  }
+
+  async points(sinceTMs: number): Promise<readonly RunPoint[]> {
+    const rows = parse<unknown[]>(this.tracker.pollPoints(sinceTMs));
+    const points: RunPoint[] = [];
+    for (const row of rows) {
+      const point = toRunPoint(row);
+      if (point !== null) points.push(point);
+    }
+    return points;
+  }
+
+  async finish(): Promise<RunSummary> {
+    const summary = runSummaryFromWire(parse<unknown>(this.tracker.finishRun(this.weightKg)));
+    if (summary === null) {
+      throw new Error("跑步结算返回了不完整的摘要");
+    }
+    return summary;
+  }
+
+  async cancel(): Promise<void> {
+    parse(this.tracker.cancelRun());
+  }
+
+  status(): RunStatusDto {
+    const state = parse<{ active?: boolean; supported?: boolean }>(this.tracker.state());
+    return {
+      state: state.active === true ? "running" : "idle",
+      location_granted: true,
+      notification_granted: true,
+      foreground: false,
+      message: state.supported === false ? "当前平台没有定位" : null,
+    };
+  }
+
+  /** 回放/测试用：直接灌一个 fix。 */
+  inject(
+    tMs: number,
+    lat: number,
+    lon: number,
+    accM: number,
+    altM: number | null = null,
+    altAccM: number | null = null,
+  ): boolean {
+    return this.tracker.inject(tMs, lat, lon, accM, altM, altAccM);
+  }
+}
+
+let cached: RunBridge | null | undefined;
+/** 最近一次构造失败的原因；成功为 null。UI 诊断用。 */
+export let nativeRunError: string | null = null;
+
+/**
+ * 单例；构造失败（平台/权限/未启用）返回 null。
+ *
+ * 这里不抛错：跑步页必须能在没有原生前缀的情况下打开，只是开始按钮会走
+ * 回放/无定位路径。
+ */
+export function nativeRunBridge(): RunBridge | null {
+  if (cached !== undefined) return cached;
+  try {
+    if (process.platform !== "windows" && process.platform !== "android") {
+      nativeRunError = `平台 ${process.platform} 没有跑步原生模块`;
+      cached = null;
+      return null;
+    }
+    cached = new NativeRunBridge();
+    nativeRunError = null;
+  } catch (error) {
+    nativeRunError = String(error);
+    console.warn("跑步原生桥接不可用：", error);
+    cached = null;
+  }
+  return cached;
+}
+
+/** 把桥接层挂到全局，`host/run.ts` 的 `runBridge()` 会取到它。 */
+export function installNativeRunBridge(): void {
+  const bridge = nativeRunBridge();
+  if (bridge !== null) {
+    (globalThis as unknown as { __REIN_RUN__?: RunBridge }).__REIN_RUN__ = bridge;
+  }
+}

@@ -1,0 +1,167 @@
+// 跑步桥接层的**形状**，不是实现。
+//
+// 与 `host/ble.ts` 同一套约定：nshm 通过 `globalThis.__REIN_RUN__` 注入一个
+// 已解析好的对象；没有注入时页面的「开始跑步」按钮禁用并显示原因，绝不用假
+// 数据顶上。真实实现见 `docs/design/run.md` §5（Kotlin 前台服务 + Rust 引擎）。
+//
+// 数据方向：
+// - TSX → nshm：start / pause / resume / finish / cancel / points(since)
+// - nshm → TSX：poll() 的实时快照、points() 的增量点、finish() 的摘要
+//
+// 时间基准：`elapsed_ms` 与点的 `t_ms` 都是**运动毫秒**（不含暂停），
+// 墙钟时间只在开始/结束时间戳里出现。这样改系统时间不会把配速算歪。
+
+import type { RunPoint, RunSummary } from "../lib/run";
+
+/** 实时快照（与 nshm 的 live JSON 对应）。 */
+export interface RunLiveDto {
+  readonly phase: "running" | "paused" | "summary";
+  /** 运动毫秒。 */
+  readonly elapsed_ms: number;
+  /** 入账距离（米）。 */
+  readonly distance_m: number;
+  /** 瞬时配速（秒/公里）；没有有效移动时为 null。 */
+  readonly pace_s_per_km: number | null;
+  /** 自动暂停中。 */
+  readonly auto_paused: boolean;
+  /** 最后一次有效 fix 的 UTC 毫秒。 */
+  readonly last_fix_ms: number | null;
+  /** 最后 fix 的水平精度（米）。 */
+  readonly accuracy_m: number | null;
+  /** 卫星/信号档：0 未连接，1 弱，2 良，3 优。 */
+  readonly gps_level?: number;
+  /** 定位线程/权限错误；成功为 null。 */
+  readonly location_error?: string | null;
+  /** 断档统计。 */
+  readonly gap_count?: number;
+  readonly gap_seconds?: number;
+}
+
+/** 开始参数。 */
+export interface RunStartOptions {
+  /** 目标；不传为自由跑。 */
+  readonly goal?: { kind: "open" } | { kind: "time"; minutes: number } | { kind: "distance"; km: number };
+  /** 自动暂停；默认开。 */
+  readonly auto_pause?: boolean;
+  /** 最大心率等设置透传（心率由壳侧单独记录）。 */
+  readonly weight_kg?: number;
+}
+
+/** 桥接层状态。 */
+export interface RunStatusDto {
+  readonly state: "unsupported" | "idle" | "running" | "paused" | "error";
+  /** 是否已授予定位（含后台）。 */
+  readonly location_granted: boolean;
+  /** 是否已授予通知（Android 13+）。 */
+  readonly notification_granted: boolean;
+  /** 前台服务是否在跑。 */
+  readonly foreground: boolean;
+  /** 可读错误/引导。 */
+  readonly message: string | null;
+}
+
+/** nshm 注入的接口。 */
+export interface RunBridge {
+  start(options: RunStartOptions): Promise<void>;
+  pause(): Promise<void>;
+  resume(): Promise<void>;
+  /** 结束并结算；返回摘要。失败时抛错，本地轨迹仍保留。 */
+  finish(): Promise<RunSummary>;
+  /** 放弃本场（不写记录）。 */
+  cancel(): Promise<void>;
+  /** 当前快照。 */
+  poll(): RunLiveDto;
+  /** `since_t_ms` 之后的新点（含边界？不含，避免重复）。 */
+  points(since_t_ms: number): Promise<readonly RunPoint[]>;
+  /** 权限/服务状态。 */
+  status(): RunStatusDto;
+  /** 打开系统设置（定位/通知）；可选。 */
+  openSettings?(): Promise<void>;
+}
+
+interface RunGlobal {
+  __REIN_RUN__?: RunBridge;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+/** 取注入的桥接层；方法不齐时返回 null。 */
+export function runBridge(): RunBridge | null {
+  const injected = (globalThis as unknown as RunGlobal).__REIN_RUN__;
+  if (!isRecord(injected)) return null;
+  for (const method of ["start", "pause", "resume", "finish", "cancel", "poll", "points", "status"]) {
+    if (typeof (injected as unknown as Record<string, unknown>)[method] !== "function") {
+      return null;
+    }
+  }
+  return injected as unknown as RunBridge;
+}
+
+/** 规范化点；坏数据返回 null（不猜一个坐标）。 */
+export function toRunPoint(value: unknown): RunPoint | null {
+  if (!isRecord(value)) return null;
+  const t = value.t_ms;
+  const lat = value.lat;
+  const lon = value.lon;
+  if (typeof t !== "number" || !Number.isFinite(t) || t < 0) return null;
+  if (typeof lat !== "number" || !Number.isFinite(lat) || lat < -90 || lat > 90) return null;
+  if (typeof lon !== "number" || !Number.isFinite(lon) || lon < -180 || lon > 180) return null;
+  const acc = typeof value.acc_m === "number" && Number.isFinite(value.acc_m) ? value.acc_m : undefined;
+  const alt = typeof value.alt_m === "number" && Number.isFinite(value.alt_m) ? value.alt_m : null;
+  const altAcc = typeof value.alt_acc_m === "number" && Number.isFinite(value.alt_acc_m) ? value.alt_acc_m : null;
+  return {
+    tMs: Math.round(t),
+    lat,
+    lon,
+    accM: acc,
+    altM: alt,
+    altAccM: altAcc,
+    brk: value.brk === true,
+  };
+}
+
+/** 规范化快照；字段缺失按「没有数据」处理。 */
+export function toRunLive(value: unknown): RunLiveDto {
+  if (!isRecord(value)) {
+    return {
+      phase: "running",
+      elapsed_ms: 0,
+      distance_m: 0,
+      pace_s_per_km: null,
+      auto_paused: false,
+      last_fix_ms: null,
+      accuracy_m: null,
+      location_error: null,
+    };
+  }
+  const phase = value.phase === "paused" || value.phase === "summary" ? value.phase : "running";
+  const number = (key: string): number | null =>
+    typeof value[key] === "number" && Number.isFinite(value[key] as number)
+      ? (value[key] as number)
+      : null;
+  return {
+    phase,
+    elapsed_ms: Math.max(0, number("elapsed_ms") ?? 0),
+    distance_m: Math.max(0, number("distance_m") ?? 0),
+    pace_s_per_km: number("pace_s_per_km"),
+    auto_paused: value.auto_paused === true,
+    last_fix_ms: number("last_fix_ms"),
+    accuracy_m: number("accuracy_m"),
+    location_error: typeof value.location_error === "string" ? value.location_error : null,
+    gps_level: number("gps_level") ?? undefined,
+    gap_count: number("gap_count") ?? undefined,
+    gap_seconds: number("gap_seconds") ?? undefined,
+  };
+}
+
+/** 信号档 → 卫星文案。 */
+export function gpsLabel(level: number | null | undefined, accuracyM: number | null): string {
+  if (level === 0) return "卫星未连接";
+  if (level === 1) return "卫星弱";
+  if (level === 2) return "卫星良";
+  if (level === 3) return "卫星优";
+  if (accuracyM !== null) return `精度 ±${Math.round(accuracyM)} 米`;
+  return "定位中";
+}
