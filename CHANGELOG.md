@@ -1,9 +1,12 @@
 # 变更记录
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；版本号遵循语义化版本。
-当前未发布任何版本，内容归入 `Unreleased`。
 
 ## [Unreleased]
+
+## [0.1.0] - 2026-12-13
+
+首个发布：Rein v3 的框架 / SDK 与三端壳骨架。发布口径以 [`docs/release-readiness.md`](docs/release-readiness.md) 为准（L1 可发预发布，L2 服务端与 L3 三端仍不可发布）。
 
 ### 新增
 
@@ -111,6 +114,6 @@
 - `rein-agent-core`：`EchoModel`（确定性 dev 模型，按 `char` 切块，可驱动 `RunWorker`）。
 - `POST /v1/runs` 改为「同步落 `run.started` + 异步 `RunWorker` 生成 + 逐条 `fanout`」；`GET /v1/runs/{id}` 支持 `after_seq`/`limit` 与状态推导。
 
-### 仍未实现（发布阻塞）
+### 仍未实现（后续版本）
 
 TLS、PostgreSQL/`UnitOfWork`、服务端崩溃恢复、设备快照的文件读写与启动加载、追踪导出与告警、设备/插件维度配额、插件公钥签名与沙箱、三端渲染与真机验收。
