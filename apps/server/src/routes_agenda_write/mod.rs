@@ -75,7 +75,9 @@ pub(crate) use axum::extract::{Path, State};
 pub(crate) use axum::http::{HeaderMap, StatusCode};
 pub(crate) use axum::response::{IntoResponse, Response};
 pub(crate) use rein_domain::DomainError;
-pub(crate) use rein_domain::agenda::{AgendaItem, RecurrenceRule};
+pub(crate) use rein_domain::agenda::{
+    AgendaCheckIn, AgendaDetail, AgendaItem, MAX_LOCATION_CHARS, RecurrenceRule,
+};
 pub(crate) use rein_domain::ids::{AccountId, DeviceId, EntityId, OpId, PluginId, StreamId};
 pub(crate) use rein_domain::time::{TimeZoneId, Timestamp};
 pub(crate) use rein_domain::workout::WorkoutDetail;
@@ -103,3 +105,6 @@ mod submit;
 
 // 路由只直接用到两个处理函数，其余仍是模块内部实现。
 pub(crate) use handler::{create_agenda_item, delete_agenda_item};
+// 工具写日程要走与 HTTP 完全相同的解析与提交通路，因此把内部实现暴露给 crate 内。
+pub(crate) use parse::parse_upsert;
+pub(crate) use submit::{BlockingOutcome, UpsertDraft, submit_upsert};

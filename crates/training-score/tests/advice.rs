@@ -23,6 +23,7 @@ fn bench_library(default_weight_kg: Option<f64>) -> Vec<ExerciseRecord> {
         muscles: [(MuscleKey::ChestLow, Level::Primary)]
             .into_iter()
             .collect(),
+        target: None,
         weight_step: Some(2.5),
         default_reps: Some(8.0),
         default_sets: Some(3.0),
@@ -485,4 +486,27 @@ fn exercise_id_falls_back_to_the_name() {
 fn muscle_labels_cover_the_deload_row() {
     assert_eq!(muscle_label(MuscleKey::ChestLow), "胸大肌下束");
     assert_eq!(muscle_label(MuscleKey::QuadsRec), "股直肌");
+}
+
+#[test]
+fn 久未训练的文案不是尚未恢复() {
+    // 实测踩到：59 天没练的动作被写成「尚未恢复」，而系数 0.98 其实表示状态退化。
+    // 文案错会让人以为休息不够，实际是练得太少。
+    let sets: Vec<_> = session("2026-08-01", 1, 40.0, 8.0, 3);
+    let out = compute_training_advice(&TrainingAdviceInput {
+        sets: &sets,
+        library: &bench_library(None),
+        plan_exercises: &bench_plan(),
+        today: "2026-10-01",
+        self_rating: None,
+        volume_days: None,
+    });
+    let item = out.per_exercise.get("bench").unwrap();
+    let note = item
+        .rationale
+        .iter()
+        .find(|line| line.contains("距上次训练"))
+        .expect("应该有恢复项说明");
+    assert!(!note.contains("尚未恢复"), "久未训练不该说尚未恢复：{note}");
+    assert!(note.contains("久未训练"), "应该说清是掉状态了：{note}");
 }

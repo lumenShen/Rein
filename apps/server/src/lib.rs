@@ -121,6 +121,7 @@ pub mod agenda_port;
 pub mod approval_desk;
 
 pub mod memory_store;
+pub mod plugin_store;
 
 pub mod system_prompt;
 
@@ -128,6 +129,7 @@ pub mod reflect;
 
 pub mod routes_memories;
 pub mod routes_messages;
+pub mod routes_plugins;
 pub mod routes_providers;
 pub mod routes_run;
 pub mod routes_reflect;

@@ -18,9 +18,26 @@
 //
 // 未练 / 不足 / 基本够 / 足够 / 充分。未练**不画蒙版**（露出灰色轮廓），
 // 因为蒙版是纯色不透明，画一层灰会盖掉人形本身的层次。
+//
+// ## 人体旁边（窄屏是下面）：两块状态板，每个肌群一条进度条
+//
+//   上板「大机群」：胸 / 背 / 腿      下板「小肌群」：其余评估组
+//
+// 桌面端人体在左、两块板在右（这一块现在长在健身主页里，卡片是整页宽，堆成一列
+// 会让人体两侧各空出三百像素）；窄屏仍是从上到下。
+//
+// 为什么把「一排小圆点 + 分数」换成进度条：圆点只回答「哪一档」，回答不了
+// 「离够还差多远」——20 分和 55 分都是同一个红点。进度条按练够分取长度
+// （0..100，满分即满），短红条和长红条一眼就分得开。
+//
+// 颜色不是「按分数插值」，而是**按状态档位取色**（见 HEAT_COLORS）：同一档永远
+// 同一个色相，于是颜色能被图例解释，也和身上那块肌肉的颜色对得上。
+// 合成规则（「腿」怎么来、为什么是组数加权而不是相加）写在 `src/data/muscleBoards.ts`。
 
 import { Image, Text, View } from "nsh";
-import { palette } from "../theme";
+import { palette, withAlpha } from "../theme";
+import { HEAT_STATUS_LABELS, buildMuscleBoards } from "../data/muscleBoards";
+import type { MuscleBoardRow } from "../data/muscleBoards";
 
 import baseFront from "../../assets/muscles/base-front.svg";
 import baseBack from "../../assets/muscles/base-back.svg";
@@ -53,6 +70,9 @@ export interface HeatGroupView {
   readonly level: number;
   readonly band: string;
   readonly sets: number;
+  readonly mev?: number | null;
+  readonly mav?: number | null;
+  readonly mrv?: number | null;
 }
 
 export interface BodyHeatmapProps {
@@ -62,7 +82,21 @@ export interface BodyHeatmapProps {
   readonly narrow?: boolean;
 }
 
-/** 与 `crates/training-score` 的 `heat_level_of` 同一套口径。 */
+/**
+ * 状态语义 → 色彩情绪。
+ *
+ * 索引就是热力档位（与 `crates/training-score` 的 `heat_level_of` 同一套口径），
+ * 颜色本身是给「情绪」挑的，不是给数值插值挑的：
+ *
+ *   0 未练   灰   —— 没有数据，不评价（也从不画在条子上，长度本来就是 0）
+ *   1 不足   红   —— 缺，要报警
+ *   2 基本够 橙   —— 就差一口气，催一下
+ *   3 足够   绿   —— 达成，可以安心
+ *   4 充分   墨绿 —— 满，饱和到底
+ *
+ * 红 → 橙 → 绿 → 墨绿同时是「暖 → 冷、飘 → 沉」的一条线：练得越多，颜色越沉、
+ * 越不需要看。人身上那块肌肉和条子用的是同一个下标，所以两处永远同色。
+ */
 const HEAT_COLORS: readonly string[] = [
   "#C7C7CC",
   "#E5484D",
@@ -70,8 +104,6 @@ const HEAT_COLORS: readonly string[] = [
   "#3F9142",
   "#1F6B33",
 ];
-
-const HEAT_LABELS: readonly string[] = ["未练", "不足", "基本够", "足够", "充分"];
 
 const GROUP_ORDER: readonly string[] = [
   "Chest",
@@ -166,28 +198,147 @@ function Figure(props: {
   );
 }
 
+/** NSH 的长度只接受数字或百分比字面量，百分比只能这样拼。 */
+function percent(value: number): `${number}%` {
+  return `${value}%` as `${number}%`;
+}
+
+function heatColor(level: number): string {
+  return HEAT_COLORS[Math.min(4, Math.max(0, level))] ?? HEAT_COLORS[0] ?? "#C7C7CC";
+}
+
+/**
+ * 条子长度：比例就是练够分（满分即满）。
+ *
+ * 有分就至少留 2%：1 分的条按比例只有 0.6px，会被圆角吃掉、看着像「没数据」。
+ * 未练仍是 0（空的轨道本身就是「这一周没动它」的准确画法）。
+ */
+function barRatio(row: MuscleBoardRow): number {
+  if (row.ratio <= 0) {
+    return 0;
+  }
+  return Math.max(0.02, Math.min(1, row.ratio));
+}
+
+/**
+ * 进度条的填充：同色相由浅到深。
+ *
+ * 6px 高的条子铺一块平色会显扁；渐变让满格的那一头颜色最重，
+ * 「练够了」在视觉上有个落点，而不是整条平均的一色。
+ */
+function barFill(tone: string): string {
+  return `linear-gradient(90deg, ${withAlpha(tone, 0.55)} 0%, ${tone} 100%)`;
+}
+
+/** 一个肌群：名称 + 状态词 + 分 / 进度条 / 组数。 */
+function Cell(props: { readonly row: MuscleBoardRow }) {
+  const c = palette();
+  const row = props.row;
+  return (
+    <View class="flex-col" style={{ gap: 4, minWidth: 0 }}>
+      <View class="flex-row items-baseline" style={{ gap: 5, minWidth: 0 }}>
+        <Text style={{ color: c.label1, fontSize: 12.5, fontWeight: "600" }}>{row.label}</Text>
+        {/* 状态词用中性色：橙 / 绿当正文在浅底上过不了对比度，颜色交给条子。 */}
+        <Text style={{ color: c.label3, fontSize: 10 }}>{row.status}</Text>
+        <View style={{ flex: 1 }} />
+        <Text
+          style={{
+            color: c.label1,
+            fontSize: 12.5,
+            fontWeight: "600",
+            fontVariant: ["tabular-nums"],
+          }}
+        >
+          {String(row.score)}
+        </Text>
+      </View>
+      <View
+        style={{
+          height: 6,
+          borderRadius: 3,
+          backgroundColor: c.fill4,
+          overflow: "hidden",
+        }}
+      >
+        <View
+          style={{
+            width: percent(barRatio(row) * 100),
+            height: 6,
+            borderRadius: 3,
+            backgroundImage: barFill(heatColor(row.level)),
+          }}
+        />
+      </View>
+      <Text class="truncate" style={{ color: c.label3, fontSize: 10 }}>
+        {row.caption}
+      </Text>
+    </View>
+  );
+}
+
+/**
+ * 一块状态板：标题行 + 网格。
+ *
+ * 用 CSS grid 而不是 flex-wrap：网格让同一行的条子等宽、左端对齐，长短可以直接
+ * 横着比；flex-wrap 的格子宽度由内容撑，条子起点参差，比长度就没意义了。
+ */
+function Board(props: {
+  readonly title: string;
+  readonly hint: string;
+  readonly rows: readonly MuscleBoardRow[];
+  readonly narrow: boolean;
+  readonly columns: string;
+}) {
+  const c = palette();
+  return (
+    <View
+      class="flex-col"
+      style={{
+        gap: 8,
+        padding: props.narrow ? 10 : 12,
+        borderRadius: 12,
+        backgroundColor: c.fill2,
+        boxShadow: `0 0 0 0.5px ${c.separator}`,
+      }}
+    >
+      <View class="flex-row items-baseline" style={{ gap: 6 }}>
+        <Text style={{ color: c.label1, fontSize: 12, fontWeight: "600" }}>{props.title}</Text>
+        <View style={{ flex: 1 }} />
+        <Text style={{ color: c.label3, fontSize: 10 }}>{props.hint}</Text>
+      </View>
+      <View
+        style={{
+          display: "grid",
+          gridTemplateColumns: props.columns,
+          columnGap: 12,
+          rowGap: 10,
+        }}
+      >
+        {props.rows.map((row) => (
+          <Cell row={row} />
+        ))}
+      </View>
+    </View>
+  );
+}
+
 export function BodyHeatmap(props: BodyHeatmapProps) {
   const c = palette();
   const narrow = props.narrow === true;
-  const width = narrow ? 84 : 108;
+  // 桌面端人体放大了：它现在占的是整页宽卡片的一半，还是 84 宽就成了一枚邮票。
+  const width = narrow ? 84 : 118;
+  // 两块板的数据在纯函数里拼（可被 node:test 直接测），这里只负责画。
+  const rows = buildMuscleBoards(props.groups);
 
-  return (
-    <View class="flex-col" style={{ gap: 10 }}>
-      <View class="flex-row items-baseline" style={{ gap: 8, flexWrap: "wrap" }}>
-        <Text style={{ color: c.label1, fontSize: 14, fontWeight: "600" }}>肌肉热力图</Text>
-        <View style={{ flex: 1 }} />
-        <Text style={{ color: c.label1, fontSize: 16, fontWeight: "600" }}>{props.average}</Text>
-        <Text style={{ color: c.label3, fontSize: 11 }}>分 · 10 群平均</Text>
-      </View>
-      <Text style={{ color: c.label2, fontSize: 12 }}>{props.summary}</Text>
-
-      <View class="flex-row" style={{ gap: narrow ? 14 : 22, justifyContent: "center" }}>
+  /** 人体 + 图例：颜色给方向，图例解释颜色。 */
+  const body = (
+    <View class="flex-col items-center" style={{ gap: 8 }}>
+      <View class="flex-row" style={{ gap: narrow ? 14 : 18, justifyContent: "center" }}>
         <Figure groups={props.groups} side="front" width={width} />
         <Figure groups={props.groups} side="back" width={width} />
       </View>
-
       <View class="flex-row" style={{ gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
-        {HEAT_LABELS.map((label, index) => (
+        {HEAT_STATUS_LABELS.map((label, index) => (
           <View class="flex-row items-center" style={{ gap: 3 }}>
             <View
               style={{
@@ -201,36 +352,56 @@ export function BodyHeatmap(props: BodyHeatmapProps) {
           </View>
         ))}
       </View>
+    </View>
+  );
 
-      {/* 颜色给方向，数字给依据：只给颜色看不出「差多少」。 */}
-      <View class="flex-row" style={{ gap: 6, flexWrap: "wrap" }}>
-        {props.groups.map((group) => (
-          <View
-            class="flex-row items-center"
-            style={{
-              gap: 4,
-              paddingLeft: 6,
-              paddingRight: 6,
-              paddingTop: 2,
-              paddingBottom: 2,
-              borderRadius: 8,
-              backgroundColor: c.fill2,
-            }}
-          >
-            <View
-              style={{
-                width: 6,
-                height: 6,
-                borderRadius: 3,
-                backgroundColor: HEAT_COLORS[Math.min(4, Math.max(0, group.level))],
-              }}
-            />
-            <Text style={{ color: c.label2, fontSize: 10 }}>
-              {group.label} {group.score}
-            </Text>
-          </View>
-        ))}
+  /**
+   * 两块状态板：上「大机群」，下「小肌群」。刻意做成两块独立的面，而不是一条长清单
+   * ——「胸 / 背 / 腿」和「其余肌群」是两种粒度，混在同一行里会被当成同一层。
+   */
+  const boards = (
+    <View class="flex-col" style={{ gap: 10, flex: 1, minWidth: 0 }}>
+      <Board
+        title="大机群"
+        hint="腿 = 臀 · 腿前 · 腿后 · 小腿"
+        rows={rows.big}
+        narrow={narrow}
+        columns={narrow ? "1fr" : "repeat(3, 1fr)"}
+      />
+      <Board
+        title="小肌群"
+        hint="组数 / 目标上限"
+        rows={rows.small}
+        narrow={narrow}
+        columns="1fr 1fr"
+      />
+    </View>
+  );
+
+  return (
+    <View class="flex-col" style={{ gap: 10 }}>
+      <View class="flex-row items-baseline" style={{ gap: 8, flexWrap: "wrap" }}>
+        <Text style={{ color: c.label1, fontSize: 14, fontWeight: "600" }}>肌肉热力图</Text>
+        <View style={{ flex: 1 }} />
+        <Text style={{ color: c.label1, fontSize: 16, fontWeight: "600" }}>{props.average}</Text>
+        <Text style={{ color: c.label3, fontSize: 11 }}>分 · 10 群平均</Text>
       </View>
+      <Text style={{ color: c.label2, fontSize: 12 }}>{props.summary}</Text>
+
+      {narrow ? (
+        // 窄屏：人体在上、状态板在下，各占整行。
+        <View class="flex-col" style={{ gap: 10 }}>
+          {body}
+          {boards}
+        </View>
+      ) : (
+        // 桌面：人体在左当锚点，状态板撑满右边。堆成一列的话，870 宽的卡片里
+        // 人体两侧会空出各三百像素的留白，一整屏只看得到两具小人。
+        <View class="flex-row" style={{ gap: 18, alignItems: "flex-start" }}>
+          {body}
+          {boards}
+        </View>
+      )}
     </View>
   );
 }

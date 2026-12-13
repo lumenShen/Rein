@@ -1,0 +1,32 @@
+[
+  {
+    "method": "PUT",
+    "url": "https://api.todayai.cn/v1/conversations/read-position",
+    "status": 200,
+    "len": 69
+  },
+  {
+    "method": "POST",
+    "url": "https://api.todayai.cn/v1/messages",
+    "status": 202,
+    "len": 845
+  },
+  {
+    "method": "GET",
+    "url": "https://api.todayai.cn/v1/conversations/messages?isMainChat=true&after=eyJ2IjoxLCJ0IjoxNzk3MTM4MDE4NDE2LCJpZCI6Im1zZ19hd18wYTYyOWNhOTM4MGRkYzA0MzY3ZTZiMGVjYjZjMTdjOThjMGYyYTg1MmJiNmVjNDhlMzJhMmY1MjQ5YWQ0Y2M2In0&limit=100",
+    "status": 200,
+    "len": 824
+  },
+  {
+    "method": "POST",
+    "url": "https://api.todayai.cn/v1/messages",
+    "status": 202,
+    "len": 836
+  },
+  {
+    "method": "GET",
+    "url": "https://api.todayai.cn/v1/conversations/messages?isMainChat=true&after=eyJ2IjoxLCJ0IjoxNzk3MTM4MjUxMTA2LCJpZCI6IjAxYTI2ZGM5LTdkNTctNzE5Mi1hOGY3LTk4MDU4MWIzNzhjMCJ9&limit=100",
+    "status": 200,
+    "len": 1712
+  }
+]

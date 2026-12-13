@@ -333,3 +333,67 @@ async fn only_sending_the_title_changes_nothing_else() {
     assert_eq!(item["source_plugin"], "rein.v2");
     assert_eq!(item["note"], "记得带护腕");
 }
+
+/// 详情插槽同样是 PATCH 字段：改标题不能把位置 / 附件 / 打卡 / 插件字段清空。
+///
+/// 这条用例必须跑在 SQLite 后端：内存后端没有投影表，读不到旧值，会退化成整体替换
+/// （见文件头注释）。
+#[tokio::test]
+async fn changing_the_title_keeps_the_detail_slots() {
+    let dir = TempDir::new("slots");
+    let state = sqlite_state(&dir);
+    let (status, body) = call(
+        &state,
+        "POST",
+        "/v1/agenda",
+        json!({
+            "title": "程序设计基础",
+            "start_at_utc": BASE_MS,
+            "end_at_utc": BASE_MS + HOUR_MS,
+            "source_plugin": "v2.campus",
+            "source_entity_id": "v2:campus:42:7",
+            "series_id": "v2:campus:42",
+            "location": "三教 304",
+            "attachments": [{
+                "id": "handout",
+                "name": "讲义.pdf",
+                "mime": "application/pdf",
+                "size_bytes": 2048,
+                "uri": "https://example.com/handout.pdf"
+            }],
+            "check_in": { "count": 1, "need": 3, "last_completed_at": BASE_MS },
+            "detail": {
+                "summary": "学期第 7 周",
+                "fields": [{ "key": "teacher", "label": "教师", "value": "王老师" }],
+                "links": [{ "label": "在课表里打开", "route": "/timetable/course/42" }]
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let item_id = body["item_id"].as_str().unwrap().to_owned();
+
+    let (status, body) = call(
+        &state,
+        "POST",
+        "/v1/agenda",
+        json!({ "item_id": item_id, "title": "程序设计基础（调课）" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let item = fetch(&state, &item_id).await;
+    assert_eq!(item["title"], "程序设计基础（调课）");
+    assert_eq!(item["location"], "三教 304", "位置被清空了：{item}");
+    assert_eq!(item["attachments"][0]["id"], "handout");
+    assert_eq!(item["attachments"][0]["size_bytes"], 2048);
+    assert_eq!(item["check_in"]["count"], 1);
+    assert_eq!(item["check_in"]["need"], 3);
+    assert_eq!(item["detail"]["summary"], "学期第 7 周");
+    assert_eq!(item["detail"]["fields"][0]["value"], "王老师");
+    assert_eq!(item["detail"]["links"][0]["route"], "/timetable/course/42");
+    // 系列标识也属于「没给就保留」的字段：丢了它，下一次投影会变成单次条目。
+    assert_eq!(item["series_id"], "v2:campus:42");
+    // 生效归属：课表投影是 `shared`。
+    assert_eq!(item["sync_mode"], "shared");
+}

@@ -1,0 +1,292 @@
+//! Android 原生 BLE 传输：通过 JNI 调用 `dev.rein.ble.BleHeartRateHelper`，
+//! 并将 `0x2A37` 通知字节直接送入 `crate::core::hrm::parse_measurement`。
+//!
+//! 暴露与 `ble.rs` 完全相同的 `Device`、`Transport`、`BleTransport` 接口，
+//! 因此 `nshm.rs` 在 Windows 与 Android 上完全共用同一份导出面。
+
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::Deserialize;
+
+use crate::core::hrm::parse_measurement;
+use crate::core::stats::Sample;
+
+/// 扫描到 / 已连接的心率设备。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Device {
+    pub id: String,
+    pub name: Option<String>,
+    pub sensor_location: Option<u8>,
+    pub rssi: Option<i16>,
+}
+
+/// 传输层接口（与 `ble.rs` 保持一致）。
+pub trait Transport {
+    fn scan(&self, timeout: Duration) -> Result<Vec<Device>, String>;
+    fn connect(&mut self, device_id: &str) -> Result<Device, String>;
+    fn disconnect(&mut self);
+    fn drain(&mut self) -> Vec<Sample>;
+    fn connected(&self) -> Option<&Device>;
+    fn battery(&self) -> Option<u8>;
+}
+
+static ANDROID_HR_QUEUE: OnceLock<Mutex<Vec<Sample>>> = OnceLock::new();
+
+fn sample_queue() -> &'static Mutex<Vec<Sample>> {
+    ANDROID_HR_QUEUE.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// Java `BleHeartRateHelper.nativeOnMeasurement(long atMs, byte[] payload)` 的 JNI 回调。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_rein_ble_BleHeartRateHelper_nativeOnMeasurement<'local>(
+    env: nsh::jni::JNIEnv<'local>,
+    _class: nsh::jni::objects::JClass<'local>,
+    at_ms: nsh::jni::sys::jlong,
+    payload: nsh::jni::objects::JByteArray<'local>,
+) {
+    let Ok(bytes) = env.convert_byte_array(payload) else {
+        return;
+    };
+    let Ok(measurement) = parse_measurement(&bytes) else {
+        return;
+    };
+    let timestamp = if at_ms > 0 { at_ms } else { now_ms() };
+    if let Ok(mut queue) = sample_queue().lock() {
+        queue.push(Sample::new(
+            timestamp,
+            measurement.bpm,
+            measurement.contact,
+            measurement.rr_ms,
+        ));
+    }
+}
+
+#[derive(Deserialize)]
+struct RawDevice {
+    id: String,
+    name: Option<String>,
+    sensor_location: Option<u8>,
+    rssi: Option<i16>,
+}
+
+#[derive(Deserialize)]
+struct RawError {
+    error: String,
+}
+
+fn check_ble_permissions(
+    env: &mut nsh::jni::JNIEnv<'_>,
+    app_context: &nsh::jni::objects::JObject<'_>,
+) -> Result<(), String> {
+    use nsh::jni::objects::JValue;
+
+    let sdk_int = env
+        .get_static_field("android/os/Build$VERSION", "SDK_INT", "I")
+        .and_then(|v| v.i())
+        .unwrap_or(31);
+
+    let required: &[&str] = if sdk_int >= 31 {
+        &[
+            "android.permission.BLUETOOTH_SCAN",
+            "android.permission.BLUETOOTH_CONNECT",
+        ]
+    } else {
+        &["android.permission.ACCESS_FINE_LOCATION"]
+    };
+
+    for perm in required {
+        let jperm = env
+            .new_string(*perm)
+            .map_err(|e| format!("权限字符串创建失败：{e}"))?;
+        let granted = env
+            .call_method(
+                app_context,
+                "checkSelfPermission",
+                "(Ljava/lang/String;)I",
+                &[JValue::Object(&jperm)],
+            )
+            .and_then(|v| v.i())
+            .map(|code| code == 0)
+            .unwrap_or(false);
+        if !granted {
+            return Err("需要蓝牙权限，请在系统设置中授予附近设备/蓝牙权限".to_owned());
+        }
+    }
+    Ok(())
+}
+
+/// Android BLE 传输实现。
+pub struct BleTransport {
+    device: Option<Device>,
+}
+
+impl BleTransport {
+    pub fn new() -> Result<Self, String> {
+        Ok(Self { device: None })
+    }
+}
+
+impl Transport for BleTransport {
+    fn scan(&self, timeout: Duration) -> Result<Vec<Device>, String> {
+        let timeout_ms = i32::try_from(timeout.as_millis().min(15_000)).unwrap_or(5_000);
+        let raw = nsh::with_env(|env| {
+            use nsh::jni::objects::{JObject, JString, JValue};
+
+            let android = ndk_context::android_context();
+            // SAFETY: ndk_context 由 NSH 在进程启动时初始化，生命周期覆盖进程。
+            let app_context = unsafe { JObject::from_raw(android.context().cast()) };
+            if let Err(msg) = check_ble_permissions(env, &app_context) {
+                return Ok(Err(msg));
+            }
+
+            let ret = env
+                .call_static_method(
+                    "dev/rein/ble/BleHeartRateHelper",
+                    "scan",
+                    "(Landroid/content/Context;I)Ljava/lang/String;",
+                    &[JValue::Object(&app_context), JValue::Int(timeout_ms)],
+                )?
+                .l()?;
+            let jstr = JString::from(ret);
+            let rust_str: String = env.get_string(&jstr)?.into();
+            Ok(Ok(rust_str))
+        })
+        .map_err(|error| format!("调用 Android 蓝牙扫描失败：{error}"))??;
+
+        if let Ok(err) = serde_json::from_str::<RawError>(&raw) {
+            return Err(err.error);
+        }
+        let rows: Vec<RawDevice> =
+            serde_json::from_str(&raw).map_err(|e| format!("解析扫描结果失败：{e}"))?;
+        Ok(rows
+            .into_iter()
+            .map(|row| Device {
+                id: row.id,
+                name: row.name,
+                sensor_location: row.sensor_location,
+                rssi: row.rssi,
+            })
+            .collect())
+    }
+
+    fn connect(&mut self, device_id: &str) -> Result<Device, String> {
+        self.disconnect();
+        let raw = nsh::with_env(|env| {
+            use nsh::jni::objects::{JObject, JString, JValue};
+
+            let android = ndk_context::android_context();
+            // SAFETY: ndk_context 由 NSH 在进程启动时初始化，生命周期覆盖进程。
+            let app_context = unsafe { JObject::from_raw(android.context().cast()) };
+            if let Err(msg) = check_ble_permissions(env, &app_context) {
+                return Ok(Err(msg));
+            }
+
+            let jid = env.new_string(device_id)?;
+            let ret = env
+                .call_static_method(
+                    "dev/rein/ble/BleHeartRateHelper",
+                    "connect",
+                    "(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;",
+                    &[JValue::Object(&app_context), JValue::Object(&jid)],
+                )?
+                .l()?;
+            let jstr = JString::from(ret);
+            let rust_str: String = env.get_string(&jstr)?.into();
+            Ok(Ok(rust_str))
+        })
+        .map_err(|error| format!("调用 Android 蓝牙连接失败：{error}"))??;
+
+        if let Ok(err) = serde_json::from_str::<RawError>(&raw) {
+            return Err(err.error);
+        }
+        let parsed: RawDevice =
+            serde_json::from_str(&raw).map_err(|e| format!("解析连接结果失败：{e}"))?;
+        let device = Device {
+            id: parsed.id,
+            name: parsed.name,
+            sensor_location: parsed.sensor_location,
+            rssi: parsed.rssi,
+        };
+        self.device = Some(device.clone());
+        Ok(device)
+    }
+
+    fn disconnect(&mut self) {
+        let _ = nsh::with_env(|env| {
+            let _ = env.call_static_method(
+                "dev/rein/ble/BleHeartRateHelper",
+                "disconnect",
+                "()V",
+                &[],
+            );
+            Ok(())
+        });
+        self.device = None;
+    }
+
+    fn drain(&mut self) -> Vec<Sample> {
+        match sample_queue().lock() {
+            Ok(mut samples) => std::mem::take(&mut *samples),
+            Err(poisoned) => {
+                let mut samples = poisoned.into_inner();
+                std::mem::take(&mut *samples)
+            }
+        }
+    }
+
+    fn connected(&self) -> Option<&Device> {
+        let still_connected = nsh::with_env(|env| {
+            let val = env
+                .call_static_method(
+                    "dev/rein/ble/BleHeartRateHelper",
+                    "isConnected",
+                    "()Z",
+                    &[],
+                )?
+                .z()?;
+            Ok(val)
+        })
+        .unwrap_or(false);
+        if still_connected {
+            self.device.as_ref()
+        } else {
+            None
+        }
+    }
+
+    fn battery(&self) -> Option<u8> {
+        let level = nsh::with_env(|env| {
+            let val = env
+                .call_static_method(
+                    "dev/rein/ble/BleHeartRateHelper",
+                    "battery",
+                    "()I",
+                    &[],
+                )?
+                .i()?;
+            Ok(val)
+        })
+        .unwrap_or(-1);
+        if (0..=100).contains(&level) {
+            Some(level as u8)
+        } else {
+            None
+        }
+    }
+}
+
+impl Drop for BleTransport {
+    fn drop(&mut self) {
+        self.disconnect();
+    }
+}
+
+/// 当前 UTC 毫秒。
+#[must_use]
+pub fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| i64::try_from(duration.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}

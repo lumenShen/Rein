@@ -43,6 +43,7 @@ const {
   loadSetupFor,
   formatRest,
   formatElapsed,
+  restPreview,
   DEFAULT_PREPARE_SECONDS,
   DEFAULT_REST_SECONDS,
   MIN_REST_SECONDS,
@@ -476,4 +477,50 @@ test("计时格式", () => {
   assert.equal(formatElapsed(0), "00:00");
   assert.equal(formatElapsed(65), "01:05");
   assert.equal(formatElapsed(3725), "1:02:05");
+});
+
+test("休息预览：同一动作往后看一组，重量沿用计划值", () => {
+  const state = createSession([
+    exercise({ sets: [defaultSet({ weightKg: 20 }), defaultSet({ weightKg: 22.5 })] }),
+  ]);
+  // 做完第 1 组 → 进入休息，指针还停在第 1 组。
+  const rest = sessionReducer(sessionReducer(state, { type: "startNow" }), { type: "completeSet" });
+  assert.equal(rest.phase, "rest");
+  assert.equal(rest.setIndex, 0);
+
+  const preview = restPreview(rest);
+  assert.ok(preview !== null);
+  assert.equal(preview.state, "next");
+  assert.equal(preview.nextExerciseName, "杠铃卧推");
+  assert.equal(preview.nextSetIndex, 1);
+  assert.equal(preview.nextSetCount, 2);
+  assert.equal(preview.nextWeightKg, 22.5);
+  assert.equal(preview.left, rest.restLeft);
+});
+
+test("休息预览：这一组做完就跨到下一个动作的第 1 组", () => {
+  const second = exercise({ id: "e2", name: "哑铃飞鸟", sets: [defaultSet({ weightKg: 8 })] });
+  const state = createSession([exercise({ sets: [defaultSet({ weightKg: 20 })] }), second]);
+  const rest = sessionReducer(sessionReducer(state, { type: "startNow" }), { type: "completeSet" });
+  const preview = restPreview(rest);
+  assert.ok(preview !== null);
+  assert.equal(preview.state, "next");
+  assert.equal(preview.nextExerciseName, "哑铃飞鸟");
+  assert.equal(preview.nextExerciseIndex, 1);
+  assert.equal(preview.nextSetIndex, 0);
+  assert.equal(preview.nextWeightKg, 8);
+});
+
+test("最后一组做完不插休息：机器直接结束，预览为空", () => {
+  // `completeSet` 在最后一场的最后一组上直接 `advance()`，所以这里根本没有 rest 相位。
+  // `restPreview` 里那个 "done" 分支只防一手：休息期间用户把后面的动作从编辑页删掉。
+  const state = createSession([exercise({ sets: [defaultSet({ weightKg: 20 })] })]);
+  const done = sessionReducer(sessionReducer(state, { type: "startNow" }), { type: "completeSet" });
+  assert.equal(done.phase, "done");
+  assert.equal(restPreview(done), null);
+});
+
+test("休息预览：不在休息就是 null", () => {
+  const state = createSession([exercise()]);
+  assert.equal(restPreview(state), null);
 });

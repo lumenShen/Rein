@@ -21,6 +21,16 @@ import { RoutesView } from "./src/routes";
 import { PeriodSwitch } from "./src/pages/agenda/PeriodSwitch";
 import { FITNESS_STATS_SCALES } from "./src/pages/FitnessStats";
 import { DemoPlaceholderPage } from "./src/pages/DemoPlaceholder";
+import { PluginSurfacePage } from "./src/pages/PluginSurfacePage";
+import type { PluginNotice } from "./src/pages/PluginsPage";
+import {
+  applyLocalPluginPatch,
+  defaultManagedPlugins,
+  filterAgendaItemsByPlugins,
+  installLocalPlugin,
+  pageIdForPluginRoute,
+  type ManagedPlugin,
+} from "./src/lib/plugins";
 import { createRouter } from "./src/router";
 import {
   detailPath,
@@ -77,6 +87,7 @@ import { closeGuard } from "./src/lib/closeGuard";
 import type { CloseLock, StopResult } from "./src/lib/closeGuard";
 import { CloseGuardDialog } from "./src/components/CloseGuardDialog";
 import { heartRateBridge } from "./src/host/ble";
+import { installNativeBleBridge } from "./src/host/bleNative";
 import { RunPage } from "./src/pages/RunPage";
 import type { RunPhase } from "./src/pages/RunPage";
 import { RunDetail } from "./src/pages/RunDetail";
@@ -114,17 +125,46 @@ import { EXERCISE_LIBRARY } from "./src/data/exercises";
 import type { DemoItem, DemoPlugin, DemoState, SettingsSyncFacts } from "./src/demo";
 import type { TimerCommand, TimerPlanView } from "./src/pages/TimerPage";
 import { toAgendaRows } from "./src/host/agendaSource";
-import { createHostApi, resolveHostConfig } from "./src/host/config";
-import type { MessageDto, MessagePartDto } from "./src/host/http";
+import {
+  createHostApi,
+  hasInjectedHostConfig,
+  resolveHostConfig,
+  setActiveHostConfig,
+} from "./src/host/config";
+import {
+  SERVER_PROFILES_STORAGE_KEY,
+  activeServerProfile,
+  defaultServerProfilesState,
+  parseServerProfiles,
+  profileToHostConfig,
+  removeServerProfile,
+  serializeServerProfiles,
+  upsertServerProfile,
+  validateProfileDraft,
+  type ServerProfileDraft,
+  type ServerProfilesState,
+} from "./src/host/serverProfiles";
+import { HttpHostApi } from "./src/host/http";
+import type {
+  ConversationRow,
+  DeviceDto,
+  MessageDto,
+  MessagePartDto,
+  ServerProbeResult,
+} from "./src/host/http";
+import type { SettingsNotice } from "./src/pages/SettingsPage";
 import type { HistHitView } from "./src/view";
-import type { AiModelBadge } from "./src/pages/AiPage";
+import type { AiModelBadge, AiPart } from "./src/pages/AiPage";
+import type { AiSettingsTab, ProviderFormDraft } from "./src/pages/AiSettingsPage";
 import type {
   ApprovalRequestView,
+  InstallPluginRequestDto,
   MemoriesResponse,
   ProvidersResponse,
+  ReflectResponse,
+  StandingApprovalsResponse,
 } from "./src/host/http";
 import { subscribeRun } from "./src/host/ws";
-import type { ConversationRow, DeviceDto, HttpHostApi } from "./src/host/http";
 import { BrowsePane } from "./src/pages/agenda/BrowseView";
 import type { BrowsePaneSource } from "./src/pages/agenda/BrowseView";
 import type { AgendaMonthMode, AgendaScale } from "./src/pages/AgendaPage";
@@ -217,18 +257,19 @@ const ensureAiConversation = async (api: HttpHostApi): Promise<string> => {
 let hostBootstrapped = false;
 
 /**
- * 连接配置里的账号 id（只读配置，不发请求）。
+ * 连接配置里的账号 id（只读当前生效配置，不发请求）。
  *
  * `insecure-dev` 下来自 `x-rein-account`；`ticket` 模式下壳不解码票据，因此是 `null`，
  * 界面显示「账号未知」——不编一个账号出来。
  */
-let configuredAccount: string | null | undefined;
 function configuredAccountId(): string | null {
-  if (configuredAccount === undefined) {
-    const api = createHostApi();
-    configuredAccount = api === null ? null : api.boundAccountId;
-  }
-  return configuredAccount;
+  const api = createHostApi();
+  return api === null ? null : api.boundAccountId;
+}
+
+function configuredDeviceId(): string | null {
+  const api = createHostApi();
+  return api === null ? null : api.boundDeviceId;
 }
 
 /**
@@ -292,6 +333,7 @@ function App() {
   // 已启用 nshm 时挂上真实定位/引擎；失败/无 dataDir 时 runBridge() 仍为 null，
   // 跑步页自动走回放（带「演示」角标）。
   installNativeRunBridge();
+  installNativeBleBridge();
 
 /** 动作名/英文名 → 动作库英文 target，懒建一次（1324 条，别每次重扫）。 */
 const TARGET_BY_NAME = new Map<string, string>();
@@ -401,6 +443,13 @@ const TARGET_BY_NAME = new Map<string, string>();
   // 真实日程单独放一个 signal：在异步回调里改 `DemoState` 不会触发重绘，
   // 而这个 signal 在渲染时被读取，更新它就会重跑读取它的表达式。
   const plugins = signal<readonly DemoPlugin[]>([]);
+  // 插件管理状态：连上服务端后由 GET /v1/plugins 填充；离线时用内置 5 插件兜底且仍可交互体验。
+  const managedPlugins = signal<readonly ManagedPlugin[]>(defaultManagedPlugins());
+  const pluginConfigPath = signal<string | undefined>(undefined);
+  const pluginBusy = signal(false);
+  const pluginNotice = signal<PluginNotice | null>(null);
+  const pluginInstallOpen = signal(false);
+  const pluginHostApiLog = signal<string>("");
   const agendaItems = signal<readonly demo.DemoItem[] | null>(null);
   // 与 `agendaItems` 同理：异步回调里改 `DemoState` 不触发重绘，所以 AI 消息单独放一个 signal。
   const aiMessages = signal<readonly DemoState["messages"][number][] | null>(null);
@@ -495,10 +544,21 @@ const TARGET_BY_NAME = new Map<string, string>();
   const aiApprovalBusy = signal(false);
   // 记忆：看得见才敢让它记。
   const aiMemories = signal<MemoriesResponse | null>(null);
+  const aiMemoriesError = signal<string | null>(null);
   const aiMemoryOpen = signal(false);
   const aiMemoryBusy = signal(false);
   const aiMemoryNotice = signal<string | null>(null);
+  const aiMemorySettingsNotice = signal<{ ok: boolean; text: string } | null>(null);
   const aiModelNotice = signal<{ ok: boolean; text: string } | null>(null);
+  // AI 控制中心分区、每日 Reflect、账号级自动放行。
+  const aiSettingsTab = signal<AiSettingsTab>("providers");
+  const aiReflectBusy = signal(false);
+  const aiReflectResult = signal<ReflectResponse | null>(null);
+  const aiReflectError = signal<string | null>(null);
+  const aiStanding = signal<StandingApprovalsResponse | null>(null);
+  const aiStandingError = signal<string | null>(null);
+  const aiStandingBusy = signal(false);
+  const aiStandingNotice = signal<{ ok: boolean; text: string } | null>(null);
   /** 上次查询的序号：用来丢弃"后发先至"的旧响应。 */
   let histQuerySeq = 0;
   // 设置页的真实数据：设备列表与三条流的游标。
@@ -508,6 +568,40 @@ const TARGET_BY_NAME = new Map<string, string>();
   const settingsDevicesError = signal(false);
   const settingsSync = signal<SettingsSyncFacts | null>(null);
   const settingsSyncError = signal(false);
+  const settingsSyncing = signal(false);
+  const settingsDeviceNotice = signal<SettingsNotice | null>(null);
+  const settingsRevokingDeviceId = signal<string | null>(null);
+  const settingsDataNotice = signal<SettingsNotice | null>(null);
+
+  // 服务器配置列表与实时探测状态（持久化在 Storage，支持热切换本机服或个人自托管服务器）。
+  const serverProfiles = signal<ServerProfilesState>(defaultServerProfilesState());
+  const serverProbe = signal<ServerProbeResult | null>(null);
+  const serverProbing = signal(false);
+  const serverSwitching = signal(false);
+  const serverNotice = signal<SettingsNotice | null>(null);
+
+  const persistServerProfiles = (next: ServerProfilesState) => {
+    serverProfiles.set(next);
+    const active = activeServerProfile(next);
+    setActiveHostConfig(profileToHostConfig(active));
+    void Storage.setItem(SERVER_PROFILES_STORAGE_KEY, serializeServerProfiles(next)).catch(
+      (error: unknown) => {
+        console.log(`保存服务器配置失败：${String(error)}`);
+      },
+    );
+  };
+
+  const probeServerUrl = async (baseUrl: string): Promise<ServerProbeResult> => {
+    serverProbing.set(true);
+    try {
+      const result = await HttpHostApi.probeServer(baseUrl);
+      serverProbe.set(result);
+      return result;
+    } finally {
+      serverProbing.set(false);
+    }
+  };
+
   const router = createRouter("/agenda");
   const historyVersion = signal(0);
   const clock = signal(new Date());
@@ -538,64 +632,99 @@ const TARGET_BY_NAME = new Map<string, string>();
    * 用户下次打开设置页就会重读。
    */
   const refreshSettings = async () => {
+    settingsSyncing.set(true);
+    try {
+      const api = createHostApi();
+      if (!api) {
+        settingsDevices.set(null);
+        settingsDevicesError.set(true);
+        settingsSync.set(null);
+        settingsSyncError.set(true);
+        return;
+      }
+
+      // 同步探测当前服务器存活与协议自述（不阻塞主流程）
+      void probeServerUrl(api.baseUrlValue);
+
+      // 设备列表：失败必须与「空列表」分开——空列表是「这个账号还没有配对过设备」，
+      // 读取失败是「不知道有没有」。后者不能显示成前者。
+      try {
+        const list = await api.listDevices();
+        settingsDevices.set(list.devices);
+        settingsDevicesError.set(false);
+      } catch (error) {
+        settingsDevices.set(null);
+        settingsDevicesError.set(true);
+        console.log(`读取设备列表失败：${String(error)}`);
+      }
+
+      // 三条流各自独立读取：某一条读不到只把该行置为未知（界面显示 —），
+      // 不把其它行一起抹成 0，也不把「读不到」说成 0。
+      const agendaCursor = await api
+        .listAgenda()
+        .then((snapshot) => snapshot.cursor)
+        .catch(() => null);
+      const conversations = await api
+        .listConversations(20)
+        .then((list) => list.conversations)
+        .catch(() => null);
+      const latest = conversations?.[0] ?? null;
+      let conversationCursor: number | null = null;
+      let conversationCursorExact = true;
+      if (latest) {
+        try {
+          const page = await readConversationCursor(api, latest.conversation_id);
+          conversationCursor = page.value;
+          conversationCursorExact = page.exact;
+        } catch {
+          // 会话存在但读不到游标：这一行显示 —，不影响另外两行。
+          conversationCursor = null;
+        }
+      }
+      const timerRevision = await api
+        .getTimer()
+        .then((snapshot) => snapshot.revision)
+        .catch(() => null);
+      settingsSync.set({
+        agendaCursor,
+        conversationId: latest?.conversation_id ?? null,
+        conversationsFailed: conversations === null,
+        conversationCursor,
+        conversationCursorExact,
+        timerRevision,
+      });
+      // 三行全部没读到才算整体失败；只要有一行有值，界面就该显示那一行。
+      settingsSyncError.set(agendaCursor === null && conversations === null && timerRevision === null);
+    } finally {
+      settingsSyncing.set(false);
+    }
+  };
+
+  const revokeDeviceAction = async (deviceId: string) => {
     const api = createHostApi();
     if (!api) {
-      settingsDevices.set(null);
-      settingsDevicesError.set(true);
-      settingsSync.set(null);
-      settingsSyncError.set(true);
+      settingsDeviceNotice.set({ ok: false, text: "当前未连接宿主，无法撤销设备" });
       return;
     }
-
-    // 设备列表：失败必须与「空列表」分开——空列表是「这个账号还没有配对过设备」，
-    // 读取失败是「不知道有没有」。后者不能显示成前者。
+    settingsRevokingDeviceId.set(deviceId);
+    settingsDeviceNotice.set(null);
     try {
-      const list = await api.listDevices();
-      settingsDevices.set(list.devices);
-      settingsDevicesError.set(false);
+      const result = await api.revokeDevice(deviceId);
+      settingsDeviceNotice.set({
+        ok: true,
+        text: result.already
+          ? `设备 ${demo.shortId(deviceId)} 此前已处于撤销状态`
+          : `已撤销设备 ${demo.shortId(deviceId)}（新连接将被拒绝）`,
+      });
+      await refreshSettings();
     } catch (error) {
-      settingsDevices.set(null);
-      settingsDevicesError.set(true);
-      console.log(`读取设备列表失败：${String(error)}`);
+      settingsDeviceNotice.set({
+        ok: false,
+        text: `撤销设备失败：${String(error)}`,
+      });
+    } finally {
+      settingsRevokingDeviceId.set(null);
     }
-
-    // 三条流各自独立读取：某一条读不到只把该行置为未知（界面显示 —），
-    // 不把其它行一起抹成 0，也不把「读不到」说成 0。
-    const agendaCursor = await api
-      .listAgenda()
-      .then((snapshot) => snapshot.cursor)
-      .catch(() => null);
-    const conversations = await api
-      .listConversations(20)
-      .then((list) => list.conversations)
-      .catch(() => null);
-    const latest = conversations?.[0] ?? null;
-    let conversationCursor: number | null = null;
-    let conversationCursorExact = true;
-    if (latest) {
-      try {
-        const page = await readConversationCursor(api, latest.conversation_id);
-        conversationCursor = page.value;
-        conversationCursorExact = page.exact;
-      } catch {
-        // 会话存在但读不到游标：这一行显示 —，不影响另外两行。
-        conversationCursor = null;
-      }
-    }
-    const timerRevision = await api
-      .getTimer()
-      .then((snapshot) => snapshot.revision)
-      .catch(() => null);
-    settingsSync.set({
-      agendaCursor,
-      conversationId: latest?.conversation_id ?? null,
-      conversationsFailed: conversations === null,
-      conversationCursor,
-      conversationCursorExact,
-      timerRevision,
-    });
-    // 三行全部没读到才算整体失败；只要有一行有值，界面就该显示那一行。
-    settingsSyncError.set(agendaCursor === null && conversations === null && timerRevision === null);
   };
 
   /**
@@ -647,84 +776,152 @@ const TARGET_BY_NAME = new Map<string, string>();
   // - 失败静默保留演示数据：`nsh test` 的宿主没有网络栈，壳必须仍然可渲染；
   // - 真实数据为空时不替换：空数组会让日程页变成空白，而演示数据至少能说明布局。
   const hostConnected = signal(false);
+
+  const connectWithCurrentHost = async (options: {
+    readonly retries: number;
+    readonly isSwitch: boolean;
+  }): Promise<boolean> => {
+    const api = createHostApi();
+    if (!api) {
+      hostConnected.set(false);
+      if (options.isSwitch) {
+        serverNotice.set({ ok: false, text: "服务器配置无效，请检查地址与认证信息" });
+      }
+      return false;
+    }
+    if (options.isSwitch) {
+      serverSwitching.set(true);
+      serverNotice.set(null);
+      aiConversation = null;
+    }
+    try {
+      let rows: Awaited<ReturnType<typeof fetchAllAgendaRows>> = [];
+      let lastError: unknown = null;
+      const maxAttempts = Math.max(1, options.retries);
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        try {
+          rows = await fetchAllAgendaRows(api);
+          lastError = null;
+          break;
+        } catch (error) {
+          lastError = error;
+          if (attempt + 1 < maxAttempts) {
+            await new Promise((resolve) => setTimeout(resolve, 400));
+          }
+        }
+      }
+      if (lastError !== null) {
+        throw lastError;
+      }
+      if (rows.length > 0 || options.isSwitch) {
+        setAgendaRows(rows);
+      }
+      hostConnected.set(true);
+      void loadHeatmap();
+      try {
+        focusRecords.set(await loadFocusRecords(api));
+      } catch {
+        console.log("专注记录读取失败：今天按「没有记录」显示");
+      }
+      try {
+        focusPlan.set(await loadFocusPlan(api));
+      } catch {
+        console.log("专注计划读取失败：这一次不显示计划预览");
+      }
+      void refreshSettings();
+      void refreshPlugins();
+      try {
+        const list = await api.listConversations(20);
+        aiConversations.set(list.conversations);
+        const latest = list.conversations[0];
+        if (latest) {
+          aiConversation = latest.conversation_id;
+          const page = await api.listMessages(latest.conversation_id, 0, 200);
+          aiMessages.set(page.messages.map(toAiMessage));
+        } else {
+          aiMessages.set([]);
+        }
+      } catch {
+        // 历史恢复失败不算「宿主未连接」：日程已经读到了，AI 历史是加分项。
+      }
+      if (options.isSwitch) {
+        const active = activeServerProfile(serverProfiles());
+        serverNotice.set({
+          ok: true,
+          text: `已连接到「${active.name}」（${active.baseUrl}），数据已刷新`,
+        });
+      }
+      return true;
+    } catch (error) {
+      if (options.isSwitch) {
+        hostConnected.set(false);
+        settingsDevices.set(null);
+        settingsDevicesError.set(true);
+        settingsSync.set(null);
+        settingsSyncError.set(true);
+        void probeServerUrl(api.baseUrlValue);
+        serverNotice.set({
+          ok: false,
+          text: `连接失败（${api.baseUrlValue}）：${String(error)}`,
+        });
+      } else {
+        console.log(`宿主未连接：${String(error)}`);
+      }
+      return false;
+    } finally {
+      if (options.isSwitch) {
+        serverSwitching.set(false);
+      }
+    }
+  };
+
+  const selectServerProfile = async (profileId: string) => {
+    const current = serverProfiles();
+    if (!current.profiles.some((p) => p.id === profileId)) return;
+    persistServerProfiles({ ...current, activeId: profileId });
+    await connectWithCurrentHost({ retries: 1, isSwitch: true });
+  };
+
+  const saveServerProfile = async (draft: ServerProfileDraft): Promise<boolean> => {
+    const current = serverProfiles();
+    const existing = draft.id ? current.profiles.find((p) => p.id === draft.id) : undefined;
+    const checked = validateProfileDraft(draft, existing);
+    if (!checked.ok) {
+      serverNotice.set({ ok: false, text: checked.error });
+      return false;
+    }
+    const next = upsertServerProfile(current, checked.profile, true);
+    persistServerProfiles(next);
+    await connectWithCurrentHost({ retries: 1, isSwitch: true });
+    return true;
+  };
+
+  const deleteServerProfile = (profileId: string) => {
+    const current = serverProfiles();
+    const wasActive = current.activeId === profileId;
+    const next = removeServerProfile(current, profileId);
+    persistServerProfiles(next);
+    serverNotice.set({ ok: true, text: "已删除该服务器配置" });
+    if (wasActive) {
+      void connectWithCurrentHost({ retries: 1, isSwitch: true });
+    }
+  };
+
   const connectHost = () => {
     if (hostBootstrapped) {
       return;
     }
     hostBootstrapped = true;
-    const api = createHostApi();
-    if (!api) {
-      return;
-    }
     void (async () => {
       try {
-        // 启动竞态：窗口创建与宿主 HTTP 就绪不是同一时刻。只试一次的话，
-        // 第一次请求失败就永久停在演示数据上（`hostBootstrapped` 只跑一次）。
-        // 真实 516 条的库上就是这么撞上的：服务端在跑，界面却是「喝水 8 杯」。
-        let rows: Awaited<ReturnType<typeof fetchAllAgendaRows>> = [];
-        let lastError: unknown = null;
-        for (let attempt = 0; attempt < 4; attempt += 1) {
-          try {
-            rows = await fetchAllAgendaRows(api);
-            lastError = null;
-            break;
-          } catch (error) {
-            lastError = error;
-            await new Promise((resolve) => setTimeout(resolve, 400));
-          }
-        }
-        if (lastError !== null) {
-          throw lastError;
-        }
-        if (rows.length > 0) {
-          setAgendaRows(rows);
-        }
-        hostConnected.set(true);
-        // 热力图要等日程到位才有历史可算。失败了不影响主流程（下次进健身页再试）。
-        void loadHeatmap();
-        // 记录读失败不影响「已连接」：番茄钟页显示空态即可，绝不能退回演示数据。
-        try {
-          focusRecords.set(await loadFocusRecords(api));
-        } catch {
-          console.log("专注记录读取失败：今天按「没有记录」显示");
-        }
-        // 计划预览同理：读不到就不显示计划条，不拿本地时钟估一个数字出来。
-        try {
-          focusPlan.set(await loadFocusPlan(api));
-        } catch {
-          console.log("专注计划读取失败：这一次不显示计划预览");
-        }
-        // 侧栏底部的「已登录 · N 台设备」在用户打开设置页之前就要显示，
-        // 所以连上之后就顺手读一次设置页的数据（只读一次，不轮询）。
-        void refreshSettings();
-        // 顺手恢复最近的对话历史。
-        //
-        // 没有独立的会话列表界面，所以这里取最近一条会话把消息读回来：
-        // 否则每次启动 AI 页都是空的，用户会以为之前的对话丢了。
-        // 会话列表本身的 UI 仍缺（见 docs/verification 第 14 节）。
-        try {
-          const list = await api.listConversations(20);
-          aiConversations.set(list.conversations);
-          const latest = list.conversations[0];
-          if (latest) {
-            aiConversation = latest.conversation_id;
-            const page = await api.listMessages(latest.conversation_id, 0, 200);
-            // 即使为空也要写入 `[]`：留 `null` 会让 AI 页落回演示数据（demo.tsx），
-            // 用户第一次打开会看到一堆"训练完有点累"之类的假对话，以为是自己说过的。
-            // 空态由 AiPage 自己渲染（"还没有消息。直接在下面说一句。"）。
-            aiMessages.set(page.messages.map(toAiMessage));
-          } else {
-            // 一个会话都没有：同样要显式清空，否则默认演示消息会顶上来。
-            aiMessages.set([]);
-          }
-        } catch {
-          // 历史恢复失败不算「宿主未连接」：日程已经读到了，AI 历史是加分项。
-        }
+        const raw = await Storage.getItem(SERVER_PROFILES_STORAGE_KEY);
+        const restored = parseServerProfiles(raw);
+        serverProfiles.set(restored);
+        setActiveHostConfig(profileToHostConfig(activeServerProfile(restored)));
       } catch {
-        // 保留演示数据；连接状态留在 hostLog 里供排查。
-        // 诊断信息走 console：它在窗口里不可见，但 `nsh run -v` 能在 dev 日志里看到。
-        console.log(`宿主未连接：${api === null ? "配置非法" : "请求失败"}`);
+        // Storage 不可用时沿用默认本机配置
       }
+      await connectWithCurrentHost({ retries: 4, isSwitch: false });
     })();
   };
 
@@ -763,7 +960,8 @@ const TARGET_BY_NAME = new Map<string, string>();
               page === "fitness" ||
               page === "fitness-stats" ||
               page === "nutrition" ||
-              page === "timer"))
+              page === "timer" ||
+              page.startsWith("plugin:")))
             ? "content"
             : "list",
         query: "",
@@ -896,20 +1094,59 @@ const TARGET_BY_NAME = new Map<string, string>();
     return started === null ? null : Math.max(0, clock().getTime() - started);
   };
 
+  const refreshAiProviders = () => {
+    const api = createHostApi();
+    if (!api) return;
+    void api
+      .getProviders()
+      .then((view) => {
+        aiProviders.set(view);
+        aiModelError.set(null);
+      })
+      .catch((error: unknown) => {
+        aiModelError.set(String(error).slice(0, 160));
+      });
+  };
+
+  const refreshAiStanding = () => {
+    const api = createHostApi();
+    if (!api) return;
+    void api
+      .listStandingApprovals()
+      .then((view) => {
+        aiStanding.set(view);
+        aiStandingError.set(null);
+      })
+      .catch((error: unknown) => {
+        aiStandingError.set(String(error).slice(0, 160));
+      });
+  };
+
   /* 读回界面偏好：空档缓冲是「记住了就用」的（旧版同样记在本地）。 */
-  /* 记忆：进 AI 页或展开面板时读一次；删除后就地刷新 */
+  /* 记忆：进 AI 页、AI 控制中心或展开面板时读一次；写入/删除后就地刷新 */
   effect(() => {
     const open = aiMemoryOpen();
-    const onAiPage = state().page === "ai";
-    if (!open && !onAiPage) return;
+    const page = state().page;
+    const onAiSurface = page === "ai" || page === "ai-settings";
+    if (!open && !onAiSurface) return;
     const api = createHostApi();
     if (!api) return;
     void api
       .listMemories()
-      .then((view) => aiMemories.set(view))
-      .catch(() => {
-        // 读不到就保留上一次的视图：显示"上次已知的"比显示"未知"有用。
+      .then((view) => {
+        aiMemories.set(view);
+        aiMemoriesError.set(null);
+      })
+      .catch((error: unknown) => {
+        // 读不到就保留上一次的视图，并记录原因供控制中心展示。
+        aiMemoriesError.set(String(error).slice(0, 160));
       });
+  });
+
+  /* 自动放行规则与工具清单：进 AI 控制中心时拉取 */
+  effect(() => {
+    if (state().page !== "ai-settings") return;
+    refreshAiStanding();
   });
 
   /* 审批轮询：有活跃 Run 时每秒问一次"有没有步骤等我点头" */
@@ -938,23 +1175,13 @@ const TARGET_BY_NAME = new Map<string, string>();
     return () => clearInterval(timer);
   });
 
-  /* 模型服务商：进 AI 页、或每次展开详情时重新读一次（服务端每次请求都会重读环境） */
+  /* 模型服务商：进 AI 页、AI 控制中心或每次展开详情时重新读一次（服务端每次请求都会重读环境） */
   effect(() => {
     const open = aiModelPanelOpen();
-    const onAiPage = state().page === "ai";
-    if (!open && !onAiPage) return;
-    const api = createHostApi();
-    if (!api) return;
-    void api
-      .getProviders()
-      .then((view) => {
-        aiProviders.set(view);
-        aiModelError.set(null);
-      })
-      .catch((error: unknown) => {
-        // 读不到就保持旧值；但如果连旧值都没有，必须把原因说出来。
-        aiModelError.set(String(error).slice(0, 120));
-      });
+    const page = state().page;
+    const onAiSurface = page === "ai" || page === "ai-settings";
+    if (!open && !onAiSurface) return;
+    refreshAiProviders();
   });
 
   /* 历史搜索：输入变化后防抖 250ms 再请求，并用序号丢弃过期响应 */
@@ -1087,6 +1314,10 @@ const TARGET_BY_NAME = new Map<string, string>();
 
   const backToList = () => {
     const page = state().page;
+    if (page === "ai-settings") {
+      navigate("ai");
+      return;
+    }
     const previous = router.entries[router.index - 1];
     if (previous && pageForRoute(previous) === page && !routeHasDetail(previous)) router.back();
     // 统计页的根屏是内容页（窄屏直接给统计）：返回键把人送到历史训练清单，
@@ -1094,6 +1325,115 @@ const TARGET_BY_NAME = new Map<string, string>();
     else if (narrow() && page === "fitness-stats") {
       update((s) => ({ ...s, pane: "list", moreOpen: false }));
     } else router.replace(rootPath(page));
+  };
+
+  const openAiSettings = (tab: AiSettingsTab) => {
+    aiSettingsTab.set(tab);
+    aiModelPanelOpen.set(false);
+    aiMemoryOpen.set(false);
+    navigate("ai-settings");
+  };
+
+  const saveAiProvider = async (draft: ProviderFormDraft): Promise<boolean> => {
+    const api = createHostApi();
+    if (!api) return false;
+    aiModelBusy.set(true);
+    try {
+      const view = await api.upsertProvider(draft);
+      aiProviders.set(view);
+      aiModelError.set(null);
+      aiModelNotice.set({ ok: true, text: `已保存服务商「${draft.name || draft.id}」` });
+      return true;
+    } catch (error: unknown) {
+      aiModelNotice.set({ ok: false, text: String(error) });
+      return false;
+    } finally {
+      aiModelBusy.set(false);
+    }
+  };
+
+  const deleteAiProvider = (providerId: string) => {
+    const api = createHostApi();
+    if (!api) return;
+    aiModelBusy.set(true);
+    void api
+      .deleteProvider(providerId)
+      .then((view) => {
+        aiProviders.set(view);
+        aiModelNotice.set({ ok: true, text: `已删除服务商 ${providerId}` });
+      })
+      .catch((error: unknown) => {
+        aiModelNotice.set({ ok: false, text: String(error) });
+      })
+      .finally(() => aiModelBusy.set(false));
+  };
+
+  const createAiMemory = async (content: string): Promise<boolean> => {
+    const api = createHostApi();
+    if (!api) return false;
+    aiMemoryBusy.set(true);
+    try {
+      await api.createMemory(content);
+      const view = await api.listMemories();
+      aiMemories.set(view);
+      aiMemoryNotice.set(null);
+      aiMemorySettingsNotice.set({ ok: true, text: "已记住这条事实" });
+      return true;
+    } catch (error: unknown) {
+      const msg = `保存失败：${String(error)}`;
+      aiMemoryNotice.set(msg);
+      aiMemorySettingsNotice.set({ ok: false, text: msg });
+      return false;
+    } finally {
+      aiMemoryBusy.set(false);
+    }
+  };
+
+  const runAiReflect = (force: boolean) => {
+    const api = createHostApi();
+    if (!api) return;
+    aiReflectBusy.set(true);
+    aiReflectError.set(null);
+    void api
+      .runReflect(force)
+      .then(async (result) => {
+        aiReflectResult.set(result);
+        const summary = result.already_ran_today
+          ? `今天已经总结过（写入 ${result.written ?? 0} 条）`
+          : result.material_count === 0
+            ? "今天暂无可总结的对话素材"
+            : `已扫描 ${result.material_count} 条素材，写入 ${result.memory_ids.length} 条记忆`;
+        aiMemoryNotice.set(summary);
+        try {
+          const view = await api.listMemories();
+          aiMemories.set(view);
+        } catch {
+          // 列表刷新失败不覆盖 reflect 成功结果。
+        }
+      })
+      .catch((error: unknown) => {
+        const msg = String(error);
+        aiReflectError.set(msg);
+        aiMemoryNotice.set(`总结失败：${msg}`);
+      })
+      .finally(() => aiReflectBusy.set(false));
+  };
+
+  const revokeAiStanding = (toolName: string) => {
+    const api = createHostApi();
+    if (!api) return;
+    aiStandingBusy.set(true);
+    void api
+      .revokeStandingApproval(toolName)
+      .then(() => api.listStandingApprovals())
+      .then((view) => {
+        aiStanding.set(view);
+        aiStandingNotice.set({ ok: true, text: `已撤销「${toolName}」的自动放行，下次调用将重新询问` });
+      })
+      .catch((error: unknown) => {
+        aiStandingNotice.set({ ok: false, text: `撤销失败：${String(error)}` });
+      })
+      .finally(() => aiStandingBusy.set(false));
   };
 
   // AI 回复走服务端 Run。**实时通道是 WebSocket**（`src/host/ws.ts`）。
@@ -1110,6 +1450,8 @@ const TARGET_BY_NAME = new Map<string, string>();
     runId: string,
     onChunk: (chunk: string) => void,
     onReplace: (text: string) => void,
+    onStepStarted: (step: { title: string; tool: string }) => void,
+    onStepCompleted: (step: { tool: string; ok: boolean; summary: string }) => void,
   ): Promise<{ status: "completed" | "interrupted"; text: string | null; reason: string | null }> => {
     try {
       return await new Promise((resolve, reject) => {
@@ -1117,6 +1459,8 @@ const TARGET_BY_NAME = new Map<string, string>();
         subscribeRun(resolveHostConfig(), runId, {
           onDelta: onChunk,
           onSnapshot: onReplace,
+          onStepStarted,
+          onStepCompleted,
           onEnded: (status, text, reason) => {
             settled = true;
             resolve({ status, text, reason });
@@ -1131,7 +1475,7 @@ const TARGET_BY_NAME = new Map<string, string>();
     } catch {
       // WS 不可用（被能力表拦、握手失败、重连 3 次仍不通）→ 降级轮询。
       // 不再重试 WS：ws.ts 内部已经重连过，再等只会让用户看着转圈。
-      return pollRun(api, runId, onChunk);
+      return pollRun(api, runId, onChunk, onStepStarted, onStepCompleted);
     }
   };
 
@@ -1140,6 +1484,8 @@ const TARGET_BY_NAME = new Map<string, string>();
     api: HttpHostApi,
     runId: string,
     onChunk: (chunk: string) => void,
+    onStepStarted: (step: { title: string; tool: string }) => void,
+    onStepCompleted: (step: { tool: string; ok: boolean; summary: string }) => void,
   ): Promise<{ status: "completed" | "interrupted"; text: string | null; reason: string | null }> => {
     const idleLimitMs = 120_000;
     let cursor = 0;
@@ -1151,9 +1497,26 @@ const TARGET_BY_NAME = new Map<string, string>();
       for (const event of page.events) {
         lastEventAt = Date.now();
         const payload = event.payload as
-          | { text?: unknown; text_append?: unknown; reason?: unknown }
+          | {
+              text?: unknown;
+              text_append?: unknown;
+              reason?: unknown;
+              title?: unknown;
+              tool?: unknown;
+              ok?: unknown;
+              summary?: unknown;
+            }
           | null;
-        if (event.kind === "run.delta") {
+        if (event.kind === "step.started") {
+          const tool = typeof payload?.tool === "string" ? payload.tool : "";
+          const title = typeof payload?.title === "string" ? payload.title : tool;
+          if (tool.length > 0 || title.length > 0) onStepStarted({ title, tool });
+        } else if (event.kind === "step.completed") {
+          const tool = typeof payload?.tool === "string" ? payload.tool : "";
+          const ok = payload?.ok === true;
+          const summary = typeof payload?.summary === "string" ? payload.summary : "";
+          if (tool.length > 0) onStepCompleted({ tool, ok, summary });
+        } else if (event.kind === "run.delta") {
           const chunk = payload?.text_append ?? payload?.text;
           if (typeof chunk === "string" && chunk.length > 0) {
             text += chunk;
@@ -1182,18 +1545,58 @@ const TARGET_BY_NAME = new Map<string, string>();
     if (!current) return;
     aiMessages.set(current.map((message) => (message.id === id ? patch(message) : message)));
   };
+  const syncTextInParts = (parts: readonly AiPart[] | undefined, nextText: string): readonly AiPart[] | undefined => {
+    if (!parts || parts.length === 0) return undefined;
+    const last = parts[parts.length - 1];
+    if (last.kind === "text") {
+      return [...parts.slice(0, -1), { kind: "text", text: nextText }];
+    }
+    return nextText.length > 0 ? [...parts, { kind: "text", text: nextText }] : parts;
+  };
+  const appendAiStepStarted = (id: string, step: { title: string; tool: string }) =>
+    patchAiMessage(id, (m) => {
+      const base: AiPart[] = m.parts ? [...m.parts] : m.text ? [{ kind: "text", text: m.text }] : [];
+      base.push({ kind: "step", title: step.title, tool: step.tool, status: "running" });
+      return { ...m, parts: base };
+    });
+  const completeAiStep = (id: string, step: { tool: string; ok: boolean; summary: string }) =>
+    patchAiMessage(id, (m) => {
+      const base: AiPart[] = m.parts ? [...m.parts] : [];
+      // 从后往前找到最近一条同名 running 步骤更新状态。
+      for (let i = base.length - 1; i >= 0; i -= 1) {
+        const part = base[i];
+        if (part.kind === "step" && part.tool === step.tool && part.status === "running") {
+          base[i] = { ...part, status: step.ok ? "completed" : "failed" };
+          return { ...m, parts: base };
+        }
+      }
+      base.push({
+        kind: "step",
+        title: step.summary || step.tool,
+        tool: step.tool,
+        status: step.ok ? "completed" : "failed",
+      });
+      return { ...m, parts: base };
+    });
   const appendAiText = (id: string, chunk: string) =>
-    patchAiMessage(id, (m) => ({ ...m, text: m.text + chunk }));
+    patchAiMessage(id, (m) => {
+      const nextText = m.text + chunk;
+      return { ...m, text: nextText, parts: syncTextInParts(m.parts, nextText) };
+    });
   const replaceAiText = (id: string, text: string) =>
-    patchAiMessage(id, (m) => ({ ...m, text }));
+    patchAiMessage(id, (m) => ({ ...m, text, parts: syncTextInParts(m.parts, text) }));
   // 收尾：`stopped` 为真时显示「已停止」，`text` 为 null 表示保留已生成的正文。
   const endAiMessage = (id: string, text: string | null, stopped: boolean) =>
-    patchAiMessage(id, (m) => ({
-      ...m,
-      text: text ?? m.text,
-      streaming: false,
-      stopped,
-    }));
+    patchAiMessage(id, (m) => {
+      const finalText = text ?? m.text;
+      return {
+        ...m,
+        text: finalText,
+        parts: syncTextInParts(m.parts, finalText),
+        streaming: false,
+        stopped,
+      };
+    });
 
   const send = async () => {
     const text = state().composer.trim();
@@ -1239,6 +1642,8 @@ const TARGET_BY_NAME = new Map<string, string>();
         created.run_id,
         (chunk) => appendAiText(assistantId, chunk),
         (full) => replaceAiText(assistantId, full),
+        (step) => appendAiStepStarted(assistantId, step),
+        (step) => completeAiStep(assistantId, step),
       );
       // 终态：完成时用服务端的权威全文覆盖（它可能包含 delta 之外的收尾内容）；
       // 中断时保留已生成的部分并标「已停止」——但不追加任何解释性文字，
@@ -2111,21 +2516,77 @@ const TARGET_BY_NAME = new Map<string, string>();
     heartStatus.set(heartRecorder.status());
   };
 
-  /** 开场时开始记录；没有桥接层就只刷新状态（界面显示「未接入」）。 */
+  /** 开场时自动续接心率：若设备已连接则直接开记；未连接时不阻塞开场，留给用户手动点「连接心率带」。 */
   const beginHeartRate = () => {
     heartSummary.set(null);
     heartSamples.set([]);
     heartBpm.set(null);
-    heartStatus.set(heartRecorder.status());
+    const current = heartRecorder.status();
+    heartStatus.set(current);
     if (!heartRecorder.available || heartRecorder.recording) {
       return;
     }
+    if (current.bridge.device === null || current.bridge.device === undefined) {
+      return;
+    }
     void heartRecorder
-      .start()
+      .start(current.bridge.device)
       .then(() => syncHeartState([]))
       .catch((error: unknown) => {
         console.log(`心率连接失败：${String(error)}`);
         heartStatus.set(heartRecorder.status());
+      });
+  };
+
+  /** 用户点击「连接心率带」：先扫描 4 秒标准心率服务（0x180D），连接信号最强的设备并开始记录。 */
+  const connectHeartRate = () => {
+    const bridge = heartRateBridge();
+    if (bridge === null || heartRecorder.recording) {
+      heartStatus.set(heartRecorder.status());
+      return;
+    }
+    const existing = bridge.status().device ?? null;
+    if (existing !== null) {
+      beginHeartRate();
+      return;
+    }
+    heartStatus.set({
+      ...heartRecorder.status(),
+      bridge: { state: "scanning", device: null, message: "正在搜索附近的心率带…" },
+    });
+    void bridge
+      .scan(4_000)
+      .then(async (devices) => {
+        const picked = devices[0] ?? null;
+        if (picked === null) {
+          heartStatus.set({
+            ...heartRecorder.status(),
+            bridge: {
+              state: "error",
+              device: null,
+              message: "附近未发现标准蓝牙心率带（0x180D），请确认已佩戴并开启蓝牙",
+            },
+          });
+          return;
+        }
+        heartStatus.set({
+          ...heartRecorder.status(),
+          bridge: {
+            state: "connecting",
+            device: picked,
+            message: `正在连接 ${picked.name ?? picked.id}…`,
+          },
+        });
+        await heartRecorder.start(picked);
+        syncHeartState([]);
+      })
+      .catch((error: unknown) => {
+        const msg = error instanceof Error ? error.message : String(error);
+        console.log(`心率扫描/连接失败：${msg}`);
+        heartStatus.set({
+          ...heartRecorder.status(),
+          bridge: { state: "error", device: null, message: msg },
+        });
       });
   };
 
@@ -3599,17 +4060,22 @@ const TARGET_BY_NAME = new Map<string, string>();
   const exportData = async () => {
     const api = createHostApi();
     if (!api) {
+      settingsDataNotice.set({ ok: false, text: "未连接宿主，无法导出账号数据" });
       return;
     }
+    settingsDataNotice.set(null);
     try {
       const text = await api.exportAccount();
       const { writeFile } = await import("fs/promises");
       await writeFile("rein-export.ndjson", text);
-      // `DemoState` 没有能显示结果的字段，所以只写日志——不要为了一句提示
-      // 凭空造一个没人读的状态，那会让「有反馈」看起来成立而实际没有。
-      console.log(`导出成功：rein-export.ndjson（${text.length} 字节）`);
+      const lines = text.trim().length === 0 ? 0 : text.trim().split("\n").length;
+      const msg = `导出成功：已写入应用数据目录 rein-export.ndjson（${lines} 条记录，${text.length} 字节）`;
+      settingsDataNotice.set({ ok: true, text: msg });
+      console.log(msg);
     } catch (error) {
-      console.log(`导出失败：${String(error)}`);
+      const msg = `导出失败：${String(error)}`;
+      settingsDataNotice.set({ ok: false, text: msg });
+      console.log(msg);
     }
   };
 
@@ -3617,20 +4083,25 @@ const TARGET_BY_NAME = new Map<string, string>();
   const deleteAccountData = async () => {
     const api = createHostApi();
     if (!api) {
+      settingsDataNotice.set({ ok: false, text: "未连接宿主，无法删除账号数据" });
       return;
     }
+    settingsDataNotice.set(null);
     try {
       const result = await api.deleteAccount();
-      console.log(
-        `账号数据已删除：events=${String(result.events)} conversations=${String(result.conversations)}`,
-      );
+      const msg = `账号数据已删除：清理事件 ${String(result.events)} 条、会话 ${String(result.conversations)} 个`;
+      settingsDataNotice.set({ ok: true, text: msg });
+      console.log(msg);
       setAgendaRows([]);
       aiMessages.set([]);
       aiConversations.set([]);
       aiConversation = null;
       update((current) => ({ ...current, pendingWipe: false, selAgenda: null }));
+      void refreshSettings();
     } catch (error) {
-      console.log(`删除账号失败：${String(error)}`);
+      const msg = `删除账号失败：${String(error)}`;
+      settingsDataNotice.set({ ok: false, text: msg });
+      console.log(msg);
       update((current) => ({ ...current, pendingWipe: false }));
     }
   };
@@ -3668,6 +4139,207 @@ const TARGET_BY_NAME = new Map<string, string>();
         caps: [...entry.routes].sort(),
         granted: [...entry.routes].sort(),
       }));
+  };
+
+  /** 从服务端刷新插件列表（失败时保留当前视图，不把用户正在看的内容清掉）。 */
+  const refreshPlugins = async () => {
+    const api = createHostApi();
+    if (!api) return;
+    try {
+      const res = await api.listPlugins("windows");
+      managedPlugins.set(res.plugins);
+      pluginConfigPath.set(res.config_path);
+    } catch (error) {
+      console.log(`读取插件列表失败：${String(error)}`);
+    }
+  };
+
+  /** 将服务端返回的单个插件快照合并进列表。 */
+  const upsertManagedPlugin = (updated: ManagedPlugin) => {
+    managedPlugins.update((list) => {
+      const exists = list.some((p) => p.id === updated.id);
+      return exists ? list.map((p) => (p.id === updated.id ? updated : p)) : [...list, updated];
+    });
+  };
+
+  const handleTogglePluginState = async (pluginId: string, key: "enabled" | "entitled") => {
+    const current = managedPlugins().find((p) => p.id === pluginId);
+    if (!current) return;
+    const nextValue = key === "enabled" ? !current.states.enabled : !current.states.entitled;
+    const patch = key === "enabled" ? { enabled: nextValue } : { entitled: nextValue };
+    const api = createHostApi();
+    if (!api || !hostConnected()) {
+      managedPlugins.update((list) => applyLocalPluginPatch(list, pluginId, patch));
+      pluginNotice.set({
+        ok: true,
+        text: `${current.name}：${key === "enabled" ? (nextValue ? "已启用" : "已停用") : nextValue ? "已授予账号授权" : "已撤销账号授权"}（本地模式）`,
+      });
+      return;
+    }
+    pluginBusy.set(true);
+    try {
+      const res = await api.patchPlugin(pluginId, patch, "windows");
+      upsertManagedPlugin(res.plugin);
+      pluginNotice.set({
+        ok: true,
+        text: `${res.plugin.name}：${key === "enabled" ? (nextValue ? "已启用并同步" : "已停用并同步") : nextValue ? "已授予账号授权" : "已撤销账号授权"}`,
+      });
+    } catch (error) {
+      pluginNotice.set({ ok: false, text: `操作失败：${String(error)}` });
+    } finally {
+      pluginBusy.set(false);
+    }
+  };
+
+  const handleTogglePluginCapability = async (
+    pluginId: string,
+    capability: string,
+    granted: boolean,
+  ) => {
+    const patch = { capabilities: { [capability]: granted } };
+    const api = createHostApi();
+    if (!api || !hostConnected()) {
+      managedPlugins.update((list) => applyLocalPluginPatch(list, pluginId, patch));
+      pluginNotice.set({
+        ok: true,
+        text: `能力 ${capability} ${granted ? "已授予" : "已撤销"}（本地模式）`,
+      });
+      return;
+    }
+    pluginBusy.set(true);
+    try {
+      const res = await api.patchPlugin(pluginId, patch, "windows");
+      upsertManagedPlugin(res.plugin);
+      pluginNotice.set({
+        ok: true,
+        text: `${res.plugin.name} 的能力 ${capability} ${granted ? "已授予" : "已撤销"}`,
+      });
+    } catch (error) {
+      pluginNotice.set({ ok: false, text: `更新能力失败：${String(error)}` });
+    } finally {
+      pluginBusy.set(false);
+    }
+  };
+
+  const handleRevokeAllPluginCapabilities = async (pluginId: string) => {
+    const patch = { revoke_all_capabilities: true };
+    const api = createHostApi();
+    if (!api || !hostConnected()) {
+      managedPlugins.update((list) => applyLocalPluginPatch(list, pluginId, patch));
+      pluginNotice.set({ ok: true, text: "已撤销该插件全部能力授权（本地模式）" });
+      return;
+    }
+    pluginBusy.set(true);
+    try {
+      const res = await api.patchPlugin(pluginId, patch, "windows");
+      upsertManagedPlugin(res.plugin);
+      pluginNotice.set({ ok: true, text: `已撤销 ${res.plugin.name} 的全部能力授权` });
+    } catch (error) {
+      pluginNotice.set({ ok: false, text: `撤销失败：${String(error)}` });
+    } finally {
+      pluginBusy.set(false);
+    }
+  };
+
+  const handleUpdatePluginConfig = async (pluginId: string, key: string, value: unknown) => {
+    const patch = { config: { [key]: value } };
+    const api = createHostApi();
+    if (!api || !hostConnected()) {
+      managedPlugins.update((list) => applyLocalPluginPatch(list, pluginId, patch));
+      pluginNotice.set({ ok: true, text: `已更新配置 ${key}（本地模式）` });
+      return;
+    }
+    pluginBusy.set(true);
+    try {
+      const res = await api.patchPlugin(pluginId, patch, "windows");
+      upsertManagedPlugin(res.plugin);
+      pluginNotice.set({ ok: true, text: `已保存 ${res.plugin.name} 的配置并实时生效` });
+    } catch (error) {
+      pluginNotice.set({ ok: false, text: `保存配置失败：${String(error)}` });
+    } finally {
+      pluginBusy.set(false);
+    }
+  };
+
+  const handleTestPluginHostApi = async (pluginId: string, apiName: string) => {
+    const stamp = formatClock(Date.now());
+    const api = createHostApi();
+    if (!api || !hostConnected()) {
+      const current = managedPlugins().find((p) => p.id === pluginId);
+      const summary = current?.host_apis.find((h) => h.name === apiName);
+      const line = summary?.authorized
+        ? `[${stamp}] ✓ ${apiName} → OK（本地探测：所需能力 ${summary.capability} 已授予）`
+        : `[${stamp}] ✕ ${apiName} → DENIED（本地探测：插件未激活或缺少 ${summary?.capability ?? "能力"}）`;
+      pluginHostApiLog.update((prev) => (prev ? `${line}\n${prev}` : line).split("\n").slice(0, 8).join("\n"));
+      return;
+    }
+    try {
+      const res = await api.testPluginHostApi(pluginId, apiName, "windows");
+      const icon = res.allowed ? "✓" : "✕";
+      const line = `[${stamp}] ${icon} ${res.api_name} → ${res.code} · ${res.message}`;
+      pluginHostApiLog.update((prev) => (prev ? `${line}\n${prev}` : line).split("\n").slice(0, 8).join("\n"));
+    } catch (error) {
+      const line = `[${stamp}] ✕ ${apiName} → 请求失败：${String(error)}`;
+      pluginHostApiLog.update((prev) => (prev ? `${line}\n${prev}` : line).split("\n").slice(0, 8).join("\n"));
+    }
+  };
+
+  const handleInstallPlugin = async (input: InstallPluginRequestDto) => {
+    const api = createHostApi();
+    if (!api || !hostConnected()) {
+      const outcome = installLocalPlugin(managedPlugins(), input);
+      if (!outcome.ok) {
+        pluginNotice.set({ ok: false, text: outcome.error });
+        return;
+      }
+      managedPlugins.set(outcome.plugins);
+      pluginInstallOpen.set(false);
+      update((s) => ({ ...s, selPlugin: outcome.installed.id, pane: "content" }));
+      pluginNotice.set({ ok: true, text: `已安装并挂载 ${outcome.installed.name}（本地模式）` });
+      return;
+    }
+    pluginBusy.set(true);
+    try {
+      const res = await api.installPlugin(input, "windows");
+      upsertManagedPlugin(res.plugin);
+      pluginInstallOpen.set(false);
+      update((s) => ({ ...s, selPlugin: res.plugin.id, pane: "content" }));
+      pluginNotice.set({ ok: true, text: `已安装并挂载扩展插件「${res.plugin.name}」` });
+    } catch (error) {
+      pluginNotice.set({ ok: false, text: `安装失败：${String(error)}` });
+    } finally {
+      pluginBusy.set(false);
+    }
+  };
+
+  const handleUninstallPlugin = async (pluginId: string) => {
+    const api = createHostApi();
+    if (!api || !hostConnected()) {
+      const next = managedPlugins().filter((p) => p.id !== pluginId);
+      managedPlugins.set(next);
+      update((s) => ({ ...s, selPlugin: next[0]?.id ?? "" }));
+      pluginNotice.set({ ok: true, text: `已卸载 ${pluginId}（本地模式）` });
+      return;
+    }
+    pluginBusy.set(true);
+    try {
+      await api.uninstallPlugin(pluginId);
+      const next = managedPlugins().filter((p) => p.id !== pluginId);
+      managedPlugins.set(next);
+      update((s) => ({ ...s, selPlugin: next[0]?.id ?? "" }));
+      pluginNotice.set({ ok: true, text: `已卸载扩展插件 ${pluginId}` });
+    } catch (error) {
+      pluginNotice.set({ ok: false, text: `卸载失败：${String(error)}` });
+    } finally {
+      pluginBusy.set(false);
+    }
+  };
+
+  const handleNavigatePluginRoute = (route: string) => {
+    const targetPage = pageIdForPluginRoute(route, managedPlugins());
+    if (targetPage) {
+      navigate(targetPage);
+    }
   };
 
   /** 日程行的唯一写入口：顺带刷新来源插件列表，避免两处数据漂移。 */
@@ -3741,6 +4413,10 @@ const TARGET_BY_NAME = new Map<string, string>();
 
   const actions: ShellActions = {
     onNavigate: navigate,
+    onOpenAccount: () => {
+      update((s) => ({ ...s, selSetting: "account", pane: "content" }));
+      navigate("settings");
+    },
     onToggleRail: () => update((s) => ({ ...s, railCollapsed: !s.railCollapsed })),
     onToolbarAction: (id) => {
       if (id === "newAgenda") {
@@ -3775,7 +4451,7 @@ const TARGET_BY_NAME = new Map<string, string>();
           selAgendaDate: null,
         }));
       } else if (id === "aiSettings") {
-        update((s) => ({ ...s, aiSettingsOpen: !s.aiSettingsOpen }));
+        openAiSettings("providers");
       } else if (id === "aiHistory") {
         update((s) => ({ ...s, aiHistOpen: !s.aiHistOpen }));
       } else if (id === "closeSearch") {
@@ -3788,6 +4464,9 @@ const TARGET_BY_NAME = new Map<string, string>();
         }));
       } else if (id === "backToList") {
         backToList();
+      } else if (id === "installPlugin") {
+        pluginInstallOpen.update((open) => !open);
+        update((s) => ({ ...s, pane: "content" }));
       } else if (id.startsWith("timer:")) {
         void runTimerCommand(id.slice("timer:".length) as TimerCommand);
       }
@@ -3940,7 +4619,11 @@ const TARGET_BY_NAME = new Map<string, string>();
     return {
       agenda: {
         ...demo.demoAgendaProps(
-          { ...s, items: agendaItems() ?? s.items, agendaView: agendaViewFor(s, isNarrow) },
+          {
+            ...s,
+            items: filterAgendaItemsByPlugins(agendaItems() ?? s.items, managedPlugins()),
+            agendaView: agendaViewFor(s, isNarrow),
+          },
           isNarrow,
           agendaCompact(),
         ),
@@ -4023,6 +4706,10 @@ const TARGET_BY_NAME = new Map<string, string>();
           aiMemoryOpen.set(!aiMemoryOpen());
           aiMemoryNotice.set(null);
         },
+        onCreateMemory: createAiMemory,
+        onRunReflect: runAiReflect,
+        reflectBusy: aiReflectBusy(),
+        onOpenAiSettings: openAiSettings,
         onDeleteMemory: (memoryId: string) => {
           const api = createHostApi();
           if (!api) return;
@@ -4094,6 +4781,83 @@ const TARGET_BY_NAME = new Map<string, string>();
           })),
         onSelectConversation: (conversationId: string) => void switchConversation(conversationId),
       },
+      "ai-settings": {
+        activeTab: aiSettingsTab(),
+        onSelectTab: (tab: AiSettingsTab) => {
+          aiSettingsTab.set(tab);
+          if (tab === "providers") refreshAiProviders();
+          if (tab === "approvals") refreshAiStanding();
+        },
+        onBackToAi: () => navigate("ai"),
+        providers: aiProviders() ?? undefined,
+        providersError: aiModelError(),
+        providerBusy: aiModelBusy(),
+        providerNotice: aiModelNotice(),
+        onSelectModel: (modelId: string) => {
+          const api = createHostApi();
+          if (!api) return;
+          aiModelBusy.set(true);
+          void api
+            .setActiveModel(modelId)
+            .then((view) => {
+              aiProviders.set(view);
+              aiModelNotice.set({ ok: true, text: `已切换到 ${modelId}` });
+            })
+            .catch((error: unknown) => {
+              aiModelNotice.set({ ok: false, text: String(error) });
+            })
+            .finally(() => aiModelBusy.set(false));
+        },
+        onTestProvider: (providerId: string) => {
+          const api = createHostApi();
+          if (!api || providerId.length === 0) return;
+          aiModelBusy.set(true);
+          void api
+            .testProvider(providerId)
+            .then((outcome) => {
+              aiModelNotice.set({ ok: outcome.ok, text: outcome.message });
+            })
+            .catch((error: unknown) => {
+              aiModelNotice.set({ ok: false, text: String(error) });
+            })
+            .finally(() => aiModelBusy.set(false));
+        },
+        onSaveProvider: saveAiProvider,
+        onDeleteProvider: deleteAiProvider,
+        onRefreshProviders: refreshAiProviders,
+        memories: aiMemories() ?? undefined,
+        memoriesError: aiMemoriesError(),
+        memoryBusy: aiMemoryBusy(),
+        memoryNotice: aiMemorySettingsNotice(),
+        onCreateMemory: createAiMemory,
+        onDeleteMemory: (memoryId: string) => {
+          const api = createHostApi();
+          if (!api) return;
+          aiMemoryBusy.set(true);
+          void api
+            .deleteMemory(memoryId)
+            .then(() => api.listMemories())
+            .then((view) => {
+              aiMemories.set(view);
+              aiMemorySettingsNotice.set({ ok: true, text: "已删除该条记忆" });
+            })
+            .catch((error: unknown) => {
+              aiMemorySettingsNotice.set({ ok: false, text: `删除失败：${String(error)}` });
+            })
+            .finally(() => aiMemoryBusy.set(false));
+        },
+        reflectBusy: aiReflectBusy(),
+        reflectResult: aiReflectResult(),
+        reflectError: aiReflectError(),
+        onRunReflect: runAiReflect,
+        standing: aiStanding() ?? undefined,
+        standingError: aiStandingError(),
+        standingBusy: aiStandingBusy(),
+        standingNotice: aiStandingNotice(),
+        onRevokeStanding: revokeAiStanding,
+        onRefreshStanding: refreshAiStanding,
+        narrow: isNarrow,
+      },
       timer: {
         ...demo.demoTimerProps(
           timerSnapshot() ? { ...s, timer: timerSnapshot() ?? s.timer } : s,
@@ -4110,16 +4874,37 @@ const TARGET_BY_NAME = new Map<string, string>();
         hint: demo.timerHint(timerSnapshot() ?? s.timer, pauseElapsedMs()),
         onCommand: (command: TimerCommand) => void runTimerCommand(command),
       },
-      // 插件页只显示可观测的事实（哪些 source_plugin 产出过条目）。
-      // `onToggleState` / `onHostApiCall` 已移除：服务端没有可写的插件状态、
-      // 也没有可调用的 host API，保留它们只会给出「点了没反应」的按钮。
-      plugins: demo.demoPluginsProps({
-        ...s,
-        // 实时条目：`state().items` 是演示种子，用它算出来的「使用情况」全是假的
-        // （健身会显示 2 条，实际有 117 条）。
-        items: agendaItems() ?? s.items,
-        plugins: plugins(),
-      }),
+      plugins: {
+        ...demo.demoPluginsProps(
+          {
+            ...s,
+            items: agendaItems() ?? s.items,
+            plugins: plugins(),
+          },
+          managedPlugins(),
+        ),
+        configPath: pluginConfigPath(),
+        hostConnected: hostConnected(),
+        busy: pluginBusy(),
+        notice: pluginNotice(),
+        hostApiLog: pluginHostApiLog(),
+        installOpen: pluginInstallOpen(),
+        narrow: isNarrow,
+        onToggleInstall: () => pluginInstallOpen.update((open) => !open),
+        onToggleState: (pluginId: string, key: "enabled" | "entitled") =>
+          void handleTogglePluginState(pluginId, key),
+        onToggleCapability: (pluginId: string, cap: string, granted: boolean) =>
+          void handleTogglePluginCapability(pluginId, cap, granted),
+        onRevokeAllCapabilities: (pluginId: string) =>
+          void handleRevokeAllPluginCapabilities(pluginId),
+        onUpdateConfig: (pluginId: string, key: string, value: unknown) =>
+          void handleUpdatePluginConfig(pluginId, key, value),
+        onHostApiTest: (pluginId: string, apiName: string) =>
+          void handleTestPluginHostApi(pluginId, apiName),
+        onInstallPlugin: (input: InstallPluginRequestDto) => void handleInstallPlugin(input),
+        onUninstallPlugin: (pluginId: string) => void handleUninstallPlugin(pluginId),
+        onNavigateRoute: handleNavigatePluginRoute,
+      },
       "fitness-all": {
         ...demo.demoCollectionProps(
           agendaItems() ?? s.items,
@@ -4201,12 +4986,41 @@ const TARGET_BY_NAME = new Map<string, string>();
       settings: {
         ...demo.demoSettingsProps(s, {
           accountId: configuredAccountId(),
+          deviceId: configuredDeviceId(),
           connected: hostConnected(),
           devices: settingsDevices(),
           devicesError: settingsDevicesError(),
           sync: settingsSync(),
           syncError: settingsSyncError(),
         }),
+        title: "我的与设置",
+        narrow: narrow(),
+        activeSection: s.selSetting || "account",
+        onSelectSection: (sectionId: string) =>
+          update((current) => ({ ...current, selSetting: sectionId })),
+        server: {
+          profiles: serverProfiles().profiles,
+          activeId: serverProfiles().activeId,
+          connected: hostConnected(),
+          injectedByHost: hasInjectedHostConfig(),
+          probe: serverProbe(),
+          probing: serverProbing(),
+          switching: serverSwitching(),
+          notice: serverNotice(),
+          onSelectProfile: (id: string) => void selectServerProfile(id),
+          onSaveProfile: saveServerProfile,
+          onDeleteProfile: deleteServerProfile,
+          onProbeUrl: probeServerUrl,
+          onReconnect: () => void connectWithCurrentHost({ retries: 1, isSwitch: true }),
+        },
+        deviceNotice: settingsDeviceNotice(),
+        revokingDeviceId: settingsRevokingDeviceId(),
+        onRevokeDevice: (deviceId: string) => void revokeDeviceAction(deviceId),
+        dataNotice: settingsDataNotice(),
+        pendingWipe: s.pendingWipe,
+        onCancelWipe: () => update((current) => ({ ...current, pendingWipe: false })),
+        syncing: settingsSyncing(),
+        onRefreshAll: () => void refreshSettings(),
         onAction: (id: string) => {
           if (id === "settings-retry") {
             void refreshSettings();
@@ -4322,7 +5136,7 @@ const TARGET_BY_NAME = new Map<string, string>();
         message: heartStatus().bridge.message ?? heartStatus().storageError,
         summary: heartSummary(),
         maxHrBpm: HEART_MAX_HR_BPM,
-        onConnect: beginHeartRate,
+        onConnect: connectHeartRate,
         onDisconnect: stopHeartRate,
       },
     }),
@@ -4359,7 +5173,7 @@ const TARGET_BY_NAME = new Map<string, string>();
           message: heartStatus().bridge.message ?? heartStatus().storageError,
           summary: heartSummary(),
           maxHrBpm: HEART_MAX_HR_BPM,
-          onConnect: beginHeartRate,
+          onConnect: connectHeartRate,
           onDisconnect: stopHeartRate,
         }}
         hrOpen={runHrOpen()}
@@ -4394,7 +5208,10 @@ const TARGET_BY_NAME = new Map<string, string>();
   const agendaBrowseSource = (): BrowsePaneSource => {
     const s = state();
     return {
-      browse: demo.browsePeriodOf({ ...s, items: agendaItems() ?? s.items }),
+      browse: demo.browsePeriodOf({
+        ...s,
+        items: filterAgendaItemsByPlugins(agendaItems() ?? s.items, managedPlugins()),
+      }),
       query: s.query,
       selectedDateKey: demo.dateKeyForOffset(s.dayOffset),
       onOpenDay: (dateKey: string) => {
@@ -4430,13 +5247,40 @@ const TARGET_BY_NAME = new Map<string, string>();
       page === "fitness-stats" ||
       page === "nutrition" ||
       page === "ai" ||
+      page === "ai-settings" ||
       page === "timer" ||
       page === "plugins" ||
       page === "settings"
     ) {
       return <RoutesView route={page} {...props} />;
     }
-    return <DemoPlaceholderPage label={demo.navLabel(state())} narrow={narrow()} />;
+    if (page.startsWith("plugin:")) {
+      const pluginId = page.slice("plugin:".length);
+      const current = managedPlugins().find((p) => p.id === pluginId);
+      if (current) {
+        const items = (agendaItems() ?? state().items)
+          .filter((item) => item.source === pluginId)
+          .map((item) => ({
+            id: item.id,
+            title: item.title,
+            timeLabel: item.allDay ? "全天" : `${demo.fmt(item.start)}–${demo.fmt(item.end)}`,
+            meta: item.location ?? item.detail?.summary ?? item.note,
+          }));
+        return (
+          <PluginSurfacePage
+            plugin={current}
+            items={items}
+            narrow={narrow()}
+            onOpenPluginSettings={(id) => {
+              update((s) => ({ ...s, selPlugin: id }));
+              navigate("plugins");
+            }}
+            onOpenAgenda={() => navigate("agenda")}
+          />
+        );
+      }
+    }
+    return <DemoPlaceholderPage label={demo.navLabel(state(), managedPlugins())} narrow={narrow()} />;
   };
 
   // 只接线一次：窗口关闭/退出都先走守卫；没有任务就直接退出。
@@ -4504,12 +5348,13 @@ const TARGET_BY_NAME = new Map<string, string>();
         pane={state().pane}
         railCollapsed={state().railCollapsed}
         statusTimeLabel={`${pad(clock().getHours())}:${pad(clock().getMinutes())}`}
-        navGroups={demo.demoNavGroups(state())}
+        navGroups={demo.demoNavGroups(state(), managedPlugins())}
         account={demo.demoAccount({
           accountId: configuredAccountId(),
           connected: hostConnected(),
           deviceCount: settingsDevices()?.length ?? null,
           devicesError: settingsDevicesError(),
+          serverName: activeServerProfile(serverProfiles()).name,
         })}
         sync={demo.demoSync(hostConnected())}
         offlineBanner={
@@ -4518,16 +5363,23 @@ const TARGET_BY_NAME = new Map<string, string>();
         searchQuery={state().query}
         mobileSearchOpen={state().mobileSearchOpen}
         moreOpen={state().moreOpen}
-        toolbar={demo.demoToolbarInput({ ...state(), agendaView: agendaViewFor(state(), narrow()) }, narrow(), agendaCompact())}
+        toolbar={demo.demoToolbarInput(
+          { ...state(), agendaView: agendaViewFor(state(), narrow()) },
+          narrow(),
+          agendaCompact(),
+          managedPlugins(),
+        )}
         list={demo.demoList(
           {
             ...state(),
-            items: agendaItems() ?? state().items,
-            // 插件列表与日程来自同一份真实数据：`derivePlugins` 只从
-            // `source_plugin` 聚合，两处用同一份，避免左栏与详情不一致。
+            items:
+              state().page === "agenda"
+                ? filterAgendaItemsByPlugins(agendaItems() ?? state().items, managedPlugins())
+                : agendaItems() ?? state().items,
             plugins: plugins(),
           },
           focusRecords(),
+          managedPlugins(),
         )}
         listPane={
           state().page === "timer" && !narrow()
@@ -4575,8 +5427,8 @@ const TARGET_BY_NAME = new Map<string, string>();
         }
 
         fill={narrow() && state().page === "agenda" && state().agendaView === "browse"}
-        tabbar={demo.demoTabBar(state())}
-        dock={demo.demoDock(state())}
+        tabbar={demo.demoTabBar(state(), managedPlugins())}
+        dock={demo.demoDock(state(), managedPlugins())}
         hist={(() => {
           const base = demo.demoHist(state());
           const query = state().aiHistQuery.trim();

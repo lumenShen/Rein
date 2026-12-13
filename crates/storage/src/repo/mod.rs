@@ -26,6 +26,7 @@ pub(crate) use rein_domain::agenda::AgendaItem;
 pub(crate) use rein_domain::ids::{
     AccountId, ConversationId, EntityId, MessageId, OpId, RunId, StreamId,
 };
+pub(crate) use rein_domain::message::{MessagePart, MessageState};
 pub(crate) use rein_domain::task::Task;
 pub(crate) use rein_domain::time::Timestamp;
 pub(crate) use rein_domain::timer::TimerDoc;

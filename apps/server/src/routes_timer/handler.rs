@@ -23,11 +23,13 @@ use super::*;
 /// | --- | --- |
 /// | `revision` | 文档版本；空流为 0 |
 /// | `status` | `idle` / `running` / `paused` |
-/// | `mode` | `focus` / `short_break` / `long_break` |
+/// | `mode` | `focus` / `short_break` / `long_break` / `count_up`（正计时） |
 /// | `config` | 阶段时长与长休周期 |
 /// | `cycle_index` | 已完成的专注次数 |
 /// | `started_at_server_ms` / `ends_at_server_ms` | 服务端锚点，空闲时为 `null` |
-/// | `remaining_ms` | 服务端算出的剩余毫秒；空闲为 `null`，暂停为冻结值 |
+/// | `remaining_ms` | 服务端算出的剩余毫秒；空闲为 `null`，暂停为冻结值，正计时恒为 `null` |
+/// | `elapsed_ms` | **正计时**已累计毫秒；其它模式为 `null` |
+/// | `plan` | 正在执行的计划 `{ rounds, index }`；没有计划为 `null` |
 /// | `server_now_ms` | 服务端当前时刻（客户端据此做平滑倒计时） |
 /// | `updated_by` | 最后一条命令的设备（HTTP 请求是派生的合成设备） |
 /// | `cursor` | 本次快照覆盖到的流高水位 |
@@ -91,10 +93,12 @@ pub(crate) async fn get_timer(
 /// `POST /v1/timer`：把一条语义命令应用到当前番茄钟状态上。
 ///
 /// 请求体 `{ "command": "start" | "pause" | "resume" | "reset" | "skip" | "complete" |
-/// "update_config", "config": { ... } }`，`config` 只在 `update_config` 时接受。
+/// "update_config" | "start_count_up" | "start_plan", "config": { ... }, "rounds": [...] }`：
+/// `config` 只在 `update_config` 时接受，`rounds` 只在 `start_plan` 时接受。
 /// `complete` 与 `skip` 同义（结束当前阶段、进入下一阶段），见模块文档。
 ///
-/// 成功（含幂等重放）返回 `200 { revision, status, ends_at_server_ms, remaining_ms, seq }`；
+/// 成功（含幂等重放）返回
+/// `200 { revision, status, mode, ends_at_server_ms, remaining_ms, elapsed_ms, plan, seq }`；
 /// 非法迁移 409 `TIMER_INVALID_TRANSITION`；非法配置 400；限流 429 + `retry_after_ms`；
 /// 三种失败都**不写事件**。
 ///

@@ -13,6 +13,7 @@ const ROOT_PAGES = [
   "agenda",
   "fitness",
   "fitness-all",
+  "fitness-stats",
   "nutrition",
   "ai",
   "timer",
@@ -36,6 +37,8 @@ test("每个根级页面的路径都能解析回自己", () => {
 test("二级路径不会被子路径前缀吞掉", () => {
   // `/fitness/all` 必须在 `/fitness` 之前匹配，否则二级页永远进不去。
   assert.equal(parseRoute("/fitness/all").name, "fitness-all");
+  assert.equal(parseRoute("/fitness/stats").name, "fitness-stats");
+  assert.equal(parseRoute("/fitness/stats/").name, "fitness-stats");
   assert.equal(parseRoute("/fitness").name, "fitness");
   // 尾斜杠要被视作同一个路由。
   assert.equal(parseRoute("/fitness/all/").name, "fitness-all");

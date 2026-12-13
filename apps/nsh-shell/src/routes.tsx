@@ -7,8 +7,12 @@ import { FitnessPage } from "./pages/FitnessPage";
 import { FitnessHome } from "./pages/FitnessHome";
 import type { FitnessHomeProps } from "./pages/FitnessHome";
 import type { FitnessPageProps } from "./pages/FitnessPage";
+import { FitnessStatsPage } from "./pages/FitnessStats";
+import type { FitnessStatsPageProps } from "./pages/FitnessStats";
 import { AiPage } from "./pages/AiPage";
 import type { AiPageProps } from "./pages/AiPage";
+import { AiSettingsPage } from "./pages/AiSettingsPage";
+import type { AiSettingsPageProps } from "./pages/AiSettingsPage";
 import { TimerPage } from "./pages/TimerPage";
 import type { TimerPageProps } from "./pages/TimerPage";
 import { PluginsPage } from "./pages/PluginsPage";
@@ -27,8 +31,12 @@ export interface RoutesViewProps {
   readonly fitness: FitnessHomeProps;
   /** 二级页：全部训练记录。 */
   readonly "fitness-all": FitnessPageProps;
+  /** 二级页 2：健身历史统计（日 / 周 / 月 / 年 / 总）。 */
+  readonly "fitness-stats": FitnessStatsPageProps;
   readonly nutrition: FitnessPageProps;
   readonly ai: AiPageProps;
+  /** 二级页：AI 控制中心（模型服务商 / 记忆与每日 Reflect / 自动放行）。 */
+  readonly "ai-settings": AiSettingsPageProps;
   readonly timer: TimerPageProps;
   readonly plugins: PluginsPageProps;
   readonly settings: SettingsPageProps;
@@ -47,10 +55,14 @@ export function RoutesView(props: RoutesViewProps) {
       return <FitnessHome {...props.fitness} />;
     case "fitness-all":
       return <FitnessPage {...props["fitness-all"]} />;
+    case "fitness-stats":
+      return <FitnessStatsPage {...props["fitness-stats"]} />;
     case "nutrition":
       return <FitnessPage {...props.nutrition} />;
     case "ai":
       return <AiPage {...props.ai} />;
+    case "ai-settings":
+      return <AiSettingsPage {...props["ai-settings"]} />;
     case "timer":
       return <TimerPage {...props.timer} />;
     case "plugins":

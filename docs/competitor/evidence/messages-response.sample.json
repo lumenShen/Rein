@@ -1,0 +1,70 @@
+{
+  "success": true,
+  "code": "common.ok",
+  "message": "成功",
+  "data": {
+    "items": [
+      {
+        "reactions": {
+          "complete": true,
+          "items": []
+        },
+        "id": "msg_aw_a6d7315d32a471a0f9ed2bd93f9b1577fa61efc15ddecc06c4883e2d3f176c1b",
+        "conversationId": "QdcpIYNeiw49OMonC4Nfmg2815suRBEZ",
+        "threadId": "01a26dc9-7d57-742e-b0c4-aafdf7dcb202",
+        "cursor": "eyJ2IjoxLCJ0IjoxNzk3MTM4MjU4MzMzLCJpZCI6Im1zZ19hd19hNmQ3MzE1ZDMyYTQ3MWEwZjllZDJiZDkzZjliMTU3N2ZhNjFlZmMxNWRkZWNjMDZjNDg4M2UyZDNmMTc2YzFiIn0",
+        "role": "assistant",
+        "state": "completed",
+        "isFinal": true,
+        "originClientMessageId": "00001M9PWJY6SJ0411AVBSVTSS53N",
+        "originMessageId": "01a26dc9-7d57-7192-a8f7-980581b378c0",
+        "originTriggerType": "asst_response",
+        "createdAt": "2026-12-13T05:04:18.333745Z",
+        "updatedAt": "2026-12-13T05:04:18.333745Z",
+        "body": {
+          "parts": [
+            {
+              "messageType": "text",
+              "content": {
+                "text": "我这边没有你的日程数据，日历还没连，所以今天下午和明天九点的真实安排我看不到。\n\n能确定的只有一份：今晚 19:30 漓江歌剧院「一元剧场」《山水遇和声》还有一场，一元一张；明天上午九点，按我给你排的那份计划，是 9:00 到 10:30 那段完整专注时间。\n\n要不要把日历连上？连了我就能直接报你当天和次日的安排，不用你反过来问我。"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "reactions": {
+          "complete": true,
+          "items": []
+        },
+        "id": "01a26dc9-efef-7d38-8d76-58115960615b",
+        "conversationId": "QdcpIYNeiw49OMonC4Nfmg2815suRBEZ",
+        "threadId": "01a26dc9-efef-734a-b7c1-4834a47ee9e7",
+        "cursor": "eyJ2IjoxLCJ0IjoxNzk3MTM4MjgwNDQwLCJpZCI6IjAxYTI2ZGM5LWVmZWYtN2QzOC04ZDc2LTU4MTE1OTYwNjE1YiJ9",
+        "role": "user",
+        "state": "completed",
+        "isFinal": true,
+        "clientMessageId": "00001M9PWKVN9NTFFV0EAJQ68F65Z",
+        "originClientMessageId": "00001M9PWKVN9NTFFV0EAJQ68F65Z",
+        "originMessageId": "01a26dc9-efef-7d38-8d76-58115960615b",
+        "originTriggerType": "asst_response",
+        "createdAt": "2026-12-13T05:04:40.440649Z",
+        "updatedAt": "2026-12-13T05:04:40.440649Z",
+        "body": {
+          "parts": [
+            {
+              "messageType": "text",
+              "content": {
+                "text": "明天上午九点有什么安排？"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "paging": {
+      "nextCursor": null,
+      "hasMore": false
+    }
+  }
+}

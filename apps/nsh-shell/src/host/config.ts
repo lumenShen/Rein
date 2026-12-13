@@ -8,30 +8,30 @@
 
 import { HttpHostApi } from "./http";
 import type { HostApiConfig } from "./http";
-
-/** 开发默认地址：`rein-server` 的默认监听端口。 */
-const DEV_BASE_URL = "http://127.0.0.1:8080";
-
-/**
- * 开发默认账号。
- *
- * 这是 `insecure-dev` 模式下的**演示身份**，写在这里的唯一理由是让 `nsh run` 起来就能
- * 看到数据。真实部署必须通过 `__REIN_HOST__` 传入票据或真实账号——服务端在
- * `production` 下会拒绝 `insecure-dev`，所以这个默认值不可能被误用到生产。
- */
-const DEV_ACCOUNT = "acc_01a25fe3-aee5-75d9-b28d-8231cd6bd813";
-/**
- * 开发默认设备。
- *
- * WS 的 `hello` 帧必须带设备 ID：`insecure-dev` 下服务端用它给会话归因（不落库、不校验）；
- * ticket 模式下它必须与票据里的设备一致，所以真实部署由 `__REIN_HOST__` 传入。
- * 这里固定一个值而不是每次随机生成：随机设备 ID 会让服务端日志里的"设备"每次启动都变，
- * 排障时无法把两次会话对上。
- */
-const DEV_DEVICE = "dev_01a25fe3-aee5-75d9-b28d-8231cd6bd813";
+import {
+  DEFAULT_LOCAL_ACCOUNT_ID,
+  DEFAULT_LOCAL_BASE_URL,
+  DEFAULT_LOCAL_DEVICE_ID,
+} from "./serverProfiles";
 
 interface HostGlobal {
   __REIN_HOST__?: HostApiConfig;
+}
+
+/** 运行时由用户在「我的 / 服务器连接」里切换的生效配置。 */
+let runtimeHostConfig: HostApiConfig | null = null;
+
+/**
+ * 写入运行时生效的宿主配置（用户切换或保存服务器后立即生效，无需重启）。
+ * 若 embedding 注入了 `globalThis.__REIN_HOST__`，仍以注入配置优先。
+ */
+export function setActiveHostConfig(config: HostApiConfig | null): void {
+  runtimeHostConfig = config;
+}
+
+/** 当前是否由外部 embedding 强注入了宿主配置。 */
+export function hasInjectedHostConfig(): boolean {
+  return Boolean((globalThis as unknown as HostGlobal).__REIN_HOST__);
 }
 
 /**
@@ -43,10 +43,11 @@ interface HostGlobal {
 export function resolveHostConfig(): HostApiConfig {
   const injected = (globalThis as unknown as HostGlobal).__REIN_HOST__;
   if (injected) return injected;
+  if (runtimeHostConfig) return runtimeHostConfig;
   return {
-    baseUrl: DEV_BASE_URL,
-    accountId: DEV_ACCOUNT,
-    deviceId: DEV_DEVICE,
+    baseUrl: DEFAULT_LOCAL_BASE_URL,
+    accountId: DEFAULT_LOCAL_ACCOUNT_ID,
+    deviceId: DEFAULT_LOCAL_DEVICE_ID,
   };
 }
 

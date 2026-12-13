@@ -137,6 +137,21 @@ uuid_id!(
     "msg_",
     "message"
 );
+uuid_id!(
+    /// 一次跑步的轨迹（只存点，不存摘要）。
+    RunTrackId,
+    "trk_",
+    "run track"
+);
+uuid_id!(
+    /// 一次心率记录（训练期间从心率带读到的样本序列）。
+    ///
+    /// 与训练用的 `EntityId` 分开：心率记录有自己的生命周期（先本地记录、
+    /// 训练结束后才关联到日程条目），共用一个前缀会让「这是什么东西」只能靠查表。
+    HeartRateSessionId,
+    "hrs_",
+    "heart rate session"
+);
 
 /// 同步流标识，例如 `agenda:acc_...`、`conv:conv_...`、`run:run_...`、`timer:main`。
 ///

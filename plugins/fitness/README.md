@@ -29,6 +29,12 @@
 
 计划与实际、身体指标不得合并为同一张“健身记录”表，也不得用计划覆盖实际完成历史。
 
+## 心率（2026-12-13）
+
+心率是**实际训练**的一部分：摘要随训练结果写入 `WorkoutDetail.heart_rate`（`crates/domain/src/heart_rate.rs`），原始样本默认只留在设备上（`nsh/storage` 或 nshm 数据目录）。
+
+当前实现位置是**壳 + `rein-domain`**（训练沉浸页已经在壳里），尚未沉到本插件的 Domain/Data Module；插件宿主可用后再按 `fitness.write` 收口，避免同一份数据两处写。方案对比、平台权限、真机验证清单与已知限制见 `docs/adr/0003-heart-rate-ble.md`、`docs/design/heart-rate.md`。
+
 ## 四层模型现状
 
 | 层 | 当前状态 | 说明 |
@@ -37,7 +43,7 @@
 | UI Module | 未实现 | `ui/` 只有说明，`ui/App.tsx` 待 NSH 签名包格式锁定 |
 | Domain Module | 未实现 | 计划/实际/指标模型、统计规则应放入 Rust 领域层 |
 | Data Module | 未实现 | 表、迁移、`fitness` 同步流与投影规则待设计 |
-| Native Adapter | 未实现 | 可选的健康平台/传感器接入待真机验证，v2 不承诺 |
+| Native Adapter | 部分实现 | 心率 nshm（`apps/nsh-shell/ext/rein-ble`）的解析/统计/落盘已测、BLE 适配器可编译，TSX 导出面受 rustc 1.96 阻塞；健康平台接入未做 |
 
 ## 清单摘要
 

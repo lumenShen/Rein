@@ -23,11 +23,13 @@ mod bands;
 mod groups;
 mod keys;
 mod rules;
+mod targets;
 
 pub use bands::*;
 pub use groups::*;
 pub use keys::*;
 pub use rules::*;
+pub use targets::*;
 
 #[cfg(test)]
 mod tests;

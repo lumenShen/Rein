@@ -43,6 +43,14 @@ pub struct StrengthSetRecord {
     /// 单组次数
     #[serde(default)]
     pub reps: Option<f64>,
+    /// 负重读法：`stack` / `side` / `total` / `hand` / `assist` / `band` / `bw`。
+    ///
+    /// 缺省（v2 迁移来的历史）按 `total` 处理——那是用户填数字时最直观的理解。
+    #[serde(default)]
+    pub load_basis: Option<String>,
+    /// 这一组只覆盖一侧（单臂 / 单腿）；`side` / `hand` 口径下决定是否乘 2。
+    #[serde(default)]
+    pub unilateral: Option<bool>,
     /// 计时动作的秒数
     #[serde(default)]
     pub sec: Option<f64>,
@@ -57,6 +65,23 @@ pub struct StrengthSetRecord {
     pub readiness: Option<f64>,
 }
 
+impl StrengthSetRecord {
+    /// 等效负荷（kg）：把「每只 20」换算成「总共 40」。
+    ///
+    /// 助力与弹力带返回 `None`：没有可比的绝对负荷，算进 e1RM 会把基线拉低。
+    pub fn workload_kg(&self) -> Option<f64> {
+        let weight = self.weight_kg?;
+        if !weight.is_finite() || weight <= 0.0 {
+            return None;
+        }
+        match self.load_basis.as_deref().unwrap_or("total") {
+            "assist" | "band" => None,
+            "side" | "hand" if self.unilateral != Some(true) => Some(weight * 2.0),
+            _ => Some(weight),
+        }
+    }
+}
+
 /// 动作库记录（v2 `ExerciseRecord`）。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct ExerciseRecord {
@@ -65,6 +90,11 @@ pub struct ExerciseRecord {
     /// 动作库里的肌群激活表；空表 = 回退按动作名解析
     #[serde(default)]
     pub muscles: BTreeMap<MuscleKey, Level>,
+    /// 动作库的英文 `target`（`pectorals` / `delts` / `lats` …）。
+    ///
+    /// 名字规则覆盖不到口语名时，这是最可靠的肌群来源。
+    #[serde(default)]
+    pub target: Option<String>,
     /// 器材步进 kg；`None` / 0 = 不取整
     #[serde(default)]
     pub weight_step: Option<f64>,
@@ -124,6 +154,37 @@ impl Default for WorkoutRecord {
 }
 
 impl WorkoutRecord {
+    /// 从一次跑步摘要的聚合值构造记录（不依赖 `rein-domain`，保持本 crate 纯算法）。
+    ///
+    /// `duration_min` 用**运动时长**而不是墙钟：有氧负荷算的是身体实际做了多久。
+    /// 配速决定强度档（≤330 s/km 高、≤450 中、否则低）；没有配速（跑步机/无 GPS）
+    /// 按中等处理，不猜一个可能把负荷翻倍的档位。
+    #[must_use]
+    pub fn from_run(
+        id: i64,
+        date: impl Into<String>,
+        duration_min: f64,
+        avg_pace_s_per_km: Option<u32>,
+    ) -> Option<Self> {
+        if !duration_min.is_finite() || duration_min <= 0.0 {
+            return None;
+        }
+        let intensity = match avg_pace_s_per_km {
+            Some(pace) if pace <= 330 => Intensity::High,
+            Some(pace) if pace <= 450 => Intensity::Mid,
+            Some(_) => Intensity::Low,
+            None => Intensity::Mid,
+        };
+        Some(Self {
+            id,
+            date: date.into(),
+            workout_type: WorkoutType::Run,
+            duration_min,
+            intensity,
+            effort: None,
+        })
+    }
+
     /// 实际参与折算的强度档：`effort` 优先，缺省用客观 `intensity`（v2 原逻辑）。
     #[must_use]
     pub fn effective_intensity(&self) -> Intensity {

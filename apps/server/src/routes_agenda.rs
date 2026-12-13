@@ -437,7 +437,7 @@ fn incremental_response(
 ///
 /// 返回折叠结果与本次快照覆盖到的高水位。逐页补发（每页 [`REPLAY_PAGE_LIMIT`] 条），
 /// 不把整条流读进内存：内存里只保留折叠后的条目，事件页读完即丢。
-fn fold_stream(
+pub(crate) fn fold_stream(
     state: &AppState,
     account_id: AccountId,
     stream: &StreamId,
@@ -485,8 +485,8 @@ fn fold_stream(
 
 /// 折叠后的条目集合：`id → 条目`，与客户端投影的主键一致。
 #[derive(Debug, Default)]
-struct AgendaFold {
-    items: std::collections::BTreeMap<EntityId, FoldedItem>,
+pub(crate) struct AgendaFold {
+    pub(crate) items: std::collections::BTreeMap<EntityId, FoldedItem>,
     /// 已知 kind 但载荷无法解码（或被写串账号）的事件数。
     ///
     /// 这里刻意**既不是 500 也不是静默跳过**：
@@ -578,11 +578,11 @@ impl AgendaFold {
 
 /// 折叠后的单条条目。
 #[derive(Debug)]
-struct FoldedItem {
+pub(crate) struct FoldedItem {
     /// 领域对象（反序列化自事件载荷，字段与客户端投影完全一致）。
-    item: AgendaItem,
+    pub(crate) item: AgendaItem,
     /// 最后一条写入它的 `seq`；仅用于响应里的诊断字段，不参与折叠判断。
-    seq: u64,
+    pub(crate) seq: u64,
 }
 
 impl FoldedItem {
@@ -602,7 +602,7 @@ impl FoldedItem {
 
 /// 已知 kind 的载荷损坏、或存储不可读时，为什么不能给出快照。
 #[derive(Debug)]
-enum FoldFailure {
+pub(crate) enum FoldFailure {
     /// 后端/存储错误：细节只进日志，对外是 500。
     Backend(String),
     /// 增量不可用：调用方必须重新同步（409）。
@@ -684,8 +684,14 @@ fn internal_error(message: &str) -> Response {
 ///
 /// `goal` 目前固定 `Bulk`：设置页还没有这个选项。写死是**已知的临时决定**，
 /// 不是遗漏——给它加一个假的默认值再让用户以为能调会更糟。
-fn score_view(workout: &rein_domain::workout::WorkoutDetail) -> Value {
+fn score_view(workout: &rein_domain::workout::WorkoutDetail) -> Option<Value> {
     use rein_training_score::{ScoreGoal, ScoredExercise, equipment_of, score_workout};
+
+    // 跑步没有组明细：0 分会以「未分类」课程行污染训练分析。跑步的负荷由
+    // `workout.run` 单独表达（见 `training-score::aerobic`），这里返回 `null`。
+    if workout.exercises.is_empty() {
+        return None;
+    }
 
     let exercises: Vec<ScoredExercise> = workout
         .exercises
@@ -699,7 +705,7 @@ fn score_view(workout: &rein_domain::workout::WorkoutDetail) -> Value {
         .collect();
     let scored = score_workout(ScoreGoal::Bulk, &exercises);
     let triple = &scored.triple;
-    json!({
+    Some(json!({
         "total": triple.total,
         "muscle": triple.muscle,
         "exercise": triple.exercise,
@@ -718,7 +724,7 @@ fn score_view(workout: &rein_domain::workout::WorkoutDetail) -> Value {
                 "sets": (sets * 10.0).round() / 10.0,
             }))
             .collect::<Vec<_>>(),
-    })
+    }))
 }
 
 /// 快照形态里的一条条目。
@@ -745,13 +751,21 @@ fn item_view(item: &FoldedItem) -> Value {
         "action_route": agenda.action_route,
         "note": agenda.note,
         "related_item_id": agenda.related_item_id.map(|id| id.to_string()),
+        // 详情插槽与用户注解：读侧字段恒在（值可为 null / []），调用方据此判断
+        // 「这条日程有没有位置 / 附件 / 打卡」，不需要猜缺失键的含义。
+        "location": agenda.location,
+        "attachments": agenda.attachments,
+        "check_in": agenda.check_in,
+        "detail": agenda.detail,
+        // 生效的归属（已按来源推导过）：壳据此决定哪些字段可编辑。
+        "sync_mode": agenda.effective_sync_mode(),
         // 训练明细：没有时输出 null（与 note / related_item_id 的“字段恒在、值可为 null”
         // 风格一致）。调用方据此判断“这条日程是不是一次训练”，而不是去解析标题。
         "workout": agenda.workout,
         // 三重得分：**派生值，不入库**。只有带训练明细的条目才有。
         // 目标默认 `bulk`——设置页还没有「增肌/减脂」这个选项；一旦有了，
         // 这里应该读账号设置而不是写死（见 `score_view` 的文档）。
-        "score": agenda.workout.as_ref().map(score_view),
+        "score": agenda.workout.as_ref().and_then(score_view),
         "revision": agenda.revision,
         "seq": item.seq,
     })

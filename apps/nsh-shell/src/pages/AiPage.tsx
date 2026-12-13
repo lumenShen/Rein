@@ -1,12 +1,14 @@
 // AI 会话页：单一超长会话流（微信 / Telegram 式）。输入框由壳的常驻输入区提供。
 // 本文件只渲染宿主提供的会话视图模型：不建立连接、不订阅流、不做重试、去重或增量合帧。
 
-import { List, Text, View } from "nsh";
+import { List, Text, View, signal } from "nsh";
+import { Input } from "nsh/base";
 import type {
   ApprovalRequestView,
   MemoriesResponse,
   ProvidersResponse,
 } from "../host/http";
+import type { AiSettingsTab } from "./AiSettingsPage";
 import { METRICS, palette } from "../theme";
 import { keyboardLift } from "../lib/systemBars";
 
@@ -103,7 +105,12 @@ export interface AiPageProps {
   readonly memoryBusy?: boolean;
   readonly memoryNotice?: string | null;
   readonly onToggleMemory?: () => void;
+  readonly onCreateMemory?: (content: string) => Promise<boolean>;
   readonly onDeleteMemory?: (memoryId: string) => void;
+  readonly onRunReflect?: (force: boolean) => void;
+  readonly reflectBusy?: boolean;
+  /** 打开 AI 控制中心并定位到指定分区。 */
+  readonly onOpenAiSettings?: (tab: AiSettingsTab) => void;
   /** 当前等着用户点头的步骤。`null` 表示没有待办。 */
   readonly approval?: ApprovalRequestView | null;
   /** 正在确认"以后都不用问"（显示警告弹窗）。 */
@@ -292,34 +299,32 @@ function ModelBadge(props: {
     return c().success;
   };
   return (
-    <View class="flex-row items-center" style={{ paddingLeft: 12, paddingRight: 12, paddingTop: 8 }}>
-      <View
-        role="button"
-        onPress={props.onPress}
-        class="flex-row items-center"
-        style={{
-          gap: 6,
-          height: 24,
-          paddingLeft: 9,
-          paddingRight: 9,
-          borderRadius: 12,
-          backgroundColor: c().fill2,
-        }}
-      >
-        <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: dotColor() }} />
-        <Text style={{ color: c().label1, fontSize: 11 }}>
-          {badge().configured ? badge().label : "还没有配置模型 · 点这里看怎么配"}
+    <View
+      role="button"
+      onPress={props.onPress}
+      class="flex-row items-center"
+      style={{
+        gap: 6,
+        height: 24,
+        paddingLeft: 9,
+        paddingRight: 9,
+        borderRadius: 12,
+        backgroundColor: c().fill2,
+      }}
+    >
+      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: dotColor() }} />
+      <Text style={{ color: c().label1, fontSize: 11 }}>
+        {badge().configured ? badge().label : "还没有配置模型 · 点这里看怎么配"}
+      </Text>
+      <If when={badge().configured && badge().supportsTools}>
+        <Text style={{ color: c().label3, fontSize: 10 }}>· 可用工具</Text>
+      </If>
+      <If when={badge().configured && badge().contextLabel.length > 0}>
+        <Text style={{ color: c().label3, fontSize: 10 }}>
+          {`· ${badge().contextLabel} 上下文`}
         </Text>
-        <If when={badge().configured && badge().supportsTools}>
-          <Text style={{ color: c().label3, fontSize: 10 }}>· 可用工具</Text>
-        </If>
-        <If when={badge().configured && badge().contextLabel.length > 0}>
-          <Text style={{ color: c().label3, fontSize: 10 }}>
-            {`· ${badge().contextLabel} 上下文`}
-          </Text>
-        </If>
-        <Text style={{ color: c().label3, fontSize: 10 }}>{props.open ? "收起" : "详情"}</Text>
-      </View>
+      </If>
+      <Text style={{ color: c().label3, fontSize: 10 }}>{props.open ? "收起" : "详情"}</Text>
     </View>
   );
 }
@@ -337,6 +342,7 @@ function ModelPanel(props: {
   readonly notice: { readonly ok: boolean; readonly text: string } | null;
   readonly onSelectModel: (modelId: string) => void;
   readonly onTestProvider: (providerId: string) => void;
+  readonly onManage?: () => void;
   readonly narrow: boolean;
 }) {
   const c = () => palette();
@@ -378,12 +384,27 @@ function ModelPanel(props: {
           <View class="flex-col" style={{ gap: 6 }}>
             <Text style={{ color: c().label1, fontSize: 13 }}>还没有配置模型</Text>
             <Text style={{ color: c().label2, fontSize: 11 }}>
-              在 shell 里执行 `docker` 之外的方式都需要一个服务商。这里只需要三样东西：
-              服务商地址（到 /v1 这一层）、API Key、以及想用的模型。
+              配置一个 OpenAI 兼容服务商（地址到 /v1、API Key、模型列表）即可启用真实模型与工具调用。
             </Text>
-            <Text style={{ color: c().label2, fontSize: 11 }}>
-              现在可以用 POST /v1/providers 写入，或直接改下方的配置文件。
-            </Text>
+            <If when={props.onManage !== undefined}>
+              <View
+                role="button"
+                onPress={() => props.onManage?.()}
+                class="items-center justify-center"
+                style={{
+                  alignSelf: "flex-start",
+                  height: 26,
+                  paddingLeft: 12,
+                  paddingRight: 12,
+                  borderRadius: 13,
+                  backgroundColor: c().accent,
+                }}
+              >
+                <Text style={{ color: c().accentContrast, fontSize: 11, fontWeight: 600 }}>
+                  去配置模型服务商
+                </Text>
+              </View>
+            </If>
           </View>
         }
       >
@@ -470,13 +491,38 @@ function ModelPanel(props: {
       </If>
 
       <If when={badge().warningCount > 0}>
-        <Text style={{ color: c().warning, fontSize: 11 }}>
-          {`有 ${badge().warningCount} 条配置被忽略，详见服务端 /v1/providers 的 warnings`}
-        </Text>
+        <View class="flex-col" style={{ gap: 3 }}>
+          <Text style={{ color: c().warning, fontSize: 11 }}>
+            {`有 ${badge().warningCount} 条配置被忽略：`}
+          </Text>
+          {(view()?.warnings ?? []).map((w) => (
+            <Text style={{ color: c().label2, fontSize: 10 }}>{`• ${w}`}</Text>
+          ))}
+        </View>
       </If>
 
-      <Text style={{ color: c().label3, fontSize: 11 }}>配置文件</Text>
-      <Text style={{ color: c().label4, fontSize: 10 }}>{view()?.config_path ?? ""}</Text>
+      <View class="flex-row items-center justify-between" style={{ gap: 8, flexWrap: "wrap" }}>
+        <View class="flex-col" style={{ gap: 2, flex: 1, minWidth: 0 }}>
+          <Text style={{ color: c().label3, fontSize: 11 }}>配置文件</Text>
+          <Text style={{ color: c().label4, fontSize: 10 }}>{view()?.config_path ?? ""}</Text>
+        </View>
+        <If when={props.onManage !== undefined}>
+          <View
+            role="button"
+            onPress={() => props.onManage?.()}
+            class="items-center justify-center"
+            style={{
+              height: 24,
+              paddingLeft: 10,
+              paddingRight: 10,
+              borderRadius: 12,
+              backgroundColor: c().fill3,
+            }}
+          >
+            <Text style={{ color: c().accent, fontSize: 11 }}>管理服务商</Text>
+          </View>
+        </If>
+      </View>
     </View>
   );
 }
@@ -597,32 +643,27 @@ function MemoryBadge(props: {
   const tone = () => (props.corrupt > 0 ? c().warning : c().label2);
   return (
     <View
+      role="button"
+      onPress={props.onPress}
       class="flex-row items-center"
-      style={{ paddingLeft: 12, paddingRight: 12, paddingTop: 6 }}
+      style={{
+        gap: 5,
+        height: 24,
+        paddingLeft: 9,
+        paddingRight: 9,
+        borderRadius: 12,
+        backgroundColor: c().fill2,
+      }}
     >
-      <View
-        role="button"
-        onPress={props.onPress}
-        class="flex-row items-center"
-        style={{
-          gap: 5,
-          height: 24,
-          paddingLeft: 9,
-          paddingRight: 9,
-          borderRadius: 12,
-          backgroundColor: c().fill2,
-        }}
-      >
-        <Text style={{ color: tone(), fontSize: 11 }}>
-          {`🧠 记忆 ${props.count}`}
+      <Text style={{ color: tone(), fontSize: 11 }}>
+        {`🧠 记忆 ${props.count}`}
+      </Text>
+      <If when={props.corrupt > 0}>
+        <Text style={{ color: c().warning, fontSize: 10 }}>
+          {`· ${props.corrupt} 条读不出来`}
         </Text>
-        <If when={props.corrupt > 0}>
-          <Text style={{ color: c().warning, fontSize: 10 }}>
-            {`· ${props.corrupt} 条读不出来`}
-          </Text>
-        </If>
-        <Text style={{ color: c().label4, fontSize: 10 }}>{props.open ? "收起" : "查看"}</Text>
-      </View>
+      </If>
+      <Text style={{ color: c().label4, fontSize: 10 }}>{props.open ? "收起" : "查看"}</Text>
     </View>
   );
 }
@@ -636,15 +677,26 @@ function MemoryBadge(props: {
 function MemoryPanel(props: {
   readonly view: MemoriesResponse;
   readonly busy: boolean;
+  readonly reflectBusy: boolean;
   readonly notice: string | null;
+  readonly onCreate?: (content: string) => Promise<boolean>;
   readonly onDelete: (memoryId: string) => void;
+  readonly onRunReflect?: (force: boolean) => void;
+  readonly onManage?: () => void;
   readonly narrow: boolean;
 }) {
   const c = () => palette();
+  const quickInput = signal("");
   const label = (source: string) => {
     if (source === "user_explicit") return "你指定的";
     if (source === "imported") return "导入的";
     return "AI 总结的";
+  };
+  const submitQuick = async () => {
+    const content = quickInput().trim();
+    if (!content || props.busy || !props.onCreate) return;
+    const ok = await props.onCreate(content);
+    if (ok) quickInput.set("");
   };
   return (
     <View
@@ -657,16 +709,53 @@ function MemoryPanel(props: {
         paddingRight: 12,
         paddingTop: 10,
         paddingBottom: 10,
-        gap: 6,
+        gap: 8,
         borderRadius: 12,
         backgroundColor: c().fill2,
       }}
     >
+      <If when={props.onCreate !== undefined}>
+        <View class="flex-row items-center" style={{ gap: 6 }}>
+          <Input
+            class="flex-1"
+            value={quickInput()}
+            placeholder="手动记一条偏好或事实…"
+            accessibilityLabel="快速添加记忆"
+            style={{
+              height: 28,
+              paddingLeft: 9,
+              paddingRight: 9,
+              borderRadius: 8,
+              backgroundColor: c().fill3,
+              color: c().label1,
+              fontSize: 11,
+            }}
+            onChange={({ value }) => quickInput.set(value)}
+          />
+          <View
+            role="button"
+            disabled={props.busy || quickInput().trim().length === 0}
+            onPress={() => void submitQuick()}
+            class="items-center justify-center"
+            style={{
+              height: 28,
+              paddingLeft: 10,
+              paddingRight: 10,
+              borderRadius: 8,
+              backgroundColor: c().accent,
+              opacity: props.busy || quickInput().trim().length === 0 ? 0.5 : 1,
+            }}
+          >
+            <Text style={{ color: c().accentContrast, fontSize: 11, fontWeight: 600 }}>记住</Text>
+          </View>
+        </View>
+      </If>
+
       <If
         when={props.view.memories.length > 0}
         else={
           <Text style={{ color: c().label3, fontSize: 11 }}>
-            它还没记住任何事。聊几句之后每晚会自动总结，也可以直接让它记一条。
+            它还没记住任何事。聊几句之后每晚会自动总结，也可以直接在上方记一条。
           </Text>
         }
       >
@@ -696,7 +785,47 @@ function MemoryPanel(props: {
         <Text style={{ color: c().warning, fontSize: 10 }}>{props.notice ?? ""}</Text>
       </If>
 
-      <Text style={{ color: c().label4, fontSize: 9 }}>{props.view.config_path}</Text>
+      <View class="flex-row items-center justify-between" style={{ gap: 8, flexWrap: "wrap" }}>
+        <Text style={{ color: c().label4, fontSize: 9, flex: 1 }}>{props.view.config_path}</Text>
+        <View class="flex-row items-center" style={{ gap: 6 }}>
+          <If when={props.onRunReflect !== undefined}>
+            <View
+              role="button"
+              disabled={props.reflectBusy}
+              onPress={() => props.onRunReflect?.(false)}
+              class="items-center justify-center"
+              style={{
+                height: 22,
+                paddingLeft: 9,
+                paddingRight: 9,
+                borderRadius: 11,
+                backgroundColor: c().fill3,
+                opacity: props.reflectBusy ? 0.5 : 1,
+              }}
+            >
+              <Text style={{ color: c().accent, fontSize: 10 }}>
+                {props.reflectBusy ? "总结中…" : "总结今天"}
+              </Text>
+            </View>
+          </If>
+          <If when={props.onManage !== undefined}>
+            <View
+              role="button"
+              onPress={() => props.onManage?.()}
+              class="items-center justify-center"
+              style={{
+                height: 22,
+                paddingLeft: 9,
+                paddingRight: 9,
+                borderRadius: 11,
+                backgroundColor: c().fill3,
+              }}
+            >
+              <Text style={{ color: c().label2, fontSize: 10 }}>管理全部</Text>
+            </View>
+          </If>
+        </View>
+      </View>
     </View>
   );
 }
@@ -827,28 +956,47 @@ export function AiPage(props: AiPageProps) {
               </Text>
             </View>
           </If>
-          <If when={props.model}>
-            <ModelBadge
-              badge={props.model!}
-              open={props.modelPanelOpen === true}
-              onPress={() => props.onToggleModelPanel?.()}
-              narrow={narrow()}
-            />
-          </If>
-          <If when={props.memories !== undefined}>
-            <MemoryBadge
-              count={props.memories?.memories.length ?? 0}
-              open={props.memoryOpen === true}
-              corrupt={props.memories?.corrupt_lines ?? 0}
-              onPress={() => props.onToggleMemory?.()}
-            />
+          <If when={props.model !== undefined || props.memories !== undefined}>
+            <View
+              class="flex-row items-center"
+              style={{
+                gap: 6,
+                flexWrap: "wrap",
+                paddingLeft: 12,
+                paddingRight: 12,
+                paddingTop: 8,
+              }}
+            >
+              <If when={props.model}>
+                <ModelBadge
+                  badge={props.model!}
+                  open={props.modelPanelOpen === true}
+                  onPress={() => props.onToggleModelPanel?.()}
+                  narrow={narrow()}
+                />
+              </If>
+              <If when={props.memories !== undefined}>
+                <MemoryBadge
+                  count={props.memories?.memories.length ?? 0}
+                  open={props.memoryOpen === true}
+                  corrupt={props.memories?.corrupt_lines ?? 0}
+                  onPress={() => props.onToggleMemory?.()}
+                />
+              </If>
+            </View>
           </If>
           <If when={props.memoryOpen === true && props.memories !== undefined}>
             <MemoryPanel
               view={props.memories!}
               busy={props.memoryBusy === true}
+              reflectBusy={props.reflectBusy === true}
               notice={props.memoryNotice ?? null}
+              onCreate={props.onCreateMemory}
               onDelete={(memoryId) => props.onDeleteMemory?.(memoryId)}
+              onRunReflect={props.onRunReflect}
+              onManage={
+                props.onOpenAiSettings ? () => props.onOpenAiSettings?.("memory") : undefined
+              }
               narrow={narrow()}
             />
           </If>
@@ -861,6 +1009,9 @@ export function AiPage(props: AiPageProps) {
               notice={props.modelNotice ?? null}
               onSelectModel={(id) => props.onSelectModel?.(id)}
               onTestProvider={(id) => props.onTestProvider?.(id)}
+              onManage={
+                props.onOpenAiSettings ? () => props.onOpenAiSettings?.("providers") : undefined
+              }
               narrow={narrow()}
             />
           </If>

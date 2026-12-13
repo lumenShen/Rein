@@ -29,9 +29,20 @@ export function showsMockStatusBar(): boolean {
 /**
  * 底部要让出的高度：手势条 / 三键导航栏的安全区；桌面与网页为 0。
  * 玻璃条与常驻输入区都按它上移，内容背景仍然铺到屏幕最底（沉浸）。
+ *
+ * Android 上要有个下限：HyperOS 这类 ROM 在手势模式下会把手势提示线藏起来，
+ * 于是 `navigationBars` 干脆不报（实测小米 24069RA21C / Android 16 上
+ * `safeArea().bottom === 0`），但底部那圈上滑手势区照样在。完全没有下限时，
+ * 玻璃条会贴到离屏幕边只有组件自身内边距的位置，最底一排控件落进手势区。
+ * 取 12pt：标准手势区 24dp 的一半，够躲开手势又不白占一条明显的高度。
  */
+const ANDROID_BOTTOM_FLOOR = 12;
+
 export function homeBarSlot(): number {
-  return systemDrawsBars() ? safeArea().bottom : 0;
+  if (!systemDrawsBars()) return 0;
+  const inset = safeArea().bottom;
+  if (platform.os !== "android") return inset;
+  return Math.max(inset, ANDROID_BOTTOM_FLOOR);
 }
 
 /** 壳是否要自绘底部横条（桌面预览里代表 home indicator）。 */

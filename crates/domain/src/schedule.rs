@@ -480,6 +480,11 @@ mod tests {
             note: None,
             related_item_id: None,
             workout: None,
+            location: None,
+            attachments: Vec::new(),
+            check_in: None,
+            detail: None,
+            sync_mode: None,
             revision: 1,
         }
     }

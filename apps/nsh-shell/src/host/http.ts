@@ -125,6 +125,150 @@ export interface ApprovalRequestView {
   /** `read_only` / `writes_own_data` / `destructive`。 */
   risk: string;
 }
+
+/** `POST /v1/reflect` 的响应。 */
+export interface ReflectResponse {
+  memory_ids: string[];
+  skipped: number;
+  material_count: number;
+  already_ran_today?: boolean;
+  written?: number;
+}
+
+/** 一条账号级「以后都不用问」放行记录。 */
+export interface StandingApprovalView {
+  tool: string;
+  title: string;
+  risk: string;
+  created_at_ms: number;
+}
+
+/** 服务端已注册的 AI 工具摘要。 */
+export interface RegisteredToolView {
+  name: string;
+  summary: string;
+  risk: string;
+}
+
+/** `GET /v1/approvals/standing` 的响应。 */
+export interface StandingApprovalsResponse {
+  standing: StandingApprovalView[];
+  tools: RegisteredToolView[];
+}
+
+export interface PluginConfigOptionDto {
+  value: string;
+  label: string;
+}
+
+export interface PluginConfigFieldDto {
+  key: string;
+  label: string;
+  description: string;
+  kind: "boolean" | "select" | "number" | "string";
+  default_value: unknown;
+  options?: PluginConfigOptionDto[];
+  min?: number;
+  max?: number;
+  unit?: string;
+}
+
+export interface PluginCapabilityDto {
+  id: string;
+  label: string;
+  risk: "read" | "write" | "sensitive_read" | "high_risk_write";
+  granted: boolean;
+}
+
+export interface PluginSlotDto {
+  id: string;
+  kind:
+    | "nav_entry"
+    | "agenda_projection"
+    | "agenda_detail_slot"
+    | "shell_dock"
+    | "overlay_immersive"
+    | "sync_stream"
+    | "host_api";
+  label: string;
+  target: string;
+  description: string;
+  mounted: boolean;
+  status_reason: string;
+  config_key?: string | null;
+  route?: string | null;
+}
+
+export interface HostApiSummaryDto {
+  name: string;
+  capability: string;
+  version: number;
+  timeout_ms: number;
+  max_payload_bytes: number;
+  authorized: boolean;
+}
+
+export interface PluginViewDto {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  version: string;
+  builtin: boolean;
+  host_api: number;
+  min_app_version: string;
+  platforms: string[];
+  entry: string;
+  routes: string[];
+  sync_streams: string[];
+  states: {
+    installed: boolean;
+    enabled: boolean;
+    entitled: boolean;
+    supported: boolean;
+  };
+  active: boolean;
+  blockers: string[];
+  capabilities: PluginCapabilityDto[];
+  slots: PluginSlotDto[];
+  config_schema: PluginConfigFieldDto[];
+  config: Record<string, unknown>;
+  host_apis: HostApiSummaryDto[];
+}
+
+export interface PluginListResponseDto {
+  plugins: PluginViewDto[];
+  config_path: string;
+  host_api_version: number;
+  app_version: string;
+  platform: string;
+}
+
+export interface PatchPluginRequestDto {
+  enabled?: boolean;
+  entitled?: boolean;
+  capabilities?: Record<string, boolean>;
+  revoke_all_capabilities?: boolean;
+  config?: Record<string, unknown>;
+}
+
+export interface InstallPluginRequestDto {
+  manifest: Record<string, unknown>;
+  name?: string;
+  description?: string;
+  icon?: string;
+}
+
+export interface HostApiTestResponseDto {
+  allowed: boolean;
+  plugin_id: string;
+  api_name: string;
+  required_capability: string | null;
+  code: string;
+  message: string;
+  timeout_ms: number | null;
+  max_payload_bytes: number | null;
+}
 export interface ProvidersResponse {
   configured: boolean;
   providers: ProviderView[];
@@ -371,6 +515,46 @@ export interface DeviceDto {
 export interface DeviceList {
   devices: DeviceDto[];
 }
+
+export interface DeviceRevokeResult {
+  revoked: boolean;
+  device_id: string;
+  already?: boolean;
+  revoked_at: number;
+  already_connected?: boolean;
+  disconnected?: boolean;
+}
+
+export interface ServerHealthDto {
+  status: string;
+  service: string;
+  version: string;
+  protocol_version: number;
+  uptime_ms: number;
+}
+
+export interface ServerProtocolDto {
+  protocol_version: number;
+  min_supported_version: number;
+  auth_mode: string;
+  env: string;
+  server_store: string;
+  tls_mode: string;
+  features?: {
+    realtime?: string;
+    persistence?: string;
+    ai_runs?: string;
+  };
+}
+
+export interface ServerProbeResult {
+  ok: boolean;
+  baseUrl: string;
+  latencyMs: number;
+  health: ServerHealthDto | null;
+  protocol: ServerProtocolDto | null;
+  error?: string;
+}
 export interface RunCreated {
   run_id: string;
   conversation_id: string;
@@ -603,6 +787,8 @@ export class HttpHostApi {
   private readonly pollIntervalMs: number;
   /** insecure-dev 模式下的账号 id；删除账号时作为 `?confirm=` 的值。 */
   private readonly accountId: string | null;
+  private readonly deviceId: string | null;
+  private readonly mode: "ticket" | "insecure-dev";
 
   constructor(config: HostApiConfig) {
     const base = config.baseUrl.replace(/\/+$/, "");
@@ -611,12 +797,15 @@ export class HttpHostApi {
     }
     this.baseUrl = base;
     this.accountId = config.accountId ?? null;
+    this.deviceId = config.deviceId ?? null;
     this.headers = { "content-type": "application/json" };
     if (config.ticket) {
       // ticket 模式：票据走查询参数（与服务端 /v1/ws 的约定一致）。
+      this.mode = "ticket";
       this.query = `?ticket=${encodeURIComponent(config.ticket)}`;
     } else if (config.accountId) {
       // insecure-dev 模式：服务端每次都会打 warn，因为任何能连到端口的人都能冒充账号。
+      this.mode = "insecure-dev";
       this.headers["x-rein-account"] = config.accountId;
       this.accountId = config.accountId;
       this.query = "";
@@ -625,6 +814,21 @@ export class HttpHostApi {
     }
     const raw = config.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
     this.pollIntervalMs = Math.max(MIN_POLL_INTERVAL_MS, Math.floor(raw));
+  }
+
+  /** 当前连接绑定的服务器根地址。 */
+  get baseUrlValue(): string {
+    return this.baseUrl;
+  }
+
+  /** 当前连接的认证模式。 */
+  get authKind(): "ticket" | "insecure-dev" {
+    return this.mode;
+  }
+
+  /** 当前连接绑定的设备 id。 */
+  get boundDeviceId(): string | null {
+    return this.deviceId;
   }
 
   /**
@@ -636,6 +840,71 @@ export class HttpHostApi {
    */
   get boundAccountId(): string | null {
     return this.accountId;
+  }
+
+  /**
+   * 探测任意 Rein 服务器的存活与协议自述（无需认证：`GET /healthz` + `GET /v1/protocol`）。
+   *
+   * 用于在「服务器连接」界面测试本机服或个人自托管服务器是否可达、认证模式是什么、
+   * 存储是否持久化，以及给出真实往返延迟。
+   */
+  static async probeServer(rawBaseUrl: string): Promise<ServerProbeResult> {
+    const base = rawBaseUrl.trim().replace(/\/+$/, "");
+    const started = Date.now();
+    if (!/^https?:\/\//.test(base)) {
+      return {
+        ok: false,
+        baseUrl: base,
+        latencyMs: 0,
+        health: null,
+        protocol: null,
+        error: "服务器地址必须以 http:// 或 https:// 开头",
+      };
+    }
+    try {
+      const [healthRes, protoRes] = await Promise.all([
+        fetch(`${base}/healthz`, { method: "GET" }),
+        fetch(`${base}/v1/protocol`, { method: "GET" }).catch(() => null),
+      ]);
+      const latencyMs = Math.max(1, Date.now() - started);
+      if (!healthRes.ok) {
+        const body = await healthRes.text().catch(() => "");
+        return {
+          ok: false,
+          baseUrl: base,
+          latencyMs,
+          health: null,
+          protocol: null,
+          error: `服务端健康检查返回 HTTP ${healthRes.status}${body ? `：${body.slice(0, 120)}` : ""}`,
+        };
+      }
+      const health = (await healthRes.json()) as ServerHealthDto;
+      let protocol: ServerProtocolDto | null = null;
+      if (protoRes && protoRes.ok) {
+        protocol = (await protoRes.json().catch(() => null)) as ServerProtocolDto | null;
+      }
+      return {
+        ok: true,
+        baseUrl: base,
+        latencyMs,
+        health,
+        protocol,
+      };
+    } catch (cause) {
+      const latencyMs = Math.max(0, Date.now() - started);
+      const rawMsg = String(cause);
+      const blockedHint = /capability|whitelist|allow|denied|forbidden/i.test(rawMsg)
+        ? "（当前宿主网络白名单未放行该主机，请在 nsh.json 的 capabilities.network.http 中添加该主机）"
+        : "";
+      return {
+        ok: false,
+        baseUrl: base,
+        latencyMs,
+        health: null,
+        protocol: null,
+        error: `无法连接 ${base}：${rawMsg}${blockedHint}`,
+      };
+    }
   }
 
   /** 创建会话，返回 `conv_` 开头的 id。 */
@@ -905,6 +1174,28 @@ export class HttpHostApi {
       `/v1/memories/${encodeURIComponent(memoryId)}`,
     );
   }
+
+  /** 手动触发一次每日 reflect；`force=true` 可在当天已运行过时强制重跑。 */
+  async runReflect(force = false): Promise<ReflectResponse> {
+    return this.request<ReflectResponse>(
+      "POST",
+      force ? "/v1/reflect?force=true" : "/v1/reflect",
+      {},
+    );
+  }
+
+  /** 列出当前账号的自动放行规则与已注册工具清单。 */
+  async listStandingApprovals(): Promise<StandingApprovalsResponse> {
+    return this.request<StandingApprovalsResponse>("GET", "/v1/approvals/standing");
+  }
+
+  /** 撤销指定工具的账号级自动放行（幂等）。 */
+  async revokeStandingApproval(toolName: string): Promise<{ tool: string; revoked: boolean }> {
+    return this.request<{ tool: string; revoked: boolean }>(
+      "DELETE",
+      `/v1/approvals/standing/${encodeURIComponent(toolName)}`,
+    );
+  }
   async getProviders(): Promise<ProvidersResponse> {
     return this.request<ProvidersResponse>("GET", "/v1/providers");
   }
@@ -959,6 +1250,18 @@ export class HttpHostApi {
    */
   async listDevices(): Promise<DeviceList> {
     return this.request<DeviceList>("GET", "/v1/devices");
+  }
+
+  /**
+   * 撤销当前账号下的一台设备（落盘持久化，后续该设备的新连接握手会被拒）。
+   * 注意：已建立的 WebSocket 会话不会被强制踢下线，详见服务端 `devices.rs`。
+   */
+  async revokeDevice(deviceId: string): Promise<DeviceRevokeResult> {
+    return this.request<DeviceRevokeResult>(
+      "POST",
+      `/v1/devices/${encodeURIComponent(deviceId)}/revoke`,
+      {},
+    );
   }
 
   async getTimer(): Promise<TimerSnapshot> {
@@ -1138,8 +1441,58 @@ export class HttpHostApi {
     };
   }
 
+  /** 列出当前账号的全部插件（内置 + 已安装扩展）、四态、能力、配置与插槽。 */
+  async listPlugins(platform?: "web" | "windows" | "android"): Promise<PluginListResponseDto> {
+    const query = platform ? `?platform=${encodeURIComponent(platform)}` : "";
+    return this.request<PluginListResponseDto>("GET", `/v1/plugins${query}`);
+  }
+
+  /** 更新插件的启用/授权开关、能力授权或配置项。 */
+  async patchPlugin(
+    pluginId: string,
+    patch: PatchPluginRequestDto,
+    platform?: "web" | "windows" | "android",
+  ): Promise<{ plugin: PluginViewDto }> {
+    const query = platform ? `?platform=${encodeURIComponent(platform)}` : "";
+    return this.request<{ plugin: PluginViewDto }>(
+      "PATCH",
+      `/v1/plugins/${encodeURIComponent(pluginId)}${query}`,
+      patch,
+    );
+  }
+
+  /** 安装/注册一个新的自定义插件清单。 */
+  async installPlugin(
+    input: InstallPluginRequestDto,
+    platform?: "web" | "windows" | "android",
+  ): Promise<{ plugin: PluginViewDto }> {
+    const query = platform ? `?platform=${encodeURIComponent(platform)}` : "";
+    return this.request<{ plugin: PluginViewDto }>("POST", `/v1/plugins${query}`, input);
+  }
+
+  /** 卸载自定义插件（内置插件不可卸载）。 */
+  async uninstallPlugin(pluginId: string): Promise<{ uninstalled: boolean; plugin_id: string }> {
+    return this.request<{ uninstalled: boolean; plugin_id: string }>(
+      "DELETE",
+      `/v1/plugins/${encodeURIComponent(pluginId)}`,
+    );
+  }
+
+  /** 实时执行一次服务端 `rein-plugin-host` Host API 鉴权探测。 */
+  async testPluginHostApi(
+    pluginId: string,
+    api: string,
+    platform?: "web" | "windows" | "android",
+  ): Promise<HostApiTestResponseDto> {
+    return this.request<HostApiTestResponseDto>(
+      "POST",
+      `/v1/plugins/${encodeURIComponent(pluginId)}/host-api-test`,
+      { api, platform },
+    );
+  }
+
   private async request<T>(
-    method: "GET" | "POST" | "PUT" | "DELETE",
+    method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
     path: string,
     body?: unknown,
     extraHeaders?: Record<string, string>,

@@ -83,6 +83,8 @@ pub struct AppState {
     ///
     /// 用 `Mutex` 而不是 `RwLock`：检索与写入都很短，且写入要落盘，串行化更省心。
     memory: Mutex<crate::memory_store::MemoryStore>,
+    /// 插件注册表、四态开关、能力授权与配置存储（按账号隔离并落盘）。
+    plugins: Mutex<crate::plugin_store::PluginStore>,
     /// 记事文件路径（AI 用 `notes.save` 写到这里）。
     notes_path: std::path::PathBuf,
     /// 跑步轨迹目录（跨设备拉取；与 notes 同一个配置目录）。
@@ -165,6 +167,13 @@ impl AppState {
             standing: Mutex::new(rein_agent_core::StandingTable::new()),
             approvals: crate::approval_desk::ApprovalDesk::new(),
             memory: Mutex::new(crate::memory_store::MemoryStore::load_from_env()),
+            plugins: Mutex::new(
+                if server_store == "memory" && std::env::var_os("REIN_CONFIG_DIR").is_none() {
+                    crate::plugin_store::PluginStore::in_memory()
+                } else {
+                    crate::plugin_store::PluginStore::load_from_env()
+                },
+            ),
             notes_path,
             run_tracks_dir,
         }
@@ -322,6 +331,72 @@ impl AppState {
             .forget(account, memory_id)
     }
 
+    /// 列出指定账号的插件视图（内置 + 自定义安装）。
+    pub(crate) fn plugins_list(
+        &self,
+        account: AccountId,
+        platform: rein_domain::plugin::Platform,
+    ) -> crate::plugin_store::PluginListResponse {
+        self.plugins
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .list(account, platform)
+    }
+
+    /// 更新指定账号下某个插件的开关、能力授权或配置项。
+    pub(crate) fn plugins_patch(
+        &self,
+        account: AccountId,
+        plugin_id: &str,
+        req: crate::plugin_store::PatchPluginRequest,
+        platform: rein_domain::plugin::Platform,
+    ) -> Result<crate::plugin_store::PluginView, crate::plugin_store::PluginStoreError> {
+        self.plugins
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .patch(account, plugin_id, req, platform)
+    }
+
+    /// 为指定账号安装一个自定义插件清单。
+    pub(crate) fn plugins_install(
+        &self,
+        account: AccountId,
+        req: crate::plugin_store::InstallPluginRequest,
+        platform: rein_domain::plugin::Platform,
+    ) -> Result<crate::plugin_store::PluginView, crate::plugin_store::PluginStoreError> {
+        self.plugins
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .install(account, req, platform)
+    }
+
+    /// 卸载指定账号下的自定义插件。
+    pub(crate) fn plugins_uninstall(
+        &self,
+        account: AccountId,
+        plugin_id: &str,
+    ) -> Result<(), crate::plugin_store::PluginStoreError> {
+        self.plugins
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .uninstall(account, plugin_id)
+    }
+
+    /// 使用 `rein-plugin-host` 实时探测某个插件调用指定 Host API 的鉴权结果。
+    pub(crate) fn plugins_test_host_api(
+        &self,
+        account: AccountId,
+        plugin_id: &str,
+        api_name: &str,
+        platform: rein_domain::plugin::Platform,
+    ) -> Result<crate::plugin_store::HostApiTestResponse, crate::plugin_store::PluginStoreError>
+    {
+        self.plugins
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .test_host_api(account, plugin_id, api_name, platform)
+    }
+
     /// 记事文件路径（给工具端口用）。
     pub(crate) fn notes_path(&self) -> &std::path::Path {
         &self.notes_path
@@ -404,6 +479,39 @@ impl AppState {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// 列出某账号当前有效的「以后都不用问」放行记录。
+    pub(crate) fn list_standing(&self, account: AccountId) -> Vec<rein_agent_core::StandingApproval> {
+        self.standing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .active_for(account)
+            .into_iter()
+            .cloned()
+            .collect()
+    }
+
+    /// 撤销某账号对指定工具的「以后都不用问」放行（同时落盘）。
+    ///
+    /// 幂等：未放行或已撤销返回 `false`，不报错。
+    pub(crate) fn revoke_standing(&self, account: AccountId, tool: &str) -> bool {
+        let now = Timestamp::system_now();
+        let revoked = self
+            .standing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .revoke(account, tool, now);
+
+        let store = rein_model_openai::JsonFileStore::from_env();
+        if let Ok(Some(mut config)) = store.load() {
+            if config.revoke_standing(&account.to_string(), tool, now.as_millis()) {
+                if let Err(error) = store.save(&config) {
+                    tracing::warn!(error = %error, "放行撤销落盘失败，重启后可能恢复");
+                }
+            }
+        }
+        revoked
     }
 
     /// 发布"一步开始"。

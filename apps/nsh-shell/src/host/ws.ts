@@ -31,6 +31,10 @@ export interface RunStreamHandlers {
   onDelta?: (text: string) => void;
   /** 全量替换（`run.snapshot`）；收到后应丢弃此前累积的文本。 */
   onSnapshot?: (text: string) => void;
+  /** 工具步骤开始（`step.started`）。 */
+  onStepStarted?: (step: { title: string; tool: string }) => void;
+  /** 工具步骤结束（`step.completed`）。 */
+  onStepCompleted?: (step: { tool: string; ok: boolean; summary: string }) => void;
   /** 终态。`text` 是服务端下发的权威全文，`null` 表示"用你已累积的内容"。 */
   onEnded: (status: RunStreamStatus, text: string | null, reason: string | null) => void;
   /** 连接层错误（无法建立、握手被拒、空闲超时）。终态由调用方决定。 */
@@ -191,9 +195,34 @@ export function subscribeRun(
       case "event": {
         if (typeof frame.seq === "number") cursor = frame.seq;
         const payload = (frame.payload ?? null) as
-          | { text?: unknown; text_append?: unknown; reason?: unknown }
+          | {
+              text?: unknown;
+              text_append?: unknown;
+              reason?: unknown;
+              title?: unknown;
+              tool?: unknown;
+              ok?: unknown;
+              summary?: unknown;
+            }
           | null;
         switch (frame.kind) {
+          case "step.started": {
+            const tool = typeof payload?.tool === "string" ? payload.tool : "";
+            const title = typeof payload?.title === "string" ? payload.title : tool;
+            if (tool.length > 0 || title.length > 0) {
+              handlers.onStepStarted?.({ title, tool });
+            }
+            return;
+          }
+          case "step.completed": {
+            const tool = typeof payload?.tool === "string" ? payload.tool : "";
+            const ok = payload?.ok === true;
+            const summary = typeof payload?.summary === "string" ? payload.summary : "";
+            if (tool.length > 0) {
+              handlers.onStepCompleted?.({ tool, ok, summary });
+            }
+            return;
+          }
           case "run.delta": {
             const chunk = payload?.text_append ?? payload?.text;
             if (typeof chunk === "string" && chunk.length > 0) handlers.onDelta?.(chunk);

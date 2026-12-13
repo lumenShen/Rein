@@ -21,7 +21,7 @@ import { METRICS, palette, sourceColor, withAlpha } from "../theme";
 import { BrowseView } from "./agenda/BrowseView";
 import { MonthView } from "./agenda/MonthView";
 import { AgendaPager } from "./agenda/Pager";
-import { PeriodSwitch } from "./agenda/PeriodSwitch";
+import { AGENDA_DESKTOP_PERIOD_ITEMS, PeriodSwitch } from "./agenda/PeriodSwitch";
 import { QuadrantView } from "./agenda/QuadrantView";
 import { WeekView } from "./agenda/WeekView";
 import {
@@ -29,11 +29,11 @@ import {
   EmptyHint,
   ItemFlag,
   MONO_FONT,
+  SheetButton,
   SourceDot,
   percent,
 } from "./agenda/shared";
 import type {
-  AgendaBrowseLayout,
   AgendaBrowsePeriod,
   AgendaDayPeriod,
   AgendaItemView,
@@ -48,7 +48,6 @@ import type {
 
 export type {
   AgendaBrowseDayView,
-  AgendaBrowseLayout,
   AgendaBrowsePeriod,
   AgendaChipView,
   AgendaDayPeriod,
@@ -72,19 +71,27 @@ export interface AgendaPageProps {
   readonly view: AgendaScale;
   readonly periods: AgendaPeriodSet;
   readonly monthMode: AgendaMonthMode;
-  readonly browseLayout: AgendaBrowseLayout;
+  /** 浏览：以今天为中心的连续日序列（桌面左二栏与窄屏浏览共用）。 */
+  readonly browse: AgendaBrowsePeriod;
+  /** 搜索词：浏览只留下命中的日期。 */
+  readonly browseQuery?: string;
+  /** 右侧主视图正在看的那一天：在浏览里高亮。 */
+  readonly selectedDateKey: string;
+  /** 底部浮层盖住的高度：时间跳转器按它上移。 */
+  readonly browseBottomInset?: number;
   readonly narrow?: boolean;
   /** 桌面内容列偏窄：页内显示周期切换，工具栏不再放 5 个视角分段。 */
   readonly compact?: boolean;
   readonly staleLabel?: string;
   readonly footnote?: string;
   readonly onSelectItem: (id: string, dateKey: string) => void;
+  /** 在某天的某个时刻新建（点了时间轴上的空白处）。没传就不响应空白处的点击。 */
+  readonly onCreateAt?: (dateKey: string, startMinute: number) => void;
   readonly onSelectDay: (dateKey: string) => void;
   readonly onOpenDay: (dateKey: string) => void;
   readonly onStep: (direction: -1 | 1) => void;
   readonly onViewChange: (view: AgendaScale) => void;
   readonly onMonthModeChange: (mode: AgendaMonthMode) => void;
-  readonly onBrowseLayoutChange: (layout: AgendaBrowseLayout) => void;
   readonly onToday: () => void;
 }
 
@@ -306,6 +313,26 @@ function TimelineItem(props: {
   );
 }
 
+/**
+ * 网格上按下的位置 → 新建条目的起始分钟（对齐到半小时）。
+ *
+ * 落在已有日程块上返回 null：条目自己的 onPress 已经接住了这次点击，网格不该
+ * 再当成「点空白处新建」——不管这次点击会不会冒泡到父视图。
+ */
+function slotMinute(
+  y: number,
+  range: TimelineRange,
+  items: readonly AgendaItemView[],
+): number | null {
+  for (const item of items) {
+    const block = layoutTimelineBlock(item, range);
+    if (y >= block.top && y < block.top + block.height) return null;
+  }
+  const raw = range.hourStart * 60 + (y / range.hourHeight) * 60;
+  const snapped = Math.floor(raw / 30) * 30;
+  return Math.max(range.hourStart * 60, Math.min((range.hourEnd - 1) * 60, snapped));
+}
+
 /** `.rein-tl`：小时刻度列 + 网格列，网格线用逐小时的 1px 视图代替 repeating-linear-gradient。 */
 function Timeline(props: {
   readonly items: readonly AgendaItemView[];
@@ -313,6 +340,8 @@ function Timeline(props: {
   readonly narrow: () => boolean;
   readonly nowMinute?: number;
   readonly onSelectItem: (id: string, dateKey: string) => void;
+  readonly dateKey: string;
+  readonly onCreateAt?: (dateKey: string, startMinute: number) => void;
 }) {
   const c = () => palette();
   const range = () => props.range();
@@ -324,6 +353,7 @@ function Timeline(props: {
     const minute = props.nowMinute;
     return minute === undefined ? null : nowLineOffset(minute, range());
   };
+  const createAt = props.onCreateAt;
 
   return (
     <View
@@ -365,6 +395,7 @@ function Timeline(props: {
       </View>
 
       <View
+        testID="agenda-timeline-grid"
         style={{
           position: "relative",
           flexGrow: 1,
@@ -372,6 +403,14 @@ function Timeline(props: {
           minWidth: 0,
           height: height(),
         }}
+        onPress={
+          createAt
+            ? (event) => {
+                const minute = slotMinute(event.position.y, range(), props.items);
+                if (minute !== null) createAt(props.dateKey, minute);
+              }
+            : undefined
+        }
       >
         {lineIndexes().map((index) => (
           <View
@@ -382,6 +421,7 @@ function Timeline(props: {
               top: (index + 1) * range().hourHeight - 1,
               height: 1,
               backgroundColor: c().gridLine,
+              pointerEvents: "none",
             }}
           />
         ))}
@@ -404,6 +444,7 @@ function Timeline(props: {
               top: nowTop() ?? 0,
               height: 2,
               backgroundColor: c().danger,
+              pointerEvents: "none",
             }}
           >
             <View
@@ -487,8 +528,15 @@ function DayView(props: {
   readonly narrow: boolean;
   readonly onSelectItem: (id: string, dateKey: string) => void;
   readonly onOpenDay: (dateKey: string) => void;
+  readonly onCreateAt?: (dateKey: string, startMinute: number) => void;
 }) {
   const c = () => palette();
+  // 空白态里的「新建日程」：今天落在下一个整点，其他日子从 9 点开始。
+  const nextStart = () => {
+    const now = props.day.nowMinute;
+    if (now === undefined) return 9 * 60;
+    return Math.min(22 * 60, Math.ceil((now + 5) / 60) * 60);
+  };
   return (
     <View class="flex-col" style={{ gap: props.narrow ? 10 : 12 }}>
       {props.narrow ? <DayWeekStrip days={props.day.strip} onOpenDay={props.onOpenDay} /> : null}
@@ -508,9 +556,17 @@ function DayView(props: {
           narrow={() => props.narrow}
           nowMinute={props.day.nowMinute}
           onSelectItem={props.onSelectItem}
+          dateKey={props.day.dateKey}
+          onCreateAt={props.onCreateAt}
         />
       ) : props.day.allDay.length === 0 ? (
-        <EmptyHint text={props.day.emptyHint} narrow={props.narrow} />
+        <View class="flex-col items-center" style={{ gap: 6 }}>
+          <EmptyHint text={props.day.emptyHint} narrow={props.narrow} />
+          <SheetButton
+            label="新建日程"
+            onPress={() => props.onCreateAt?.(props.day.dateKey, nextStart())}
+          />
+        </View>
       ) : null}
     </View>
   );
@@ -547,16 +603,24 @@ function PeriodBody(props: {
   readonly period: AgendaPeriod;
   readonly narrow: boolean;
   readonly monthMode: AgendaMonthMode;
-  readonly browseLayout: AgendaBrowseLayout;
+  readonly browseQuery?: string;
+  readonly selectedDateKey: string;
+  readonly browseBottomInset?: number;
   readonly onSelectItem: (id: string, dateKey: string) => void;
   readonly onSelectDay: (dateKey: string) => void;
   readonly onOpenDay: (dateKey: string) => void;
+  readonly onCreateAt?: (dateKey: string, startMinute: number) => void;
   readonly onMonthModeChange: (mode: AgendaMonthMode) => void;
-  readonly onBrowseLayoutChange: (layout: AgendaBrowseLayout) => void;
 }) {
   const period = props.period;
   return (
-    <View class="flex-col" style={{ gap: 10 }}>
+    <View
+      class="flex-col"
+      style={{
+        gap: 10,
+        ...(props.narrow && period.scale === "browse" ? { flexGrow: 1, minHeight: 0 } : {}),
+      }}
+    >
       <PeriodHead period={period} narrow={props.narrow} />
       {period.scale === "day" ? (
         <DayView
@@ -564,6 +628,7 @@ function PeriodBody(props: {
           narrow={props.narrow}
           onSelectItem={props.onSelectItem}
           onOpenDay={props.onOpenDay}
+          onCreateAt={props.onCreateAt}
         />
       ) : null}
       {period.scale === "week" ? (
@@ -583,6 +648,7 @@ function PeriodBody(props: {
           onSelectDay={props.onSelectDay}
           onOpenDay={props.onOpenDay}
           onSelectItem={props.onSelectItem}
+          onCreateAt={props.onCreateAt}
         />
       ) : null}
       {period.scale === "quadrant" ? (
@@ -595,9 +661,10 @@ function PeriodBody(props: {
       {period.scale === "browse" ? (
         <BrowseView
           browse={period as AgendaBrowsePeriod}
-          layout={props.browseLayout}
           narrow={props.narrow}
-          onLayoutChange={props.onBrowseLayoutChange}
+          query={props.browseQuery}
+          selectedDateKey={props.selectedDateKey}
+          bottomInset={props.browseBottomInset}
           onOpenDay={props.onOpenDay}
           onSelectItem={props.onSelectItem}
         />
@@ -617,12 +684,14 @@ export function AgendaPage(props: AgendaPageProps) {
       period={period}
       narrow={narrow()}
       monthMode={props.monthMode}
-      browseLayout={props.browseLayout}
+      browseQuery={props.browseQuery}
+      selectedDateKey={props.selectedDateKey}
+      browseBottomInset={props.browseBottomInset}
       onSelectItem={props.onSelectItem}
       onSelectDay={props.onSelectDay}
       onOpenDay={props.onOpenDay}
+      onCreateAt={props.onCreateAt}
       onMonthModeChange={props.onMonthModeChange}
-      onBrowseLayoutChange={props.onBrowseLayoutChange}
     />
   );
 
@@ -636,12 +705,17 @@ export function AgendaPage(props: AgendaPageProps) {
         maxWidth: 980,
         marginLeft: "auto",
         marginRight: "auto",
+        // 窄屏浏览占满内容区：它自己就是一条虚拟列表，不再套页面滚动。
+        ...(narrow() && props.view === "browse"
+          ? { flexGrow: 1, minHeight: 0, paddingTop: METRICS.narrowHeadH }
+          : {}),
       }}
     >
       {/* 窄屏的周期切换在壳的底部悬浮行里（拇指够得到），页面顶部只留标题与新建；
           桌面内容列偏窄时仍然放在页内，替工具栏分段承担视角切换。 */}
       {props.compact === true && !narrow() ? (
         <PeriodSwitch
+          items={AGENDA_DESKTOP_PERIOD_ITEMS}
           view={props.view}
           onViewChange={props.onViewChange}
           onPrev={() => props.onStep(-1)}
@@ -672,7 +746,7 @@ export function AgendaPage(props: AgendaPageProps) {
         body(props.periods.current)
       )}
 
-      {props.footnote ? (
+      {props.footnote && !(narrow() && props.view === "browse") ? (
         <Text style={{ color: c().label2, fontSize: 11 }}>{props.footnote}</Text>
       ) : null}
     </View>

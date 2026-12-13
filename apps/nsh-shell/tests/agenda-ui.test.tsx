@@ -36,26 +36,28 @@ function monthLabel(date: Date): string {
 test("窄屏日程：滑动切换日 / 周 / 月", async () => {
   const app = await open("../App.tsx", { platform: "windows", width: 390, height: 844 });
   const today = new Date();
+  // 翻了一页之后，周 / 月的锚点是「明天」，不是今天：今天是周日时这两周并不相同。
+  const tomorrow = addDays(today, 1);
 
   expect(app.texts()).toContain(dateLabel(today));
 
   await app.drag("id:agenda-pager", { x: -240 });
   await app.wait(500);
-  expect(app.texts()).toContain(dateLabel(addDays(today, 1)));
+  expect(app.texts()).toContain(dateLabel(tomorrow));
 
   await app.press("周");
   await app.wait(200);
-  expect(app.texts()).toContain(weekLabel(today));
+  expect(app.texts()).toContain(weekLabel(tomorrow));
 
   await app.drag("id:agenda-pager", { x: -240 });
   await app.wait(500);
-  expect(app.texts()).toContain(weekLabel(addDays(today, 7)));
+  expect(app.texts()).toContain(weekLabel(addDays(tomorrow, 7)));
 
   await app.press("月");
   await app.wait(200);
-  expect(app.texts()).toContain(monthLabel(today));
+  expect(app.texts()).toContain(monthLabel(tomorrow));
 
   await app.drag("id:agenda-pager", { x: -240 });
   await app.wait(500);
-  expect(app.texts()).toContain(monthLabel(new Date(today.getFullYear(), today.getMonth() + 1, 1)));
+  expect(app.texts()).toContain(monthLabel(new Date(tomorrow.getFullYear(), tomorrow.getMonth() + 1, 1)));
 });

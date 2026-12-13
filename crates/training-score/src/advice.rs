@@ -25,7 +25,11 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::date::days_between;
-use crate::muscles::{Level, MuscleKey, activation_weight, muscle_label, resolve_activation};
+use crate::from_workout::equipment_of;
+use crate::muscles::{
+    Level, MuscleKey, ScoreGroupKey, activation_weight, muscle_label, resolve_activation,
+    score_group_of,
+};
 use crate::record::{ExerciseKind, ExerciseRecord, PlanExercise, StrengthSetRecord};
 use crate::util::{fmt_advice, fmt_fixed, fmt_num, js_round, round1};
 
@@ -567,6 +571,124 @@ pub struct ExerciseAdvice {
     pub factors: Vec<ReadinessFactor>,
     /// 锚定修正一句话（做满递增 / 状态差降载），无修正时为 `None`
     pub anchor_note: Option<String>,
+    /// 这个建议有多可信：`measured` 有本动作历史，`transferred` 靠同类外推，
+    /// `first` 完全没有依据（第一次做这个动作）。
+    #[serde(default)]
+    pub confidence: String,
+    /// 外推时借用了哪个动作的历史（`confidence == "transferred"` 时有值）。
+    #[serde(default)]
+    pub transfer_from: Option<String>,
+}
+
+/// 器械换算系数：把「A 器械上的重量」换成「B 器械上的等效重量」。
+///
+/// 只处理能说得清的几组关系，其余一律 1.0（不猜）：
+/// - 同器械 → 1.0
+/// - 杠铃 ↔ 哑铃：哑铃要分别稳定两只，同重量更难 → 哑铃侧 ×0.85
+/// - 杠铃/哑铃 ↔ 绳索/器械：导轨与凸轮让同一重量更省力 → ×0.9（从自由重量换算过去）
+/// - 器械 ↔ 绳索：两者都是「配重块读数」，按 1.0
+///
+/// 这套系数是**保守的**：宁可给低一档让用户加，也不给高了让人第一组就失败。
+/// 器械家族：自由重量 / 导轨配重 / 其它。
+///
+/// 「同类器械」换算只在自由重量与导轨之间才有意义——同家族的换算系数是 1，
+/// 不需要学。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EquipmentFamily {
+    Free,
+    Guided,
+    Other,
+}
+
+fn equipment_family(equipment: Option<&str>) -> EquipmentFamily {
+    match equipment {
+        Some("barbell" | "dumbbell" | "ez barbell" | "kettlebell") => EquipmentFamily::Free,
+        // 史密斯是导轨：轨迹固定，与自由重量不是一回事。
+        Some("cable" | "leverage machine" | "machine" | "smith") => EquipmentFamily::Guided,
+        _ => EquipmentFamily::Other,
+    }
+}
+
+fn median(values: &mut [f64]) -> Option<f64> {
+    if values.is_empty() {
+        return None;
+    }
+    values.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    Some(values[values.len() / 2])
+}
+
+/// 用**这个用户自己的**历史反推「导轨 / 自由重量」的比值。
+///
+/// 通用表里写的是 0.9，但每个人的器械配重刻度、杠杆比都不一样：有人器械偏轻
+/// （比值 0.7），有人偏重（1.1）。同一肌群在两种器械上各练过 2 次以上之后，
+/// 就能算出他自己的系数，比通用值准得多。
+///
+/// 结果钳在 `[0.5, 1.8]`：超出这个范围多半是动作不同源（比如器械硬拉 vs 杠铃
+/// 弯举都归到同一组），不能拿来换算。
+fn learned_ratio(
+    group: ScoreGroupKey,
+    e1rms: &BTreeMap<ScoreGroupKey, (Vec<f64>, Vec<f64>)>,
+) -> Option<f64> {
+    let (free, guided) = e1rms.get(&group)?;
+    if free.len() < 2 || guided.len() < 2 {
+        return None;
+    }
+    let mut free_sorted = free.clone();
+    let mut guided_sorted = guided.clone();
+    let free_median = median(&mut free_sorted)?;
+    let guided_median = median(&mut guided_sorted)?;
+    if free_median <= 0.0 {
+        return None;
+    }
+    Some(clamp(guided_median / free_median, 0.5, 1.8).max(0.01))
+}
+
+/// 优先用用户自己的比值，没有就退回通用表。
+fn learned_or_default_factor(
+    group: ScoreGroupKey,
+    from: Option<&str>,
+    to: Option<&str>,
+    e1rms: &BTreeMap<ScoreGroupKey, (Vec<f64>, Vec<f64>)>,
+) -> f64 {
+    let from_family = equipment_family(from);
+    let to_family = equipment_family(to);
+    // 只有「跨家族」才谈得上学习：杠铃 ↔ 哑铃同属自由重量，但哑铃要分别稳定
+    // 两只，通用表里的 0.85 仍然适用，不能被「同家族 = 1.0」吃掉。
+    if from_family == to_family {
+        return equipment_factor(from, to);
+    }
+    if let Some(ratio) = learned_ratio(group, e1rms) {
+        // `ratio` 的定义是「导轨 / 自由重量」。往导轨换就用它，往自由重量换就取倒数。
+        return if to_family == EquipmentFamily::Guided {
+            ratio
+        } else if to_family == EquipmentFamily::Free {
+            1.0 / ratio
+        } else {
+            1.0
+        };
+    }
+    equipment_factor(from, to)
+}
+
+fn equipment_factor(from: Option<&str>, to: Option<&str>) -> f64 {
+    let (Some(from), Some(to)) = (from, to) else {
+        return 1.0;
+    };
+    if from == to {
+        return 1.0;
+    }
+    let free = |e: &str| e == "barbell" || e == "dumbbell" || e == "ez barbell" || e == "smith";
+    let guided = |e: &str| e == "cable" || e == "leverage machine" || e == "machine";
+    if free(from) && free(to) {
+        return 0.85;
+    }
+    if free(from) && guided(to) {
+        return 0.9;
+    }
+    if guided(from) && free(to) {
+        return 1.1;
+    }
+    1.0
 }
 
 /// 建议引擎输出。
@@ -649,6 +771,13 @@ fn muscles_of_exercise(
         if !exercise.muscles.is_empty() {
             return exercise.muscles.clone();
         }
+        // 动作库的 target 比从名字里猜准：1324 条动作只有 19 个取值，且是人工标的。
+        if let Some(target) = exercise.target.as_deref() {
+            let from_target = crate::muscles::muscles_from_target(target);
+            if !from_target.is_empty() {
+                return from_target;
+            }
+        }
     }
     resolve_activation(name).unwrap_or_default()
 }
@@ -682,6 +811,14 @@ pub fn compute_training_advice(input: &TrainingAdviceInput<'_>) -> TrainingAdvic
             continue;
         };
         if record.kind != ExerciseKind::Strength {
+            continue;
+        }
+        // 助力器械与弹力带没有可比的绝对负荷：算进 e1RM 会把基线拉低，
+        // 于是「建议重量」会一路往下掉。这里直接不参与。
+        //
+        // 注意**不做单位换算**：同一个动作的记录口径一致（要么都每只、要么都总重），
+        // e1RM 与建议值保持录入单位，用户看到的数字就是他该往器械上放的数字。
+        if matches!(record.load_basis.as_deref(), Some("assist" | "band")) {
             continue;
         }
         let key = record
@@ -809,6 +946,110 @@ pub fn compute_training_advice(input: &TrainingAdviceInput<'_>) -> TrainingAdvic
     let mut global_factors: Vec<ReadinessFactor> = Vec::new();
     let mut per_exercise: BTreeMap<String, ExerciseAdvice> = BTreeMap::new();
 
+    let mut name_by_key: BTreeMap<&str, &str> = BTreeMap::new();
+    for record in input.sets {
+        if record.warmup || record.exercise_name.is_empty() {
+            continue;
+        }
+        let key = record
+            .exercise_id
+            .as_deref()
+            .unwrap_or(record.exercise_name.as_str());
+        name_by_key
+            .entry(key)
+            .or_insert(record.exercise_name.as_str());
+    }
+    // ---- 用户自己的器械比值 ----
+    //
+    // 按评估组收集「自由重量」与「导轨配重」两种器械上的 e1RM 样本，供换算用。
+    let mut e1rms: BTreeMap<ScoreGroupKey, (Vec<f64>, Vec<f64>)> = BTreeMap::new();
+    for (key, stat) in &stats {
+        let Some(name) = name_by_key.get(key.as_str()) else {
+            continue;
+        };
+        let family = equipment_family(equipment_of(name));
+        if family == EquipmentFamily::Other {
+            continue;
+        }
+        let Some(activation) = resolve_activation(name) else {
+            continue;
+        };
+        for muscle in activation.keys() {
+            if activation.get(muscle) != Some(&Level::Primary) {
+                continue;
+            }
+            let entry = e1rms.entry(score_group_of(*muscle)).or_default();
+            for session in &stat.sessions {
+                if !(session.e1rm.is_finite() && session.e1rm > 0.0) {
+                    continue;
+                }
+                if family == EquipmentFamily::Free {
+                    entry.0.push(session.e1rm);
+                } else {
+                    entry.1.push(session.e1rm);
+                }
+            }
+        }
+    }
+    let learned_ratios = &e1rms;
+
+    // ---- 同肌群外推索引 ----
+    //
+    // 用户真正的痛点不是「这个动作练多重」（那有历史），而是「换了个器械/动作，
+    // 我该从多重开始」。这里为每个评估组建一个「最近练过、且有重量」的代表，
+    // 供没有历史的动作借用。
+    //
+    // 只用**主攻**肌群：借「胸」的动作去推「三头」的重量会离谱，宁可给空。
+    let mut transfer: BTreeMap<ScoreGroupKey, (String, f64, Option<&'static str>, String)> =
+        BTreeMap::new();
+    for (key, stat) in &stats {
+        let Some(last) = stat.sessions.last() else {
+            continue;
+        };
+        // **门槛**：至少 2 次训练才值得当基线。
+        // 只练过一次的重量可能是当天试重、也可能动作做走了，拿它当起点会把人带偏。
+        if stat.sessions.len() < 2 {
+            continue;
+        }
+        if !(last.top_weight.is_finite() && last.top_weight > 0.0) {
+            continue;
+        }
+        let Some(name) = name_by_key.get(key.as_str()) else {
+            continue;
+        };
+        // 候选动作的肌群也要走同一套解析：优先动作库的 `target`，其次名字规则。
+        // 只按名字解析会让「库里能查到、但名字猜不到」的动作被漏掉。
+        let lib = input
+            .library
+            .iter()
+            .find(|entry| entry.name == *name || entry.id == *key);
+        let activation = muscles_of_exercise(lib, name);
+        if activation.is_empty() {
+            continue;
+        }
+        for muscle in activation.keys() {
+            if activation.get(muscle) != Some(&Level::Primary) {
+                continue;
+            }
+            let group = score_group_of(*muscle);
+            let replace = match transfer.get(&group) {
+                None => true,
+                Some((_, _, _, date)) => last.date > *date,
+            };
+            if replace {
+                transfer.insert(
+                    group,
+                    (
+                        (*name).to_string(),
+                        last.top_weight,
+                        equipment_of(name),
+                        last.date.clone(),
+                    ),
+                );
+            }
+        }
+    }
+
     for item in input.plan_exercises {
         let lib = lib_by_id.get(item.exercise_id.as_str()).copied();
         let key = if item.exercise_id.is_empty() {
@@ -862,6 +1103,8 @@ pub fn compute_training_advice(input: &TrainingAdviceInput<'_>) -> TrainingAdvic
                     }],
                     factors: Vec::new(),
                     anchor_note: None,
+                    confidence: "first".to_string(),
+                    transfer_from: None,
                 },
             );
             continue;
@@ -904,12 +1147,18 @@ pub fn compute_training_advice(input: &TrainingAdviceInput<'_>) -> TrainingAdvic
             None => "该肌群近期无训练记录".to_string(),
             Some(hours) => {
                 let label = recovery_muscle.map_or("肌群", muscle_label);
-                let state = if recovery >= 1.02 {
-                    "超量恢复窗口"
-                } else if recovery >= 1.0 {
-                    "已恢复"
-                } else {
+                // 文案必须按**小时数**判断，不能只看系数：系数 0.98 既可能来自
+                // 「昨天练过还没恢复」，也可能来自「两个月没练、状态退化」。
+                // 一律写成「尚未恢复」在后者是错的（实测踩到：1416h 说尚未恢复）。
+                let state = if hours < 48.0 {
                     "尚未恢复"
+                } else if hours > 336.0 {
+                    // 14 天以上没练：不是没恢复，是掉了。
+                    "久未训练，按保守值起步"
+                } else if recovery >= 1.02 {
+                    "超量恢复窗口"
+                } else {
+                    "已恢复"
                 };
                 format!("{label}距上次训练 {}h（{state}）", fmt_num(js_round(hours)))
             }
@@ -1135,6 +1384,50 @@ pub fn compute_training_advice(input: &TrainingAdviceInput<'_>) -> TrainingAdvic
             global_factors = ex_factors.clone();
         }
 
+        // ---- 没有历史时的同类外推 ----
+        //
+        // 「—」对用户没有帮助：换个器械就不知道从多重开始，只能瞎试一组。
+        // 这里借同主攻肌群、最近练过的动作的重量，按器械系数换算，并标注
+        // `transferred`——界面据此显示「参考」而不是「建议」，别让人以为有实测。
+        let mut confidence = if last.is_some() { "measured" } else { "first" };
+        let mut transfer_from: Option<String> = None;
+        if suggested_weight.is_none() {
+            for muscle in &relevant {
+                let group = score_group_of(*muscle);
+                let Some((candidate, candidate_weight, candidate_equipment, _)) =
+                    transfer.get(&group)
+                else {
+                    continue;
+                };
+                // 方向是 candidate → plan：把候选动作的重量换成今天这个动作的等效值。
+                // 写反了在自由重量之间看不出来（0.85 对称），一遇「杠铃 → 绳索」
+                // 就会从 ×0.9 变成 ×1.1。
+                let factor = learned_or_default_factor(
+                    group,
+                    *candidate_equipment,
+                    equipment_of(&name),
+                    learned_ratios,
+                );
+                let raw = candidate_weight * factor;
+                let suggestion = if weight_step > 0.0 {
+                    round_to_step(raw, weight_step)
+                } else {
+                    round1(raw)
+                };
+                suggested_weight = Some(suggestion);
+                transfer_from = Some(candidate.clone());
+                confidence = "transferred";
+                rationale.push(format!(
+                    "同类外推：{} 上次 {}kg，按器械换算 ×{} → {}kg",
+                    candidate,
+                    fmt_advice(*candidate_weight),
+                    fmt_fixed(factor, 2),
+                    fmt_advice(suggestion)
+                ));
+                break;
+            }
+        }
+
         per_exercise.insert(
             key.clone(),
             ExerciseAdvice {
@@ -1164,6 +1457,8 @@ pub fn compute_training_advice(input: &TrainingAdviceInput<'_>) -> TrainingAdvic
                 rationale,
                 factors: ex_factors,
                 anchor_note,
+                confidence: confidence.to_string(),
+                transfer_from,
             },
         );
     }

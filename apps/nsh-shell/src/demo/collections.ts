@@ -1,7 +1,7 @@
-// 集合页（健身 / 营养）：把某个来源的日程条目整理成「可浏览的记录」。
+// 集合页（运动 / 营养）：把某个来源的日程条目整理成「可浏览的记录」。
 //
-// v2 有独立的「健身」「营养」入口，迁到 v3 后它们只以带来源标签的日程条目存在，
-// 用户问过「我的健身入口呢」。这些条目本来就在 `state.items` 里，缺的是**入口与呈现**，
+// v2 有独立的「运动」「营养」入口，迁到 v3 后它们只以带来源标签的日程条目存在，
+// 用户问过「我的运动入口呢」。这些条目本来就在 `state.items` 里，缺的是**入口与呈现**，
 // 所以这里不新增数据路径，只做过滤 + 排序 + 汇总。
 //
 // 汇总数字只用条目本身能算准的量（次数、覆盖天数、总时长）。动作数/组数/容量
@@ -9,6 +9,7 @@
 // 用户看到的就是两份互相矛盾的事实。
 
 import type { DemoItem } from "./types";
+import { setWorkload } from "../lib/workload";
 import type {
   CourseRowView,
   FitnessHomeProps,
@@ -142,7 +143,7 @@ function detailOf(entry: CollectionEntry): FitnessDetailView {
  * 组装页面属性。
  *
  * 选中项在列表里高亮，同时作为详情卡显示在最上方——刻意不做「点开跳到日程页」：
- * 用户从健身进来，被弹到别的页面会失去上下文。
+ * 用户从运动进来，被弹到别的页面会失去上下文。
  */
 export interface CollectionConfigExtras {
   /** 是否显示播放键（只有训练记录能「照着再练一遍」）。 */
@@ -154,7 +155,7 @@ export interface CollectionConfigExtras {
 const WEEK_OFFSETS = [-6, -5, -4, -3, -2, -1, 0] as const;
 
 /**
- * 健身主页的数据。
+ * 运动主页的数据。
  *
  * 三块数字口径都不同，刻意分开写：
  * - **本周**：最近 7 天的分钟 / 正式组 / 容量（不含热身）。
@@ -171,18 +172,22 @@ export function fitnessHomeProps(
   let minutes = 0;
   let sets = 0;
   let volume = 0;
+  let runMeters = 0;
   for (const entry of entries) {
     if (entry.item.day < -6) {
       continue;
     }
     minutes += Math.max(0, entry.item.end - entry.item.start);
+    if (entry.item.hasRun === true && entry.item.run != null) {
+      runMeters += entry.item.run.distanceM;
+    }
     for (const exercise of entry.item.workoutExercises ?? []) {
       for (const set of exercise.sets) {
         if (set.warmup) {
           continue;
         }
         sets += 1;
-        volume += (set.weight_kg ?? 0) * (set.reps ?? 0);
+        volume += setWorkload(set);
       }
     }
   }
@@ -248,9 +253,12 @@ export function fitnessHomeProps(
 
   return {
     narrow,
-    weekSummary: `${minutes} 分钟 · ${sets} 组 · ${Math.round(volume)}kg`,
+    weekSummary:
+      `${minutes} 分钟 · ${sets} 组 · ${Math.round(volume)}kg` +
+      (runMeters > 0 ? ` · 跑步 ${(runMeters / 1_000).toFixed(1)}km` : ""),
     weekBars,
     quickActions: [
+      { id: "run", label: "去跑步", hint: "↗" },
       { id: "pick", label: "开始训练", hint: "＋" },
       { id: "records", label: "全部记录", hint: "☰" },
       { id: "library", label: "动作库", hint: "◱" },
@@ -282,7 +290,7 @@ export function demoCollectionProps(
         exercise.sets.filter((set) => !set.warmup),
       );
       const volume = working.reduce(
-        (sum, set) => sum + (set.weight_kg ?? 0) * (set.reps ?? 0),
+        (sum, set) => sum + setWorkload(set),
         0,
       );
       const minutes = Math.max(0, entry.item.end - entry.item.start);
@@ -315,7 +323,7 @@ export function demoCollectionProps(
   return {
     heading: config.heading,
     subtitle: config.subtitle,
-    // 只有健身记录能播放。餐次给一个灰掉的播放键是在暗示「这里少了东西」。
+    // 只有运动记录能播放。餐次给一个灰掉的播放键是在暗示「这里少了东西」。
     showPlay: config.source === "rein.fitness",
     recentLabel: config.source === "rein.fitness" ? "最近训练" : "最近记录",
     allLabel: config.source === "rein.fitness" ? "全部训练" : "全部记录",
@@ -331,10 +339,10 @@ export function demoCollectionProps(
   };
 }
 
-/** 健身页的文案。 */
+/** 运动页的文案。 */
 export const FITNESS_CONFIG: CollectionConfig = {
   source: "rein.fitness",
-  heading: "健身",
+  heading: "运动",
   subtitle: "训练记录来自 rein.fitness",
   footnote:
     "动作数、组数与训练容量由迁移时写入标题；壳只做展示，不解析标题、不重复计算。",

@@ -1,0 +1,12 @@
+{
+  "success": true,
+  "code": "common.ok",
+  "message": "成功",
+  "data": {
+    "items": [],
+    "paging": {
+      "nextCursor": null,
+      "hasMore": false
+    }
+  }
+}

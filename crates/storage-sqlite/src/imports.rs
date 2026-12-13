@@ -13,6 +13,7 @@ pub(crate) use rein_domain::agenda::{AgendaItem, AgendaStatus};
 pub(crate) use rein_domain::ids::{
     AccountId, ConversationId, EntityId, MessageId, OpId, RunId, StreamId,
 };
+pub(crate) use rein_domain::message::{MessagePart, MessageState, TextFormat, search_projection};
 pub(crate) use rein_domain::task::Task;
 pub(crate) use rein_domain::time::Timestamp;
 pub(crate) use rein_domain::timer::TimerDoc;
@@ -22,7 +23,9 @@ pub(crate) use rein_storage::migrations::{Migration, validate_migrations};
 pub(crate) use rein_storage::repo::{
     AgendaRepository, AppliedOpStore, ApplyOutcome, CONVERSATION_TITLE_MAX_LEN,
     ConversationRepository, ConversationView, CursorStore, EventStore, MESSAGE_PAGE_MAX_LIMIT,
-    MessageRepository, MessageRole, MessageView, OutboxStore, PendingOp, PendingOpState,
+    MessageContent, MessageRepository, MessageRole, MessageSearchHit, MessageView, OutboxStore,
+    PendingOp,
+    PendingOpState,
     ProjectionSync, RunRepository, RunView, TaskRepository, TimerRepository, run_state,
 };
 pub(crate) use rusqlite::{

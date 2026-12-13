@@ -4,7 +4,7 @@
 import { Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "./Icon";
-import { METRICS, palette } from "../theme";
+import { METRICS, glassBlur, palette } from "../theme";
 import { homeBarSlot, keyboardLift } from "../lib/systemBars";
 import type { AiDockView } from "../view";
 
@@ -22,7 +22,7 @@ export interface AiDockProps {
   readonly onDockHeight?: (height: number) => void;
 }
 
-const GLASS_BLUR = "saturate(180%) blur(24px)";
+const GLASS_BLUR = glassBlur(24);
 
 export function AiDock(props: AiDockProps) {
   const c = () => palette();

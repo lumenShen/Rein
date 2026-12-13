@@ -4,10 +4,10 @@
 // 之上的控制面（顶栏、底部三层浮窗、抽屉）。颜色一律在渲染时读 `palette()`，
 // 这样切换浅 / 深色时面板跟着重画。
 
-import { palette, METRICS } from "../../theme";
+import { glassBlur, palette, METRICS } from "../../theme";
 import type { ViewStyle } from "nsh";
 
-export const GLASS_BLUR = "saturate(180%) blur(24px)";
+export const GLASS_BLUR = glassBlur(24);
 
 /** 内容卡片。 */
 export function card(narrow: boolean): ViewStyle {
@@ -43,7 +43,7 @@ export function capsule(narrow: boolean): ViewStyle {
   };
 }
 
-/** 浮在内容之上的控制面（底部三层浮窗、抽屉）。 */
+/** 浮在内容之上的控制面（顶栏、底部三层浮窗）。抽屉走 `src/components/Drawer.tsx`。 */
 export function floating(): ViewStyle {
   const c = palette();
   return {

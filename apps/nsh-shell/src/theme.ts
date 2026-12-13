@@ -2,7 +2,7 @@
 // 是 NSH 侧的唯一样式来源：NSH 没有 CSS 文件，样式只能通过 class / style 表达。
 // 颜色按 colorScheme() 切换浅/深，不依赖 CSS 变量。
 
-import { colorScheme } from "nsh";
+import { colorScheme, platform } from "nsh";
 
 export interface Palette {
   readonly label1: string;
@@ -36,7 +36,7 @@ export interface Palette {
   readonly srcAgenda: string;
   readonly srcFitness: string;
   readonly srcNutrition: string;
-  /** 番茄钟专注记录（`rein.focus`）的来源色：与课表/日程/健身/营养都区分开。 */
+  /** 番茄钟专注记录（`rein.focus`）的来源色：与课表/日程/运动/营养都区分开。 */
   readonly srcFocus: string;
   /**
    * 心率区间第五档（极限）的颜色。
@@ -54,6 +54,11 @@ export interface Palette {
   readonly hairlineShadow: string;
   readonly glassShadow: string;
   readonly glassKeyShadow: string;
+  readonly sheetBg: string;
+  /** 抽屉的层级投影（一层发丝描边 + 一层大范围柔影）。 */
+  readonly sheetShadow: string;
+  /** 抽屉顶部拖动条的把手色。 */
+  readonly sheetGrabber: string;
   readonly appBg: string;
   readonly appBgEnd: string;
   /**
@@ -126,6 +131,9 @@ const LIGHT: Palette = {
   hairlineShadow: "0 0 0 0.5px rgba(0,0,0,0.10)",
   glassShadow: "0 0 0 0.5px rgba(0,0,0,0.10), 0 8px 15px rgba(0,0,0,0.06)",
   glassKeyShadow: "0 0 0 0.5px rgba(0,0,0,0.10), 0 8px 18px rgba(0,0,0,0.10)",
+  sheetBg: "#f2f2f4",
+  sheetShadow: "0 0 0 0.5px rgba(0,0,0,0.06), 0 10px 30px rgba(0,0,0,0.16), 0 2px 6px rgba(0,0,0,0.06)",
+  sheetGrabber: "rgba(0,0,0,0.20)",
   appBg: "linear-gradient(180deg,#eaf3ff 0%,#f4f6fb 38%,#fbf5ef 100%)",
   /** 窄屏背景的最后一个色标：底部渐隐用它收口，否则玻璃条底下会露出内容。 */
   appBgEnd: "#fbf5ef",
@@ -190,6 +198,9 @@ const DARK: Palette = {
   hairlineShadow: "0 0 0 0.5px rgba(255,255,255,0.12)",
   glassShadow: "0 0 0 0.5px rgba(0,0,0,0.5), 0 8px 15px rgba(0,0,0,0.32)",
   glassKeyShadow: "0 0 0 0.5px rgba(0,0,0,0.5), 0 8px 18px rgba(0,0,0,0.40)",
+  sheetBg: "#28282c",
+  sheetShadow: "0 0 0 0.5px rgba(255,255,255,0.10), 0 10px 30px rgba(0,0,0,0.60), 0 2px 6px rgba(0,0,0,0.40)",
+  sheetGrabber: "rgba(255,255,255,0.26)",
   appBg: "linear-gradient(180deg,#16233b 0%,#1a1d27 40%,#231f1c 100%)",
   appBgEnd: "#231f1c",
   deskBg: "linear-gradient(180deg,#161f2c 0%,#1a1a1c 52%,#201d19 100%)",
@@ -237,6 +248,11 @@ export const METRICS = {
   statusBarH: 44,
   navKey: 48,
   navKeyRadius: 24,
+  /**
+   * 窄屏内容区顶部让位：悬浮工具栏行（上内边距 8 + 圆键 48）+ 与内容之间的 4。
+   * 状态栏那一条由壳在最顶上统一让出，这里不再重复。
+   */
+  narrowHeadH: 60,
   /** 窄屏底部悬浮的周期切换行高度；壳按它让出内容区底部内边距。 */
   periodBarH: 44,
   periodBarRadius: 22,
@@ -279,7 +295,7 @@ export const SOURCE_LABEL: Record<string, string> = {
   "rein.manual": "手动",
   "rein.timetable": "课表",
   "rein.agenda": "日程",
-  "rein.fitness": "健身",
+  "rein.fitness": "训练",
   "rein.nutrition": "营养",
   // 番茄钟完成/中止专注时服务端写进日程流的记录。不标成「日程」或「课表」：
   // 用户要能一眼看出这段时间是被番茄钟占用的，而不是自己排的计划。
@@ -323,4 +339,16 @@ export function withAlpha(color: string, alpha: number): string {
   const g = Number.parseInt(hex.slice(2, 4), 16);
   const b = Number.parseInt(hex.slice(4, 6), 16);
   return `rgba(${r},${g},${b},${alpha})`;
+}
+
+/**
+ * 玻璃背景的模糊。**Android 上关掉**。
+ *
+ * `backdropFilter` 每帧都要把背后的内容重新合成一遍：真机（24069RA21C，1220×2712，
+ * 120 Hz）上滚动时单帧 30–46 ms，绝大多数帧掉到 30 fps 以下。关掉之后同一份列表
+ * 的每帧耗时回到个位数毫秒（见 `docs/performance.md`「滚动性能」）。
+ * 视觉上换成更实的底色（`glassBg` 本身带透明度），不做模糊。
+ */
+export function glassBlur(radius: number): string | undefined {
+  return platform.os === "android" ? undefined : `saturate(180%) blur(${radius}px)`;
 }

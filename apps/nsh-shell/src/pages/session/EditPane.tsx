@@ -77,6 +77,15 @@ export interface EditPaneProps {
     difficulty: EditDifficulty,
   ) => void;
   readonly onAddSet?: (exerciseIndex: number) => void;
+  /**
+   * 移出课程。只有课程编辑页传它：训练中删动作会把记录弄乱，所以训练时不给这个入口。
+   */
+  readonly onRemoveExercise?: (exerciseIndex: number) => void;
+  /**
+   * 一开始就展开哪张卡片（下标）。训练中默认都收起——练的时候只关心「正在做的那张」，
+   * 课程编辑页则相反：一进来就该看见组数，才好改处方。
+   */
+  readonly initialExpanded?: number | null;
   readonly onMove?: (from: number, to: number) => void;
   /** 齿轮：打开这个动作的详情抽屉 */
   readonly onOpenDetail?: (exerciseIndex: number) => void;
@@ -119,7 +128,7 @@ export function EditPane(props: EditPaneProps) {
   const narrow = () => props.narrow;
 
   /** 展开的卡片（下标）；一次只展开一张，和截图一致。 */
-  const expanded = signal<number | null>(null);
+  const expanded = signal<number | null>(props.initialExpanded ?? null);
   /** 正在被拖动的卡片（下标）。 */
   const dragging = signal<number | null>(null);
   /** 拖动时卡片的高度（含间距）：把位移折算成移了几张。 */
@@ -432,6 +441,7 @@ export function EditPane(props: EditPaneProps) {
                             clearDraft(`${exercise().index}:${set().index}:reps`)
                           }
                         />
+                        {/* 课程编辑页没有「做没做」，这一颗不画：画出来就是点了没反应的死控件。 */}
                         <View
                           role="button"
                           accessibilityLabel={`第 ${set().label} 组${
@@ -449,6 +459,7 @@ export function EditPane(props: EditPaneProps) {
                             width: 34,
                             height: 34,
                             borderRadius: 10,
+                            display: props.onToggleDone === undefined ? "none" : "flex",
                             backgroundColor:
                               set().state === "done" ? c().successSoft : c().fill3,
                           }}
@@ -540,8 +551,15 @@ export function EditPane(props: EditPaneProps) {
                   )}
                 </Each>
 
-                {/* 难度三选：作用于这一张卡片正在做的那一组。 */}
-                <View class="flex-row" style={{ gap: 10, paddingTop: 4 }}>
+                {/* 难度三选：作用于这一张卡片正在做的那一组。课程没有「本组感受」，直接不画。 */}
+                <View
+                  class="flex-row"
+                  style={{
+                    gap: 10,
+                    paddingTop: 4,
+                    display: props.onDifficulty === undefined ? "none" : "flex",
+                  }}
+                >
                   <Each of={DIFFICULTY}>
                     {(option) => (
                       <View
@@ -593,6 +611,23 @@ export function EditPane(props: EditPaneProps) {
                       </View>
                     )}
                   </Each>
+                </View>
+
+                <View
+                  style={{ display: props.onRemoveExercise === undefined ? "none" : "flex" }}
+                >
+                  <View
+                    role="button"
+                    testID={`edit-remove-exercise-${exercise().index}`}
+                    accessibilityLabel={`把 ${exercise().name} 移出课程`}
+                    onPress={() => props.onRemoveExercise?.(exercise().index)}
+                    class="items-center justify-center"
+                    style={{ height: 40, borderRadius: 12, backgroundColor: c().fill3 }}
+                  >
+                    <Text style={{ color: c().danger, fontSize: 13, fontWeight: "600" }}>
+                      移出课程
+                    </Text>
+                  </View>
                 </View>
 
                 <View

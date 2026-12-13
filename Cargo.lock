@@ -968,6 +968,7 @@ dependencies = [
  "rein-domain",
  "rein-identity",
  "rein-model-openai",
+ "rein-plugin-host",
  "rein-protocol",
  "rein-server-core",
  "rein-server-store",

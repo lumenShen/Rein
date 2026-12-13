@@ -12,6 +12,8 @@
 import type { DemoItem } from "../demo";
 import type { AgendaItemDto } from "./http";
 import type { AgendaPriority } from "../lib/agendaPriority";
+import { parseSyncMode } from "../lib/agendaBinding";
+import { runSummaryFromWire } from "../lib/run";
 
 /** 与 `src/demo.tsx` 的 `DemoItem` 保持结构兼容的最小形状。 */
 /** 与 `DemoItem` 结构兼容：壳的日程组件只认这个形状。 */
@@ -46,6 +48,12 @@ function normalizePriority(raw: string | null | undefined): AgendaPriority | und
   return undefined;
 }
 
+/** 去掉首尾空白后为空时返回 undefined：`""` 与 `null` 在展示上是同一件事。 */
+function nonEmpty(raw: string | null | undefined): string | undefined {
+  const value = raw?.trim();
+  return value !== undefined && value.length > 0 ? value : undefined;
+}
+
 export function toAgendaRows(items: readonly AgendaItemDto[], now: Date): AgendaRow[] {
   const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const rows: AgendaRow[] = [];
@@ -75,6 +83,7 @@ export function toAgendaRows(items: readonly AgendaItemDto[], now: Date): Agenda
       endMinute = MINUTES_PER_DAY;
     }
 
+    const run = item.workout?.run ? runSummaryFromWire(item.workout.run) : null;
     rows.push({
       id: item.item_id,
       day,
@@ -103,6 +112,54 @@ export function toAgendaRows(items: readonly AgendaItemDto[], now: Date): Agenda
       category: item.action_route ?? undefined,
       note: item.note ?? undefined,
       relatedItemId: item.related_item_id ?? undefined,
+      // ── 详情插槽与来源绑定 ──
+      // 这些字段原先完全没有映射：服务端已经在 `item_view` 里返回它们，
+      // 壳却只画标题/时间，于是「位置、附件、打卡、插件字段」在界面上根本不存在。
+      location: nonEmpty(item.location),
+      recurrence:
+        item.recurrence === null || item.recurrence === undefined
+          ? undefined
+          : {
+              interval_weeks: item.recurrence.interval_weeks,
+              weekdays: item.recurrence.weekdays,
+              until: item.recurrence.until ?? null,
+            },
+      checkIn:
+        item.check_in === null || item.check_in === undefined
+          ? undefined
+          : {
+              done: item.check_in.count,
+              need: item.check_in.need,
+              lastAtMs: item.check_in.last_completed_at ?? undefined,
+            },
+      attachments: (item.attachments ?? []).map((attachment) => ({
+        id: attachment.id,
+        name: attachment.name,
+        uri: attachment.uri,
+        mime: nonEmpty(attachment.mime),
+        sizeBytes: attachment.size_bytes ?? undefined,
+      })),
+      detail:
+        item.detail === null || item.detail === undefined
+          ? undefined
+          : {
+              summary: nonEmpty(item.detail.summary),
+              fields: (item.detail.fields ?? []).map((field) => ({
+                key: field.key,
+                label: field.label,
+                value: field.value,
+                tone: nonEmpty(field.tone),
+              })),
+              links: (item.detail.links ?? []).map((link) => ({
+                label: link.label,
+                route: link.route,
+              })),
+            },
+      syncMode: parseSyncMode(item.sync_mode) ?? undefined,
+      entityId: nonEmpty(item.source_entity_id),
+      seriesId: nonEmpty(item.series_id),
+      timeZone: nonEmpty(item.time_zone),
+      revision: item.revision,
       ...(item.score === null || item.score === undefined
         ? {}
         : {
@@ -120,6 +177,8 @@ export function toAgendaRows(items: readonly AgendaItemDto[], now: Date): Agenda
           }),
       // 有动作明细才能「照着再练一遍」；没有就不给可点的播放键。
       hasWorkout: (item.workout?.exercises?.length ?? 0) > 0,
+      hasRun: run !== null,
+      ...(run === null ? {} : { run }),
       ...(item.workout?.exercises === undefined
         ? {}
         : {

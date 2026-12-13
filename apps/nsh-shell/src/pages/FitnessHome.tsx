@@ -41,6 +41,10 @@ export interface CourseRowView {
   readonly minutes: number;
   /** 这门课练过几次 */
   readonly sessions: number;
+  /** 用户自己存的课程（可以编辑 / 删除）；从历史派生的那条只读 */
+  readonly editable?: boolean;
+  /** `今天练过` / `3 天前` / `还没练过` */
+  readonly recent?: string;
 }
 
 export interface QuickActionView {
@@ -72,6 +76,12 @@ export interface FitnessHomeProps {
    */
   readonly onPlay?: (id: string, origin: SessionOrigin | null) => void;
   readonly onAllCourses?: () => void;
+  /** 新建课程：打开复用训练编辑页的课程编辑页。 */
+  readonly onNewCourse?: () => void;
+  /** 编辑某一门自己存的课程。 */
+  readonly onEditCourse?: (id: string) => void;
+  /** 二级页 2：健身历史统计（日 / 周 / 月 / 年 / 总）。 */
+  readonly onStats?: () => void;
 }
 
 const GLASS_BLUR = "saturate(180%) blur(24px)";
@@ -129,10 +139,10 @@ export function FitnessHome(props: FitnessHomeProps) {
   const narrow = props.narrow === true;
 
   return (
-    // 窄屏顶部有浮动的返回按钮，内容必须让开，否则标题会被压住。
+    // 顶部让位由壳统一负责（窄屏悬停工具栏那一行），页面自己再加一条就会空出一截。
     <View
       class="flex-col"
-      style={{ gap: 14, padding: 16, paddingTop: narrow ? 52 : 16, width: "100%" }}
+      style={{ gap: 14, padding: 16, width: "100%" }}
     >
       {/* 收起后的恢复入口：沉浸浮层藏起来了，但训练还在走。 */}
       {props.resume === null || props.resume === undefined ? null : (
@@ -158,6 +168,10 @@ export function FitnessHome(props: FitnessHomeProps) {
       <View class="flex-col" style={[card(narrow), { gap: 10 }]}>
         <View class="flex-row items-baseline" style={{ gap: 8 }}>
           <Text style={{ color: c.label1, fontSize: 15, fontWeight: "600" }}>本周运动</Text>
+          {/* 历史统计的入口放在「本周运动」上：这一块讲的正是「多少」，往深处看就是统计。 */}
+          <View role="button" accessibilityLabel="历史统计" onPress={() => props.onStats?.()} style={{ paddingLeft: 2 }}>
+            <Text style={{ color: accent, fontSize: 12 }}>统计 ›</Text>
+          </View>
           <View style={{ flex: 1 }} />
           <Text style={{ color: c.label2, fontSize: 12 }}>{props.weekSummary}</Text>
         </View>
@@ -211,11 +225,16 @@ export function FitnessHome(props: FitnessHomeProps) {
       <View class="flex-col" style={[card(narrow), { gap: 10 }]}>
         <View class="flex-row items-baseline" style={{ gap: 8 }}>
           <Text style={{ color: c.label1, fontSize: 15, fontWeight: "600" }}>训练课程</Text>
+          {/* 新建与「全部课程」都放在标题行：课程是可数的几门，不该占掉一整行按钮。 */}
+          <View role="button" accessibilityLabel="新建课程" onPress={() => props.onNewCourse?.()}>
+            <Text style={{ color: accent, fontSize: 12 }}>＋ 新建</Text>
+          </View>
           <View style={{ flex: 1 }} />
           <View role="button" accessibilityLabel="全部课程" onPress={() => props.onAllCourses?.()}>
-            <Text style={{ color: accent, fontSize: 12 }}>全部课程 ›</Text>
+            <Text style={{ color: c.label2, fontSize: 12 }}>全部课程 ›</Text>
           </View>
         </View>
+        {/* 首页只放最近练的三门（App 按「最近使用」排好再切）；多的在「全部课程」里。 */}
 
         {props.courses.length === 0 ? (
           <Text style={{ color: c.label2, fontSize: 13 }}>{props.emptyHint}</Text>
@@ -236,7 +255,10 @@ export function FitnessHome(props: FitnessHomeProps) {
                 <Text style={{ color: c.label1, fontSize: 16, fontWeight: "600" }}>
                   {course.name}
                 </Text>
-                <Text style={{ color: c.label3, fontSize: 12 }}>{course.muscles}</Text>
+                <Text style={{ color: c.label3, fontSize: 12 }}>
+                  {course.muscles}
+                  {course.recent === undefined ? "" : ` · ${course.recent}`}
+                </Text>
                 <View class="flex-row" style={{ gap: 6 }}>
                   <View
                     style={{
@@ -266,6 +288,16 @@ export function FitnessHome(props: FitnessHomeProps) {
                   </View>
                 </View>
               </View>
+              {course.editable === true ? (
+                <View
+                  role="button"
+                  accessibilityLabel={`编辑课程 ${course.name}`}
+                  onPress={() => props.onEditCourse?.(course.id)}
+                  style={{ paddingLeft: 6, paddingRight: 2 }}
+                >
+                  <Text style={{ color: accent, fontSize: 12 }}>编辑</Text>
+                </View>
+              ) : null}
               <PlayButton
                 label={`开始 ${course.name}`}
                 color={c.label1}
@@ -276,7 +308,8 @@ export function FitnessHome(props: FitnessHomeProps) {
         )}
       </View>
 
-      {/* ④ 肌肉热力图：桌面端在左二栏，窄屏才落在这里（用户的要求）。 */}
+      {/* ④ 肌肉热力图：就在主页里（用户要求），桌面与窄屏同一份。
+          放最后是因为它读的是「这一周的账」，先看本周运动与课程，再看哪里没练够。 */}
       {props.heatmap === null ? null : (
         <View style={[card(narrow), { gap: 10 }]}>
           <BodyHeatmap

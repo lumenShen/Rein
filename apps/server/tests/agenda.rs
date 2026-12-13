@@ -107,6 +107,11 @@ fn agenda_item(
         note: None,
         related_item_id: None,
         workout: None,
+        location: None,
+        attachments: Vec::new(),
+        check_in: None,
+        detail: None,
+        sync_mode: None,
         id,
         account_id: account,
         source_plugin: PluginId::parse("rein.timetable").expect("合法插件 ID"),
@@ -237,14 +242,20 @@ async fn snapshot_exposes_workout_detail() {
                     weight_kg: Some(40.0),
                     reps: Some(10),
                     warmup: true,
+                    load_basis: None,
+                    unilateral: None,
                 },
                 WorkoutSet {
                     weight_kg: Some(60.0),
                     reps: Some(8),
                     warmup: false,
+                    load_basis: None,
+                    unilateral: None,
                 },
             ],
         }],
+        heart_rate: None,
+        run: None,
     });
     append_upsert(&state, account, &plain);
     append_upsert(&state, account, &trained);
@@ -797,4 +808,83 @@ async fn protocol_version_of_stored_event_is_not_reinterpreted() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(items_of(&body).len(), 1);
     assert_eq!(body["cursor"], 1);
+}
+
+/// 2c) 跑步条目：workout.run 原样返回，且没有组明细时不得伪造力量得分。
+///
+/// 这是「跑步不污染运动分析」的服务端一半：壳侧按 kind 分开统计，服务端不能
+/// 把一条 run-only 的训练算成 0 分 + 「未分类」。
+#[tokio::test]
+async fn snapshot_exposes_run_summary_without_strength_score() {
+    use rein_domain::ids::RunTrackId;
+    use rein_domain::run::{
+        RunAlgorithm, RunGoal, RunSource, RunSplit, RunSummary, RunTrackRef, TrackEncoding,
+    };
+
+    let state = shared_state();
+    let account = AccountId::new();
+    let mut run_item = agenda_item(
+        account,
+        EntityId::new(),
+        "户外跑 · 5.23 km",
+        BASE_MS,
+        BASE_MS + 30 * 60 * 1_000,
+        1,
+    );
+    run_item.workout = Some(WorkoutDetail {
+        exercises: Vec::new(),
+        heart_rate: None,
+        run: Some(RunSummary {
+            distance_m: 5_230,
+            duration_s: 1_830,
+            moving_s: 1_790,
+            paused_s: 20,
+            auto_paused_s: 20,
+            auto_pause_count: 2,
+            avg_pace_s_per_km: Some(342),
+            best_pace_s_per_km: Some(330),
+            elevation_gain_m: Some(84),
+            elevation_loss_m: Some(79),
+            kcal: Some(412),
+            kcal_source: Some(rein_domain::run::KcalSource::Acsm),
+            splits: vec![RunSplit {
+                index: 1,
+                distance_m: 1_000,
+                duration_s: 342,
+                pace_s_per_km: Some(342),
+                ascent_m: Some(12),
+                suspect: false,
+            }],
+            gaps: rein_domain::run::RunGapSummary {
+                count: 1,
+                seconds: 12,
+                meters: 30,
+            },
+            track: RunTrackRef {
+                id: RunTrackId::new(),
+                points: 4_321,
+                encoding: TrackEncoding::V1,
+                distance_m: 5_230,
+                synced: false,
+                bytes: Some(48_000),
+            },
+            goal: RunGoal::Open,
+            goal_achieved: None,
+            source: RunSource::Gps,
+            algorithm: RunAlgorithm::ReinRunV1,
+            started_at_ms: BASE_MS,
+            ended_at_ms: BASE_MS + 1_830_000,
+        }),
+    });
+    append_upsert(&state, account, &run_item);
+
+    let (status, body) = get_agenda(&state, account, "").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let items = items_of(&body);
+    assert_eq!(items.len(), 1, "{body}");
+    let run = &items[0]["workout"]["run"];
+    assert_eq!(run["distance_m"], 5_230, "{body}");
+    assert_eq!(run["algorithm"], "rein_run_v1", "{body}");
+    assert_eq!(run["splits"][0]["pace_s_per_km"], 342, "{body}");
+    assert!(items[0]["score"].is_null(), "跑步不能伪造力量得分：{body}");
 }

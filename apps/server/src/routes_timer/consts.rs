@@ -12,7 +12,7 @@ use super::*;
 pub(crate) const TIMER_INVALID_TRANSITION: &str = "TIMER_INVALID_TRANSITION";
 
 /// 命令名清单，用于 400 的可读提示（与 [`TimerCommand::name`] 的取值一致，外加 `complete`）。
-pub(crate) const COMMAND_NAMES: [&str; 7] = [
+pub(crate) const COMMAND_NAMES: [&str; 9] = [
     "start",
     "pause",
     "resume",
@@ -20,6 +20,8 @@ pub(crate) const COMMAND_NAMES: [&str; 7] = [
     "skip",
     "complete",
     "update_config",
+    "start_count_up",
+    "start_plan",
 ];
 
 /// 番茄钟写进日程流时使用的来源插件（合法反向域名，见 [`PluginId::parse`]）。

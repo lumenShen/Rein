@@ -14,6 +14,11 @@ Rein 不运营任何服务器。你的数据在**你自己部署的 Service** �
 | 日程条目 | Service 的 `events`（`agenda:` 流）+ `agenda_projection` | 你部署的 Service |
 | AI 会话与消息 | Service 的 `events`（`conv:` 流）+ `conversation_index` | 你部署的 Service |
 | 番茄钟状态 | Service 的 `events`（`timer:main`）+ `timer_projection` | 你部署的 Service |
+| 心率样本（原始曲线） | **客户端本机**：`nsh/storage` 的 `rein.hr.*`（或启用 nshm 后其数据目录的 CSV） | 你（不上传） |
+| 心率摘要 | Service 的 `events`（`agenda:` 流里的 `workout.heart_rate`）+ 日程投影 | 你部署的 Service |
+| 跑步摘要（距离/配速/分段） | Service 的 `events`（`agenda:` 流里的 `workout.run`）+ 日程投影 | 你部署的 Service |
+| 跑步轨迹点 | **客户端本机**：nshm 的 `<data>/runs/<id>.jsonl`；保存时上传到你的 Service（`PUT /v1/run-tracks`，账号隔离），另一台设备按需拉取 | 你（部署的 Service） |
+| 定位 | 只在跑步记录期间由 nshm 读取；不写入系统位置历史，不上传原始 fix（只上传轨迹点，若开启同步） | 你 |
 | 账号与设备标识 | Service 的账号/设备存储 | 你部署的 Service |
 | 壳的界面状态 | **不持久化** | 无（进程退出即丢） |
 
@@ -29,6 +34,7 @@ Rein 不运营任何服务器。你的数据在**你自己部署的 Service** �
 
 - **无遥测**：不发使用统计、崩溃上报、设备指纹；
 - **无第三方调用**：AI 回复由服务端本地生成（`features.ai_runs` 目前是 `not_implemented`，没有接入真实模型供应商）。一旦接入，模型供应商看到的内容必须单列在这里，并默认要求用户显式开启；
+- **地图底图是唯一例外**：跑步页的底图来自 OpenFreeMap 的公共矢量瓦片（免费、无 key）。它只知道「被请求的瓦片坐标」，拿不到轨迹、心率或训练记录；不请求底图时不会产生任何流量。底图可以换成你自建的瓦片源；
 - **无广告标识符**。
 
 ## 你能对数据做的两件事
@@ -54,6 +60,8 @@ Rein 不运营任何服务器。你的数据在**你自己部署的 Service** �
 ### 删除
 
 `DELETE /v1/account?confirm=<你的账号 id>`，同时可从 **设置 → 数据与安全 → 删除账号数据** 触发（两段式确认）。
+
+> 心率：账号删除会删掉服务端事件与投影里的**心率摘要**；**原始心率样本在客户端本机**（`rein.hr.*` 或 nshm 数据目录），不随账号删除，需要单独清理（`HeartRateRecorder.remove(id)` / 删除数据目录）。不要在界面上把两者说成一起删掉了。
 
 - `confirm` 必须逐字等于账号 id，缺失或不一致会返回 409 类错误且**不删任何东西**；
 - 删除是**单个事务**：事件、流、会话索引、归属表、三张投影表、幂等表、版本表、待投递队列一起删；

@@ -175,30 +175,42 @@ export function buildMonthPeriod(state: DemoState, offset: number): AgendaMonthP
   };
 }
 
-export function buildBrowsePeriod(state: DemoState, offset: number): AgendaBrowsePeriod {
-  const key = dateKeyForOffset(offset);
-  const days: AgendaBrowseDayView[] = Array.from({ length: 10 }, (_, index) => {
-    const dateKey = addDays(key, index);
+/**
+ * 浏览的日期轴：今天前后各一年。
+ *
+ * 这里只给日期区间，不展开两万张卡片——`dayOf` 由列表按需调用（只为视口附近的行），
+ * 也不需要「上一段 / 下一段」。前后一年足够覆盖「往上翻历史、往下看未来」的实际用法。
+ */
+const BROWSE_PAST_DAYS = 366;
+const BROWSE_FUTURE_DAYS = 366;
+
+export function buildBrowsePeriod(state: DemoState): AgendaBrowsePeriod {
+  const today = todayKey();
+  /** 某一天的投影：只有 `List` 要渲染这一行时才会被调用（调用方按日期缓存）。 */
+  const dayOf = (dateKey: string): AgendaBrowseDayView => {
     const list = projected(state.items, dateKey);
     return {
       dateKey,
-      title: `${dateKeyLabel(dateKey)} ${weekDayCaption(dateKey)}`,
       caption: weekDayCaption(dateKey),
-      today: dateKey === todayKey(),
-      selected: dateKey === key,
+      today: dateKey === today,
       count: list.length,
       done: list.filter((item) => item.done >= item.need).length,
-      allDay: list.filter((item) => item.allDay).map((item) => toAgendaItemView(item, state.selAgenda, state.selAgendaDate)),
-      items: layoutOverlaps(list).map((item) => toAgendaItemView(item, state.selAgenda, state.selAgendaDate)),
+      allDay: list
+        .filter((item) => item.allDay)
+        .map((item) => toAgendaItemView(item, state.selAgenda, state.selAgendaDate)),
+      items: layoutOverlaps(list)
+        .filter((item) => !item.allDay)
+        .map((item) => toAgendaItemView(item, state.selAgenda, state.selAgendaDate)),
     };
-  });
-  const total = days.reduce((sum, day) => sum + day.count, 0);
+  };
   return {
     scale: "browse",
-    dateKey: key,
-    title: `${dateKeyLabel(key)} 起 10 天`,
-    caption: `共 ${total} 项 · 列表 / 卡片`,
-    days,
+    dateKey: today,
+    title: "浏览",
+    caption: "上滑看历史 · 下滑看未来",
+    startKey: addDays(today, -BROWSE_PAST_DAYS),
+    endKey: addDays(today, BROWSE_FUTURE_DAYS),
+    dayOf,
   };
 }
 

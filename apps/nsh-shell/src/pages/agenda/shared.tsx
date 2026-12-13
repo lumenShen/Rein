@@ -1,6 +1,7 @@
 // 日程子视图共用的样式与小组件。只依赖 NSH 与壳的 token，不含数据逻辑。
 
 import { Text, View } from "nsh";
+import type { JSX } from "nsh";
 import type { AgendaChipView } from "./types";
 import { METRICS, palette, sourceColor } from "../../theme";
 
@@ -66,6 +67,8 @@ export function ItemFlag(props: {
 export function AgendaChip(props: {
   readonly chip: () => AgendaChipView;
   readonly narrow: () => boolean;
+  /** 给了就能点：月历里整天的事项只以胶囊形式出现，没有它就只能看、不能打开。 */
+  readonly onPress?: () => void;
 }) {
   const c = () => palette();
   const chip = () => props.chip();
@@ -78,6 +81,8 @@ export function AgendaChip(props: {
   };
   return (
     <View
+      role={props.onPress ? "button" : undefined}
+      onPress={props.onPress}
       class="flex-row items-center"
       style={{
         height: props.narrow() ? 22 : 16,
@@ -87,6 +92,7 @@ export function AgendaChip(props: {
         borderRadius: 999,
         backgroundColor: colors().bg,
       }}
+      activeStyle={props.onPress ? { opacity: 0.6 } : undefined}
     >
       {chip().sourceId ? (
         <View
@@ -179,6 +185,92 @@ export function PillButton(props: {
       >
         {props.label}
       </Text>
+    </View>
+  );
+}
+
+/**
+ * 面板里的操作键：46pt 高、按下即反馈。
+ *
+ * 原来的详情浮层用的是 28px 的小按钮，手机上够不着也容易误触；破坏性操作单独用
+ * 红色调，和「编辑」「完成」在颜色上就分得开。桌面端用同一套。
+ */
+export function SheetButton(props: {
+  readonly label: string;
+  readonly tone?: "primary" | "tinted" | "danger";
+  readonly disabled?: boolean;
+  /** 在一行里平分宽度；不传就按文字宽度。 */
+  readonly grow?: boolean;
+  readonly onPress: () => void;
+}) {
+  const c = () => palette();
+  const colors = () => {
+    if (props.tone === "primary") return { bg: c().accent, fg: c().accentContrast };
+    if (props.tone === "danger") return { bg: c().dangerSoft, fg: c().danger };
+    return { bg: c().accentSoft, fg: c().accent };
+  };
+  return (
+    <View
+      role="button"
+      accessibilityState={{ disabled: props.disabled === true }}
+      onPress={props.disabled === true ? undefined : props.onPress}
+      class="items-center justify-center"
+      style={{
+        height: 46,
+        minWidth: 0,
+        flexGrow: props.grow ? 1 : 0,
+        flexShrink: 1,
+        flexBasis: props.grow ? 0 : undefined,
+        paddingLeft: 14,
+        paddingRight: 14,
+        borderRadius: 14,
+        backgroundColor: colors().bg,
+        opacity: props.disabled === true ? 0.5 : 1,
+      }}
+      activeStyle={{ opacity: 0.65 }}
+    >
+      <Text style={{ color: colors().fg, fontSize: 16, fontWeight: 600 }}>{props.label}</Text>
+    </View>
+  );
+}
+
+/** 面板里的一行表单：左边标签，右边控件。 */
+export function FieldRow(props: {
+  readonly label: string;
+  readonly children?: JSX.Element;
+  /** 最后一行不画分隔线。 */
+  readonly last?: boolean;
+}) {
+  const c = () => palette();
+  return (
+    <View
+      class="flex-row items-center"
+      style={{
+        minHeight: 52,
+        gap: 12,
+        paddingLeft: 14,
+        paddingRight: 14,
+        boxShadow: props.last ? undefined : `0 0.5px 0 ${c().separator}`,
+      }}
+    >
+      <Text style={{ color: c().label1, fontSize: 15, width: 56, flexShrink: 0 }}>{props.label}</Text>
+      <View
+        class="flex-row items-center"
+        style={{ flex: 1, minWidth: 0, gap: 6, justifyContent: "flex-end" }}
+      >
+        {props.children}
+      </View>
+    </View>
+  );
+}
+
+/** 面板里的「标签：值」一行，只读。 */
+export function InfoRow(props: { readonly label: string; readonly value: string }) {
+  const c = () => palette();
+  return (
+    <View class="flex-row items-start" style={{ gap: 12, minHeight: 26 }}>
+      <Text style={{ color: c().label3, fontSize: 13, width: 56, flexShrink: 0 }}>{props.label}</Text>
+      <Text style={{ color: c().label1, fontSize: 13, flex: 1, minWidth: 0 }}>{props.value}</Text>
     </View>
   );
 }

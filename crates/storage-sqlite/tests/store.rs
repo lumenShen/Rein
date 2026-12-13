@@ -62,6 +62,11 @@ fn agenda_item(
         note: None,
         related_item_id: None,
         workout: None,
+        location: None,
+        attachments: Vec::new(),
+        check_in: None,
+        detail: None,
+        sync_mode: None,
         id,
         account_id,
         source_plugin: PluginId::parse("rein.timetable").unwrap(),
@@ -130,10 +135,10 @@ fn migrate_is_idempotent_and_reaches_latest_version() {
     assert_eq!(store.schema_version().unwrap(), 0);
 
     store.migrate().unwrap();
-    assert_eq!(store.schema_version().unwrap(), 8);
+    assert_eq!(store.schema_version().unwrap(), 10);
 
     store.migrate().unwrap();
-    assert_eq!(store.schema_version().unwrap(), 8);
+    assert_eq!(store.schema_version().unwrap(), 10);
 }
 
 #[test]
@@ -151,7 +156,7 @@ fn open_creates_parent_directories_and_survives_reopen() {
 
     {
         let reopened = SqliteStore::open(&path).unwrap();
-        assert_eq!(reopened.schema_version().unwrap(), 8);
+        assert_eq!(reopened.schema_version().unwrap(), 10);
         assert_eq!(reopened.cursor(account, &stream).unwrap(), Some(9));
     }
 
@@ -1602,7 +1607,7 @@ fn migrated_database_exposes_writable_tasks_table() {
     {
         let mut store = SqliteStore::open(&path).unwrap();
         store.migrate().unwrap();
-        assert_eq!(store.schema_version().unwrap(), 8);
+        assert_eq!(store.schema_version().unwrap(), 10);
         store.upsert_task_with_projection(&task).unwrap();
     }
 
@@ -1610,7 +1615,7 @@ fn migrated_database_exposes_writable_tasks_table() {
     {
         let store = SqliteStore::open(&path).unwrap();
         store.migrate().unwrap();
-        assert_eq!(store.schema_version().unwrap(), 8);
+        assert_eq!(store.schema_version().unwrap(), 10);
         assert_eq!(
             store.get_task(account, task.id).unwrap(),
             Some(task.clone())
@@ -2524,7 +2529,7 @@ fn migrated_database_exposes_writable_conversations_and_messages_tables() {
     {
         let mut store = SqliteStore::open(&path).unwrap();
         store.migrate().unwrap();
-        assert_eq!(store.schema_version().unwrap(), 8);
+        assert_eq!(store.schema_version().unwrap(), 10);
         store.upsert_conversation(account, &view).unwrap();
         store
             .append_message(
@@ -2545,7 +2550,7 @@ fn migrated_database_exposes_writable_conversations_and_messages_tables() {
     {
         let store = SqliteStore::open(&path).unwrap();
         store.migrate().unwrap();
-        assert_eq!(store.schema_version().unwrap(), 8);
+        assert_eq!(store.schema_version().unwrap(), 10);
         assert_eq!(
             store.get_conversation(account, conversation).unwrap(),
             Some(view)
@@ -2813,4 +2818,299 @@ fn run_delta_appends_in_engine_and_terminal_text_wins() {
         .expect("存在");
     assert_eq!(terminal.text, "你好世界！");
     assert_eq!(terminal.status, "completed");
+}
+
+// ---------------------------------------------------------------------------
+// 消息结构化内容（v9）+ 全文索引（v10）
+// ---------------------------------------------------------------------------
+
+#[test]
+fn message_content_round_trips_and_feeds_the_full_text_index() {
+    use rein_domain::message::{MessageState, MessagePart, TextFormat};
+    use rein_storage::repo::MessageContent;
+
+    let store = {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        store.migrate().unwrap();
+        store
+    };
+    let account = AccountId::new();
+    let conversation = ConversationId::new();
+    let message_id = MessageId::new();
+
+    let mut store = store;
+    store
+        .upsert_conversation(account, &conversation_view(conversation, Some("结构化"), BASE, BASE))
+        .unwrap();
+    store
+        .append_message(
+            account,
+            &message_view(
+                conversation,
+                message_id,
+                MessageRole::Assistant,
+                "我看了一下。",
+                1,
+                BASE,
+            ),
+        )
+        .unwrap();
+
+    let content = MessageContent {
+        parts: vec![
+            MessagePart::Text {
+                text: "我看了一下。".to_owned(),
+                format: TextFormat::Markdown,
+            },
+            MessagePart::Step {
+                title: "查看今天的日程".to_owned(),
+                tool: "agenda.query".to_owned(),
+                status: rein_domain::message::StepStatus::Completed,
+            },
+            MessagePart::Card {
+                card: rein_domain::message::CardPayload {
+                    kind: "agenda_item".to_owned(),
+                    title: "计算机网络".to_owned(),
+                    body: "3-401 十点上课".to_owned(),
+                    route: Some("/agenda/today".to_owned()),
+                },
+            },
+        ],
+        state: MessageState::Final,
+        run_id: Some(RunId::new()),
+    };
+
+    // 1) 写回：必须命中已有消息行。
+    assert!(store
+        .put_message_content(account, conversation, message_id, &content)
+        .unwrap());
+
+    // 2) 读回：parts 逐字段相等（含 state 与 run_id）。
+    let read = store
+        .get_message_content(account, conversation, message_id)
+        .unwrap()
+        .expect("刚写进去的内容必须读得出来");
+    assert_eq!(read, content);
+
+    // 3) 索引：卡片正文里的三字片段能被 MATCH 命中——证明"卡片进索引"不是纸面承诺。
+    let hits = store.search_messages(account, "十点上课", None, 10).unwrap();
+    assert_eq!(hits.len(), 1, "卡片正文必须进全文索引");
+    assert_eq!(hits[0].message_id, message_id);
+    assert!(
+        hits[0].snippet.contains("十点上课"),
+        "命中片段必须带出关键词：{}",
+        hits[0].snippet
+    );
+
+    // 两字查询走 LIKE 降级：trigram 匹配不到两字，但它仍然必须搜得到。
+    let short = store.search_messages(account, "上课", None, 10).unwrap();
+    assert_eq!(short.len(), 1, "两字查询必须降级到 LIKE 并命中");
+
+    // 4) 覆盖写要能把旧词从索引里删掉（否则搜索会命中"已经不存在的内容"）。
+    let mut narrowed = content.clone();
+    narrowed.parts.retain(|part| {
+        !matches!(part, MessagePart::Card { .. })
+    });
+    narrowed.parts.push(MessagePart::Text {
+        text: "改成了别的说法".to_owned(),
+        format: TextFormat::Plain,
+    });
+    assert!(store
+        .put_message_content(account, conversation, message_id, &narrowed)
+        .unwrap());
+    let stale = store.search_messages(account, "十点上课", None, 10).unwrap();
+    assert!(stale.is_empty(), "被删掉的 part 必须同时从索引里消失");
+    let fresh = store.search_messages(account, "别的说法", None, 10).unwrap();
+    assert_eq!(fresh.len(), 1, "新内容必须立刻可搜");
+}
+
+#[test]
+fn message_content_falls_back_to_text_for_rows_written_before_v9() {
+    use rein_domain::message::MessageState;
+
+    let mut store = SqliteStore::open_in_memory().unwrap();
+    store.migrate().unwrap();
+    let account = AccountId::new();
+    let conversation = ConversationId::new();
+    let legacy = MessageId::new();
+
+    store
+        .upsert_conversation(account, &conversation_view(conversation, Some("老消息"), BASE, BASE))
+        .unwrap();
+    // 只写正文、不写 parts：模拟 v9 之前写入的行。
+    store
+        .append_message(
+            account,
+            &message_view(
+                conversation,
+                legacy,
+                MessageRole::User,
+                "升级前的一条消息",
+                1,
+                BASE,
+            ),
+        )
+        .unwrap();
+
+    let content = store
+        .get_message_content(account, conversation, legacy)
+        .unwrap()
+        .expect("老消息必须能读出来");
+    assert_eq!(content.state, MessageState::Final, "老消息不能被标成还在生成");
+    assert_eq!(content.parts.len(), 1, "老消息合成单段正文");
+    match &content.parts[0] {
+        rein_domain::message::MessagePart::Text { text, .. } => {
+            assert_eq!(text, "升级前的一条消息", "正文不能丢")
+        }
+        other => panic!("老消息必须合成 Text part，实际是 {other:?}"),
+    }
+}
+
+#[test]
+fn put_message_content_reports_missing_message_row_instead_of_creating_one() {
+    use rein_domain::message::MessageState;
+    use rein_storage::repo::MessageContent;
+
+    let mut store = SqliteStore::open_in_memory().unwrap();
+    store.migrate().unwrap();
+    let account = AccountId::new();
+    let conversation = ConversationId::new();
+
+    // 没有 conversation / message 行：必须返回 false，而不是凭空插入一条没有 seq 的消息。
+    let updated = store
+        .put_message_content(
+            account,
+            conversation,
+            MessageId::new(),
+            &MessageContent {
+                parts: vec![rein_domain::message::MessagePart::Text {
+                    text: "孤儿内容".to_owned(),
+                    format: rein_domain::message::TextFormat::Plain,
+                }],
+                state: MessageState::Final,
+                run_id: None,
+            },
+        )
+        .unwrap();
+    assert!(!updated, "没有消息行时必须返回 false（顺序错了，不该默默插一行）");
+    assert!(
+        store.list_messages(account, conversation, 0, 10).unwrap().is_empty(),
+        "不允许因为写内容而多出一条消息"
+    );
+}
+
+/// `message.committed` 的投影：补齐 parts、刷新索引，且**不**新建消息行。
+#[test]
+fn message_committed_event_fills_parts_and_index_without_creating_rows() {
+    use rein_domain::message::{MessageState, MessagePart, TextFormat};
+    use rein_protocol::event::MESSAGE_COMMITTED;
+
+    let mut store = SqliteStore::open_in_memory().unwrap();
+    store.migrate().unwrap();
+    let account = AccountId::new();
+    let conversation = ConversationId::new();
+    let message = MessageId::new();
+    let stream = StreamId::conversation(conversation);
+
+    store
+        .upsert_conversation(account, &conversation_view(conversation, Some("提交"), BASE, BASE))
+        .unwrap();
+
+    // 先有 message.created（带 seq），再谈 message.committed。
+    let created = envelope(
+        account,
+        &stream,
+        1,
+        rein_protocol::event::MESSAGE_CREATED,
+        message_payload(conversation, message, "assistant", "我看看。", BASE),
+    );
+    store.apply_event(&created).unwrap();
+
+    // 结构化内容在第二轮事件里到达。
+    let committed = envelope(
+        account,
+        &stream,
+        2,
+        MESSAGE_COMMITTED,
+        serde_json::json!({
+            "message_id": message.to_string(),
+            "conversation_id": conversation.to_string(),
+            "role": "assistant",
+            "state": "final",
+            "run_id": null,
+            "parts": [
+                { "kind": "text", "text": "我看看。", "format": "markdown" },
+                { "kind": "step", "title": "查看今天的日程", "tool": "agenda.query", "status": "completed" }
+            ]
+        }),
+    );
+    assert_eq!(
+        store.apply_event(&committed).unwrap(),
+        ApplyOutcome::Applied { cursor: 2 }
+    );
+
+    let content = store
+        .get_message_content(account, conversation, message)
+        .unwrap()
+        .expect("消息必须存在");
+    assert_eq!(content.state, MessageState::Final);
+    assert_eq!(content.parts.len(), 2);
+    assert_eq!(
+        content.parts[0],
+        MessagePart::Text {
+            text: "我看看。".to_owned(),
+            format: TextFormat::Markdown
+        }
+    );
+
+    // 只有 step 里才有的词必须能搜到——证明投影确实刷新了索引。
+    let hits = store.search_messages(account, "今天的日程", None, 10).unwrap();
+    assert_eq!(hits.len(), 1, "步骤内容必须进索引");
+    assert_eq!(hits[0].message_id, message);
+
+    // 不允许因为 committed 而多出一条消息。
+    assert_eq!(
+        store.list_messages(account, conversation, 0, 10).unwrap().len(),
+        1
+    );
+}
+
+/// `message.committed` 在没有 `message.created` 时必须显式失败，而不是补插一行。
+#[test]
+fn message_committed_without_created_is_rejected_and_keeps_cursor() {
+    use rein_protocol::event::MESSAGE_COMMITTED;
+
+    let mut store = SqliteStore::open_in_memory().unwrap();
+    store.migrate().unwrap();
+    let account = AccountId::new();
+    let conversation = ConversationId::new();
+    let stream = StreamId::conversation(conversation);
+
+    let orphan = envelope(
+        account,
+        &stream,
+        1,
+        MESSAGE_COMMITTED,
+        serde_json::json!({
+            "message_id": MessageId::new().to_string(),
+            "conversation_id": conversation.to_string(),
+            "role": "assistant",
+            "state": "final",
+            "parts": [{ "kind": "text", "text": "孤儿" }]
+        }),
+    );
+
+    assert!(
+        store.apply_event(&orphan).is_err(),
+        "找不到消息行必须报错，不能凭空插入"
+    );
+    assert_eq!(
+        store.cursor(account, &stream).unwrap(),
+        None,
+        "失败时 cursor 不得推进"
+    );
+    assert!(store
+        .list_messages(account, conversation, 0, 10)
+        .unwrap()
+        .is_empty());
 }

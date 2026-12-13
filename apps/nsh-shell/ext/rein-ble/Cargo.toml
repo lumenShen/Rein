@@ -1,0 +1,57 @@
+[package]
+name = "rein-ble"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Rein 的蓝牙心率桥接（NSH app 自带 nshm）"
+keywords = ["nshm"]
+
+# 打包时由 nsh 读取：Android 的蓝牙权限在**这里**声明，不需要再手改 app 的
+# nsh.json（两种写法等价；权限名必须带 `android.permission.` 前缀）。
+# API ≤ 30 还需 BLUETOOTH / BLUETOOTH_ADMIN / ACCESS_FINE_LOCATION。
+[package.metadata.nsh.android]
+permissions = [
+  "android.permission.BLUETOOTH_SCAN",
+  "android.permission.BLUETOOTH_CONNECT",
+  "android.permission.BLUETOOTH",
+  "android.permission.BLUETOOTH_ADMIN",
+]
+
+# 这是应用自带的 nshm，不属于仓库的 Cargo workspace：`nsh` 会单独构建它，
+# 而 workspace 的 rust-toolchain 与这里的依赖版本互不影响。
+[workspace]
+
+[lib]
+name = "rein_ble"
+path = "src/lib.rs"
+
+[dependencies]
+# nsh 侧只在真正打包应用时才需要。
+nsh-core = { version = "0.8.1", optional = true }
+uuid = "1"
+
+# Windows / macOS / Linux 用 btleplug。
+[target.'cfg(not(target_os = "android"))'.dependencies]
+btleplug = { version = "0.13", optional = true }
+futures = { version = "0.3", optional = true }
+
+# Android 用自带的 BleHeartRateHelper.java（零第三方 Java 依赖）+ JNI 桥接。
+[target.'cfg(target_os = "android")'.dependencies]
+nsh-platform-android = { version = "0.8.1", optional = true }
+ndk-context = { version = "0.1", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+
+[features]
+default = []
+# 暴露给 TSX 的 `#[native_module]`（需要 rustc 1.97 与 nsh-core）。
+nsh = ["dep:nsh-core"]
+# 真实 BLE 传输；不加时只有解析、统计、落盘与测试替身。
+ble = [
+  "dep:btleplug",
+  "dep:futures",
+  "dep:nsh-platform-android",
+  "dep:ndk-context",
+  "dep:serde",
+  "dep:serde_json",
+]

@@ -10,6 +10,13 @@ import { METRICS, palette } from "../theme";
 export type TimerStatus = "idle" | "running" | "paused";
 export type TimerCommand = "start" | "pause" | "resume" | "skip" | "reset";
 
+/** 计划里的一颗（原样来自 `GET /v1/timer/plan`），用于 `start_plan` 原样送回服务端。 */
+export interface TimerPlanRound {
+  readonly focusMs: number;
+  readonly breakAfterMs: number | null;
+  readonly longBreak: boolean;
+}
+
 /** 计划条里的一段：专注或休息，宽度按**时长**等比（不是按颗数均分）。 */
 export interface TimerPlanSegment {
   readonly kind: "focus" | "break";
@@ -24,14 +31,26 @@ export interface TimerPlanSegment {
  *
  * 页面不自己算颗数、末颗时长或结束时刻：那套规则在 `rein_domain::focus`，服务端算完
  * 再传下来。页面只负责把数字排成一句话和一条条。
+ *
+ * 结构对齐旧版 `PomodoroCard.vue` 的计划条：一句**情形说明**（正在做《X》/ 接下来《Y》/
+ * 今天没有后续安排）+ 一行数字摘要 + 一条按分钟等比的比例条 + 两端的时间轴。
  */
 export interface TimerPlanView {
   /** 智能排程的情形：`ongoing` / `gap` / `fallback`；到点与按颗数为 `null`。 */
   readonly kind: string | null;
   /** 情形的中文说明；没有情形时为 `null`。 */
   readonly kindLabel: string | null;
+  /** 计划条抬头：`正在做《写架构文档》`、`接下来《产品评审》`、`今天没有后续安排`。 */
+  readonly headline: string;
   /** 颗数；`0` = 排不出来（可用时间不足一颗末颗）。 */
-  readonly rounds: number;
+  readonly roundCount: number;
+  /**
+   * 到截止时刻为止可用的分钟数。
+   *
+   * 抽屉的信息行要写「270 分钟排 9 颗」：这个数是**服务端算的**，壳自己拿 `ends_at` 减
+   * 现在得到的值会因为两次取样的毫秒差而与实际排出来的颗数对不上。
+   */
+  readonly availableMin: number;
   readonly focusMin: number;
   readonly breakMin: number;
   /** 末颗被缩短后的分钟数；没有缩短为 `null`。 */
@@ -40,6 +59,19 @@ export interface TimerPlanView {
   readonly endsAtLabel: string | null;
   /** 目标截止时刻（本地 `HH:mm`）；兜底为 `null`。 */
   readonly deadlineLabel: string | null;
+  /**
+   * 规则性拒绝：智能排程不排到夜里。
+   *
+   * 与 `roundCount === 0`（时间太短）分开：那种情况换个数就有计划，这种情况只能让用户
+   * 自己用「到点」选时间。两句话完全不同，所以不能共用一个空态。
+   */
+  readonly blocked: "past_night_cutoff" | null;
+  /** 夜间终点（本地 `HH:mm`），用于「不会排到 22:00 之后」这句话。 */
+  readonly nightCutoffLabel: string | null;
+  /** 比例条左端的「现在」时刻（本地 `HH:mm`）。 */
+  readonly nowLabel: string | null;
+  /** 比例条右端：`15:40 收手`（有空档）或 `15:40 结束`（没有截止时刻）。 */
+  readonly axisEndLabel: string;
   /** 进行中的条目（`ongoing` 才有）。 */
   readonly chosenTitle: string | null;
   /** 下一个条目（`gap` 才有）。 */
@@ -49,23 +81,76 @@ export interface TimerPlanView {
   /** 一句话摘要，例如 `共 3 颗 · 专注 25 · 休息 5 · 末颗 15`。 */
   readonly summary: string;
   readonly segments: readonly TimerPlanSegment[];
+  /**
+   * 颗列表原样（毫秒）：`开始` 时送回服务端执行。
+   *
+   * 「看到的计划」与「跑的计划」必须是同一份——若开始前再排一次，途中日程变了就会跑出
+   * 一份与预览不同的计划，而用户已经按下去了。
+   *
+   * 注意与上面 `rounds`（颗数）区分：一个是数字，一个是列表。曾经同名叫 `rounds`，
+   * 结果 `rounds > 0` 拿数组去比数字，计划永远「不存在」。
+   */
+  readonly planRounds: readonly TimerPlanRound[];
+}
+
+/** 今日的一条专注记录（列表行）。 */
+export interface TimerRecordView {
+  readonly id: string;
+  /** 本地起始时刻 `HH:mm`。 */
+  readonly at: string;
+  /** 服务端写的标题（`专注 25 分钟` / `专注 3 分钟（中止）`）。 */
+  readonly title: string;
+  readonly aborted: boolean;
+}
+
+/**
+ * 今日专注账（旧版卡底「完整 N 段 / 另有 M 段中途停下」）。
+ *
+ * 口径与旧版一致：完整段与中止段的**分钟数各自独立**，不按两者之和报一个虚高的总数；
+ * 中止也是真实投入，不能不算，但也不能混进「完整」里。
+ */
+export interface TimerTodayView {
+  /** 完整走完的段数。 */
+  readonly completed: number;
+  /** 中途停下的段数。 */
+  readonly interrupted: number;
+  readonly completedMin: number;
+  readonly interruptedMin: number;
 }
 
 /** 没有计划时的占位：让渲染路径不必处理 `null`，也不会显示任何假数字。 */
 const EMPTY_PLAN: TimerPlanView = {
   kind: null,
   kindLabel: null,
-  rounds: 0,
+  headline: "",
+  roundCount: 0,
+  availableMin: 0,
   focusMin: 0,
   breakMin: 0,
   lastFocusMin: null,
   endsAtLabel: null,
   deadlineLabel: null,
+  blocked: null,
+  nightCutoffLabel: null,
+  nowLabel: null,
+  axisEndLabel: "",
   chosenTitle: null,
   nextTitle: null,
   breakdown: "",
   summary: "",
   segments: [],
+  planRounds: [],
+};
+
+/** 没有记录时的占位。 */
+const EMPTY_RECORDS: readonly TimerRecordView[] = [];
+
+/** 没有今日账时的占位（不显示任何假数字）。 */
+const EMPTY_TODAY: TimerTodayView = {
+  completed: 0,
+  interrupted: 0,
+  completedMin: 0,
+  interruptedMin: 0,
 };
 
 export interface TimerPageProps {
@@ -76,12 +161,46 @@ export interface TimerPageProps {
   readonly remainingMs: number;
   readonly phaseTotalMs: number;
   /** 当前轮次（0 起）与总轮数，用于轮次指示点 */
+  /** 正计时：读数往上走，环按「本周期已走多少」填。 */
+  readonly countUp?: boolean;
+  /**
+   * 当前阶段。按钮语义要看它（专注中 `skip` = 提前结束并记账，休息中 = 跳过休息不记账）。
+   *
+   * 不从 `modeLabel` 反推：那是给人看的文案，改一个字就会悄悄改掉行为。
+   */
+  readonly mode?: "focus" | "short_break" | "long_break" | "count_up";
   readonly cycleIndex: number;
   readonly cycles: number;
   readonly configLabel: string;
   readonly footnote?: string;
+  /**
+   * 环内那句说明（旧版 `caption`）：空闲时是「智能安排 · 共 3 颗」/「可用时间不足 10 分钟」，
+   * 进行中是「第 2 颗 / 共 3 颗」、「休息一下」、「专注已暂停」。缺省时退回「模式 · 第 N 轮」。
+   */
+  readonly caption?: string;
+  /** 今日账（完整 / 中途停下各多少段、各多少分钟）。 */
+  readonly today?: TimerTodayView | null;
+  /**
+   * 今日记录（最近的几条），与列表屏同源。
+   *
+   * 手机端点「番茄钟」直接落在计时页，列表屏只能靠再点一次标签回去——所以这几行必须
+   * 在页面里能看到，否则「今天专注了什么」在手机上等于不存在。
+   */
+  readonly records?: readonly TimerRecordView[] | null;
+  /** 相位提示：休息时「离开一下屏幕」、暂停时「已暂停 m:ss · 超时会自动结束」。 */
+  readonly hint?: string | null;
   /** 「安排专注」预览；`null` / 缺省表示还没拿到计划（不显示假数字）。 */
   readonly plan?: TimerPlanView | null;
+  /** 打开「安排专注」抽屉（四模式）。 */
+  readonly onOpenPlan?: () => void;
+  /** 进入沉浸层（L1）。 */
+  readonly onImmersive?: () => void;
+  /**
+   * 桌面端把「安排」放在左二栏，主内容只留状态与操控。
+   *
+   * 这里不渲染计划卡，而不是渲染了再隐藏：两份布局都留在树上，读屏软件会读到两遍。
+   */
+  readonly planInSidebar?: boolean;
   readonly onCommand: (command: TimerCommand) => void;
   /** 窄窗口（< 820pt）：切到 theme.css 里 @container shell 的手机悬浮式度量 */
   readonly narrow?: boolean;
@@ -135,20 +254,39 @@ export function TimerPage(props: TimerPageProps) {
   const narrow = () => props.narrow === true;
   /** 计划视图：缺省用空占位，渲染路径不必每一步都判空（空占位不会显示任何假数字）。 */
   const plan = (): TimerPlanView => props.plan ?? EMPTY_PLAN;
+  /** 今日账：同上。 */
+  const today = (): TimerTodayView => props.today ?? EMPTY_TODAY;
+  /** 今日记录：同上（空数组而不是 `null`，渲染路径不必判两次）。 */
+  const records = (): readonly TimerRecordView[] => props.records ?? EMPTY_RECORDS;
   const size = () => ringSize(narrow());
   const scale = () => size() / RING_VIEWBOX;
 
   const ratio = () => {
     const total = props.phaseTotalMs;
-    return total > 0 ? Math.max(0, Math.min(1, props.remainingMs / total)) : 0;
+    if (total <= 0) {
+      return 0;
+    }
+    // 正计时：读数就是已走时长，环按「本周期进度」填，满一圈换下一颗（旧版同款）。
+    if (props.countUp === true) {
+      return (props.remainingMs % total) / total;
+    }
+    return Math.max(0, Math.min(1, props.remainingMs / total));
   };
+
+  /** 当前是不是专注阶段（按钮文案取决于它）。 */
+  const isFocus = (): boolean => (props.mode ?? "focus") === "focus";
 
   const commands = (): readonly TimerCommandView[] => {
     if (props.status === "idle") return [{ command: "start", label: "开始专注", primary: true }];
     if (props.status === "running") {
+      // 同一个 `skip` 命令，在两种阶段里是两件事：专注中它是「提前结束本段」（会记一段
+      // 中止记录），休息中它是「跳过休息」（不记账）。写「跳过阶段」等于让用户去猜。
       return [
         { command: "pause", label: "暂停", primary: true },
-        { command: "skip", label: "跳过阶段" },
+        {
+          command: "skip",
+          label: props.countUp === true || isFocus() ? "提前结束" : "跳过休息",
+        },
       ];
     }
     return [
@@ -257,7 +395,7 @@ export function TimerPage(props: TimerPageProps) {
                 fontWeight: 500,
               }}
             >
-              {`${props.modeLabel} · 第 ${props.cycleIndex + 1} 轮`}
+              {props.caption ?? `${props.modeLabel} · 第 ${props.cycleIndex + 1} 轮`}
             </Text>
           </View>
         </View>
@@ -321,23 +459,70 @@ export function TimerPage(props: TimerPageProps) {
         >
           {props.configLabel}
         </Text>
+
+        {/* 两个入口：安排（四模式排程）与沉浸层。旧版是「调整」按钮 + 双击读数，
+            v3 里两个动作都显式给出来——双击是个藏起来的手势，没人会去试。 */}
+        <View class="flex-row items-center" style={{ gap: 18, marginTop: 10 }}>
+          {/* 桌面端安排就在左二栏，这个入口既多余、点开还会在常驻面板上再叠一层抽屉。 */}
+          <If when={props.planInSidebar !== true}>
+            <Text
+              role="button"
+              accessibilityLabel="打开安排"
+              onPress={props.onOpenPlan}
+              style={{ color: c().label1, fontSize: 12 }}
+            >
+              安排
+            </Text>
+          </If>
+          <Text
+            role="button"
+            accessibilityLabel="进入专注模式"
+            onPress={props.onImmersive}
+            style={{ color: c().label2, fontSize: 12 }}
+          >
+            专注模式
+          </Text>
+        </View>
       </View>
 
-      {/*
-        安排专注：排几颗、末颗多长、几点结束。
+      {/* 相位提示：休息引导 / 暂停看门狗。旧版就是用这两句话说明「现在该做什么」。 */}
+      <If when={props.hint != null && props.hint.length > 0}>
+        <Text style={{ color: c().label2, fontSize: 11 }}>{props.hint ?? ""}</Text>
+      </If>
 
-        只在**空闲**时显示 —— 计时中用户看的是倒计时，把「如果现在开始」排在下面只会分心。
-        数据来自 `GET /v1/timer/plan`，页面不自己算：算一份在这里，就会与服务端排出来的
+      {/*
+        安排专注：旧版 `PomodoroCard` 的空闲态计划条。
+
+        一行情形说明（正在做《X》/ 接下来《Y》/ 今天没有后续安排）+ 一行数字摘要 +
+        一条按**时长等比**的比例条 + 两端时间轴。只在空闲时出现——计时中用户看的是倒计时，
+        把「如果现在开始」排在下面只会分心。
+
+        数据来自 `GET /v1/timer/plan`，页面不自己算：算一份在这里就会与服务端排出来的
         颗数不一致（规则在 `rein_domain::focus`）。
       */}
-      <If when={props.status === "idle" && plan().rounds > 0}>
-        <View style={cardStyle(narrow())} accessibilityLabel="安排专注">
-          <View class="flex-row items-baseline justify-between">
-            <Text style={{ color: c().label1, fontSize: 13, fontWeight: "600" }}>安排专注</Text>
-            <Text style={{ color: c().label2, fontSize: 11 }}>{plan().summary}</Text>
+      <If when={props.status === "idle" && plan().roundCount > 0 && props.planInSidebar !== true}>
+        {/* 整张卡就是「修改专注安排」的入口：手机上不必先找到「安排」两个字，
+            计划本身就在标题里——点它就是改它。 */}
+        <View
+          role="button"
+          accessibilityLabel="修改专注安排"
+          onPress={props.onOpenPlan}
+          style={cardStyle(narrow())}
+        >
+          <View class="flex-row items-baseline justify-between" style={{ gap: 8 }}>
+            <Text style={{ color: c().label1, fontSize: 13, fontWeight: "600", flexShrink: 1 }}>
+              {plan().headline}
+            </Text>
+            <Text style={{ color: c().label2, fontSize: 11 }}>{plan().kindLabel ?? "安排专注"}</Text>
           </View>
 
-          {/* 计划条：宽度按时长等比，专注与休息才看得出「这一颗比那颗长多少」。 */}
+          <Text
+            style={{ color: c().label2, fontSize: 11, marginTop: 4, fontVariant: ["tabular-nums"] }}
+          >
+            {plan().summary}
+          </Text>
+
+          {/* 比例条：宽度按时长，专注与休息才看得出「这一颗比那颗长多少」。 */}
           <View
             class="flex-row items-center"
             accessibilityElementsHidden
@@ -357,39 +542,120 @@ export function TimerPage(props: TimerPageProps) {
             </Each>
           </View>
 
-          <View class="flex-row items-center justify-between" style={{ marginTop: 8 }}>
+          <View class="flex-row items-center justify-between" style={{ marginTop: 6 }}>
             <Text style={{ color: c().label2, fontSize: 11, fontVariant: ["tabular-nums"] }}>
-              {plan().breakdown}
+              {plan().nowLabel === null ? "" : `现在 ${plan().nowLabel}`}
             </Text>
             <Text style={{ color: c().label2, fontSize: 11, fontVariant: ["tabular-nums"] }}>
-              {plan().endsAtLabel === null ? "" : `预计 ${plan().endsAtLabel} 结束`}
+              {plan().axisEndLabel}
             </Text>
           </View>
 
-          <If when={plan().chosenTitle !== null}>
-            <Text style={{ color: c().label1, fontSize: 11, marginTop: 6 }}>
-              {`在做：${plan().chosenTitle ?? ""}`}
+          <Text
+            style={{ color: c().label2, fontSize: 11, marginTop: 4, fontVariant: ["tabular-nums"] }}
+          >
+            {plan().breakdown}
+          </Text>
+        </View>
+      </If>
+
+      {/* 夜间终点规则挡住：不是「时间不够」，而是「智能不排到夜里」——用户要自己选时间。 */}
+      <If when={props.status === "idle" && plan().blocked === "past_night_cutoff" && props.planInSidebar !== true}>
+        <View
+          role="button"
+          accessibilityLabel="修改专注安排"
+          onPress={props.onOpenPlan}
+          style={cardStyle(narrow())}
+        >
+          <Text style={{ color: c().label1, fontSize: 13, fontWeight: "600" }}>
+            智能安排今天不排了
+          </Text>
+          <Text style={{ color: c().label2, fontSize: 11, marginTop: 6, lineHeight: 1.5 }}>
+            {plan().nightCutoffLabel === null
+              ? "会排到夜里，而智能排程不安排作息之外的时段。"
+              : `不会排到 ${plan().nightCutoffLabel} 之后，现在已经来不及了。`}
+            {` 点这里用「到点」自己选时间。`}
+          </Text>
+        </View>
+      </If>
+
+      {/* 排不出来时只说一句：不画空条、也不显示「共 0 颗」。 */}
+      <If
+        when={
+          props.status === "idle" &&
+          plan().roundCount === 0 &&
+          plan().blocked === null &&
+          plan().summary.length > 0 &&
+          props.planInSidebar !== true
+        }
+      >
+        <Text style={{ color: c().label2, fontSize: 11 }}>{plan().summary}</Text>
+      </If>
+
+      {/*
+        今日账：旧版卡底的口径——完整段与中途停下**各自说清**，不合成一个虚高的总数。
+        中止也是真实投入，不能不算；但混进「完整」会让「今天专注了多久」失去意义。
+      */}
+      <If when={today().completed + today().interrupted > 0}>
+        <View style={cardStyle(narrow())} accessibilityLabel="今日专注">
+          <View class="flex-row items-baseline justify-between">
+            <Text style={{ color: c().label1, fontSize: 13, fontWeight: "600" }}>今日专注</Text>
+            <Text style={{ color: c().label2, fontSize: 11, fontVariant: ["tabular-nums"] }}>
+              {`${today().completed + today().interrupted} 段`}
+            </Text>
+          </View>
+
+          <If when={today().completed > 0}>
+            <Text
+              style={{ color: c().label1, fontSize: 12, marginTop: 8, fontVariant: ["tabular-nums"] }}
+            >
+              {`完整 ${today().completed} 段 · ${today().completedMin} 分钟`}
             </Text>
           </If>
 
-          <If when={plan().nextTitle !== null}>
-            <Text style={{ color: c().label1, fontSize: 11, marginTop: 6 }}>
-              {`接下来：${plan().nextTitle ?? ""}`}
-              {plan().deadlineLabel === null ? "" : `（${plan().deadlineLabel} 收手）`}
-            </Text>
-          </If>
-
-          <If when={plan().kindLabel !== null}>
-            <Text style={{ color: c().label2, fontSize: 11, marginTop: 6 }}>
-              {plan().kindLabel ?? ""}
+          <If when={today().interrupted > 0}>
+            <Text
+              style={{ color: c().label2, fontSize: 11, marginTop: 4, fontVariant: ["tabular-nums"] }}
+            >
+              {`另有 ${today().interrupted} 段中途停下，共 ${today().interruptedMin} 分钟`}
             </Text>
           </If>
         </View>
       </If>
 
-      {/* 排不出来时只说一句：不画空条、也不显示「共 0 颗」。 */}
-      <If when={props.status === "idle" && plan().rounds === 0 && plan().summary.length > 0}>
-        <Text style={{ color: c().label2, fontSize: 11 }}>{plan().summary}</Text>
+      <If when={today().completed + today().interrupted === 0}>
+        <Text style={{ color: c().label2, fontSize: 11 }}>今天还没有专注记录</Text>
+      </If>
+
+      {/* 今日记录：与列表屏同源，最多几条——它的作用是「刚才那段记上了吗」，
+          不是完整历史（完整历史在列表屏里）。 */}
+      <If when={records().length > 0}>
+        <View style={cardStyle(narrow())} accessibilityLabel="今日记录">
+          <Each of={records()}>
+            {(record) => (
+              <View class="flex-row items-baseline justify-between" style={{ gap: 10 }}>
+                <Text
+                  style={{
+                    color: record().aborted ? c().label2 : c().label1,
+                    fontSize: 12,
+                    fontVariant: ["tabular-nums"],
+                  }}
+                >
+                  {record().at}
+                </Text>
+                <Text
+                  style={{
+                    color: record().aborted ? c().label2 : c().label1,
+                    fontSize: 12,
+                    flexShrink: 1,
+                  }}
+                >
+                  {record().title}
+                </Text>
+              </View>
+            )}
+          </Each>
+        </View>
       </If>
 
       <If when={props.footnote}>

@@ -121,6 +121,11 @@ fn item(index: u64, source: &str, title: &str) -> AgendaItem {
         related_item_id: None,
         // 这些测试不涉及训练明细。
         workout: None,
+        location: None,
+        attachments: Vec::new(),
+        check_in: None,
+        detail: None,
+        sync_mode: None,
         revision: 0,
     }
 }

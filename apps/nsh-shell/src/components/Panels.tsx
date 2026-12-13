@@ -4,8 +4,9 @@ import { Scroll, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "./Icon";
+import { DrawerGrabber, createDrawerDrag, sheetSurface } from "./Drawer";
 import { splitHighlight } from "../highlight";
-import { METRICS, palette } from "../theme";
+import { METRICS, glassBlur, palette } from "../theme";
 import type { HistPanelView, InspectorView } from "../view";
 
 export interface HistPanelProps {
@@ -16,7 +17,7 @@ export interface HistPanelProps {
   readonly onClose: () => void;
 }
 
-const GLASS_BLUR = "saturate(180%) blur(18px)";
+const GLASS_BLUR = glassBlur(18);
 
 /** 历史记录搜索：覆盖会话区，输入即时过滤，点结果跳回原文。 */
 export function HistPanel(props: HistPanelProps) {
@@ -178,15 +179,19 @@ export interface InspectorProps {
 export function Inspector(props: InspectorProps) {
   const c = () => palette();
   const narrow = () => props.narrow;
+  // 窄窗口才是底部抽屉：桌面那一版是右下角的常驻卡片，可以往下拖掉的是这一版。
+  const drag = createDrawerDrag({ onDismiss: () => props.onClose() });
 
   return (
     <If when={props.view.open}>
       <View
         class="flex-col"
         accessibilityLabel="详情"
-        style={
+        onLayout={drag.onLayout}
+        style={[
           narrow()
             ? {
+                ...sheetSurface(),
                 position: "absolute",
                 left: 8,
                 right: 8,
@@ -196,12 +201,9 @@ export function Inspector(props: InspectorProps) {
                 gap: 10,
                 paddingLeft: 16,
                 paddingRight: 16,
-                paddingTop: 8,
+                paddingTop: 0,
                 paddingBottom: 20,
                 borderRadius: METRICS.sheetRadius,
-                backgroundColor: c().glassBg,
-                boxShadow: c().glassKeyShadow,
-                backdropFilter: "saturate(180%) blur(30px)",
               }
             : {
                 position: "absolute",
@@ -214,21 +216,13 @@ export function Inspector(props: InspectorProps) {
                 borderRadius: 12,
                 backgroundColor: c().winBg,
                 boxShadow: c().inspectorShadow,
-              }
-        }
+              },
+          drag.panelStyle(),
+        ]}
       >
-        {narrow() ? (
-          <View
-            style={{
-              width: 36,
-              height: 5,
-              borderRadius: 3,
-              alignSelf: "center",
-              marginBottom: 10,
-              backgroundColor: c().fill5,
-            }}
-          />
-        ) : null}
+        <If when={narrow()}>
+          <DrawerGrabber drag={drag} />
+        </If>
         <View class="flex-row items-start justify-between" style={{ gap: 8 }}>
           <View class="flex-col">
             <Text style={{ color: c().label1, fontSize: narrow() ? 17 : 14, fontWeight: 600 }}>

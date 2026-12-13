@@ -1721,3 +1721,86 @@ pub(crate) async fn decide_approval(
     )
         .into_response()
 }
+
+/// `GET /v1/approvals/standing`：列出当前账号所有已放行的工具（以及已注册工具清单）。
+///
+/// 对应产品语义：用户点了「以后都不用问」后，必须能在设置页看见哪些工具已放行并随时撤销。
+pub(crate) async fn list_standing_approvals(
+    State(state): State<Arc<AppState>>,
+    AccountAuth { account_id }: AccountAuth,
+) -> Response {
+    let active = state.list_standing(account_id);
+    let standing: Vec<Value> = active
+        .into_iter()
+        .map(|entry| {
+            let title = state
+                .tools()
+                .summary_of(&entry.tool_name)
+                .unwrap_or_else(|| entry.tool_name.clone());
+            let risk = state
+                .tools()
+                .risk_of(&entry.tool_name)
+                .unwrap_or("writes_own_data");
+            json!({
+                "tool": entry.tool_name,
+                "title": title,
+                "risk": risk,
+                "created_at_ms": entry.created_at.as_millis(),
+            })
+        })
+        .collect();
+    let tools: Vec<Value> = state
+        .tools()
+        .specs()
+        .into_iter()
+        .map(|spec| {
+            let risk = match spec.risk {
+                rein_agent_core::ToolRisk::ReadOnly => "read_only",
+                rein_agent_core::ToolRisk::WritesOwnData => "writes_own_data",
+                rein_agent_core::ToolRisk::Destructive => "destructive",
+            };
+            json!({
+                "name": spec.name,
+                "summary": spec.summary,
+                "risk": risk,
+            })
+        })
+        .collect();
+    (
+        StatusCode::OK,
+        Json(json!({
+            "standing": standing,
+            "tools": tools,
+        })),
+    )
+        .into_response()
+}
+
+/// `DELETE /v1/approvals/standing/{tool_name}`：撤销指定工具的账号级自动放行。
+///
+/// 幂等：重复撤销返回 200（`revoked: false`），不报错。
+pub(crate) async fn revoke_standing_approval(
+    State(state): State<Arc<AppState>>,
+    AccountAuth { account_id }: AccountAuth,
+    Path(tool_name): Path<String>,
+) -> Response {
+    let trimmed = tool_name.trim();
+    if trimmed.is_empty() {
+        return bad_request("tool_name 不能为空");
+    }
+    let revoked = state.revoke_standing(account_id, trimmed);
+    tracing::info!(
+        account = %account_id,
+        tool = %trimmed,
+        revoked,
+        "用户撤销账号级自动放行"
+    );
+    (
+        StatusCode::OK,
+        Json(json!({
+            "tool": trimmed,
+            "revoked": revoked,
+        })),
+    )
+        .into_response()
+}

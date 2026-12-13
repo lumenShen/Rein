@@ -25,6 +25,17 @@ pub(crate) struct ProvidedFields {
     pub(crate) start_at_utc: bool,
     pub(crate) end_at_utc: bool,
     pub(crate) workout: bool,
+    /// 详情插槽与用户注解。漏掉它们等于「改个标题就把教室、附件、打卡清空」。
+    pub(crate) location: bool,
+    pub(crate) attachments: bool,
+    pub(crate) check_in: bool,
+    pub(crate) detail: bool,
+    pub(crate) sync_mode: bool,
+    /// 重复规则与系列标识：没有它们，编辑只能是「取消重复」而不能是「换成每周三」。
+    pub(crate) recurrence: bool,
+    pub(crate) series_id: bool,
+    /// 关联的另一条日程。原先漏了这一项：任何一次 upsert 都会把关联清掉。
+    pub(crate) related_item_id: bool,
 }
 
 impl ProvidedFields {
@@ -40,6 +51,14 @@ impl ProvidedFields {
             start_at_utc: object.contains_key("start_at_utc"),
             end_at_utc: object.contains_key("end_at_utc"),
             workout: object.contains_key("workout"),
+            location: object.contains_key("location"),
+            attachments: object.contains_key("attachments"),
+            check_in: object.contains_key("check_in"),
+            detail: object.contains_key("detail"),
+            sync_mode: object.contains_key("sync_mode"),
+            recurrence: object.contains_key("recurrence"),
+            series_id: object.contains_key("series_id"),
+            related_item_id: object.contains_key("related_item_id"),
         }
     }
 }
@@ -155,6 +174,13 @@ pub(crate) fn parse_upsert(body: &Value, account_id: AccountId) -> Result<Parsed
 
     // 组装完整的领域载荷。`id` / `account_id` 用**裸 UUID**：领域类型的 serde 形状是
     // `#[serde(transparent)]` over `Uuid`，带前缀只会出现在 HTTP 响应与帧里。
+    //
+    // 重复规则与系列标识是**一对**：领域校验要求有 `recurrence` 就必须有 `series_id`。
+    // 服务端**不**替调用方派生系列 ID——同一系列的多条 occurrence 必须共享同一个
+    // `series_id`，服务端派生只能得到「每次写入一个系列」，等于把系列拆碎。
+    let recurrence = optional(object, "recurrence")
+        .cloned()
+        .unwrap_or(Value::Null);
     let candidate = json!({
         "id": item_id.as_uuid().to_string(),
         "account_id": account_id.as_uuid().to_string(),
@@ -172,7 +198,7 @@ pub(crate) fn parse_upsert(body: &Value, account_id: AccountId) -> Result<Parsed
         "end_at_utc": end,
         "time_zone": optional(object, "time_zone").cloned().unwrap_or(Value::Null),
         "all_day": optional(object, "all_day").cloned().unwrap_or(Value::Bool(false)),
-        "recurrence": optional(object, "recurrence").cloned().unwrap_or(Value::Null),
+        "recurrence": recurrence,
         "status": optional(object, "status").cloned().unwrap_or_else(|| json!(DEFAULT_STATUS)),
         "priority": optional(object, "priority").cloned().unwrap_or_else(|| json!(DEFAULT_PRIORITY)),
         "action_route": optional(object, "action_route").cloned().unwrap_or(Value::Null),
@@ -183,6 +209,19 @@ pub(crate) fn parse_upsert(body: &Value, account_id: AccountId) -> Result<Parsed
         // 训练明细是结构化数据：不传时由 `merge_upsert` 保留旧值，否则「改个标题」会把
         // 动作清单清空——那是用户照着再练一遍的唯一依据。
         "workout": optional(object, "workout").cloned().unwrap_or(Value::Null),
+        // 位置 / 附件 / 打卡 / 插件插槽 / 归属：与 `workout` 同一处理——缺省按「没有」
+        // 解析，由 `merge_upsert` 决定要不要保留旧值。
+        "location": optional(object, "location").cloned().unwrap_or(Value::Null),
+        "attachments": optional(object, "attachments").cloned().unwrap_or_else(|| json!([])),
+        "check_in": optional(object, "check_in").cloned().unwrap_or(Value::Null),
+        "detail": optional(object, "detail").cloned().unwrap_or(Value::Null),
+        "sync_mode": optional(object, "sync_mode").cloned().unwrap_or(Value::Null),
+        // 关联的另一条日程。读侧给的是 `ent_<uuid>`，领域 serde 只认裸 UUID：
+        // 两种写法都接受，否则「把 GET 读到的条目原样 POST 回去」会 400。
+        "related_item_id": optional(object, "related_item_id")
+            .and_then(Value::as_str)
+            .and_then(parse_entity_id)
+            .map_or(Value::Null, |id| json!(id.as_uuid().to_string())),
         // 占位：真正值在 `submit_upsert` 里按投影算，读侧只看最终落库的那一份。
         "revision": 0,
     });
@@ -266,6 +305,31 @@ pub(crate) fn merge_upsert(
     if !provided.workout {
         next.workout = previous.workout;
     }
+    // 详情插槽与用户注解同理：改标题不该把教室、附件、打卡清空。
+    if !provided.location {
+        next.location = previous.location;
+    }
+    if !provided.attachments {
+        next.attachments = previous.attachments;
+    }
+    if !provided.check_in {
+        next.check_in = previous.check_in;
+    }
+    if !provided.detail {
+        next.detail = previous.detail;
+    }
+    if !provided.sync_mode {
+        next.sync_mode = previous.sync_mode;
+    }
+    if !provided.recurrence {
+        next.recurrence = previous.recurrence;
+    }
+    if !provided.series_id {
+        next.series_id = previous.series_id;
+    }
+    if !provided.related_item_id {
+        next.related_item_id = previous.related_item_id;
+    }
     if !provided.source_plugin {
         next.source_plugin = previous.source_plugin;
     }
@@ -321,6 +385,7 @@ pub(crate) fn domain_reason(error: DomainError) -> String {
         } => "source_entity_id 不能为空且不超过 200 字节".to_owned(),
         DomainError::InvalidId { kind, value } => format!("{kind} 标识非法：{value}"),
         DomainError::InvalidRecurrence(reason) => format!("recurrence 非法：{reason}"),
+        DomainError::InvalidAgendaExtras(reason) => format!("日程扩展字段非法：{reason}"),
         DomainError::InvalidTimeZone(zone) => {
             format!("time_zone 不是合法的 IANA 时区标识：{zone:?}")
         }
@@ -435,6 +500,50 @@ pub(crate) fn diagnose_shape(value: &Value) -> String {
         }
         _ => return "workout 必须是对象或 null".to_owned(),
     }
+    match field(object, "location") {
+        Value::Null => {}
+        Value::String(raw) if raw.chars().count() <= MAX_LOCATION_CHARS => {}
+        Value::String(_) => {
+            return format!("location 不能超过 {MAX_LOCATION_CHARS} 字符");
+        }
+        _ => return "location 必须是字符串或 null".to_owned(),
+    }
+    match field(object, "attachments") {
+        Value::Null => {}
+        Value::Array(_) => {}
+        _ => {
+            return "attachments 必须是数组（元素为 { id, name, mime, size_bytes, uri }）"
+                .to_owned();
+        }
+    }
+    match field(object, "check_in") {
+        Value::Null => {}
+        Value::Object(_) => {
+            if serde_json::from_value::<AgendaCheckIn>(field(object, "check_in").clone()).is_err() {
+                return "check_in 结构非法：需要 { count: ≥0, need: 1..=999, last_completed_at: <UTC 毫秒或 null> }"
+                    .to_owned();
+            }
+        }
+        _ => return "check_in 必须是对象或 null".to_owned(),
+    }
+    match field(object, "detail") {
+        Value::Null => {}
+        Value::Object(_) => {
+            if serde_json::from_value::<AgendaDetail>(field(object, "detail").clone()).is_err() {
+                return "detail 结构非法：需要 { summary, fields: [{ key, label, value, tone }], links: [{ label, route }] }"
+                    .to_owned();
+            }
+        }
+        _ => return "detail 必须是对象或 null".to_owned(),
+    }
+    match field(object, "sync_mode") {
+        Value::Null => {}
+        Value::String(raw) if matches!(raw.as_str(), "local" | "shared" | "plugin") => {}
+        Value::String(raw) => {
+            return format!("sync_mode 只能是 local / shared / plugin（收到 {raw:?}）");
+        }
+        _ => return "sync_mode 必须是字符串或 null".to_owned(),
+    }
     "请求体无法组装成合法的日程条目（字段类型或取值不符合 AgendaItem 结构）".to_owned()
 }
 
@@ -484,6 +593,12 @@ pub(crate) fn same_upsert_request(
         && stored_item.time_zone == requested.time_zone
         && stored_item.recurrence == requested.recurrence
         && stored_item.action_route == requested.action_route
+        && stored_item.note == requested.note
+        && stored_item.location == requested.location
+        && stored_item.attachments == requested.attachments
+        && stored_item.check_in == requested.check_in
+        && stored_item.detail == requested.detail
+        && stored_item.sync_mode == requested.sync_mode
 }
 
 /// 幂等记录是否与本次删除语义相同（同账号、同流、同条目）。

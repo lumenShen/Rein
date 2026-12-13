@@ -62,7 +62,7 @@
 | 1 | NSH 三端渲染 | ⚠️ Windows 已验收 / 三端未验收 | NSH **0.8.1**；`nsh build` / `package --target windows` 成功；**应用已接 HTTP**（日程、AI、番茄钟、会话切换），Windows 上有 UI 级证据（FW-AUTO-005 §16/§17/§24）。macOS / Linux / Android 真机未验收 |
 | 2 | 日程页生产数据 | ✅ | 已从 mock adapter 换成 `GET /v1/agenda`，且 CRUD 全部打通：读、建、改标题、改时间、删。四者都有 UI 级证据（FW-AUTO-005 §18-§24）。左栏、时间轴、详情面板三个消费点都接的是同一份服务端数据 |
 | 3 | 插件包加载与沙箱 | ⚠️ 有签名验证 / 无撤销 / 无 OS 沙箱 | 完整性校验（SHA-256、路径穿越、Windows 保留名、体积上限，30 条测试）+ **Ed25519 签名验证**（`crates/plugin-host/src/signature.rs`，5 条测试：合法签名通过、篡改失败、短签名报格式错误、`Require` 拒绝未签名、`AllowUnsigned` 接受未签名）。**无撤销列表**（需要带时间戳的运维分发）、**无 OS 级沙箱**。签名默认策略是 `AllowUnsigned`——切到 `Require` 是部署决定，不是代码缺口 |
-| 4 | Android 宿主 | ❌ 网络阻断 | 无 Gradle 工程、无 Kotlin 代码。`nsh package --target android` 会提示 `nsh component add android`，但下载失败：`GET https://github.com/longbridge/nsh/releases/download/v0.8.1/nsh-android.tar.gz.sha256: timeout: connect`。本机也没有 `gradle` 与 `ANDROID_HOME`。**两个阻塞叠加：组件下载与工具链** |
+| 4 | Android 宿主 | ⚠️ 模拟器通过 / 真机未验证 | **可安装 APK 已产出并跑通**：`nsh component add android` 成功（换 SDK 根目录后下载正常）→ `node scripts/build-android-apk.mjs --abi x86_64` 出包，包名 `com.gozaoo.rein.v3`，新私钥 PKCS12（4096 位 RSA）签名，`apksigner verify` 三个签名方案全过。Android 15(API 35) x86_64 模拟器安装、冷启动（861 ms）、旋转、深色、软键盘、手势导航均无崩溃；状态栏/手势条/键盘让位逐项修完（`src/lib/systemBars.ts`）。证据见 `docs/verification/2026-12-12-android-apk-and-system-bars.md`。仍缺：**真机**（挖孔/折叠/三键导航）、Gradle/Kotlin 原生宿主工程、`nsh package` 的「自有库未构建」告警未消除 |
 | 5 | Windows 原生 | ⚠️ | 纯 Rust 放置模型 + 无障碍语义层（27 条测试）；未调用 Win32、未暴露 UIA COM |
 | 6 | 安装包与自动更新 | ✅ 安装包可构建 / 无签名与自动更新 | `choco install innosetup` 之后，`nsh package --target windows` 产出 **`Rein-setup.exe`（12.3 MB）**、`Rein.zip`（16.0 MB）与解包目录。仍缺：代码签名证书（安装时会有 SmartScreen 警告）、自动更新 |
 | 7 | 隐私与合规 | ✅ 主体齐（导出的生产路径待定） | **导出**：`GET /v1/export`（NDJSON，11 条测试）。**删除**：`DELETE /v1/account?confirm=<账号 id>`（13 条 HTTP + 4 条存储测试）：confirm 必须逐字等于账号、缺/错 → 400 且数据不动、单事务删十张表、幂等键重放回放首次计数、审计 warn 不含业务内容、触发器注入验证回滚、设备行刻意保留。壳侧：**导出已端到端打通**——`nsh.json` 声明 `application`/`windows`/`network.http[{host,port}]`/`fs.write["."]` 后，点「导出数据」写出 `rein-export.ndjson`（739 字节，3 行 NDJSON，python 逐行校验通过）。局限：`fs.write: ["."]` 在打包后指向只读安装目录，生产路径待定。**删除已端到端打通**：设置页「删除账号数据」两段式确认（第一次点变文案、第二次才发请求），点击后 `DELETE /v1/account?confirm=<账号 id>`，壳清空本地投影并关闭详情，UI 回到「0 项」。**隐私声明已落地**：`docs/privacy.md` + 设置页「隐私说明」段（存储位置、传输、第三方、AI 回复、取回、删除六项，UI 级验证）。局限：两段式只防手滑；无撤销窗口；导出/删除的生产路径待定（`fs.write: ["."]` 打包后可能只读）。端点限制：导出响应体在内存里组装、会话枚举上限 500 |
@@ -164,7 +164,7 @@ nsh test                               → 45 passed / 0 failed / 1 skipped
 
 | 项 | 原因 |
 |---|---|
-| Android 宿主 | `nsh component add android` 下载被网络阻断（GitHub timeout）；本机也无 `gradle` / `ANDROID_HOME` |
+| Android 宿主 | APK 可在模拟器安装运行（见 `docs/verification/2026-12-12-android-apk-and-system-bars.md`）；**真机未验证**，也没有 Gradle/Kotlin 原生宿主工程 |
 | 安装包实机安装验证 | 静默安装需要 UAC 提权，在当前会话里拿不到退出码 |
 | 代码签名证书 | 需外部证书；安装时会有 SmartScreen 警告 |
 | 自动更新通道 | 未实现 |

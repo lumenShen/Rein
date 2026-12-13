@@ -1,0 +1,15 @@
+[package]
+name = "rein-run-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "跑步引擎：GPS 闸门/断档/自动暂停/配速/分段/爬升（v2 唯一真源的移植）"
+
+[dependencies]
+rein-domain = { path = "../domain" }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

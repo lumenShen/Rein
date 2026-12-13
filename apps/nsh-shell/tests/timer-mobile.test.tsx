@@ -1,0 +1,55 @@
+// 手机形态的番茄钟：点「番茄钟」直接就是计时页。
+//
+// 这条用例锁的是一个**曾经真的错**的入口：壳的手机形态是「列表屏 → 详情屏」，而番茄钟的
+// 列表屏是预设列表（经典 / 深度 / 冲刺 + 今日记录）。于是手机上点番茄钟只看到一串预设，
+// 环形读数、计划条与「开始专注」全体消失，要再点一个预设才出现——看起来就像这个功能
+// 在手机上没有。旧版（v2 `FocusPage`）那边，专注页本身就是计时卡片，没有这一层。
+//
+// 所以这里断言两件事：
+// 1. 落到计时页（有读数、有开始按钮）；
+// 2. **不**停在预设列表（预设不再充当进入计时器的门）。
+
+import { open, expect, test } from "nsh/test";
+
+/** 手机尺寸打开应用并走到番茄钟。 */
+async function openTimerOnPhone() {
+  const app = await open("../App.tsx", {
+    platform: "android",
+    width: 390,
+    height: 844,
+    // 宿主不可达：这正是 `nsh test` 的常态，也顺便验证「没有数据时不编数字」。
+    network: {},
+  });
+  await app.wait(300);
+  // 底部胶囊 5 个槽位：日程 / 运动 / 营养 / AI / 更多 —— 番茄钟在「更多」里。
+  await app.press("更多");
+  await app.wait(250);
+  await app.press("番茄钟");
+  await app.wait(400);
+  return app;
+}
+
+test("手机上点番茄钟直接进计时页，不经过预设列表", async () => {
+  const app = await openTimerOnPhone();
+  const texts = app.texts();
+
+  // 1) 计时器本体在：读数 + 主按钮 + 配置行。
+  expect(texts).toContain("开始专注");
+  expect(texts).toContain("专注 25 分钟 · 短休 5 分钟 · 长休 15 分钟");
+  expect(texts.some((text) => text.includes("25:00"))).toBe(true);
+
+  // 2) 没有停在预设列表：预设名一个都不该出现（它是详情屏之外的另一屏）。
+  expect(texts.some((text) => text.includes("经典 25 / 5"))).toBe(false);
+  expect(texts.some((text) => text.includes("预设"))).toBe(false);
+
+  // 3) 今日账在：没有记录时说「没有」，不显示演示种子。
+  expect(texts).toContain("今天还没有专注记录");
+});
+
+test("手机上环内的说明用计时状态说话，而不是模式名", async () => {
+  const app = await openTimerOnPhone();
+  const texts = app.texts();
+  // 计划没读到（网络不可达）时退回中性的「模式 · 第 N 轮」，不编一个「共 4 颗」。
+  expect(texts).toContain("专注 · 第 1 轮");
+  expect(texts.some((text) => text.includes("智能安排"))).toBe(false);
+});

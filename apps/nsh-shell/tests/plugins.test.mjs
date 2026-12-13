@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import test from "node:test";
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    try {
+      return nextResolve(specifier, context);
+    } catch (error) {
+      if (!specifier.startsWith(".") || specifier.endsWith(".ts")) throw error;
+      return nextResolve(`${specifier}.ts`, context);
+    }
+  },
+});
+
+const {
+  applyLocalPluginPatch,
+  defaultManagedPlugins,
+  extraPluginNavItems,
+  filterAgendaItemsByPlugins,
+  installLocalPlugin,
+  isAiDockVisible,
+  isCoreNavItemVisible,
+  pageIdForPluginRoute,
+} = await import("../src/lib/plugins.ts");
+const { pageForRoute, parseRoute, rootPath } = await import("../src/routeTable.ts");
+
+test("插件开关与配置实时控制导航入口、AiDock 与日程投影", () => {
+  const initial = defaultManagedPlugins();
+  assert.equal(initial.length, 5);
+  assert.equal(isCoreNavItemVisible("fitness", initial), true);
+  assert.equal(isAiDockVisible(initial), true);
+  // 课表默认关闭 show_in_nav，不占导航槽位
+  assert.equal(extraPluginNavItems(initial).length, 0);
+
+  // 停用运动插件：导航入口消失，且日程中 rein.fitness 条目被过滤
+  const disabledFitness = applyLocalPluginPatch(initial, "rein.fitness", { enabled: false });
+  assert.equal(isCoreNavItemVisible("fitness", disabledFitness), false);
+
+  const items = [
+    { id: "1", source: "rein.agenda" },
+    { id: "2", source: "rein.fitness" },
+    { id: "3", source: "rein.timetable" },
+  ];
+  const filtered = filterAgendaItemsByPlugins(items, disabledFitness);
+  assert.deepEqual(
+    filtered.map((i) => i.id),
+    ["1", "3"],
+  );
+
+  // 关闭 AI 底部常驻输入栏配置：AiDock 隐藏
+  const hideDock = applyLocalPluginPatch(initial, "rein.ai-chat", {
+    config: { show_dock: false },
+  });
+  assert.equal(isAiDockVisible(hideDock), false);
+
+  // 开启课表导航入口：extraPluginNavItems 立即挂载「课表」
+  const showTimetable = applyLocalPluginPatch(initial, "rein.timetable", {
+    config: { show_in_nav: true },
+  });
+  const extras = extraPluginNavItems(showTimetable);
+  assert.equal(extras.length, 1);
+  assert.equal(extras[0].id, "plugin:rein.timetable");
+  assert.equal(pageIdForPluginRoute("/timetable", showTimetable), "plugin:rein.timetable");
+});
+
+test("安装自定义扩展插件后自动挂载导航与路由往返", () => {
+  const initial = defaultManagedPlugins();
+  const res = installLocalPlugin(initial, {
+    manifest: {
+      id: "rein.habits",
+      version: "1.0.0",
+      host_api: 1,
+      min_app_version: "2.0.0",
+      entry: "ui/App.tsx",
+      platforms: ["web", "windows", "android"],
+      capabilities: ["agenda.project", "plugin.data.read"],
+      routes: [{ path: "/habits", platforms: ["web", "windows", "android"] }],
+      sync_streams: ["habits"],
+    },
+    name: "习惯打卡",
+    icon: "calendar",
+  });
+  assert.equal(res.ok, true);
+  if (!res.ok) return;
+
+  const extras = extraPluginNavItems(res.plugins);
+  assert.equal(extras.some((item) => item.id === "plugin:rein.habits"), true);
+
+  const path = rootPath("plugin:rein.habits");
+  assert.equal(path, "/plugin-view/rein.habits");
+  const parsed = parseRoute(path);
+  assert.equal(parsed.name, "plugin-view");
+  assert.equal(pageForRoute(parsed), "plugin:rein.habits");
+});

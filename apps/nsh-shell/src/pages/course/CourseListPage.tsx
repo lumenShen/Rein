@@ -1,0 +1,206 @@
+// 全部课程：首页只留最近三门，剩下的都在这一页。
+//
+// 一行一门课：名字 + 规模 + 最近使用；右侧三个动作——开练 / 编辑 / 删除。
+// 删除是**两步**（点一次变「确认删除」，再点才删）：课程是用户手写的处方，
+// 一步点错就没了，没有撤销的地方。
+
+import { Scroll, Text, View } from "nsh";
+import { signal } from "nsh";
+import { palette } from "../../theme";
+import { homeBarSlot, realTopInset, sideInsets } from "../../lib/systemBars";
+
+export interface CourseListRowView {
+  readonly id: string;
+  readonly name: string;
+  /** `5 个动作 · 18 组 · 约 42 分钟` */
+  readonly meta: string;
+  /** `今天练过` / `还没练过` / `来自记录` */
+  readonly hint: string;
+  /** 用户自己存的（可编辑 / 可删）；从历史派生的那条只读 */
+  readonly editable: boolean;
+  readonly playable: boolean;
+}
+
+export interface CourseListView {
+  readonly narrow: boolean;
+  readonly rows: readonly CourseListRowView[];
+  readonly emptyHint: string;
+  readonly onClose: () => void;
+  readonly onCreate: () => void;
+  readonly onPlay: (id: string) => void;
+  readonly onEdit: (id: string) => void;
+  readonly onDelete: (id: string) => void;
+}
+
+export function CourseListPage(props: { readonly view: () => CourseListView }) {
+  const c = () => palette();
+  const view = () => props.view();
+  /** 哪一行已经点了第一次「删除」。 */
+  const confirming = signal<string | null>(null);
+
+  const row = (item: CourseListRowView) => (
+    <View
+      class="flex-row items-center"
+      style={{
+        gap: 10,
+        padding: 12,
+        borderRadius: 14,
+        backgroundColor: c().fill1,
+        boxShadow: `0 0 0 0.5px ${c().separator}`,
+      }}
+    >
+      <View class="flex-col" style={{ flex: 1, gap: 3, minWidth: 0 }}>
+        <Text style={{ color: c().label1, fontSize: 15, fontWeight: "600" }}>{item.name}</Text>
+        <Text style={{ color: c().label3, fontSize: 11 }}>{item.meta}</Text>
+        <Text style={{ color: c().label3, fontSize: 10 }}>{item.hint}</Text>
+      </View>
+      {item.editable ? (
+        <View
+          role="button"
+          testID={`course-list-edit-${item.id}`}
+          accessibilityLabel={`编辑课程 ${item.name}`}
+          onPress={() => view().onEdit(item.id)}
+          style={{ paddingLeft: 6, paddingRight: 6 }}
+        >
+          <Text style={{ color: c().accent, fontSize: 12 }}>编辑</Text>
+        </View>
+      ) : null}
+      {item.editable ? (
+        <View
+          role="button"
+          testID={`course-list-delete-${item.id}`}
+          accessibilityLabel={
+            confirming() === item.id ? `确认删除课程 ${item.name}` : `删除课程 ${item.name}`
+          }
+          onPress={() => {
+            if (confirming() === item.id) {
+              confirming.set(null);
+              view().onDelete(item.id);
+              return;
+            }
+            confirming.set(item.id);
+          }}
+          style={{ paddingLeft: 6, paddingRight: 6 }}
+        >
+          <Text
+            style={{
+              color: confirming() === item.id ? c().danger : c().label3,
+              fontSize: 12,
+            }}
+          >
+            {confirming() === item.id ? "确认删除" : "删除"}
+          </Text>
+        </View>
+      ) : null}
+      <View
+        role="button"
+        testID={`course-list-play-${item.id}`}
+        accessibilityLabel={`开始课程 ${item.name}`}
+        accessibilityState={{ disabled: !item.playable }}
+        disabled={!item.playable}
+        onPress={() => view().onPlay(item.id)}
+        class="items-center justify-center"
+        style={{
+          width: 38,
+          height: 38,
+          borderRadius: 19,
+          backgroundColor: item.playable ? c().label1 : c().fill3,
+        }}
+      >
+        <Text
+          style={{
+            color: item.playable ? c().winBg : c().label3,
+            fontSize: 14,
+          }}
+        >
+          ▶
+        </Text>
+      </View>
+    </View>
+  );
+
+  return (
+    <View
+      class="flex-col"
+      accessibilityLabel="全部课程"
+      style={{
+        position: "fixed",
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+        backgroundColor: c().winBg,
+        zIndex: 20,
+        overflow: "hidden",
+      }}
+    >
+      <View
+        class="flex-col"
+        style={{
+          position: "absolute",
+          left: sideInsets().left,
+          right: sideInsets().right,
+          top: realTopInset(),
+          bottom: homeBarSlot(),
+          overflow: "hidden",
+        }}
+      >
+        <View
+          class="flex-row items-center"
+          style={{
+            paddingLeft: view().narrow ? 12 : 16,
+            paddingRight: view().narrow ? 12 : 16,
+            paddingTop: 8,
+            paddingBottom: 8,
+            gap: 8,
+            borderBottomWidth: 0.5,
+            borderBottomColor: c().separator,
+          }}
+        >
+          <View class="flex-col" style={{ flex: 1 }}>
+            <Text style={{ color: c().label1, fontSize: 15, fontWeight: "600" }}>训练课程</Text>
+            <Text style={{ color: c().label3, fontSize: 11 }}>
+              首页只放最近练的 3 门，全部在这里
+            </Text>
+          </View>
+          <View
+            role="button"
+            testID="course-list-create"
+            accessibilityLabel="新建课程"
+            onPress={() => view().onCreate()}
+            style={{
+              height: 30,
+              paddingLeft: 12,
+              paddingRight: 12,
+              borderRadius: 15,
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: c().fill3,
+            }}
+          >
+            <Text style={{ color: c().label1, fontSize: 12, fontWeight: "600" }}>＋ 新建</Text>
+          </View>
+          <View
+            role="button"
+            testID="course-list-close"
+            accessibilityLabel="关闭全部课程"
+            onPress={() => view().onClose()}
+            style={{ paddingLeft: 6 }}
+          >
+            <Text style={{ color: c().label2, fontSize: 13 }}>关闭</Text>
+          </View>
+        </View>
+
+        <Scroll class="flex-1" style={{ flex: 1, minHeight: 0 }}>
+          <View class="flex-col" style={{ gap: 8, padding: 12 }}>
+            {view().rows.length === 0 ? (
+              <Text style={{ color: c().label2, fontSize: 13 }}>{view().emptyHint}</Text>
+            ) : (
+              view().rows.map((item) => row(item))
+            )}
+          </View>
+        </Scroll>
+      </View>
+    </View>
+  );
+}

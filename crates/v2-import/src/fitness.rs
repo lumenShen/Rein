@@ -232,6 +232,10 @@ pub(crate) fn workout_details(
             // 负数 / 超出 u32 的脏数据映射成 `None`，而不是回绕成一个巨大的次数。
             reps: set.reps.and_then(|reps| u32::try_from(reps).ok()),
             warmup: set.warmup,
+            // v2 的表里没有负重口径这一列（只有 `weight_kg`）。这里不猜：
+            // 读的时候按动作名推断（哑铃→每只、杠铃→总重），推断逻辑只存在一处。
+            load_basis: None,
+            unilateral: None,
         });
     }
     details
@@ -393,6 +397,12 @@ pub(crate) fn plan(
             // 组明细只在这条会话确实有关联的 `workouts` 行、且那行有组时才有；
             // 没有明细就是 `None`，不是空数组。
             workout: details.get(&row.id).cloned(),
+            // 训练记录没有位置、附件与打卡（健身的完成事实在运动插件里）。
+            location: None,
+            attachments: Vec::new(),
+            check_in: None,
+            detail: None,
+            sync_mode: None,
             revision: 0,
         });
         identities.push(SessionIdentity {

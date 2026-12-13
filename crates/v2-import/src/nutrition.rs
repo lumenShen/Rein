@@ -182,6 +182,11 @@ pub(crate) fn plan(
             related_item_id: None,
             // 餐次不是训练记录。
             workout: None,
+            location: None,
+            attachments: Vec::new(),
+            check_in: None,
+            detail: None,
+            sync_mode: None,
             revision: 0,
         });
     }

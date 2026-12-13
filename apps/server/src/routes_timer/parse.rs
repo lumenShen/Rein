@@ -26,8 +26,9 @@ pub(crate) struct ParsedCommand {
 ///
 /// | 字段 | 必填 | 说明 |
 /// | --- | --- | --- |
-/// | `command` | 是 | `start` / `pause` / `resume` / `reset` / `skip` / `complete` / `update_config` |
+/// | `command` | 是 | `start` / `pause` / `resume` / `reset` / `skip` / `complete` / `update_config` / `start_count_up` / `start_plan` |
 /// | `config` | 仅 `update_config` | `{ focus_ms, short_break_ms, long_break_ms, cycles_before_long_break }` |
+/// | `rounds` | 仅 `start_plan` | `[{ focus_ms, break_after_ms, long_break }]`（1..=24 颗） |
 ///
 /// `complete` 是 `skip` 的同义词：领域层没有「完成」这一支，是否完成由实际 elapsed 决定
 /// （见模块文档）。两条命令的唯一区别是 `idle` 下 `complete` 返回 409，而 `skip` 是
@@ -78,6 +79,30 @@ pub(crate) fn parse_command(body: &Value) -> Result<ParsedCommand, String> {
             // 领域校验先于任何写入：1s..=4h 与 1..=12 的边界只有 `TimerConfig::validate` 一处定义。
             config.validate().map_err(timer_config_reason)?;
             TimerCommand::UpdateConfig(config)
+        }
+        // 正计时：不倒数，由用户主动结束（领域层的 `StartCountUp`）。
+        "start_count_up" => TimerCommand::StartCountUp,
+        // 按计划起跑：颗列表由 `GET /v1/timer/plan` 算出后带回来。
+        // 服务端再校验一遍（空、>24 颗、时长越界都在 `validate_plan` 里拒绝）——
+        // 计划是客户端传回来的，不能假设它守规矩。
+        "start_plan" => {
+            let Some(rounds) = object.get("rounds").filter(|value| !value.is_null()) else {
+                return Err(
+                    "start_plan 必须带 rounds 数组：[{ focus_ms, break_after_ms, long_break }]"
+                        .to_owned(),
+                );
+            };
+            let rounds: Vec<rein_domain::focus::FocusRound> =
+                serde_json::from_value(rounds.clone()).map_err(|error| {
+                    format!(
+                        "rounds 结构非法（需要 focus_ms / break_after_ms / long_break）：{error}"
+                    )
+                })?;
+            // 空/越界先在这里给出可读的 400，领域层再兜一次底。
+            if rounds.is_empty() {
+                return Err("start_plan 的 rounds 至少要有一颗".to_owned());
+            }
+            TimerCommand::StartPlan(rounds)
         }
         other => {
             return Err(format!(

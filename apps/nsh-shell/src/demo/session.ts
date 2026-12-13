@@ -21,21 +21,22 @@ import {
   exerciseProgress,
   formatElapsed,
   loadSetupFor,
+  prescribeNextSet,
   primaryAction,
   sessionStats,
   skipLabel,
   stage,
+  restPreview,
 } from "../lib/sessionMachine";
 import type { SessionAction, SessionExercise, SessionSet, SessionState } from "../lib/sessionMachine";
 import type { EditExerciseView, EditSetRowView } from "../pages/session/EditPane";
 import type {
   ExerciseLibraryViewProps,
   LibraryCardView,
-  LibraryMuscleView,
   LibrarySectionView,
 } from "../pages/session/ExerciseLibraryView";
 import type { ExerciseDetailViewProps } from "../pages/session/ExerciseDetailView";
-import type { SetPillView, StatusPaneProps, WeightFieldView } from "../pages/session/StatusPane";
+import type { RestCardView, SetPillView, StatusPaneProps, WeightFieldView } from "../pages/session/StatusPane";
 import type { SessionOrigin } from "../pages/session/origin";
 import type { MoreItemView, SessionView } from "../pages/SessionPage";
 
@@ -50,6 +51,14 @@ export interface SessionAdviceView {
   /** 近几次训练 e1RM 的加权基线：界面上叫「个人 1RM」 */
   readonly baselineE1rm: number | null;
   readonly note: string;
+  /**
+   * 这条建议有多可信：`measured` 有本动作历史，`transferred` 靠同类外推。
+   *
+   * 界面必须区分：外推值写成「建议」会让人以为有实测依据。
+   */
+  readonly confidence: "measured" | "transferred" | "first";
+  /** 外推时借用了哪个动作 */
+  readonly transferFrom: string | null;
 }
 
 export interface SessionLibraryInput {
@@ -61,6 +70,11 @@ export interface SessionLibraryInput {
   readonly chosenIds: readonly string[];
   /** 训练中：已经加入的动作不能再加 */
   readonly locked: boolean;
+  /**
+   * 这一屏是为谁挑动作：`session` = 这一场训练，`course` = 一门课程草稿。
+   * 只影响措辞（「这一场已有」/「这门课已有」），不影响行为。缺省按训练算。
+   */
+  readonly context?: "session" | "course";
   readonly mediaReady: boolean;
   readonly onQueryChange: (query: string) => void;
   readonly onSelectPart: (part: string) => void;
@@ -86,6 +100,8 @@ export interface SessionViewInput {
   readonly onMinimize?: () => void;
   readonly onFinish?: () => void;
   readonly onPageChange?: (page: "status" | "edit") => void;
+  /** 心率视图的内容（开关由 `SessionPage` 注入）。 */
+  readonly heartRate?: SessionView["heartRate"];
 }
 
 /** 加一个动作进来时给的默认处方：1 组热身 + 3 组正式。 */
@@ -168,7 +184,7 @@ function detailContent(machine: SessionState | null, index: number | null): Deta
   return detailFromLibrary(LIBRARY_BY_ID.get(exercise.id), exercise.name);
 }
 
-/** 动作库里按 id 取详情（动作库视图的「查看动作要点」）。 */
+/** 动作库里按 id 取详情（动作库卡片的「查看要点」）。 */
 function detailForLibraryId(id: string): DetailContent {
   return detailFromLibrary(libraryEntry(id), "");
 }
@@ -181,27 +197,32 @@ function chunk<T>(items: readonly T[], size: number): T[][] {
   return rows;
 }
 
-function libraryCard(entry: LibraryExercise, chosen: boolean, locked: boolean): LibraryCardView {
+function libraryCard(
+  entry: LibraryExercise,
+  chosen: boolean,
+  locked: boolean,
+  /** 课程草稿里说「这门课」，训练里说「这一场」 */
+  noun: string,
+): LibraryCardView {
   return {
     id: entry.id,
     name: entry.name,
     nameEn: entry.name_en,
     meta: `${partLabel(entry.part)} · ${equipmentLabel(entry.equipment)}`,
     prescription: `${DEFAULT_SET_PLAN.warmup + DEFAULT_SET_PLAN.work} 组`,
-    hasInstructions: entry.instructions.length > 0,
     imageUrl: exerciseImageUrl(entry),
+    gifUrl: exerciseGifUrl(entry),
     chosen,
     locked: locked && chosen,
+    lockedLabel: `${entry.name} 已经在${noun}里`,
   };
 }
 
 export function buildLibraryProps(lib: SessionLibraryInput): ExerciseLibraryViewProps {
   const running = lib.locked;
+  /** 草稿（课程）里的措辞不能说「这一场」：那里根本没有「场」。 */
+  const course = lib.context === "course";
   const part = LIBRARY_PARTS.find((item) => item.id === lib.part) ?? LIBRARY_PARTS[0];
-  const muscles: LibraryMuscleView[] = [
-    { id: null, label: "全部", count: part.count },
-    ...part.muscles,
-  ];
   const chosen = new Set(lib.chosenIds);
   const chosenEntries = lib.chosenIds
     .map((id) => libraryEntry(id))
@@ -209,7 +230,9 @@ export function buildLibraryProps(lib: SessionLibraryInput): ExerciseLibraryView
   const searching = lib.query.trim().length > 0;
   const items = filterLibrary({ part: part.id, muscle: lib.muscle, query: lib.query });
   const cards = (entries: readonly LibraryExercise[]): LibraryCardView[] =>
-    entries.map((entry) => libraryCard(entry, chosen.has(entry.id), lib.locked));
+    entries.map((entry) =>
+      libraryCard(entry, chosen.has(entry.id), lib.locked, course ? "这门课" : "这一场"),
+    );
   const sections: LibrarySectionView[] = groupByEquipment(
     lib.tab === "chosen" ? chosenEntries : items,
   ).map((section) => ({
@@ -225,12 +248,18 @@ export function buildLibraryProps(lib: SessionLibraryInput): ExerciseLibraryView
         : `${part.label}${lib.muscle === null ? "" : ` · ${targetLabel(lib.muscle)}`} · ${items.length} 个动作`;
   return {
     title: running ? "添加动作" : "自选动作",
+    context: lib.context,
     query: lib.query,
     onQueryChange: lib.onQueryChange,
-    parts: LIBRARY_PARTS.map((item) => ({ id: item.id, label: item.label, count: item.count })),
+    // 左栏是「部位 → 肌群」折叠树：肌群跟着部位一起投出去，视图不再单独拿一份。
+    parts: LIBRARY_PARTS.map((item) => ({
+      id: item.id,
+      label: item.label,
+      count: item.count,
+      muscles: item.muscles,
+    })),
     partId: part.id,
     onSelectPart: lib.onSelectPart,
-    muscles,
     muscleId: lib.muscle,
     onSelectMuscle: lib.onSelectMuscle,
     tabs: [
@@ -240,19 +269,23 @@ export function buildLibraryProps(lib: SessionLibraryInput): ExerciseLibraryView
     tabId: lib.tab,
     onSelectTab: lib.onSelectTab,
     countLabel,
-    featuredTitle: running ? "这一场已有" : "已选动作",
+    featuredTitle: running ? (course ? "这门课已有" : "这一场已有") : "已选动作",
     featured: lib.tab === "all" ? chunk(cards(chosenEntries), 2) : [],
     sections,
     emptyHint:
       lib.tab === "chosen"
         ? running
-          ? "这一场还没有动作。"
+          ? course
+            ? "这门课还没有动作。"
+            : "这一场还没有动作。"
           : "还没选动作：点卡片右下角的加号。"
         : "没有匹配的动作，换个词试试。",
     mediaReady: lib.mediaReady,
     onToggle: lib.onToggle,
     summaryLabel: running
-      ? `这一场已有 ${chosenEntries.length} 个动作`
+      ? course
+        ? `这门课已有 ${chosenEntries.length} 个动作`
+        : `这一场已有 ${chosenEntries.length} 个动作`
       : `已选 ${chosenEntries.length} 个动作`,
     primaryLabel: running ? "完成" : "开始训练",
     primaryDisabled: !running && chosenEntries.length === 0,
@@ -311,12 +344,21 @@ function weightField(
     })),
     references: [
       {
-        label: "建议重量",
+        // 外推值不叫「建议」：没有本动作历史时，它只是同肌群动作的换算结果。
+        label: mine?.confidence === "transferred" ? "参考重量" : "建议重量",
         value:
           mine?.suggestedWeight === null || mine?.suggestedWeight === undefined
             ? "—"
             : `${fmtKg(mine.suggestedWeight)} kg`,
       },
+      ...(mine?.confidence === "transferred" && mine.transferFrom !== null
+        ? [
+            {
+              label: "外推自",
+              value: mine.transferFrom,
+            },
+          ]
+        : []),
       {
         label: "上次重量",
         value:
@@ -337,6 +379,88 @@ function weightField(
       },
     ],
     pendingConfirm: setup.pendingConfirm,
+  };
+}
+
+/**
+ * 组间休息时顶掉「重量 / 次数」两张卡的内容：倒计时 + 下一组的建议。
+ *
+ * 休息期间机器还停在刚做完的那一组，下一组由 `restPreview()` 往后看一格算出来；
+ * 计划重量优先，没填就用宿主的建议（同动作才有建议，跨动作只显示计划值）。
+ */
+/**
+ * 休息卡上那句「为什么下一组是这个重量」。
+ *
+ * 只在**真的改过**的时候出现（自动改过 = 下一组重量与上一组不同）。
+ * 没改动时保持安静——每次休息都冒一行解释会变成噪音。
+ */
+function coachNote(machine: SessionState): string {
+  const exercise = currentExercise(machine);
+  if (exercise === undefined) {
+    return "";
+  }
+  // 找出刚做完的那一组：从当前下标往前找第一个 done 的实做组。
+  // 从当前下标往前找**最近**做完的那一组：找第一个会把热身的结论拿出来用。
+  let doneIndex = -1;
+  for (let index = Math.min(machine.setIndex, exercise.sets.length) - 1; index >= 0; index -= 1) {
+    const candidate = exercise.sets[index];
+    if (candidate !== undefined && candidate.done && candidate.kind === "work") {
+      doneIndex = index;
+      break;
+    }
+  }
+  const completed = doneIndex < 0 ? undefined : exercise.sets[doneIndex];
+  const next = exercise.sets[machine.setIndex];
+  if (completed === undefined || next === undefined || next.kind !== "work") {
+    return "";
+  }
+  if (completed.weightKg === null || next.weightKg === null) {
+    return "";
+  }
+  if (completed.weightKg === next.weightKg) {
+    return "";
+  }
+  const step = loadSetupFor(machine, machine.exerciseIndex).step;
+  return prescribeNextSet(completed, step > 0 ? step : 2.5, completed.reps ?? 8).reason;
+}
+
+function restCardView(
+  machine: SessionState,
+  advice: SessionAdviceView | null,
+): RestCardView | null {
+  const preview = restPreview(machine);
+  if (preview === null) {
+    return null;
+  }
+  const left = Math.max(0, preview.left);
+  const clock = left >= 60 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : String(left);
+  if (preview.state === "done") {
+    return {
+      left,
+      clock,
+      finished: true,
+      nextExerciseName: "",
+      nextSetLabel: "",
+      nextWeight: null,
+      nextReps: "",
+      nextKindLabel: "",
+      nextNote: "",
+    };
+  }
+  const same = advice !== null && advice.name === preview.nextExerciseName ? advice : null;
+  const kg = preview.nextWeightKg ?? same?.suggestedWeight ?? null;
+  const reps = preview.nextReps ?? same?.suggestedReps ?? null;
+  return {
+    left,
+    clock,
+    finished: false,
+    nextExerciseName: preview.nextExerciseName,
+    nextSetLabel: `第 ${preview.nextSetIndex + 1} / ${preview.nextSetCount} 组`,
+    nextWeight: kg === null ? null : `${fmtKg(kg)} kg`,
+    nextReps: preview.nextSeconds !== null ? `${preview.nextSeconds} 秒` : reps === null ? "—" : `${reps} 次`,
+    nextKindLabel: preview.nextKind === "warmup" ? "热身组" : "实做组",
+    // 自适应依据：只有下一组是实做组、且上一组有结论时才有意义。
+    nextNote: coachNote(machine),
   };
 }
 
@@ -364,6 +488,7 @@ function statusProps(input: SessionViewInput, machine: SessionState): Omit<Statu
     exerciseName: exercise?.name ?? "",
     eyebrow,
     pills,
+    rest: restCardView(machine, input.advice),
     weight:
       exercise === undefined || set === undefined
         ? null
@@ -434,6 +559,52 @@ function editExercise(
   };
 }
 
+/**
+ * 课程编辑页（或任何「还没开练」的草稿）里的一张卡片。
+ *
+ * 与训练中的 `editExercise` 只差「哪一组正在做」：草稿里每一行都是待做（pending），
+ * 没有难度、没有用时。抽出来是为了让课程编辑页**复用同一个 EditPane**——两处各画
+ * 一套卡片，改一次版式就要改两个地方。
+ */
+export function pendingEditRows(exercises: readonly SessionExercise[]): EditExerciseView[] {
+  return exercises.map((exercise, index) => {
+    const entry = LIBRARY_BY_ID.get(exercise.id);
+    const focus = exercise.sets[exercise.sets.length - 1];
+    const weight = focus === undefined || focus.weightKg === null ? "—" : fmtKg(focus.weightKg);
+    const reps =
+      focus === undefined
+        ? "—"
+        : focus.seconds !== null
+          ? `${focus.seconds}秒`
+          : focus.reps === null
+            ? "—"
+            : String(focus.reps);
+    return {
+      id: exercise.id,
+      index,
+      name: exercise.name,
+      meta: entry === undefined ? "" : `${partLabel(entry.part)} · ${equipmentLabel(entry.equipment)}`,
+      setCount: exercise.sets.length,
+      summary: `${weight}/${reps}`,
+      note: exercise.note,
+      imageUrl: entry === undefined ? null : exerciseImageUrl(entry),
+      sets: exercise.sets.map((set, setIndex) => ({
+        index: setIndex,
+        label: String(setIndex + 1),
+        kind: set.kind,
+        weight: set.weightKg === null ? "" : fmtKg(set.weightKg),
+        reps: set.seconds !== null ? String(set.seconds) : set.reps === null ? "" : String(set.reps),
+        state: "pending" as const,
+        durationLabel: "",
+        difficulty: null,
+      })),
+      canAddSet: exercise.sets.length < MAX_SETS_PER_EXERCISE,
+      difficultySetIndex: Math.max(0, exercise.sets.length - 1),
+      current: false,
+    };
+  });
+}
+
 export function buildSessionProps(input: SessionViewInput): SessionView {
   const machine = input.machine;
   const detailFor = (index: number | null) => detailContent(machine, index);
@@ -450,6 +621,7 @@ export function buildSessionProps(input: SessionViewInput): SessionView {
         exerciseName: "",
         eyebrow: "",
         pills: [],
+        rest: null,
         weight: null,
         reps: { label: "次数", main: "—", unit: "次", hint: "" },
       },
@@ -460,7 +632,7 @@ export function buildSessionProps(input: SessionViewInput): SessionView {
       moreItems: [],
       detailContent: detailFor,
       detailForId: detailForLibraryId,
-      heartRate: {},
+      heartRate: input.heartRate ?? {},
       library: input.library,
     };
   }
@@ -567,7 +739,7 @@ export function buildSessionProps(input: SessionViewInput): SessionView {
     },
     detailContent: detailFor,
     detailForId: detailForLibraryId,
-    heartRate: {},
+    heartRate: input.heartRate ?? {},
     library: input.library,
   };
 }

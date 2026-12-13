@@ -4,13 +4,16 @@ export type ShellRouteName =
   | "agenda"
   | "fitness"
   | "fitness-all"
+  | "fitness-stats"
   | "nutrition"
   | "agenda-item"
   | "ai"
+  | "ai-settings"
   | "timer"
   | "timer-preset"
   | "plugins"
   | "plugin"
+  | "plugin-view"
   | "settings"
   | "setting"
   | "demo"
@@ -26,8 +29,10 @@ const ROOT_PATHS: Readonly<Record<string, string>> = {
   agenda: "/agenda",
   fitness: "/fitness",
   "fitness-all": "/fitness/all",
+  "fitness-stats": "/fitness/stats",
   nutrition: "/nutrition",
   ai: "/ai",
+  "ai-settings": "/ai/settings",
   timer: "/timer",
   plugins: "/plugins",
   settings: "/settings",
@@ -71,10 +76,14 @@ export function routePathFromUrl(input: string): string {
 export function parseRoute(input: string): ShellRouteLocation {
   const rawPath = routePathFromUrl(input);
   const path = rawPath.length > 1 ? rawPath.replace(/\/+$/, "") : rawPath;
-  if (path === "/" || path === "/agenda") return route("agenda", "/agenda");
+  if (path === "/") return route("agenda", "/agenda");
+  if (path === "/agenda") return route("agenda", "/agenda");
+  // `/fitness/stats`、`/fitness/all` 必须在 `/fitness` 之前匹配，否则二级页永远进不去。
+  if (path === "/fitness/stats") return route("fitness-stats", path);
   if (path === "/fitness/all") return route("fitness-all", path);
   if (path === "/fitness") return route("fitness", path);
   if (path === "/nutrition") return route("nutrition", path);
+  if (path === "/ai/settings") return route("ai-settings", path);
   if (path === "/ai") return route("ai", path);
   if (path === "/timer") return route("timer", path);
   if (path === "/plugins") return route("plugins", path);
@@ -99,10 +108,17 @@ export function parseRoute(input: string): ShellRouteLocation {
     const pluginId = decodeSegment(segments[1]);
     if (pluginId) return route("plugin", path, { pluginId });
   }
+  if (segments.length === 2 && segments[0] === "plugin-view") {
+    const pluginId = decodeSegment(segments[1]);
+    if (pluginId) return route("plugin-view", path, { pluginId });
+  }
   return route("not-found", path);
 }
 
 export function rootPath(page: string): string {
+  if (page.startsWith("plugin:")) {
+    return `/plugin-view/${encodeURIComponent(page.slice("plugin:".length))}`;
+  }
   return ROOT_PATHS[page] ?? `/${encodeURIComponent(page)}`;
 }
 
@@ -124,16 +140,22 @@ export function pageForRoute(location: ShellRouteLocation): string {
       return "fitness";
     case "fitness-all":
       return "fitness-all";
+    case "fitness-stats":
+      return "fitness-stats";
     case "nutrition":
       return "nutrition";
     case "ai":
       return "ai";
+    case "ai-settings":
+      return "ai-settings";
     case "timer":
     case "timer-preset":
       return "timer";
     case "plugins":
     case "plugin":
       return "plugins";
+    case "plugin-view":
+      return `plugin:${location.params.pluginId}`;
     case "settings":
     case "setting":
       return "settings";

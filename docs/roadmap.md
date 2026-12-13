@@ -57,7 +57,7 @@
 - **任务与调度**：有领域模型、状态机、冲突检测、自由/忙碌、提醒计划、可解释自动排程建议，以及 `TaskRepository` + `tasks` 表 + 改期删旧投影键；**无服务端任务命令处理、无 UI 接线**（同步只走 `agenda.item_upserted` 投影）。
 - **番茄钟**：本地服务层、SQLite 文档与 outbox、`timer.changed` 事件投影、`expected_revision` 随 outbox 持久化，端到端（命令→定序→ACK→另一设备补发）已有测试；ACK 回滚按整份文档等价 + `updated_by` 判断；**无服务端番茄钟命令处理（outbox 载荷仍是完整文档快照）、无 UI 接线**。
 - **插件**：无可加载 TSX 包、无签名校验、无沙箱、无数据命名空间与迁移执行。
-- **平台**：`windows-integration` 只做到纯 Rust 放置/回收模型、能力目录与占位宿主端口，未调用 Win32、未真机验证；Android 无 Gradle/Kotlin/APK；Web 无运行时与 WASM 桥接。
+- **平台**：`windows-integration` 只做到纯 Rust 放置/回收模型、能力目录与占位宿主端口，未调用 Win32、未真机验证；Android 已能出签名 APK 并在 Android 15 x86_64 模拟器跑通（`scripts/build-android-apk.mjs` → `com.gozaoo.rein.v3`，系统栏/手势条/键盘让位已修，见 `docs/verification/2026-12-12-android-apk-and-system-bars.md`），但**无 Gradle/Kotlin 原生宿主工程、未真机验证**；Web 无运行时与 WASM 桥接。
 - **验证**：本轮新增系统只有单元/集成测试证据，三端日程、AI 续流、签名插件、Windows 双窗口 DPI、Android 悬浮窗真机、Web 拆包均**未验证**。
 
 ## 下一次状态更新的规则

@@ -7,9 +7,11 @@
 // 本文件只放类型，不放数据、不放函数——避免与 fixtures/state 形成循环依赖。
 
 import type { AgendaPriority } from "../lib/agendaPriority";
+import type { AgendaRecurrenceRule } from "../lib/agendaRecurrence";
+import type { AgendaSyncMode } from "../lib/agendaBinding";
+import type { RunSummary } from "../lib/run";
 import type { ShellPane } from "../view";
 import type {
-  AgendaBrowseLayout,
   AgendaMonthMode,
   AgendaScale,
 } from "../pages/agenda/types";
@@ -79,10 +81,69 @@ export interface DemoItem {
       readonly weight_kg: number | null;
       readonly reps: number | null;
       readonly warmup: boolean;
+      /** 负重读法（stack/side/total/hand/assist/band/bw） */
+      readonly load_basis?: string | null;
+      /** 这一组只覆盖一侧（单臂 / 单腿） */
+      readonly unilateral?: boolean | null;
     }[];
   }[];
+  /** 跑步摘要（没有轨迹点）；与 `workoutExercises` 互斥。 */
+  readonly run?: RunSummary | null;
+  /** 这条记录是不是跑步；用于入口与统计分流。 */
+  readonly hasRun?: boolean;
   readonly conflict?: boolean;
   readonly route?: string;
+  /* ───────── 详情插槽与来源绑定 ───────── */
+  /** 自定义位置（教室、房间、线上会议名）。 */
+  readonly location?: string;
+  /** 重复规则原文；展示时由 `lib/agendaRecurrence.ts` 翻译成一句人话。 */
+  readonly recurrence?: AgendaRecurrenceRule;
+  /** 打卡：`done/need` 是用户行为，`lastAtMs` 用于「最近一次」。 */
+  readonly checkIn?: DemoCheckIn;
+  /** 附件元数据。 */
+  readonly attachments?: readonly DemoAttachment[];
+  /** 来源插件填写的详情插槽（壳不解释内容）。 */
+  readonly detail?: DemoDetail;
+  /** 生效的字段归属；缺省由 `lib/agendaBinding.ts` 按来源推导。 */
+  readonly syncMode?: AgendaSyncMode;
+  /** 投影键第二段（插件实体 ID）；「双向绑定」用的就是它。 */
+  readonly entityId?: string;
+  /** 系列标识：同一重复系列共享它。 */
+  readonly seriesId?: string;
+  /** 原始 IANA 时区。 */
+  readonly timeZone?: string;
+  /** 服务端 revision（用于显示「第几次修改」与乐观并发）。 */
+  readonly revision?: number;
+}
+
+/** 打卡状态。`lastAtMs` 用毫秒，格式化交给展示层。 */
+export interface DemoCheckIn {
+  readonly done: number;
+  readonly need: number;
+  readonly lastAtMs?: number;
+  /** 来源提供的连续天数；未知时省略。 */
+  readonly streak?: number;
+}
+
+/** 附件元数据（内容不在日程里）。 */
+export interface DemoAttachment {
+  readonly id: string;
+  readonly name: string;
+  readonly uri: string;
+  readonly mime?: string;
+  readonly sizeBytes?: number;
+}
+
+/** 来源插件插槽。 */
+export interface DemoDetail {
+  readonly summary?: string;
+  readonly fields?: readonly {
+    readonly key: string;
+    readonly label: string;
+    readonly value: string;
+    readonly tone?: string;
+  }[];
+  readonly links?: readonly { readonly label: string; readonly route: string }[];
 }
 
 export interface DemoPreset {
@@ -105,6 +166,8 @@ export interface DemoSetting {
 export interface SettingsHostFacts {
   /** 连接配置里的账号 id（insecure-dev 的 `x-rein-account`）；ticket 模式为 null。 */
   readonly accountId: string | null;
+  /** 连接配置里的设备 id（用于标出「本机」）。 */
+  readonly deviceId?: string | null;
   /** 宿主是否已经成功连上：没连上时不能说「已登录」。 */
   readonly connected: boolean;
   /** `GET /v1/devices` 的结果；null = 还没读到。 */
@@ -144,12 +207,36 @@ export interface DemoPlugin {
   readonly granted: readonly string[];
 }
 
+/** 执行中的计划：颗列表 + 当前第几颗（来自服务端文档，不是壳里排的预览）。 */
+export interface DemoTimerPlan {
+  readonly index: number;
+  readonly rounds: readonly {
+    readonly focusMs: number;
+    readonly breakAfterMs: number | null;
+    readonly longBreak: boolean;
+  }[];
+}
+
 export interface DemoTimerState {
   readonly status: TimerStatus;
-  readonly mode: "focus" | "short_break" | "long_break";
+  // `count_up` = 正计时：没有终点，由用户收尾。
+  // 这个模式在 `demo/timer.ts` 与 `demo.tsx` 里都有实现，类型里漏了会让两处
+  // 比较变成"不可能成立"，等于把功能悄悄关掉。
+  readonly mode: "focus" | "short_break" | "long_break" | "count_up";
   readonly cycle: number;
   readonly remainingMs: number;
   readonly endsAt: number | null;
+  /** 正在执行的计划；没有计划为 `null` / 缺省。 */
+  readonly plan?: DemoTimerPlan | null;
+  /** 正计时已累计毫秒；其它模式为 `null` / 缺省。 */
+  readonly elapsedMs?: number | null;
+  /**
+   * 取到这份读数时的**本机**时刻。
+   *
+   * 读数只在取快照时更新一次；要让它自己走，就必须知道「这个数是什么时候的」。
+   * 用本机时刻而不是服务端时刻：差值只在本机内比较，天然不受两台机器的时钟偏差影响。
+   */
+  readonly syncedAtMs?: number;
   readonly cfg: { readonly focus: number; readonly short: number; readonly long: number; readonly cycles: number };
 }
 
@@ -172,7 +259,6 @@ export interface DemoState {
   readonly dayOffset: number;
   readonly agendaView: AgendaScale;
   readonly agendaMonthMode: AgendaMonthMode;
-  readonly agendaBrowseLayout: AgendaBrowseLayout;
   readonly query: string;
   readonly mobileSearchOpen: boolean;
   readonly moreOpen: boolean;
@@ -182,15 +268,6 @@ export interface DemoState {
   readonly pluginFilter: "all" | "active" | "inactive";
   readonly selAgenda: string | null;
   readonly selAgendaDate: string | null;
-  /** 详情面板里正在编辑的标题草稿（与条目解耦，避免每敲一个字就写服务端）。 */
-  readonly inspectorTitle: string;
-  /**
-   * 备注草稿。
-   *
-   * 与 `inspectorTitle` 同一套约定：草稿在本地，按保存才发请求。
-   * 日程写入要 revision+1，输入过程中的每个中间态都不该产生一个版本。
-   */
-  readonly inspectorNote: string;
   /** 放大到全屏的起点（被点的课程卡片矩形）；null = 直接全屏出现。 */
   readonly sessionOrigin: import("../pages/session/origin").SessionOrigin | null;
   /** 沉浸页主内容当前是哪一页。 */
@@ -199,6 +276,9 @@ export interface DemoState {
   readonly sessionChosen: readonly string[];
   /** 健身页的两种模式：主页（课程+热力图）/ 全部记录。 */
   readonly fitnessMode: "home" | "records";
+  /** 健身历史统计（二级页 2）：当前视角与锚点日期。与日程的 dayOffset 分开，互不干扰。 */
+  readonly fitnessStatsView: import("../pages/FitnessStats").FitnessStatsScale;
+  readonly fitnessStatsDate: string;
   /** 肌肉热力图（服务端算的周容量，壳只画）。 */
   readonly heatmap: {
     readonly average: number;
@@ -210,6 +290,10 @@ export interface DemoState {
       readonly level: number;
       readonly band: string;
       readonly sets: number;
+      /** 本周目标区间：低于 MEV 算练少了，超过 MRV 算过量 */
+      readonly mev: number | null;
+      readonly mav: number | null;
+      readonly mrv: number | null;
     }[];
   } | null;
   /** 当前动作的重量建议（服务端算，壳只显示）。 */
@@ -239,7 +323,6 @@ export interface DemoState {
   readonly demoTabCount: number;
   readonly plugins: readonly DemoPlugin[];
   readonly hostLog: string;
-  readonly inspectorOpen: boolean;
   /** AI 页左上角的「设置」入口打开的浮层 */
   readonly aiSettingsOpen: boolean;
   readonly highlightId: string | null;
@@ -252,4 +335,6 @@ export interface AccountFacts {
   /** 真实设备数；null = 还没读到（不能写成 0 台）。 */
   readonly deviceCount: number | null;
   readonly devicesError: boolean;
+  /** 当前连接的服务器名称（用于侧栏账号卡展示）。 */
+  readonly serverName?: string;
 }

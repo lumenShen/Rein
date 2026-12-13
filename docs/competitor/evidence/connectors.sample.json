@@ -1,0 +1,177 @@
+{
+  "total": 112,
+  "samples": [
+    {
+      "object": "connector",
+      "id": "wecom",
+      "name": "企业微信",
+      "description": "梳理工作消息，安排日程",
+      "connectIntro": "我想连接 企业微信，应该怎么做？",
+      "authorizationDescription": "连接企业微信后，Today 可以查看授权的日程、邮件和文档，帮你整理工作信息与待办，并按你的要求安排日程、更新文档和发送消息。",
+      "icon": "https://assets.todayai.cn/public-assets/v1/connector-icons/wecom/e631d427-8e61-48d4-bce0-cb9fdb42fba9-fa9e29f6c80d.jpg",
+      "platforms": [
+        "cloud"
+      ],
+      "authMethod": "native_oauth",
+      "connectable": true,
+      "connected": false,
+      "oauthConnected": false,
+      "managedConnected": false,
+      "deviceConnected": false,
+      "isOnline": false,
+      "labels": [
+        "office"
+      ],
+      "connectionState": "not_connected",
+      "multiAccountEnabled": false,
+      "guide": {
+        "showTryItOut": true,
+        "label": "试试看",
+        "message": "我已经连接了 企业微信，教教我如何发挥它的价值？",
+        "ref": "gref.v1.eyJpIjoiMTExMTExMTEtMTExMS00MTExLTgxMTEtMDAwMDAwMDAwMDAxIiwidiI6MSwiYyI6eyJzY29wZSI6ImNvbm5lY3RvciIsImNvbm5lY3RvcklkIjoid2Vjb20ifX0"
+      }
+    },
+    {
+      "object": "connector",
+      "id": "windows_shell",
+      "name": "Windows 命令行",
+      "description": "运行命令和脚本，处理任务",
+      "connectIntro": "我想连接 Windows 命令行，应该怎么做？",
+      "authorizationDescription": "连接 Windows 命令行后，Today 可以在你的电脑上运行命令和脚本，帮你批量处理文件、运行程序和完成重复任务。",
+      "icon": "https://assets.todayai.cn/public-assets/v1/connector-icons/windows_shell/3facc0cd-3077-4e92-88d5-c3110aef6f69-c9d4499baa78.png",
+      "platforms": [
+        "windows"
+      ],
+      "authMethod": "native_oauth",
+      "connectable": false,
+      "connected": false,
+      "oauthConnected": false,
+      "managedConnected": false,
+      "deviceConnected": false,
+      "deviceStateLookup": "succeeded",
+      "deviceStates": [
+        {
+          "deviceId": "d_pCSJd67wh2cc",
+          "deviceName": "WIN-6B3V0MAB1BJ",
+          "platform": "windows",
+          "authorization": "not_granted",
+          "authorizationSource": "snapshot",
+          "authorizationUpdatedAt": "2026-12-13T05:34:10.719Z",
+          "online": true,
+          "capabilitySupported": true
+        }
+      ],
+      "isOnline": false,
+      "labels": [],
+      "connectionState": "not_connected",
+      "multiAccountEnabled": false,
+      "guide": {
+        "showTryItOut": true,
+        "label": "试试看",
+        "message": "我已经连接了 Windows 命令行，教教我如何发挥它的价值？",
+        "ref": "gref.v1.eyJpIjoiMTExMTExMTEtMTExMS00MTExLTgxMTEtMDAwMDAwMDAwMDAxIiwidiI6MSwiYyI6eyJzY29wZSI6ImNvbm5lY3RvciIsImNvbm5lY3RvcklkIjoid2luZG93c19zaGVsbCJ9fQ"
+      }
+    },
+    {
+      "object": "connector",
+      "id": "windows_desktop",
+      "name": "Windows 桌面",
+      "description": "查找桌面文件，梳理内容",
+      "connectIntro": "我想连接 Windows 桌面，应该怎么做？",
+      "authorizationDescription": "连接 Windows 桌面后，Today 可以查找和读取桌面上的文件，帮你找到资料、提炼内容，并按你的要求移动、重命名和整理文件。",
+      "icon": "https://assets.todayai.cn/public-assets/v1/connector-icons/windows_desktop/c36b939f-71ed-4567-b8c6-140e79a43e08-3320c160b28a.png",
+      "platforms": [
+        "windows"
+      ],
+      "authMethod": "native_oauth",
+      "connectable": false,
+      "connected": false,
+      "oauthConnected": false,
+      "managedConnected": false,
+      "deviceConnected": false,
+      "deviceStateLookup": "succeeded",
+      "deviceStates": [
+        {
+          "deviceId": "d_pCSJd67wh2cc",
+          "deviceName": "WIN-6B3V0MAB1BJ",
+          "platform": "windows",
+          "authorization": "not_granted",
+          "authorizationSource": "snapshot",
+          "authorizationUpdatedAt": "2026-12-13T05:34:10.719Z",
+          "online": true,
+          "capabilitySupported": true
+        }
+      ],
+      "isOnline": false,
+      "labels": [],
+      "connectionState": "not_connected",
+      "multiAccountEnabled": false,
+      "guide": {
+        "showTryItOut": true,
+        "label": "试试看",
+        "message": "我已经连接了 Windows 桌面，教教我如何发挥它的价值？",
+        "ref": "gref.v1.eyJpIjoiMTExMTExMTEtMTExMS00MTExLTgxMTEtMDAwMDAwMDAwMDAxIiwidiI6MSwiYyI6eyJzY29wZSI6ImNvbm5lY3RvciIsImNvbm5lY3RvcklkIjoid2luZG93c19kZXNrdG9wIn19"
+      }
+    },
+    {
+      "object": "connector",
+      "id": "kdocs",
+      "name": "金山文档｜WPS 文档",
+      "description": "查找文档，整理和更新内容",
+      "connectIntro": "我想连接 金山文档｜WPS 文档，应该怎么做？",
+      "authorizationDescription": "连接金山文档后，Today 可以查找和读取授权的文档与表格，帮你提炼内容、汇总数据，并按你的要求创建和编辑文档与表格。",
+      "icon": "https://assets.todayai.cn/public-assets/v1/connector-icons/wps/kdocs-logo-b91f72fd38f4.png",
+      "platforms": [
+        "cloud"
+      ],
+      "authMethod": "vault",
+      "connectable": true,
+      "connected": false,
+      "oauthConnected": false,
+      "managedConnected": false,
+      "deviceConnected": false,
+      "isOnline": false,
+      "labels": [
+        "office"
+      ],
+      "connectionState": "not_connected",
+      "multiAccountEnabled": false,
+      "guide": {
+        "showTryItOut": true,
+        "label": "试试看",
+        "message": "我已经连接了 金山文档｜WPS 文档，教教我如何发挥它的价值？",
+        "ref": "gref.v1.eyJpIjoiMTExMTExMTEtMTExMS00MTExLTgxMTEtMDAwMDAwMDAwMDAxIiwidiI6MSwiYyI6eyJzY29wZSI6ImNvbm5lY3RvciIsImNvbm5lY3RvcklkIjoia2RvY3MifX0"
+      }
+    },
+    {
+      "object": "connector",
+      "id": "slack",
+      "name": "Slack",
+      "description": "查找讨论，整理和发送消息",
+      "connectIntro": "我想连接 Slack，应该怎么做？",
+      "authorizationDescription": "连接 Slack 后，Today 可以查找授权频道中的消息和讨论，帮你了解项目进展、整理决定与待办，并按你的要求发送消息、跟进团队协作。",
+      "icon": "https://assets.todayai.cn/public-assets/v1/connector-icons/slack/4b7c7513-d75d-4ec7-aee0-91c3fc8f4b05-347f0f895313.jpg",
+      "platforms": [
+        "cloud"
+      ],
+      "authMethod": "composio_managed",
+      "connectable": true,
+      "connected": false,
+      "oauthConnected": false,
+      "managedConnected": false,
+      "deviceConnected": false,
+      "isOnline": false,
+      "labels": [
+        "office"
+      ],
+      "connectionState": "not_connected",
+      "multiAccountEnabled": false,
+      "guide": {
+        "showTryItOut": true,
+        "label": "试试看",
+        "message": "我已经连接了 Slack，教教我如何发挥它的价值？",
+        "ref": "gref.v1.eyJpIjoiMTExMTExMTEtMTExMS00MTExLTgxMTEtMDAwMDAwMDAwMDAxIiwidiI6MSwiYyI6eyJzY29wZSI6ImNvbm5lY3RvciIsImNvbm5lY3RvcklkIjoic2xhY2sifX0"
+      }
+    }
+  ]
+}

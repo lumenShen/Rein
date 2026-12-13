@@ -1,9 +1,22 @@
-// 插件页：四态展示 + 能力清单 + Host API 鉴权演示。
-// 只渲染宿主传入的视图模型：四态、已授予能力与调用日志都由宿主判定与投影，
-// 壳不执行插件代码、不判定四态、不缓存授权结果；点击只把动作上抛。
+// 插件管理页：插件开关、四态生命周期、显示能力与插槽可视化、配置面板、
+// 能力授权与 Host API 实时鉴权、产出统计，以及自定义插件安装/卸载。
 
-import { Text, View } from "nsh";
+import { Text, View, signal } from "nsh";
 import type { ViewStyle } from "nsh";
+import { Input } from "nsh/base";
+import { Icon } from "../components/Icon";
+import type {
+  HostApiSummaryDto,
+  InstallPluginRequestDto,
+  PluginCapabilityDto,
+  PluginConfigFieldDto,
+  PluginSlotDto,
+} from "../host/http";
+import {
+  PLUGIN_EXTENSION_TEMPLATES,
+  safePluginIcon,
+  type ManagedPlugin,
+} from "../lib/plugins";
 import { METRICS, palette } from "../theme";
 
 export type PluginStateKey = "installed" | "enabled" | "entitled" | "supported";
@@ -14,61 +27,41 @@ export interface PluginStateView {
   readonly on: boolean;
 }
 
-export interface PluginCapabilityView {
+export interface PluginUsageRow {
   readonly label: string;
-  readonly granted: boolean;
+  readonly value: string;
 }
 
-export interface PluginDetailView {
-  readonly id: string;
-  readonly name: string;
-  readonly version: string;
-  /** 四态全满足才为 true；由宿主判定，壳不自行计算 */
-  readonly active: boolean;
-  readonly states: readonly PluginStateView[];
-  readonly capabilities: readonly PluginCapabilityView[];
-  /**
-   * 这个来源实际产生了什么。
-   *
-   * 删掉假数据后这块是空的，插件页看起来像没做完（用户 2026-12-11 指着空白问）。
-   * 这里的每一项都能从条目本身算出来。
-   */
-  readonly usage: readonly { readonly label: string; readonly value: string }[];
-}
-
-export interface HostApiCallView {
-  readonly id: string;
-  readonly label: string;
-}
-
-export interface HostApiDemoView {
-  readonly title: string;
-  readonly note: string;
-  readonly calls: readonly HostApiCallView[];
-  readonly log: string;
+export interface PluginNotice {
+  readonly ok: boolean;
+  readonly text: string;
 }
 
 export interface PluginsPageProps {
-  readonly detail: PluginDetailView;
-  readonly hostApiDemo?: HostApiDemoView;
-  readonly footnote?: string;
-  /**
-   * 可选：没有它就不渲染「启用/停用」「授予/撤销授权」两个按钮。
-   *
-   * 服务端目前没有插件启用状态与授权的持久化，传进来一个空实现的回调
-   * 等于给用户一个点了没反应的按钮——那比不显示更糟。
-   */
+  readonly plugin: ManagedPlugin | null;
+  readonly allPlugins: readonly ManagedPlugin[];
+  readonly usage: readonly PluginUsageRow[];
+  readonly configPath?: string;
+  readonly hostConnected?: boolean;
+  readonly busy?: boolean;
+  readonly notice?: PluginNotice | null;
+  readonly hostApiLog?: string;
+  readonly installOpen?: boolean;
+  readonly onToggleInstall?: () => void;
   readonly onToggleState?: (pluginId: string, key: "enabled" | "entitled") => void;
-  readonly onHostApiCall?: (id: string) => void;
-  /** 窄窗口：卡片变玻璃材质，标题/徽标/按钮放大 */
+  readonly onToggleCapability?: (pluginId: string, capability: string, granted: boolean) => void;
+  readonly onRevokeAllCapabilities?: (pluginId: string) => void;
+  readonly onUpdateConfig?: (pluginId: string, key: string, value: unknown) => void;
+  readonly onHostApiTest?: (pluginId: string, apiName: string) => void;
+  readonly onInstallPlugin?: (input: InstallPluginRequestDto) => void;
+  readonly onUninstallPlugin?: (pluginId: string) => void;
+  readonly onNavigateRoute?: (route: string) => void;
   readonly narrow?: boolean;
 }
 
 const GLASS_BLUR = "saturate(180%) blur(24px)";
-/** 原型 --font-mono；Windows 上会落到 Cascadia Mono / monospace。 */
 const MONO_FONT = '"SF Mono", ui-monospace, "Cascadia Mono", "Noto Sans Mono", monospace';
 
-/** `.rein-card`：桌面是淡填充 + 0.5px 描边；窄窗口换成玻璃材质卡片。 */
 function cardStyle(narrow: boolean): ViewStyle {
   const c = palette();
   return narrow
@@ -80,264 +73,1228 @@ function cardStyle(narrow: boolean): ViewStyle {
         backdropFilter: GLASS_BLUR,
       }
     : {
-        padding: 12,
+        padding: 14,
         borderRadius: METRICS.radiusCard,
         backgroundColor: c.fill1,
         boxShadow: `0 0 0 0.5px ${c.separator}`,
       };
 }
 
-/** `.rein-btn`（本页面只有默认变体）。 */
-function buttonStyle(narrow: boolean): ViewStyle {
+function buttonStyle(narrow: boolean, tone: "default" | "primary" | "danger" = "default"): ViewStyle {
   const c = palette();
+  const bg =
+    tone === "primary" ? c.accent : tone === "danger" ? c.dangerSoft : c.ctlBg;
   return {
-    height: narrow ? 44 : 28,
-    paddingLeft: narrow ? 16 : 12,
-    paddingRight: narrow ? 16 : 12,
-    gap: 6,
-    borderRadius: narrow ? 22 : METRICS.radiusCtl,
-    backgroundColor: c.ctlBg,
-    boxShadow: c.ctlShadow,
+    height: narrow ? 38 : 28,
+    paddingLeft: narrow ? 14 : 11,
+    paddingRight: narrow ? 14 : 11,
+    gap: 5,
+    borderRadius: narrow ? 19 : METRICS.radiusCtl,
+    backgroundColor: bg,
+    boxShadow: tone === "default" ? c.ctlShadow : undefined,
   };
 }
 
-/** `.rein-badge[data-tone]`：活跃 = accent，未激活 = warn。 */
-function badgeStyle(active: boolean, narrow: boolean): ViewStyle {
+function buttonTextColor(tone: "default" | "primary" | "danger" = "default"): string {
   const c = palette();
-  return {
-    height: narrow ? 22 : 16,
-    paddingLeft: narrow ? 9 : 6,
-    paddingRight: narrow ? 9 : 6,
-    borderRadius: 999,
-    flexShrink: 0,
-    backgroundColor: active ? c.accentSoft : c.warningSoft,
-  };
+  if (tone === "primary") return "#ffffff";
+  if (tone === "danger") return c.danger;
+  return c.label1;
 }
 
-/** 插件页：四态展示 + 能力清单 + Host API 鉴权演示。 */
+/** 胶囊开关控件：视觉状态与点击反馈清晰可感知。 */
+function ToggleSwitch(props: {
+  readonly on: boolean;
+  readonly disabled?: boolean;
+  readonly ariaLabel: string;
+  readonly onToggle: () => void;
+}) {
+  const c = () => palette();
+  return (
+    <View
+      role="button"
+      accessibilityLabel={props.ariaLabel}
+      onPress={props.disabled ? undefined : props.onToggle}
+      class="flex-row items-center"
+      style={{
+        width: 42,
+        height: 24,
+        borderRadius: 12,
+        paddingLeft: props.on ? 20 : 2,
+        paddingRight: 2,
+        backgroundColor: props.on ? c().accent : c().fill3,
+        opacity: props.disabled ? 0.5 : 1,
+        flexShrink: 0,
+      }}
+    >
+      <View
+        style={{
+          width: 20,
+          height: 20,
+          borderRadius: 10,
+          backgroundColor: "#ffffff",
+          boxShadow: "0 1px 3px rgba(0,0,0,0.22)",
+        }}
+      />
+    </View>
+  );
+}
+
+function riskMeta(risk: PluginCapabilityDto["risk"]): { label: string; bg: string; fg: string } {
+  const c = palette();
+  switch (risk) {
+    case "read":
+      return { label: "只读", bg: c.fill3, fg: c.label2 };
+    case "write":
+      return { label: "写入", bg: c.accentSoft, fg: c.accent };
+    case "sensitive_read":
+      return { label: "敏感读取", bg: c.warningSoft, fg: c.warning };
+    case "high_risk_write":
+      return { label: "高危写入", bg: c.dangerSoft, fg: c.danger };
+  }
+}
+
+function slotKindLabel(kind: PluginSlotDto["kind"]): string {
+  switch (kind) {
+    case "nav_entry":
+      return "导航入口";
+    case "agenda_projection":
+      return "日程投影";
+    case "agenda_detail_slot":
+      return "详情插槽";
+    case "shell_dock":
+      return "底部停靠";
+    case "overlay_immersive":
+      return "沉浸浮层";
+    case "sync_stream":
+      return "同步流";
+    case "host_api":
+      return "Host API";
+  }
+}
+
+/** 筛选出对当前插件有代表性的 Host API 列表（优先展示插件已声明能力对应的接口 + 通用对比接口）。 */
+function relevantHostApis(plugin: ManagedPlugin): readonly HostApiSummaryDto[] {
+  const declared = new Set(plugin.capabilities.map((c) => c.id));
+  const matched = plugin.host_apis.filter((api) => declared.has(api.capability));
+  const extras = plugin.host_apis.filter(
+    (api) => !declared.has(api.capability) && (api.name === "agenda.project" || api.name === "agenda.write" || api.name === "notification.request"),
+  );
+  const combined = [...matched, ...extras];
+  return combined.length > 0 ? combined.slice(0, 6) : plugin.host_apis.slice(0, 4);
+}
+
 export function PluginsPage(props: PluginsPageProps) {
   const narrow = () => props.narrow === true;
-  const detail = () => props.detail;
+  const plugin = () => props.plugin;
+
+  // 自定义插件安装表单状态
+  const customId = signal("rein.custom_notes");
+  const customName = signal("随手记");
+  const customRoute = signal("/custom-notes");
+  const customDesc = signal("自定义扩展插件，支持侧栏入口与日程投影。");
+  const customCaps = signal("agenda.project, plugin.data.read, plugin.data.write");
+  const customStreams = signal("custom_notes");
+  const confirmUninstallId = signal<string | null>(null);
+  const stringDrafts = signal<Record<string, string>>({});
+
+  const submitCustomInstall = () => {
+    const id = customId().trim();
+    const route = customRoute().trim();
+    const caps = customCaps()
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const streams = customStreams()
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const manifest: Record<string, unknown> = {
+      id,
+      version: "1.0.0",
+      host_api: 1,
+      min_app_version: "2.0.0",
+      entry: "ui/App.tsx",
+      platforms: ["web", "windows", "android"],
+      capabilities: caps,
+      routes: route ? [{ path: route.startsWith("/") ? route : `/${route}`, platforms: ["web", "windows", "android"] }] : [],
+      sync_streams: streams,
+      migration_version: 1,
+    };
+    props.onInstallPlugin?.({
+      manifest,
+      name: customName().trim() || undefined,
+      description: customDesc().trim() || undefined,
+      icon: "plugin",
+    });
+  };
 
   return (
     <View
       class="flex-col"
-      accessibilityLabel="插件"
-      style={{ width: "100%", maxWidth: 880, alignSelf: "center", gap: narrow() ? 12 : 14 }}
+      accessibilityLabel="插件管理"
+      style={{ width: "100%", maxWidth: 920, alignSelf: "center", gap: narrow() ? 12 : 14 }}
     >
-      <View style={cardStyle(narrow())}>
-        <View class="flex-row items-center justify-between" style={{ gap: 8, marginBottom: 8 }}>
-          <Text
+      {/* 操作反馈横幅 */}
+      <If when={props.notice}>
+        {(notice) => (
+          <View
             style={{
-              color: palette().label1,
-              fontSize: narrow() ? 15 : 13,
-              fontWeight: 600,
-              flexShrink: 1,
-              minWidth: 0,
+              paddingLeft: 12,
+              paddingRight: 12,
+              paddingTop: 9,
+              paddingBottom: 9,
+              borderRadius: 10,
+              backgroundColor: notice().ok ? palette().successSoft : palette().dangerSoft,
             }}
           >
-            {detail().name}{" "}
-            <Text style={{ color: palette().label2, fontSize: 11 }}>
-              {`${detail().id} · v${detail().version}`}
-            </Text>
-          </Text>
-          <View class="flex-row items-center" style={badgeStyle(detail().active, narrow())}>
-            <Text
-              style={{
-                color: detail().active ? palette().accent : palette().warning,
-                fontSize: narrow() ? 12 : 10,
-              }}
-            >
-              {detail().active ? "活跃" : "未激活"}
+            <Text style={{ color: notice().ok ? palette().success : palette().danger, fontSize: 12 }}>
+              {notice().text}
             </Text>
           </View>
-        </View>
+        )}
+      </If>
 
-        <View
-          class="flex-row"
-          style={{ flexWrap: "wrap", gap: 4, marginTop: 8, marginBottom: 8 }}
-        >
-          <Each of={detail().states} key={(state) => state.key}>
-            {(state) => (
-              <View
-                style={{
-                  paddingLeft: 8,
-                  paddingRight: 8,
-                  paddingTop: 2,
-                  paddingBottom: 2,
-                  borderRadius: 6,
-                  backgroundColor: state().on ? palette().successSoft : palette().dangerSoft,
-                }}
-              >
-                <Text
-                  style={{
-                    color: state().on ? palette().success : palette().danger,
-                    fontSize: 11,
-                  }}
-                >
-                  {`${state().label} ${state().on ? "✓" : "✕"}`}
+      {/* 可拓展能力面板：安装扩展模板 / 自定义清单注册 */}
+      <If when={props.installOpen === true}>
+        {() => (
+          <View style={cardStyle(narrow())}>
+            <View class="flex-row items-center justify-between" style={{ gap: 8, marginBottom: 10 }}>
+              <View class="flex-col" style={{ gap: 2, flexShrink: 1, minWidth: 0 }}>
+                <Text style={{ color: palette().label1, fontSize: narrow() ? 15 : 14, fontWeight: 600 }}>
+                  扩展插件市场与清单注册
+                </Text>
+                <Text style={{ color: palette().label2, fontSize: 11 }}>
+                  安装后立即持久化到账号配置，并自动注册导航入口、日程投影与同步流插槽。
                 </Text>
               </View>
-            )}
-          </Each>
-        </View>
+              <View
+                role="button"
+                accessibilityLabel="关闭安装面板"
+                onPress={() => props.onToggleInstall?.()}
+                class="flex-row items-center justify-center"
+                style={buttonStyle(narrow())}
+                hoverStyle={{ backgroundColor: palette().fill2 }}
+              >
+                <Text style={{ color: palette().label1, fontSize: 12 }}>收起</Text>
+              </View>
+            </View>
 
-        <View class="flex-row" style={{ flexWrap: "wrap", gap: 4 }}>
-          {detail().usage.length === 0 ? null : (
-            <View class="flex-col" style={{ gap: 6 }}>
-              <Text style={{ color: palette().label3, fontSize: 11 }}>使用情况</Text>
-              <Each of={detail().usage} key={(row) => row.label}>
-                {(row) => (
-                  <View class="flex-row" style={{ gap: 10 }}>
-                    <Text style={{ color: palette().label3, fontSize: 12, width: 72 }}>
-                      {row().label}
-                    </Text>
-                    <Text style={{ color: palette().label1, fontSize: 12, flex: 1 }}>
-                      {row().value}
-                    </Text>
-                  </View>
-                )}
+            {/* 一键扩展模板 */}
+            <Text style={{ color: palette().label3, fontSize: 11, marginBottom: 6 }}>
+              官方扩展模板（一键安装体验）
+            </Text>
+            <View class="flex-col" style={{ gap: 8, marginBottom: 14 }}>
+              <Each of={PLUGIN_EXTENSION_TEMPLATES} key={(tpl) => tpl.id}>
+                {(tpl) => {
+                  const alreadyInstalled = () =>
+                    props.allPlugins.some((p) => p.id === tpl().id);
+                  return (
+                    <View
+                      class="flex-row items-center justify-between"
+                      style={{
+                        gap: 10,
+                        padding: 10,
+                        borderRadius: 10,
+                        backgroundColor: palette().fill2,
+                      }}
+                    >
+                      <View class="flex-row items-center" style={{ gap: 10, flex: 1, minWidth: 0 }}>
+                        <View
+                          class="items-center justify-center"
+                          style={{
+                            width: 32,
+                            height: 32,
+                            borderRadius: 8,
+                            backgroundColor: palette().accentSoft,
+                            flexShrink: 0,
+                          }}
+                        >
+                          <Icon name={tpl().icon} size={16} color={palette().accent} />
+                        </View>
+                        <View class="flex-col" style={{ gap: 2, flex: 1, minWidth: 0 }}>
+                          <Text style={{ color: palette().label1, fontSize: 13, fontWeight: 600 }}>
+                            {tpl().name}{" "}
+                            <Text style={{ color: palette().label2, fontSize: 11, fontFamily: MONO_FONT }}>
+                              {tpl().id}
+                            </Text>
+                          </Text>
+                          <Text style={{ color: palette().label2, fontSize: 11 }}>
+                            {tpl().description}
+                          </Text>
+                        </View>
+                      </View>
+                      <View
+                        role="button"
+                        accessibilityLabel={alreadyInstalled() ? `${tpl().name}已安装` : `安装${tpl().name}`}
+                        onPress={() => {
+                          if (alreadyInstalled() || props.busy) return;
+                          props.onInstallPlugin?.({
+                            manifest: tpl().manifest,
+                            name: tpl().name,
+                            description: tpl().description,
+                            icon: tpl().icon,
+                          });
+                        }}
+                        class="flex-row items-center justify-center"
+                        style={{
+                          ...buttonStyle(narrow(), alreadyInstalled() ? "default" : "primary"),
+                          opacity: alreadyInstalled() ? 0.6 : 1,
+                          flexShrink: 0,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: buttonTextColor(alreadyInstalled() ? "default" : "primary"),
+                            fontSize: 12,
+                          }}
+                        >
+                          {alreadyInstalled() ? "已安装" : "安装并挂载"}
+                        </Text>
+                      </View>
+                    </View>
+                  );
+                }}
               </Each>
             </View>
-          )}
 
-          <Each of={detail().capabilities} key={(capability) => capability.label}>
-            {(capability) => (
-              <View
-                style={{
-                  paddingLeft: 7,
-                  paddingRight: 7,
-                  paddingTop: 2,
-                  paddingBottom: 2,
-                  borderRadius: 6,
-                  backgroundColor: palette().fill3,
-                  opacity: capability().granted ? 1 : 0.5,
-                }}
-              >
-                <Text
-                  style={{
-                    color: palette().label2,
-                    fontSize: 11,
-                    fontFamily: MONO_FONT,
-                    textDecorationLine: capability().granted ? "none" : "line-through",
-                  }}
-                >
-                  {capability().label}
-                </Text>
+            {/* 自定义清单注册表单 */}
+            <Text style={{ color: palette().label3, fontSize: 11, marginBottom: 6 }}>
+              自定义插件清单注册（服务端按 PluginManifest 规范校验）
+            </Text>
+            <View
+              class="flex-col"
+              style={{
+                gap: 8,
+                padding: 10,
+                borderRadius: 10,
+                backgroundColor: palette().fill2,
+              }}
+            >
+              <View class="flex-row" style={{ gap: 8, flexWrap: "wrap" }}>
+                <View class="flex-col" style={{ gap: 4, flex: 1, minWidth: 180 }}>
+                  <Text style={{ color: palette().label2, fontSize: 11 }}>插件 ID（namespace.name）</Text>
+                  <Input
+                    value={customId()}
+                    onChange={(e) => customId.set(e.value)}
+                    placeholder="例如 rein.custom_notes"
+                    style={{
+                      height: 30,
+                      paddingLeft: 8,
+                      paddingRight: 8,
+                      borderRadius: 6,
+                      backgroundColor: palette().fill1,
+                      color: palette().label1,
+                      fontSize: 12,
+                    }}
+                  />
+                </View>
+                <View class="flex-col" style={{ gap: 4, flex: 1, minWidth: 140 }}>
+                  <Text style={{ color: palette().label2, fontSize: 11 }}>显示名称</Text>
+                  <Input
+                    value={customName()}
+                    onChange={(e) => customName.set(e.value)}
+                    placeholder="例如 随手记"
+                    style={{
+                      height: 30,
+                      paddingLeft: 8,
+                      paddingRight: 8,
+                      borderRadius: 6,
+                      backgroundColor: palette().fill1,
+                      color: palette().label1,
+                      fontSize: 12,
+                    }}
+                  />
+                </View>
+                <View class="flex-col" style={{ gap: 4, flex: 1, minWidth: 140 }}>
+                  <Text style={{ color: palette().label2, fontSize: 11 }}>挂载路由</Text>
+                  <Input
+                    value={customRoute()}
+                    onChange={(e) => customRoute.set(e.value)}
+                    placeholder="/custom-notes"
+                    style={{
+                      height: 30,
+                      paddingLeft: 8,
+                      paddingRight: 8,
+                      borderRadius: 6,
+                      backgroundColor: palette().fill1,
+                      color: palette().label1,
+                      fontSize: 12,
+                    }}
+                  />
+                </View>
               </View>
-            )}
-          </Each>
-        </View>
 
-      {props.onToggleState ? (
-        <View class="flex-row" style={{ flexWrap: "wrap", gap: 8, marginTop: 12 }}>
-          <View
-            role="button"
-            accessibilityLabel={detail().states.find((state) => state.key === "enabled")?.on ? "停用" : "启用"}
-            onPress={() => props.onToggleState?.(detail().id, "enabled")}
-            class="flex-row items-center justify-center"
-            style={buttonStyle(narrow())}
-            hoverStyle={{ backgroundColor: palette().fill2 }}
-          >
-            <Text style={{ color: palette().label1, fontSize: narrow() ? 15 : 12 }}>
-              {detail().states.find((state) => state.key === "enabled")?.on ? "停用" : "启用"}
-            </Text>
-          </View>
-          <View
-            role="button"
-            accessibilityLabel={
-              detail().states.find((state) => state.key === "entitled")?.on ? "撤销账号授权" : "授予账号授权"
-            }
-            onPress={() => props.onToggleState?.(detail().id, "entitled")}
-            class="flex-row items-center justify-center"
-            style={buttonStyle(narrow())}
-            hoverStyle={{ backgroundColor: palette().fill2 }}
-          >
-            <Text style={{ color: palette().label1, fontSize: narrow() ? 15 : 12 }}>
-              {detail().states.find((state) => state.key === "entitled")?.on ? "撤销账号授权" : "授予账号授权"}
-            </Text>
-          </View>
-        </View>
-      ) : null}
-      </View>
+              <View class="flex-row" style={{ gap: 8, flexWrap: "wrap" }}>
+                <View class="flex-col" style={{ gap: 4, flex: 2, minWidth: 220 }}>
+                  <Text style={{ color: palette().label2, fontSize: 11 }}>声明能力（逗号分隔）</Text>
+                  <Input
+                    value={customCaps()}
+                    onChange={(e) => customCaps.set(e.value)}
+                    placeholder="agenda.project, plugin.data.read"
+                    style={{
+                      height: 30,
+                      paddingLeft: 8,
+                      paddingRight: 8,
+                      borderRadius: 6,
+                      backgroundColor: palette().fill1,
+                      color: palette().label1,
+                      fontSize: 12,
+                    }}
+                  />
+                </View>
+                <View class="flex-col" style={{ gap: 4, flex: 1, minWidth: 140 }}>
+                  <Text style={{ color: palette().label2, fontSize: 11 }}>独立同步流</Text>
+                  <Input
+                    value={customStreams()}
+                    onChange={(e) => customStreams.set(e.value)}
+                    placeholder="custom_notes"
+                    style={{
+                      height: 30,
+                      paddingLeft: 8,
+                      paddingRight: 8,
+                      borderRadius: 6,
+                      backgroundColor: palette().fill1,
+                      color: palette().label1,
+                      fontSize: 12,
+                    }}
+                  />
+                </View>
+              </View>
 
-      <If when={props.hostApiDemo}>
-        {(demo) => (
-          <View style={cardStyle(narrow())}>
-            <View class="flex-row items-center justify-between" style={{ gap: 8, marginBottom: 8 }}>
-              <Text
-                style={{
-                  color: palette().label1,
-                  fontSize: narrow() ? 15 : 13,
-                  fontWeight: 600,
-                  flexShrink: 1,
-                  minWidth: 0,
-                }}
-              >
-                {demo().title}
-              </Text>
-              <Text style={{ color: palette().label2, fontSize: 11, flexShrink: 0 }}>
-                {demo().note}
-              </Text>
+              <View class="flex-col" style={{ gap: 4 }}>
+                <Text style={{ color: palette().label2, fontSize: 11 }}>简介</Text>
+                <Input
+                  value={customDesc()}
+                  onChange={(e) => customDesc.set(e.value)}
+                  placeholder="说明插件提供的能力与插槽"
+                  style={{
+                    height: 30,
+                    paddingLeft: 8,
+                    paddingRight: 8,
+                    borderRadius: 6,
+                    backgroundColor: palette().fill1,
+                    color: palette().label1,
+                    fontSize: 12,
+                  }}
+                />
+              </View>
+
+              <View class="flex-row items-center justify-end" style={{ gap: 8, marginTop: 4 }}>
+                <View
+                  role="button"
+                  accessibilityLabel="注册并安装自定义插件"
+                  onPress={props.busy ? undefined : submitCustomInstall}
+                  class="flex-row items-center justify-center"
+                  style={buttonStyle(narrow(), "primary")}
+                >
+                  <Icon name="plus" size={14} color="#ffffff" />
+                  <Text style={{ color: "#ffffff", fontSize: 12 }}>注册并安装</Text>
+                </View>
+              </View>
             </View>
-            <View class="flex-row" style={{ flexWrap: "wrap", gap: 8 }}>
-              <Each of={demo().calls} key={(call) => call.id}>
-                {(call) => (
+          </View>
+        )}
+      </If>
+
+      {/* 空态 */}
+      <If when={plugin() === null}>
+        {() => (
+          <View style={cardStyle(narrow())}>
+            <Text style={{ color: palette().label1, fontSize: 14, fontWeight: 600, marginBottom: 6 }}>
+              未选中插件
+            </Text>
+            <Text style={{ color: palette().label2, fontSize: 12 }}>
+              从左侧列表选择一个插件以管理开关、显示插槽、配置项与能力授权，或点击右上角「安装插件」扩展新能力。
+            </Text>
+          </View>
+        )}
+      </If>
+
+      {/* 选中插件的完整管理视图 */}
+      <If when={plugin()}>
+        {(current) => {
+          const states = (): readonly PluginStateView[] => [
+            { key: "installed", label: "已安装", on: current().states.installed },
+            { key: "enabled", label: "已启用", on: current().states.enabled },
+            { key: "entitled", label: "账号授权", on: current().states.entitled },
+            { key: "supported", label: "平台支持", on: current().states.supported },
+          ];
+          const mountedCount = () => current().slots.filter((s) => s.mounted).length;
+          const primaryNavSlot = () =>
+            current().slots.find((s) => s.kind === "nav_entry" && s.mounted && s.route);
+          const anyCapGranted = () => current().capabilities.some((c) => c.granted);
+          const apis = () => relevantHostApis(current());
+
+          return (
+            <View class="flex-col" style={{ gap: narrow() ? 12 : 14 }}>
+              {/* 卡片 1：总览、主开关与四态生命周期 */}
+              <View style={cardStyle(narrow())}>
+                <View class="flex-row items-center justify-between" style={{ gap: 10 }}>
+                  <View class="flex-row items-center" style={{ gap: 10, flex: 1, minWidth: 0 }}>
+                    <View
+                      class="items-center justify-center"
+                      style={{
+                        width: narrow() ? 40 : 36,
+                        height: narrow() ? 40 : 36,
+                        borderRadius: 10,
+                        backgroundColor: current().active ? palette().accentSoft : palette().fill3,
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Icon
+                        name={safePluginIcon(current().icon)}
+                        size={18}
+                        color={current().active ? palette().accent : palette().label2}
+                      />
+                    </View>
+                    <View class="flex-col" style={{ gap: 2, flex: 1, minWidth: 0 }}>
+                      <View class="flex-row items-center" style={{ gap: 6, flexWrap: "wrap" }}>
+                        <Text
+                          style={{
+                            color: palette().label1,
+                            fontSize: narrow() ? 16 : 15,
+                            fontWeight: 600,
+                          }}
+                        >
+                          {current().name}
+                        </Text>
+                        <View
+                          style={{
+                            paddingLeft: 6,
+                            paddingRight: 6,
+                            paddingTop: 1,
+                            paddingBottom: 1,
+                            borderRadius: 999,
+                            backgroundColor: current().active ? palette().accentSoft : palette().warningSoft,
+                          }}
+                        >
+                          <Text
+                            style={{
+                              color: current().active ? palette().accent : palette().warning,
+                              fontSize: 10,
+                              fontWeight: 600,
+                            }}
+                          >
+                            {current().active ? "活跃" : "未激活"}
+                          </Text>
+                        </View>
+                        <View
+                          style={{
+                            paddingLeft: 6,
+                            paddingRight: 6,
+                            paddingTop: 1,
+                            paddingBottom: 1,
+                            borderRadius: 999,
+                            backgroundColor: palette().fill3,
+                          }}
+                        >
+                          <Text style={{ color: palette().label2, fontSize: 10 }}>
+                            {current().builtin ? "官方内置" : "自定义扩展"}
+                          </Text>
+                        </View>
+                      </View>
+                      <Text style={{ color: palette().label2, fontSize: 11, fontFamily: MONO_FONT }}>
+                        {`${current().id} · v${current().version} · Host API v${current().host_api}`}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {/* 醒目主开关 */}
+                  <View class="flex-row items-center" style={{ gap: 8, flexShrink: 0 }}>
+                    <Text style={{ color: palette().label2, fontSize: 12 }}>
+                      {current().states.enabled ? "已启用" : "已停用"}
+                    </Text>
+                    <ToggleSwitch
+                      on={current().states.enabled}
+                      disabled={props.busy}
+                      ariaLabel={current().states.enabled ? `停用 ${current().name}` : `启用 ${current().name}`}
+                      onToggle={() => props.onToggleState?.(current().id, "enabled")}
+                    />
+                  </View>
+                </View>
+
+                <Text style={{ color: palette().label2, fontSize: 12, marginTop: 10 }}>
+                  {current().description}
+                </Text>
+
+                {/* 四态生命周期矩阵 */}
+                <View class="flex-row" style={{ flexWrap: "wrap", gap: 6, marginTop: 12 }}>
+                  <Each of={states()} key={(s) => s.key}>
+                    {(s) => (
+                      <View
+                        style={{
+                          paddingLeft: 8,
+                          paddingRight: 8,
+                          paddingTop: 3,
+                          paddingBottom: 3,
+                          borderRadius: 6,
+                          backgroundColor: s().on ? palette().successSoft : palette().dangerSoft,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: s().on ? palette().success : palette().danger,
+                            fontSize: 11,
+                          }}
+                        >
+                          {`${s().label} ${s().on ? "✓" : "✕"}`}
+                        </Text>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+
+                {/* 未激活阻塞原因 */}
+                <If when={current().blockers.length > 0}>
+                  {() => (
+                    <View
+                      style={{
+                        marginTop: 10,
+                        paddingLeft: 10,
+                        paddingRight: 10,
+                        paddingTop: 7,
+                        paddingBottom: 7,
+                        borderRadius: 8,
+                        backgroundColor: palette().warningSoft,
+                      }}
+                    >
+                      <Text style={{ color: palette().warning, fontSize: 11 }}>
+                        {`未激活原因：${current().blockers.join("；")}`}
+                      </Text>
+                    </View>
+                  )}
+                </If>
+
+                {/* 快捷操作行：账号授权、跳转页面、卸载 */}
+                <View class="flex-row items-center" style={{ flexWrap: "wrap", gap: 8, marginTop: 12 }}>
                   <View
                     role="button"
-                    accessibilityLabel={call().label}
-                    onPress={() => props.onHostApiCall?.(call().id)}
+                    accessibilityLabel={current().states.entitled ? "撤销账号授权" : "授予账号授权"}
+                    onPress={
+                      props.busy
+                        ? undefined
+                        : () => props.onToggleState?.(current().id, "entitled")
+                    }
                     class="flex-row items-center justify-center"
                     style={buttonStyle(narrow())}
                     hoverStyle={{ backgroundColor: palette().fill2 }}
                   >
-                    <Text style={{ color: palette().label1, fontSize: narrow() ? 15 : 12 }}>
-                      {call().label}
+                    <Text style={{ color: palette().label1, fontSize: 12 }}>
+                      {current().states.entitled ? "撤销账号授权" : "授予账号授权"}
                     </Text>
                   </View>
-                )}
-              </Each>
-            </View>
-            <View
-              style={{
-                marginTop: 8,
-                paddingLeft: 10,
-                paddingRight: 10,
-                paddingTop: 8,
-                paddingBottom: 8,
-                borderRadius: 8,
-                backgroundColor: palette().fill3,
-              }}
-            >
-              <View class="flex-col" style={{ gap: 2 }}>
-                <Each of={String(demo().log).split("\n")}>
-                  {(line) => (
-                    <Text style={{ color: palette().label1, fontSize: 11, fontFamily: MONO_FONT }}>
-                      {line()}
+
+                  <If when={primaryNavSlot()}>
+                    {(navSlot) => (
+                      <View
+                        role="button"
+                        accessibilityLabel={`打开${current().name}页面`}
+                        onPress={() => {
+                          const route = navSlot().route;
+                          if (route) props.onNavigateRoute?.(route);
+                        }}
+                        class="flex-row items-center justify-center"
+                        style={buttonStyle(narrow(), "primary")}
+                      >
+                        <Text style={{ color: "#ffffff", fontSize: 12 }}>
+                          {`打开 ${current().name} ↗`}
+                        </Text>
+                      </View>
+                    )}
+                  </If>
+
+                  <If when={!current().builtin}>
+                    {() => {
+                      const confirming = () => confirmUninstallId() === current().id;
+                      return (
+                        <View
+                          role="button"
+                          accessibilityLabel={confirming() ? "确认卸载插件" : "卸载插件"}
+                          onPress={() => {
+                            if (props.busy) return;
+                            if (confirming()) {
+                              confirmUninstallId.set(null);
+                              props.onUninstallPlugin?.(current().id);
+                            } else {
+                              confirmUninstallId.set(current().id);
+                            }
+                          }}
+                          class="flex-row items-center justify-center"
+                          style={buttonStyle(narrow(), "danger")}
+                        >
+                          <Text style={{ color: palette().danger, fontSize: 12 }}>
+                            {confirming() ? "再点一次确认卸载" : "卸载插件"}
+                          </Text>
+                        </View>
+                      );
+                    }}
+                  </If>
+                </View>
+              </View>
+
+              {/* 卡片 2：显示能力与插槽可视化 */}
+              <View style={cardStyle(narrow())}>
+                <View class="flex-row items-center justify-between" style={{ gap: 8, marginBottom: 10 }}>
+                  <View class="flex-col" style={{ gap: 2 }}>
+                    <Text style={{ color: palette().label1, fontSize: narrow() ? 15 : 13, fontWeight: 600 }}>
+                      显示能力与插槽挂载
                     </Text>
+                    <Text style={{ color: palette().label2, fontSize: 11 }}>
+                      实时展示该插件在应用壳中占用的插槽；切换开关立即生效并反映到侧栏、底栏与日程。
+                    </Text>
+                  </View>
+                  <View
+                    style={{
+                      paddingLeft: 8,
+                      paddingRight: 8,
+                      paddingTop: 2,
+                      paddingBottom: 2,
+                      borderRadius: 999,
+                      backgroundColor: mountedCount() > 0 ? palette().accentSoft : palette().fill3,
+                      flexShrink: 0,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: mountedCount() > 0 ? palette().accent : palette().label2,
+                        fontSize: 11,
+                      }}
+                    >
+                      {`已挂载 ${mountedCount()} / ${current().slots.length}`}
+                    </Text>
+                  </View>
+                </View>
+
+                <View class="flex-col" style={{ gap: 8 }}>
+                  <Each of={current().slots} key={(slot) => slot.id}>
+                    {(slot) => (
+                      <View
+                        class="flex-row items-center justify-between"
+                        style={{
+                          gap: 10,
+                          padding: 10,
+                          borderRadius: 10,
+                          backgroundColor: palette().fill2,
+                          opacity: slot().mounted ? 1 : 0.78,
+                        }}
+                      >
+                        <View class="flex-col" style={{ gap: 3, flex: 1, minWidth: 0 }}>
+                          <View class="flex-row items-center" style={{ gap: 6, flexWrap: "wrap" }}>
+                            <View
+                              style={{
+                                width: 7,
+                                height: 7,
+                                borderRadius: 4,
+                                backgroundColor: slot().mounted ? palette().success : palette().label3,
+                              }}
+                            />
+                            <Text style={{ color: palette().label1, fontSize: 12, fontWeight: 600 }}>
+                              {slot().label}
+                            </Text>
+                            <View
+                              style={{
+                                paddingLeft: 6,
+                                paddingRight: 6,
+                                paddingTop: 1,
+                                paddingBottom: 1,
+                                borderRadius: 5,
+                                backgroundColor: palette().fill3,
+                              }}
+                            >
+                              <Text style={{ color: palette().label2, fontSize: 10 }}>
+                                {slotKindLabel(slot().kind)}
+                              </Text>
+                            </View>
+                            <Text style={{ color: palette().label3, fontSize: 11, fontFamily: MONO_FONT }}>
+                              {slot().target}
+                            </Text>
+                          </View>
+                          <Text style={{ color: palette().label2, fontSize: 11 }}>
+                            {slot().status_reason}
+                          </Text>
+                        </View>
+
+                        <View class="flex-row items-center" style={{ gap: 8, flexShrink: 0 }}>
+                          <If when={slot().mounted ? (slot().route ?? null) : null}>
+                            {(route) => (
+                              <View
+                                role="button"
+                                accessibilityLabel={`前往${slot().label}`}
+                                onPress={() => props.onNavigateRoute?.(route())}
+                                class="flex-row items-center justify-center"
+                                style={{
+                                  height: 24,
+                                  paddingLeft: 8,
+                                  paddingRight: 8,
+                                  borderRadius: 6,
+                                  backgroundColor: palette().accentSoft,
+                                }}
+                              >
+                                <Text style={{ color: palette().accent, fontSize: 11 }}>查看 ↗</Text>
+                              </View>
+                            )}
+                          </If>
+                          <If when={slot().config_key}>
+                            {(cfgKey) => {
+                              const cfgOn = () => current().config[cfgKey()] !== false;
+                              return (
+                                <ToggleSwitch
+                                  on={cfgOn()}
+                                  disabled={props.busy || !current().active}
+                                  ariaLabel={`切换${slot().label}`}
+                                  onToggle={() =>
+                                    props.onUpdateConfig?.(current().id, cfgKey(), !cfgOn())
+                                  }
+                                />
+                              );
+                            }}
+                          </If>
+                        </View>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </View>
+
+              {/* 卡片 3：插件配置能力 */}
+              <If when={current().config_schema.length > 0}>
+                {() => (
+                  <View style={cardStyle(narrow())}>
+                    <View class="flex-row items-center justify-between" style={{ gap: 8, marginBottom: 10 }}>
+                      <Text style={{ color: palette().label1, fontSize: narrow() ? 15 : 13, fontWeight: 600 }}>
+                        插件配置
+                      </Text>
+                      <Text style={{ color: palette().label2, fontSize: 11 }}>
+                        修改后立即持久化并实时生效
+                      </Text>
+                    </View>
+
+                    <View class="flex-col" style={{ gap: 10 }}>
+                      <Each of={current().config_schema} key={(field) => field.key}>
+                        {(field) => {
+                          const rawValue = () =>
+                            current().config[field().key] ?? field().default_value;
+                          return (
+                            <View
+                              class="flex-row items-center justify-between"
+                              style={{
+                                gap: 12,
+                                paddingTop: 8,
+                                paddingBottom: 8,
+                                borderBottomWidth: 0.5,
+                                borderBottomColor: palette().separator,
+                              }}
+                            >
+                              <View class="flex-col" style={{ gap: 2, flex: 1, minWidth: 0 }}>
+                                <Text style={{ color: palette().label1, fontSize: 12, fontWeight: 500 }}>
+                                  {field().label}
+                                </Text>
+                                <Text style={{ color: palette().label2, fontSize: 11 }}>
+                                  {field().description}
+                                </Text>
+                              </View>
+
+                              {/* Boolean 开关 */}
+                              <If when={field().kind === "boolean"}>
+                                {() => {
+                                  const on = () => Boolean(rawValue());
+                                  return (
+                                    <ToggleSwitch
+                                      on={on()}
+                                      disabled={props.busy}
+                                      ariaLabel={field().label}
+                                      onToggle={() =>
+                                        props.onUpdateConfig?.(current().id, field().key, !on())
+                                      }
+                                    />
+                                  );
+                                }}
+                              </If>
+
+                              {/* Number 步进器 */}
+                              <If when={field().kind === "number"}>
+                                {() => {
+                                  const num = () => Number(rawValue() ?? 0);
+                                  const step = () => (field().max && field().max! >= 100 ? 15 : field().max && field().max! >= 30 ? 5 : 1);
+                                  const min = () => field().min ?? 0;
+                                  const max = () => field().max ?? 9999;
+                                  return (
+                                    <View class="flex-row items-center" style={{ gap: 6, flexShrink: 0 }}>
+                                      <View
+                                        role="button"
+                                        accessibilityLabel={`减少${field().label}`}
+                                        onPress={() => {
+                                          if (props.busy) return;
+                                          const next = Math.max(min(), num() - step());
+                                          if (next !== num()) {
+                                            props.onUpdateConfig?.(current().id, field().key, next);
+                                          }
+                                        }}
+                                        class="items-center justify-center"
+                                        style={{
+                                          width: 26,
+                                          height: 26,
+                                          borderRadius: 6,
+                                          backgroundColor: palette().ctlBg,
+                                          boxShadow: palette().ctlShadow,
+                                        }}
+                                      >
+                                        <Text style={{ color: palette().label1, fontSize: 14 }}>−</Text>
+                                      </View>
+                                      <Text
+                                        style={{
+                                          color: palette().label1,
+                                          fontSize: 12,
+                                          fontFamily: MONO_FONT,
+                                          minWidth: 52,
+                                          textAlign: "center",
+                                        }}
+                                      >
+                                        {`${num()}${field().unit ? ` ${field().unit}` : ""}`}
+                                      </Text>
+                                      <View
+                                        role="button"
+                                        accessibilityLabel={`增加${field().label}`}
+                                        onPress={() => {
+                                          if (props.busy) return;
+                                          const next = Math.min(max(), num() + step());
+                                          if (next !== num()) {
+                                            props.onUpdateConfig?.(current().id, field().key, next);
+                                          }
+                                        }}
+                                        class="items-center justify-center"
+                                        style={{
+                                          width: 26,
+                                          height: 26,
+                                          borderRadius: 6,
+                                          backgroundColor: palette().ctlBg,
+                                          boxShadow: palette().ctlShadow,
+                                        }}
+                                      >
+                                        <Text style={{ color: palette().label1, fontSize: 14 }}>＋</Text>
+                                      </View>
+                                    </View>
+                                  );
+                                }}
+                              </If>
+
+                              {/* Select 分段选择 */}
+                              <If when={field().kind === "select"}>
+                                {() => (
+                                  <View class="flex-row items-center" style={{ gap: 4, flexShrink: 0 }}>
+                                    <Each of={field().options ?? []} key={(opt) => opt.value}>
+                                      {(opt) => {
+                                        const selected = () => String(rawValue()) === opt().value;
+                                        return (
+                                          <View
+                                            role="button"
+                                            accessibilityLabel={opt().label}
+                                            onPress={() => {
+                                              if (props.busy || selected()) return;
+                                              props.onUpdateConfig?.(
+                                                current().id,
+                                                field().key,
+                                                opt().value,
+                                              );
+                                            }}
+                                            style={{
+                                              paddingLeft: 9,
+                                              paddingRight: 9,
+                                              paddingTop: 4,
+                                              paddingBottom: 4,
+                                              borderRadius: 7,
+                                              backgroundColor: selected()
+                                                ? palette().accentSoft
+                                                : palette().fill3,
+                                            }}
+                                          >
+                                            <Text
+                                              style={{
+                                                color: selected()
+                                                  ? palette().accent
+                                                  : palette().label2,
+                                                fontSize: 11,
+                                                fontWeight: selected() ? 600 : 400,
+                                              }}
+                                            >
+                                              {opt().label}
+                                            </Text>
+                                          </View>
+                                        );
+                                      }}
+                                    </Each>
+                                  </View>
+                                )}
+                              </If>
+
+                              {/* String 文本输入 */}
+                              <If when={field().kind === "string"}>
+                                {() => {
+                                  const draftKey = () => `${current().id}:${field().key}`;
+                                  const value = () =>
+                                    stringDrafts()[draftKey()] ?? String(rawValue() ?? "");
+                                  return (
+                                    <View class="flex-row items-center" style={{ gap: 6, flexShrink: 0 }}>
+                                      <Input
+                                        value={value()}
+                                        onChange={(e) =>
+                                          stringDrafts.update((m) => ({ ...m, [draftKey()]: e.value }))
+                                        }
+                                        style={{
+                                          width: 140,
+                                          height: 28,
+                                          paddingLeft: 8,
+                                          paddingRight: 8,
+                                          borderRadius: 6,
+                                          backgroundColor: palette().fill2,
+                                          color: palette().label1,
+                                          fontSize: 12,
+                                        }}
+                                      />
+                                      <View
+                                        role="button"
+                                        accessibilityLabel={`保存${field().label}`}
+                                        onPress={() =>
+                                          props.onUpdateConfig?.(current().id, field().key, value())
+                                        }
+                                        class="items-center justify-center"
+                                        style={buttonStyle(false)}
+                                      >
+                                        <Text style={{ color: palette().label1, fontSize: 11 }}>保存</Text>
+                                      </View>
+                                    </View>
+                                  );
+                                }}
+                              </If>
+                            </View>
+                          );
+                        }}
+                      </Each>
+                    </View>
+                  </View>
+                )}
+              </If>
+
+              {/* 卡片 4：能力授权与 Host API 实时鉴权 */}
+              <View style={cardStyle(narrow())}>
+                <View class="flex-row items-center justify-between" style={{ gap: 8, marginBottom: 10 }}>
+                  <View class="flex-col" style={{ gap: 2 }}>
+                    <Text style={{ color: palette().label1, fontSize: narrow() ? 15 : 13, fontWeight: 600 }}>
+                      能力授权与 Host API 鉴权
+                    </Text>
+                    <Text style={{ color: palette().label2, fontSize: 11 }}>
+                      按账号独立管理每项 capability；撤销后立即在 Host API 鉴权检查中生效。
+                    </Text>
+                  </View>
+                  <If when={anyCapGranted()}>
+                    {() => (
+                      <View
+                        role="button"
+                        accessibilityLabel="一键撤销全部授权"
+                        onPress={
+                          props.busy
+                            ? undefined
+                            : () => props.onRevokeAllCapabilities?.(current().id)
+                        }
+                        class="flex-row items-center justify-center"
+                        style={buttonStyle(false, "danger")}
+                      >
+                        <Text style={{ color: palette().danger, fontSize: 11 }}>撤销全部</Text>
+                      </View>
+                    )}
+                  </If>
+                </View>
+
+                <View class="flex-col" style={{ gap: 6, marginBottom: 12 }}>
+                  <Each of={current().capabilities} key={(cap) => cap.id}>
+                    {(cap) => {
+                      const risk = () => riskMeta(cap().risk);
+                      return (
+                        <View
+                          class="flex-row items-center justify-between"
+                          style={{
+                            gap: 10,
+                            paddingLeft: 10,
+                            paddingRight: 10,
+                            paddingTop: 7,
+                            paddingBottom: 7,
+                            borderRadius: 8,
+                            backgroundColor: palette().fill2,
+                          }}
+                        >
+                          <View class="flex-col" style={{ gap: 2, flex: 1, minWidth: 0 }}>
+                            <View class="flex-row items-center" style={{ gap: 6, flexWrap: "wrap" }}>
+                              <Text
+                                style={{
+                                  color: palette().label1,
+                                  fontSize: 12,
+                                  fontFamily: MONO_FONT,
+                                  textDecorationLine: cap().granted ? "none" : "line-through",
+                                  opacity: cap().granted ? 1 : 0.6,
+                                }}
+                              >
+                                {cap().id}
+                              </Text>
+                              <View
+                                style={{
+                                  paddingLeft: 6,
+                                  paddingRight: 6,
+                                  paddingTop: 1,
+                                  paddingBottom: 1,
+                                  borderRadius: 5,
+                                  backgroundColor: risk().bg,
+                                }}
+                              >
+                                <Text style={{ color: risk().fg, fontSize: 10 }}>
+                                  {risk().label}
+                                </Text>
+                              </View>
+                            </View>
+                            <Text style={{ color: palette().label2, fontSize: 11 }}>
+                              {cap().label}
+                            </Text>
+                          </View>
+
+                          <ToggleSwitch
+                            on={cap().granted}
+                            disabled={props.busy}
+                            ariaLabel={`${cap().granted ? "撤销" : "授予"} ${cap().id}`}
+                            onToggle={() =>
+                              props.onToggleCapability?.(current().id, cap().id, !cap().granted)
+                            }
+                          />
+                        </View>
+                      );
+                    }}
+                  </Each>
+                </View>
+
+                {/* Host API 实时探测区 */}
+                <Text style={{ color: palette().label3, fontSize: 11, marginBottom: 6 }}>
+                  Host API 实时鉴权探测（点击向服务端 GrantTable 发起一次真实鉴权）
+                </Text>
+                <View class="flex-row" style={{ flexWrap: "wrap", gap: 6 }}>
+                  <Each of={apis()} key={(api) => api.name}>
+                    {(api) => (
+                      <View
+                        role="button"
+                        accessibilityLabel={`探测 ${api().name}`}
+                        onPress={() => props.onHostApiTest?.(current().id, api().name)}
+                        class="flex-row items-center"
+                        style={buttonStyle(false)}
+                        hoverStyle={{ backgroundColor: palette().fill2 }}
+                      >
+                        <View
+                          style={{
+                            width: 6,
+                            height: 6,
+                            borderRadius: 3,
+                            backgroundColor: api().authorized ? palette().success : palette().danger,
+                          }}
+                        />
+                        <Text style={{ color: palette().label1, fontSize: 11, fontFamily: MONO_FONT }}>
+                          {api().name}
+                        </Text>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+
+                <If when={props.hostApiLog}>
+                  {(log) => (
+                    <View
+                      style={{
+                        marginTop: 8,
+                        paddingLeft: 10,
+                        paddingRight: 10,
+                        paddingTop: 8,
+                        paddingBottom: 8,
+                        borderRadius: 8,
+                        backgroundColor: palette().fill3,
+                      }}
+                    >
+                      <View class="flex-col" style={{ gap: 2 }}>
+                        <Each of={log().split("\n")}>
+                          {(line) => (
+                            <Text style={{ color: palette().label1, fontSize: 11, fontFamily: MONO_FONT }}>
+                              {line()}
+                            </Text>
+                          )}
+                        </Each>
+                      </View>
+                    </View>
                   )}
-                </Each>
+                </If>
+              </View>
+
+              {/* 卡片 5：产出统计与清单元信息 */}
+              <View style={cardStyle(narrow())}>
+                <Text style={{ color: palette().label1, fontSize: narrow() ? 15 : 13, fontWeight: 600, marginBottom: 8 }}>
+                  数据产出与清单元信息
+                </Text>
+
+                <If when={props.usage.length > 0}>
+                  {() => (
+                    <View class="flex-col" style={{ gap: 5, marginBottom: 10 }}>
+                      <Text style={{ color: palette().label3, fontSize: 11 }}>日程产出统计</Text>
+                      <Each of={props.usage} key={(row) => row.label}>
+                        {(row) => (
+                          <View class="flex-row" style={{ gap: 10 }}>
+                            <Text style={{ color: palette().label3, fontSize: 12, width: 76 }}>
+                              {row().label}
+                            </Text>
+                            <Text style={{ color: palette().label1, fontSize: 12, flex: 1 }}>
+                              {row().value}
+                            </Text>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                  )}
+                </If>
+
+                <View class="flex-col" style={{ gap: 4 }}>
+                  <View class="flex-row" style={{ gap: 10 }}>
+                    <Text style={{ color: palette().label3, fontSize: 11, width: 76 }}>支持平台</Text>
+                    <Text style={{ color: palette().label2, fontSize: 11, fontFamily: MONO_FONT, flex: 1 }}>
+                      {current().platforms.join(" · ")}
+                    </Text>
+                  </View>
+                  <View class="flex-row" style={{ gap: 10 }}>
+                    <Text style={{ color: palette().label3, fontSize: 11, width: 76 }}>入口模块</Text>
+                    <Text style={{ color: palette().label2, fontSize: 11, fontFamily: MONO_FONT, flex: 1 }}>
+                      {current().entry}
+                    </Text>
+                  </View>
+                  <View class="flex-row" style={{ gap: 10 }}>
+                    <Text style={{ color: palette().label3, fontSize: 11, width: 76 }}>同步流</Text>
+                    <Text style={{ color: palette().label2, fontSize: 11, fontFamily: MONO_FONT, flex: 1 }}>
+                      {current().sync_streams.length > 0 ? current().sync_streams.join(", ") : "无"}
+                    </Text>
+                  </View>
+                  <If when={props.configPath}>
+                    {(cfgPath) => (
+                      <View class="flex-row" style={{ gap: 10 }}>
+                        <Text style={{ color: palette().label3, fontSize: 11, width: 76 }}>落盘位置</Text>
+                        <Text style={{ color: palette().label2, fontSize: 11, fontFamily: MONO_FONT, flex: 1 }}>
+                          {cfgPath()}
+                        </Text>
+                      </View>
+                    )}
+                  </If>
+                </View>
               </View>
             </View>
-          </View>
-        )}
+          );
+        }}
       </If>
 
-      <If when={props.footnote}>
-        {(footnote) => (
-          <Text
-            // 原型里这是段落元素，保留 UA 默认的 1em（11px）上下外边距
-            style={{
-              color: palette().label2,
-              fontSize: 11,
-              marginTop: 11,
-              marginBottom: 11,
-            }}
-          >
-            {footnote()}
-          </Text>
-        )}
-      </If>
+      <Text style={{ color: palette().label2, fontSize: 11, marginTop: 4, marginBottom: 8 }}>
+        {props.hostConnected
+          ? "插件状态、能力授权与配置均已实时同步到服务端并按账号隔离落盘。"
+          : "当前未连接服务端，插件管理运行在本地演示模式（重连宿主后自动加载服务端配置）。"}
+      </Text>
     </View>
   );
 }

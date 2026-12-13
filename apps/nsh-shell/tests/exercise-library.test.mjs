@@ -102,12 +102,21 @@ test("按 id 取动作", () => {
   assert.equal(libraryEntry("没有这个 id"), undefined);
 });
 
-test("媒体地址：相对路径换成 asset:，空路径给 null", () => {
-  assert.equal(exerciseMediaUrl("videos/0001-2gPfomN.gif"), "asset:/assets/exercises/videos/0001-2gPfomN.gif");
-  assert.equal(exerciseMediaUrl("/images/x.jpg"), "asset:/assets/exercises/images/x.jpg");
+test("媒体地址：默认走远程按需（数据集 raw），空路径给 null", () => {
+  assert.equal(
+    exerciseMediaUrl("videos/0001-2gPfomN.gif"),
+    "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0001-2gPfomN.gif",
+  );
+  assert.equal(
+    exerciseMediaUrl("/images/x.jpg"),
+    "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/images/x.jpg",
+  );
   assert.equal(exerciseMediaUrl("   "), null);
   assert.equal(exerciseGifUrl({ gif: "" }), null);
-  assert.equal(exerciseImageUrl({ image: "images/a.jpg" }), "asset:/assets/exercises/images/a.jpg");
+  assert.equal(
+    exerciseImageUrl({ image: "images/a.jpg" }),
+    "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/images/a.jpg",
+  );
 });
 
 test("动作库里每条都带媒体路径（文件本身不在仓库里）", () => {

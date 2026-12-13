@@ -4,7 +4,7 @@
 import { Scroll, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "./Icon";
-import { METRICS, palette, sourceColor } from "../theme";
+import { METRICS, glassBlur, palette, sourceColor } from "../theme";
 import type { ListRowView, ListView } from "../view";
 
 export interface ListPaneProps {
@@ -28,7 +28,7 @@ export interface ListPaneProps {
   readonly narrowBottomInset?: number;
 }
 
-const GLASS_BLUR = "saturate(180%) blur(24px)";
+const GLASS_BLUR = glassBlur(24);
 
 function badgeTone(row: ListRowView, label: string, fallback: string): string {
   const tone = row.badges?.find((badge) => badge.label === label)?.tone;
@@ -254,7 +254,7 @@ export function ListPane(props: ListPaneProps) {
                   gap: 8,
                   paddingLeft: 16,
                   paddingRight: 16,
-                  paddingTop: 104,
+                  paddingTop: METRICS.narrowHeadH,
                   paddingBottom: props.narrowBottomInset ?? 96,
                 }
               : { gap: 2, paddingLeft: 8, paddingRight: 8, paddingBottom: 12 }

@@ -195,6 +195,13 @@ pub(crate) fn plan_todos(
             related_item_id: None,
             // 待办不是训练记录。
             workout: None,
+            // v2 的待办没有位置 / 附件 / 打卡：留空，界面按「没有」处理。
+            location: None,
+            attachments: Vec::new(),
+            check_in: None,
+            detail: None,
+            // 待办的业务字段归待办插件；备注与打卡仍归用户。
+            sync_mode: None,
             // 本地投影不是服务端权威结果，revision 从 0 起。
             revision: 0,
         });
@@ -297,6 +304,11 @@ pub(crate) fn plan_focus_blocks(
             related_item_id: linked_todo,
             // 专注块不是训练记录。
             workout: None,
+            location: None,
+            attachments: Vec::new(),
+            check_in: None,
+            detail: None,
+            sync_mode: None,
             revision: 0,
         });
     }

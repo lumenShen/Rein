@@ -233,6 +233,28 @@ impl SmartPlanKind {
     }
 }
 
+/// 智能排程为什么排不出来。
+///
+/// 与「时间太短」区分开：时间太短只是这一轮塞不下一颗，换个数就能排；`PastNightCutoff`
+/// 是**规则性拒绝**——智能排程不排到夜里，用户要么现在收工，要么自己用「到点」选一个时间。
+/// 两者在界面上是完全不同的两句话，所以不能合成一个 `plan: None`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SmartPlanBlock {
+    /// 会越过夜间终点（或现在已经过了终点）。
+    PastNightCutoff,
+}
+
+impl SmartPlanBlock {
+    /// 稳定的字符串标识。
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::PastNightCutoff => "past_night_cutoff",
+        }
+    }
+}
+
 /// 智能排程的完整结果。
 ///
 /// 除了计划本身，还带上「为什么这么排」的素材：命中的条目、被同时覆盖的条目、下一个条目、
@@ -254,6 +276,10 @@ pub struct SmartPlan {
     pub available_ms: i64,
     /// 目标截止时刻（兜底 / 无计划为 `None`）。
     pub deadline: Option<Timestamp>,
+    /// 生效的夜间终点（本地 22:00 换算成 UTC 后由调用方传入）；`None` = 不限。
+    pub cutoff: Option<Timestamp>,
+    /// 规则性拒绝的原因；`None` 表示「不是被规则挡住的」。
+    pub blocked: Option<SmartPlanBlock>,
 }
 
 /// 有效短休：配置值抬到至少 [`MIN_BREAK_MS`]。
@@ -438,6 +464,17 @@ pub fn plan_count(
 
 /// 智能：读今天的日程，按「正在做什么 / 接下来做什么 / 什么都没安排」三选一排。
 ///
+/// `cutoff` 是**夜间终点**（调用方把本地 22:00 换算成 UTC 毫秒传进来，`None` = 不限）。
+/// 智能排程不排到夜里：计划终点永远不晚于它。理由不是技术性的——排到凌晨的计划一定
+/// 会被放弃，而「排了但没做」比「没排」更伤，用户会以为自己在偷懒。
+///
+/// 三条规则（与产品口径一致）：
+/// 1. 进行中的条目若结束时刻晚于 `cutoff` → **规则性拒绝**（[`SmartPlanBlock`]），
+///    因为要按它排就必然越过夜间终点；
+/// 2. 只把 `cutoff` 之前的条目当作「下一个安排」；次日的条目**不参与**（否则会把终点
+///    推到第二天早上，这正是「排到凌晨」的来源）；
+/// 3. 今天没有后续安排 → 以 `cutoff` 为终点排；若距现在不足一颗末颗 → 同样是规则性拒绝。
+///
 /// - 有进行中的条目 → 按**最晚结束**的那条排到它结束；并列的条目如实放进 `covered`；
 /// - 没有进行中但有下一个 → 排到「下一个开始 − 缓冲」；
 /// - 都没有 → 4 颗标准番茄兜底，不设 deadline。
@@ -450,8 +487,11 @@ pub fn resolve_smart_plan(
     config: &TimerConfig,
     cycles_done: u16,
     buffer_ms: i64,
+    cutoff: Option<Timestamp>,
 ) -> SmartPlan {
     let buffer = buffer_ms.max(0);
+    // 夜间终点：`None` 表示不限（老调用方 / 没有作息约束的场景）。
+    let limit_ms = cutoff.map_or(i64::MAX, Timestamp::as_millis);
 
     let mut covered: Vec<PlanWindow> = windows
         .iter()
@@ -470,11 +510,20 @@ pub fn resolve_smart_plan(
     if let Some(chosen) = covered.first() {
         let deadline = chosen.end_at;
         let available_ms = deadline.as_millis().saturating_sub(now.as_millis());
-        let rounds = schedule_rounds(available_ms, config, cycles_done);
-        let mut plan = build_plan(rounds, PlanSource::Smart, now, config, Some(deadline));
-        if let Some(plan) = plan.as_mut() {
-            plan.linked_item_id = Some(chosen.item_id);
-        }
+        // 正在做的事要到 `cutoff` 之后才结束：按它排就必然排进夜里。
+        // 这里**不**偷偷截断到 22:00——那会排出一份「做到一半被打断」的计划，
+        // 还不如直接说「今天智能不排了，你自己选时间」。
+        let blocked = (deadline.as_millis() > limit_ms).then_some(SmartPlanBlock::PastNightCutoff);
+        let plan = if blocked.is_some() {
+            None
+        } else {
+            let rounds = schedule_rounds(available_ms, config, cycles_done);
+            let mut plan = build_plan(rounds, PlanSource::Smart, now, config, Some(deadline));
+            if let Some(plan) = plan.as_mut() {
+                plan.linked_item_id = Some(chosen.item_id);
+            }
+            plan
+        };
         return SmartPlan {
             plan,
             kind: SmartPlanKind::Ongoing,
@@ -484,12 +533,16 @@ pub fn resolve_smart_plan(
             buffer_ms: buffer,
             available_ms,
             deadline: Some(deadline),
+            cutoff,
+            blocked,
         };
     }
 
+    // 次日的条目不参与：把它当「下一个安排」会把计划终点推到第二天早上（「排到凌晨」
+    // 就是这么来的）。夜间终点之后的条目同样不参与——智能排程不排过 22:00。
     let next = windows
         .iter()
-        .filter(|window| window.start_at > now)
+        .filter(|window| window.start_at > now && window.start_at.as_millis() < limit_ms)
         .min_by(|left, right| {
             left.start_at
                 .cmp(&right.start_at)
@@ -510,10 +563,47 @@ pub fn resolve_smart_plan(
             buffer_ms: buffer,
             available_ms,
             deadline: Some(deadline),
+            cutoff,
+            blocked: None,
         };
     }
 
-    // 今天没有后续安排：4 颗兜底（不设 deadline，结束时间按 4 颗算）。
+    // 今天在夜间终点之前没有别的安排了：以终点为 deadline 排能塞下的番茄。
+    if let Some(cut) = cutoff {
+        let available_ms = cut.as_millis().saturating_sub(now.as_millis());
+        // 距终点不足一颗末颗（含「已经过了终点」）：规则性拒绝。
+        // 这时排一颗 5 分钟的番茄只会把计划排在 22:00 之后，正是要避免的事。
+        if available_ms < MIN_LAST_FOCUS_MS {
+            return SmartPlan {
+                plan: None,
+                kind: SmartPlanKind::Fallback,
+                chosen: None,
+                covered: Vec::new(),
+                next: None,
+                buffer_ms: buffer,
+                available_ms: available_ms.max(0),
+                deadline: Some(cut),
+                cutoff,
+                blocked: Some(SmartPlanBlock::PastNightCutoff),
+            };
+        }
+        let rounds = schedule_rounds(available_ms, config, cycles_done);
+        let plan = build_plan(rounds, PlanSource::Smart, now, config, Some(cut));
+        return SmartPlan {
+            plan,
+            kind: SmartPlanKind::Fallback,
+            chosen: None,
+            covered: Vec::new(),
+            next: None,
+            buffer_ms: buffer,
+            available_ms,
+            deadline: Some(cut),
+            cutoff,
+            blocked: None,
+        };
+    }
+
+    // 没有夜间约束（老调用方）：维持原来的 4 颗兜底。
     let mut plan = plan_count(now, FALLBACK_ROUNDS, config, cycles_done);
     if let Some(plan) = plan.as_mut() {
         plan.source = PlanSource::Smart;
@@ -529,6 +619,8 @@ pub fn resolve_smart_plan(
         buffer_ms: buffer,
         available_ms,
         deadline: None,
+        cutoff: None,
+        blocked: None,
     }
 }
 
@@ -791,6 +883,7 @@ mod tests {
             &cfg(),
             0,
             DEFAULT_SMART_BUFFER_MS,
+            None,
         );
         assert_eq!(plan.kind, SmartPlanKind::Ongoing);
         assert_eq!(
@@ -808,7 +901,14 @@ mod tests {
     #[test]
     fn smart_plan_uses_the_gap_before_the_next_item() {
         let next = window("下一节", 70, 45);
-        let plan = resolve_smart_plan(now(), std::slice::from_ref(&next), &cfg(), 0, minutes(20));
+        let plan = resolve_smart_plan(
+            now(),
+            std::slice::from_ref(&next),
+            &cfg(),
+            0,
+            minutes(20),
+            None,
+        );
         assert_eq!(plan.kind, SmartPlanKind::Gap);
         assert_eq!(plan.next.as_ref().map(|w| w.title.as_str()), Some("下一节"));
         // 缓冲 20 分钟 → 截止在 +50 分钟。
@@ -820,7 +920,7 @@ mod tests {
 
     #[test]
     fn smart_plan_falls_back_to_four_rounds() {
-        let plan = resolve_smart_plan(now(), &[], &cfg(), 0, DEFAULT_SMART_BUFFER_MS);
+        let plan = resolve_smart_plan(now(), &[], &cfg(), 0, DEFAULT_SMART_BUFFER_MS, None);
         assert_eq!(plan.kind, SmartPlanKind::Fallback);
         assert!(plan.deadline.is_none());
         let plan = plan.plan.expect("兜底必有计划");
@@ -833,15 +933,117 @@ mod tests {
     fn smart_plan_reports_none_when_the_gap_is_too_short() {
         // 下一个日程 15 分钟后开始，缓冲 10 分钟 → 只剩 5 分钟。
         let next = window("马上要开会", 15, 30);
-        let plan = resolve_smart_plan(now(), &[next], &cfg(), 0, minutes(10));
+        let plan = resolve_smart_plan(now(), &[next], &cfg(), 0, minutes(10), None);
         assert_eq!(plan.kind, SmartPlanKind::Gap);
         assert!(plan.plan.is_none());
         assert_eq!(plan.available_ms, minutes(5));
     }
 
+    /// 相对 `now` 的分钟数 → 时间戳。
+    fn at(minute_offset: i64) -> Timestamp {
+        Timestamp::from_millis(now().as_millis() + minutes(minute_offset))
+    }
+
+    #[test]
+    fn next_day_items_do_not_push_the_plan_past_the_night_cutoff() {
+        // 复现的 bug：下午打开番茄钟，日程里下一个安排是**第二天早上 8 点**，
+        // 于是计划一路排到第二天 08:05、共 49 颗。智能排程不该这样安排作息。
+        let tomorrow = PlanWindow {
+            item_id: EntityId::new(),
+            title: "明天的课".to_owned(),
+            start_at: at(17 * 60), // 次日 08:00（now 之后 17 小时）
+            end_at: at(17 * 60 + 90),
+        };
+        let cutoff = at(7 * 60 + 8); // 今晚 22:00
+
+        let plan = resolve_smart_plan(
+            now(),
+            std::slice::from_ref(&tomorrow),
+            &cfg(),
+            0,
+            DEFAULT_SMART_BUFFER_MS,
+            Some(cutoff),
+        );
+        assert_eq!(plan.kind, SmartPlanKind::Fallback, "次日的安排不参与排程");
+        assert!(plan.next.is_none(), "次日条目不该被当成「接下来」");
+        assert!(plan.blocked.is_none());
+        let plan = plan.plan.expect("到 22:00 还有 7 小时，必然排得出来");
+        assert_eq!(plan.deadline, Some(cutoff), "终点就是夜间终点");
+        assert_eq!(plan.source, PlanSource::Smart);
+        // 7 小时 8 分：25+5 ... 排下来 14 颗左右，绝不再是 49 颗。
+        assert!(plan.rounds.len() <= 15, "实际 {} 颗", plan.rounds.len());
+        assert!(plan.ends_at <= cutoff, "计划结束不得晚于夜间终点");
+    }
+
+    #[test]
+    fn ongoing_item_running_past_the_cutoff_is_blocked() {
+        // 正在做的事要到 23:30：按它排必然进夜里，规则性拒绝。
+        let late = PlanWindow {
+            item_id: EntityId::new(),
+            title: "加班的会".to_owned(),
+            start_at: at(-120),
+            end_at: at(9 * 60 + 30),
+        };
+        let plan = resolve_smart_plan(
+            now(),
+            std::slice::from_ref(&late),
+            &cfg(),
+            0,
+            DEFAULT_SMART_BUFFER_MS,
+            Some(at(7 * 60 + 8)),
+        );
+        assert_eq!(plan.kind, SmartPlanKind::Ongoing);
+        assert_eq!(plan.blocked, Some(SmartPlanBlock::PastNightCutoff));
+        assert!(
+            plan.plan.is_none(),
+            "越界时必须不给计划，而不是截断到 22:00"
+        );
+    }
+
+    #[test]
+    fn cutoff_too_close_is_blocked() {
+        // 21:55：距 22:00 只剩 5 分钟，不足一颗末颗。
+        let plan = resolve_smart_plan(now(), &[], &cfg(), 0, 0, Some(at(5)));
+        assert_eq!(plan.blocked, Some(SmartPlanBlock::PastNightCutoff));
+        assert!(plan.plan.is_none());
+
+        // 已经过了 22:00：同样拒绝（可用时长为负，夹到 0）。
+        let plan = resolve_smart_plan(now(), &[], &cfg(), 0, 0, Some(at(-30)));
+        assert_eq!(plan.blocked, Some(SmartPlanBlock::PastNightCutoff));
+        assert_eq!(plan.available_ms, 0);
+    }
+
+    #[test]
+    fn today_items_before_the_cutoff_still_win() {
+        // 今天 20:00 有个安排：仍然按它排（缓冲 20 分钟 → 到 19:40 收手）。
+        let evening = PlanWindow {
+            item_id: EntityId::new(),
+            title: "晚间复盘".to_owned(),
+            start_at: at(5 * 60 + 8),
+            end_at: at(6 * 60 + 8),
+        };
+        let cutoff = at(7 * 60 + 8);
+        let plan = resolve_smart_plan(
+            now(),
+            std::slice::from_ref(&evening),
+            &cfg(),
+            0,
+            minutes(20),
+            Some(cutoff),
+        );
+        assert_eq!(plan.kind, SmartPlanKind::Gap);
+        assert_eq!(
+            plan.next.as_ref().map(|w| w.title.as_str()),
+            Some("晚间复盘")
+        );
+        assert!(plan.blocked.is_none());
+        assert!(plan.deadline.expect("有空档就有截止") < cutoff);
+        assert_eq!(plan.cutoff, Some(cutoff));
+    }
+
     #[test]
     fn cancelled_and_all_day_items_do_not_occupy_time() {
-        let plan = resolve_smart_plan(now(), &[], &cfg(), 0, 0);
+        let plan = resolve_smart_plan(now(), &[], &cfg(), 0, 0, None);
         assert_eq!(plan.kind, SmartPlanKind::Fallback);
         // 直接构造一条全天条目验证投影层不吞时间，而 `PlanWindow` 不产出。
         assert!(

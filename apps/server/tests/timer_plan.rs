@@ -445,3 +445,114 @@ async fn cancelled_items_are_ignored() {
     let body = plan_ok(&state, account, "mode=smart").await;
     assert_eq!(body["kind"], "fallback", "取消的条目不占用时间: {body}");
 }
+
+/// 11) 夜间终点：次日的安排不再把计划推到第二天凌晨。
+///
+/// 这是线上真实出现过的问题：下午打开番茄钟，日程里下一个安排是第二天早上 8 点的课，
+/// 于是智能排程一路排到第二天 08:05、共 49 颗。智能排程不该这样安排作息。
+#[tokio::test]
+async fn next_day_item_does_not_extend_the_plan_past_the_cutoff() {
+    let state = shared_state();
+    let account = AccountId::new();
+    // 第二天早上 8 点的一节课（相对现在 +17 小时）。
+    add_item(&state, account, "明天的课", 17 * 60, 90).await;
+
+    // 夜间终点 = 现在 + 7 小时（相当于「今天 22:00」）。
+    let cutoff = now_ms() + 7 * 60 * MINUTE_MS;
+    let body = plan_ok(&state, account, &format!("mode=smart&cutoff_ms={cutoff}")).await;
+
+    assert_eq!(body["kind"], "fallback", "次日的安排不参与排程: {body}");
+    assert_eq!(
+        body["next"],
+        Value::Null,
+        "次日条目不该成为「接下来」: {body}"
+    );
+    assert_eq!(body["blocked"], Value::Null, "{body}");
+    assert_eq!(
+        body["deadline_ms"].as_i64(),
+        Some(cutoff),
+        "终点即夜间终点: {body}"
+    );
+
+    let rounds = body["plan"]["rounds"].as_array().expect("rounds");
+    assert!(
+        rounds.len() <= 15,
+        "7 小时最多排 15 颗，实际 {}: {body}",
+        rounds.len()
+    );
+    assert!(
+        body["plan"]["ends_at_ms"].as_i64().unwrap() <= cutoff,
+        "计划不得晚于夜间终点: {body}"
+    );
+}
+
+/// 12) 正在做的事要到夜里才结束：规则性拒绝，不偷偷截断到 22:00。
+#[tokio::test]
+async fn ongoing_item_running_past_the_cutoff_is_blocked() {
+    let state = shared_state();
+    let account = AccountId::new();
+    // 两小时前开始、还要 12 小时才结束。
+    add_item(&state, account, "加班的会", -120, 14 * 60).await;
+
+    let cutoff = now_ms() + 7 * 60 * MINUTE_MS;
+    let body = plan_ok(&state, account, &format!("mode=smart&cutoff_ms={cutoff}")).await;
+
+    assert_eq!(body["kind"], "ongoing", "{body}");
+    assert_eq!(body["blocked"], "past_night_cutoff", "{body}");
+    assert_eq!(
+        body["plan"],
+        Value::Null,
+        "越界时必须不给计划，而不是排一份做到一半被打断的计划: {body}"
+    );
+}
+
+/// 13) 已经过了夜间终点：同样拒绝（今天智能不排了）。
+#[tokio::test]
+async fn cutoff_in_the_past_is_blocked() {
+    let state = shared_state();
+    let account = AccountId::new();
+    let cutoff = now_ms() - 60 * MINUTE_MS;
+    let body = plan_ok(&state, account, &format!("mode=smart&cutoff_ms={cutoff}")).await;
+
+    assert_eq!(body["blocked"], "past_night_cutoff", "{body}");
+    assert_eq!(body["plan"], Value::Null, "{body}");
+    assert_eq!(body["available_ms"], 0, "可用时长夹到 0: {body}");
+}
+
+/// 14) 到点 / 按颗数不受夜间终点影响：用户自己选的时间就是他的选择。
+#[tokio::test]
+async fn explicit_modes_ignore_the_cutoff() {
+    let state = shared_state();
+    let account = AccountId::new();
+    let cutoff = now_ms() + 60 * MINUTE_MS;
+    let deadline = now_ms() + 3 * 60 * MINUTE_MS;
+
+    let body = plan_ok(
+        &state,
+        account,
+        &format!("mode=until&until={deadline}&cutoff_ms={cutoff}"),
+    )
+    .await;
+    assert_eq!(
+        body["blocked"],
+        Value::Null,
+        "自选时间不该被夜间终点挡住: {body}"
+    );
+    assert!(
+        body["plan"]["rounds"].as_array().unwrap().len() >= 5,
+        "{body}"
+    );
+
+    let body = plan_ok(
+        &state,
+        account,
+        &format!("mode=count&count=6&cutoff_ms={cutoff}"),
+    )
+    .await;
+    assert_eq!(body["blocked"], Value::Null, "{body}");
+    assert_eq!(
+        body["plan"]["rounds"].as_array().unwrap().len(),
+        6,
+        "{body}"
+    );
+}

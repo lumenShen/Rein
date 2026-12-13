@@ -147,6 +147,7 @@ impl EventStore for SqliteStore {
             rein_protocol::event::AGENDA_ITEM_UPSERTED
                 | rein_protocol::event::AGENDA_ITEM_DELETED
                 | rein_protocol::event::MESSAGE_CREATED
+                | rein_protocol::event::MESSAGE_COMMITTED
                 | rein_protocol::event::TIMER_CHANGED
                 | rein_protocol::event::RUN_STARTED
                 | rein_protocol::event::RUN_DELTA
@@ -188,6 +189,11 @@ impl EventStore for SqliteStore {
                 // 消息行与会话行必须在同一事务里写：只写消息会让 B 的会话列表里
                 // 看不到这个会话（详见 `apply_message_created` 的文档）。
                 apply_message_created(&tx, account_id, stream_id, seq, &envelope.payload)?;
+            }
+            rein_protocol::event::MESSAGE_COMMITTED => {
+                // 只更新结构化内容，不新建消息行：行必须已由 `message.created` 写入，
+                // 凭空插入会造出一条没有 seq 的消息，打乱分页与未确认语义。
+                apply_message_committed(&tx, account_id, stream_id, &envelope.payload)?;
             }
             rein_protocol::event::TIMER_CHANGED => {
                 apply_timer_changed(&tx, account_id, stream_id, &envelope.payload)?;

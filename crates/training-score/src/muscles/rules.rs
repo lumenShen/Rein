@@ -220,7 +220,8 @@ pub(crate) const RULES: &[ActivationRule] = &[
         ]),
     },
     ActivationRule {
-        patterns: &["肩推", "推举", "平举", "阿诺德"],
+        // 「推肩」是 v2 最常见的写法（器械推肩 / 哑铃推肩），必须能命中。
+        patterns: &["肩推", "推肩", "推举", "平举", "阿诺德"],
         act: Some(&[
             (MuscleKey::DeltAnt, Level::Primary),
             (MuscleKey::DeltLat, Level::Assist),

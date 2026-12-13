@@ -5,6 +5,7 @@
 // 所以它们必须能被一眼定位——`grep DEMO_ src/demo/fixtures.ts` 就是全部。
 
 import type { DemoItem, DemoPlugin, DemoPreset, DemoSetting } from "./types";
+import type { RunSummary } from "../lib/run";
 import type { ShellPane } from "../view";
 import type { ShellNavItem } from "../nav";
 
@@ -41,6 +42,43 @@ function mk(
  * 造一条固定时段（不依赖今天的日期）的演示日程。
  * `mk` 用相对天偏移、`repeat` 用绝对分钟，两者分工不同，所以都在 fixtures 里。
  */
+/** 演示跑步：只用于「运动」入口与统计分流，不是真实记录。 */
+const DEMO_RUN: RunSummary = {
+  distanceM: 5_000,
+  durationS: 1_800,
+  movingS: 1_770,
+  pausedS: 30,
+  autoPausedS: 0,
+  autoPauseCount: 0,
+  avgPaceSPerKm: 354,
+  bestPaceSPerKm: 342,
+  elevationGainM: 24,
+  elevationLossM: 24,
+  kcal: 320,
+  kcalSource: "acsm",
+  splits: [
+    { index: 1, distanceM: 1_000, durationS: 354, paceSPerKm: 354, ascentM: 5, suspect: false },
+    { index: 2, distanceM: 1_000, durationS: 350, paceSPerKm: 350, ascentM: 4, suspect: false },
+    { index: 3, distanceM: 1_000, durationS: 356, paceSPerKm: 356, ascentM: 6, suspect: false },
+    { index: 4, distanceM: 1_000, durationS: 352, paceSPerKm: 352, ascentM: 5, suspect: false },
+    { index: 5, distanceM: 1_000, durationS: 358, paceSPerKm: 358, ascentM: 4, suspect: false },
+  ],
+  gaps: { count: 0, seconds: 0, meters: 0 },
+  track: {
+    id: "trk_demo_long_run",
+    points: 1_771,
+    encoding: "v1",
+    distanceM: 5_000,
+    synced: false,
+  },
+  goal: { kind: "open" },
+  goalAchieved: null,
+  source: "gps",
+  algorithm: "rein_run_v1",
+  startedAtMs: 1_700_000_000_000,
+  endedAtMs: 1_700_001_800_000,
+};
+
 function repeat(
   id: string,
   title: string,
@@ -67,9 +105,9 @@ export const NAV_GROUPS: readonly { readonly title: string; readonly items: read
     title: "工作区",
     items: [
       { id: "agenda", label: "日程", shortLabel: "日程", icon: "calendar" },
-      // v2 有独立的健身 / 营养入口。迁过来之后这些记录只以带来源标签的
+      // v2 有独立的运动 / 营养入口。迁过来之后这些记录只以带来源标签的
       // 日程条目存在，用户找不到它们——入口必须单独存在。
-      { id: "fitness", label: "健身", shortLabel: "健身", icon: "dumbbell" },
+      { id: "fitness", label: "运动", shortLabel: "运动", icon: "dumbbell" },
       { id: "nutrition", label: "营养", shortLabel: "营养", icon: "bowl" },
       { id: "ai", label: "AI", shortLabel: "AI", icon: "chat" },
       { id: "timer", label: "番茄钟", shortLabel: "番茄", icon: "timer" },
@@ -96,12 +134,15 @@ export const DEMO_ITEMS: readonly DemoItem[] = [
     allDay: true,
     need: 1,
     quadrant: 4,
+    // 习惯类条目才有打卡：演示数据里今天已经打过一次。
+    checkIn: { done: 1, need: 1, lastAtMs: Date.now() - 3 * 3_600_000 },
   }),
   repeat("habit-water", "喝水 8 杯", "rein.nutrition", 0, 1440, {
     daily: true,
     allDay: true,
     need: 1,
     quadrant: 4,
+    checkIn: { done: 3, need: 8 },
   }),
 
   /* 固定课程：周一 / 三 / 五与周二 / 四。 */
@@ -110,17 +151,48 @@ export const DEMO_ITEMS: readonly DemoItem[] = [
     kind: "occurrence",
     quadrant: 1,
     route: "/timetable/course/42",
+    // 位置与重复都按真实课表填：详情面板要能直接看出「去哪、上到第几周」。
+    location: "三教 304",
+    recurrence: { interval_weeks: 1, weekdays: [1, 3, 5], until: null },
+    entityId: "course-42",
+    seriesId: "timetable:42",
+    revision: 4,
+    attachments: [
+      {
+        id: "handout",
+        name: "第 3 周讲义.pdf",
+        uri: "https://example.com/ds-3.pdf",
+        mime: "application/pdf",
+        sizeBytes: 1_258_291,
+      },
+    ],
+    detail: {
+      summary: "第 3 周 · 周三 08:30–10:00",
+      fields: [
+        { key: "teacher", label: "教师", value: "王老师" },
+        { key: "credit", label: "学分", value: "4.0" },
+      ],
+      links: [{ label: "在课表里打开", route: "/timetable/course/42" }],
+    },
   }),
   repeat("english-speaking", "英语口语", "rein.timetable", 600, 660, {
     dows: [2, 4],
     kind: "occurrence",
     quadrant: 1,
     route: "/timetable/course/17",
+    location: "外语楼 212",
+    recurrence: { interval_weeks: 2, weekdays: [2, 4], until: null },
+    entityId: "course-17",
+    seriesId: "timetable:17",
   }),
   repeat("operating-system", "操作系统 · 单周", "rein.timetable", 840, 930, {
     dows: [1, 3],
     kind: "occurrence",
     quadrant: 1,
+    location: "三教 501",
+    recurrence: { interval_weeks: 2, weekdays: [1, 3], until: null },
+    entityId: "course-31",
+    seriesId: "timetable:31",
   }),
   repeat("network", "计算机网络", "rein.timetable", 840, 900, {
     dows: [5],
@@ -138,7 +210,7 @@ export const DEMO_ITEMS: readonly DemoItem[] = [
     conflict: true,
     quadrant: 2,
   }),
-  repeat("gym-lower", "健身：下肢训练", "rein.fitness", 960, 1020, {
+  repeat("gym-lower", "运动：下肢训练", "rein.fitness", 960, 1020, {
     dows: [1],
     status: "proposed",
     quadrant: 2,
@@ -147,6 +219,8 @@ export const DEMO_ITEMS: readonly DemoItem[] = [
   repeat("long-run", "长跑 5km", "rein.fitness", 1140, 1200, {
     dows: [2, 4],
     quadrant: 2,
+    run: DEMO_RUN,
+    hasRun: true,
   }),
 
   /* 每日提醒。 */
@@ -189,9 +263,10 @@ export const DEMO_PRESETS: readonly DemoPreset[] = [
 export const MODE_LABEL: Record<string, string> = { focus: "专注", short_break: "短休息", long_break: "长休息" };
 
 export const DEMO_SETTINGS: readonly DemoSetting[] = [
-  { id: "account", label: "账号与设备", icon: "user", note: "一条连接只绑定一个账号 + 一台设备" },
+  { id: "account", label: "我的与账号", icon: "user", note: "身份信息、已登录设备与撤销管理" },
+  { id: "server", label: "服务器连接", icon: "link", note: "切换本机或个人服务器、探测与认证" },
   { id: "sync", label: "同步状态", icon: "sync", note: "每流独立 seq / cursor" },
-  { id: "data", label: "数据与安全", icon: "lock", note: "导出可用" },
+  { id: "data", label: "数据与安全", icon: "lock", note: "隐私边界、导出与清理" },
   { id: "appearance", label: "外观与窗口", icon: "palette", note: "主题与窗口控件平台" },
 ];
 

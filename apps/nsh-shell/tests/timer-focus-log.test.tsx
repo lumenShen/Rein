@@ -48,7 +48,11 @@ test("番茄钟：没有真实专注时显示空提示，而不是演示数据",
 
   const texts = app.texts();
   expect(texts).toContain(NO_FOCUS_HINT);
-  expect(texts).toContain("今日 0 轮");
+  // 桌面端左二栏现在是「安排专注」面板，记录只出现在主内容的「今日记录」里——
+  // 那条列表头（「今日 N 轮」）随列表屏一起下线了，这里断言的是**空态本身**。
+  // 空态只有一句：没有记录时不显示「今日专注」这张账卡（0 段 0 分钟的卡片是噪音）。
+  expect(texts.filter((text) => text === NO_FOCUS_HINT).length).toBe(1);
+  expect(texts).not.toContain("今日专注");
   // 演示种子必须已经删掉：这些字符串来自旧的 `state.timerLog`，用户从未做过这些专注。
   expect(texts.some((text) => text.includes("算法作业（专注块）"))).toBe(false);
   expect(texts.some((text) => text.includes("英语口语"))).toBe(false);

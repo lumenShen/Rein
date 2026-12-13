@@ -7,6 +7,27 @@
 
 ### 新增
 
+**日程详情插槽与来源绑定（2026-12-13）**
+- `rein-domain`：`AgendaItem` 增加 `location`、`attachments[]`、`check_in`、`detail`（插件插槽）、`sync_mode`；新增 `AgendaAttachment` / `AgendaCheckIn` / `AgendaDetail` / `AgendaDetailField` / `AgendaDetailLink` / `AgendaSyncMode` 与 `effective_sync_mode` / `business_fields_writable` / `annotations_writable`。字段带 `serde(default, skip_serializing_if)`，老事件载荷形状不变；域校验覆盖位置长度、附件数量/重名/URI、打卡目标 1..=999、插槽字段数量与长度。
+- `apps/server`：`GET /v1/agenda` 的 `item_view` 输出位置、附件、打卡、插件插槽与生效归属；写入口 `POST /v1/agenda` 接受这些字段并纳入 PATCH 合并（新增 `ProvidedFields.location/attachments/check_in/detail/sync_mode/recurrence/series_id/related_item_id`），`diagnose_shape` 为每种坏形状给出可执行原因。
+- `v2-import`：课程不再把教室拼进标题，改写 `location` 与 `detail.summary`（学期第 N 周）；导入条目显式声明 `sync_mode = shared`。
+- `apps/nsh-shell`：详情面板重做成「头 + 详情卡 + 操作区」：位置 / 重复 / 打卡（进度条 + 一键打卡）/ 备注 / 附件（名称 · 大小 · 打开）/ 插件插槽字段 / 来源与绑定（打开来源、深链、只读说明）。编辑表单新增位置、重复（不重复 / 每天 / 工作日 / 每周 + 星期选择 + 间隔 + 截止）、打卡（开关 + 目标次数）、附件（增删 + 名称 + 地址）；插件投影的业务字段换成只读行并说明原因，注解字段仍可改。
+- 新增纯函数模块 `src/lib/agendaRecurrence.ts`（草稿 ↔ 线上规则 ↔ 人话说明）与 `src/lib/agendaBinding.ts`（归属推导、大小格式化、短 ID）；`App.tsx` 增加打卡处理器与「打开来源」处理器，写请求统一由 `agendaWriteBody` 生成，绑定三段（`source_plugin` / `source_entity_id` / `series_id`）原样回写。
+- 图标补充 `pin` / `repeat` / `clip` / `note` / `link` / `hand`。
+- 文档：[`docs/design/agenda-item-slots.md`](docs/design/agenda-item-slots.md) 说明插槽结构、三种归属、写回流程与插件接入清单。
+- 测试：`tests/agenda-detail-sheet.test.tsx`（5 条界面用例）、`tests/agenda-recurrence.test.mjs`、`tests/agenda-binding.test.mjs`、`apps/server/tests/agenda_write.rs` 22–24、`apps/server/tests/agenda_patch.rs` 插槽保留用例。
+
+**跑步**
+- `crates/run-engine`：从 v2 `model.rs::spec` 移植的 GPS 闸门/断档/自动暂停/配速引擎（V1–V21 向量保留）+ 分段/爬升/ACSM 结算。
+- `rein-domain`：`RunSummary`/`RunSplit`/`RunTrackRef`/`RunGoal`；`WorkoutDetail.run`（轨迹点不进日程）。
+- `rein-training-score`：`WorkoutRecord::from_run`，配速→强度→有氧等效组；跑步进入训练负荷。
+- 服务端：`workout.run` 原样返回；run-only 条目不再伪造 0 分力量评分。
+- 壳：`RunPage`（准备/运行/暂停/结算）、心率接入、MapLibre/OpenFreeMap 地图（失败自动回 Canvas 兜底）、回放源、`运动` 入口；跑步与力量训练统计分流。
+- 关闭守卫：`closeGuard` 注册表 + 弹窗；Windows 窗口关闭/退出先列任务，`停止并保存` 成功才退出。
+- 轨迹跨设备：`PUT/GET /v1/run-tracks/{id}`（账号隔离、原子覆盖、8MB/50k 点上限）+ 保存时上传 + 日程点开 `RunDetail` 按需拉取。
+- 原生：`ext/rein-run` nshm（引擎/轨迹/结算）+ Windows `Geolocator` + Android `LocationManager`；启动时自动挂到 `__REIN_RUN__`；stable 1.100.1 已满足 1.97。
+- `ext/rein-run` nshm：Windows `Geolocator` 真机定位、引擎/轨迹/结算、TSX `RunBridge` 适配；应用目录使用 `nightly-2026-05-22`（1.97）工具链。
+
 **存取层**
 - `rein-domain`：`Task`/`TaskStatus` 与状态机、任务到日程的幂等投影；`TimeInterval`/`Conflict`/`FreeBusy`/`ReminderPlan`/`AutoScheduleSuggestion`（相邻不算冲突、忽略全天、不改输入且确定性）。
 - `rein-storage`：`TaskRepository`、`RunRepository`、`ConversationRepository`、`MessageRepository`；`PendingOp` 增加 `expected_revision`/`correlation_id`；`append_message_with_pending` 提供消息与 outbox 的原子写。
@@ -21,19 +42,49 @@
 - `apps/server`：`ticket` 握手认证（`?ticket=`）、`insecure-dev` 回环绑定保护、订阅严格三分支、`POST /v1/conversations`、`POST /v1/runs`（dev 回显）、`GET /v1/runs/{id}`。
 
 **其他**
+- **心率接入（新）**：`rein-domain` 增加心率样本/摘要/五档区间/时间加权统计、断档与接触丢失处理、`v1` 线格式与下采样；`WorkoutDetail.heart_rate` 为可选摘要（不写时不出现键）。`apps/nsh-shell` 增加记录器（`nsh/storage`，15 秒批量落盘、保留 30 场、启动恢复半场）、Canvas 折线图（断档断开、尖峰保留）、训练页心率卡片/抽屉接实时读数与区间时长；训练结束把摘要随 `workout.heart_rate` 提交。新增 `apps/nsh-shell/ext/rein-ble`（nshm）：GATT `0x2A37` 解析、统计、每场 CSV 落盘、btleplug 扫描/连接/订阅，导出面因 rustc 1.96（nsh 0.8.1 需 1.97）暂未启用。方案与限制见 `docs/adr/0003-heart-rate-ble.md`、`docs/design/heart-rate.md`。
+- `apps/nsh-shell`：健身历史统计（`/fitness/stats`，健身页的第二个二级入口）。复用日程页的 `PeriodSwitch` / `AgendaPager` / 月历网格与共享卡片，提供**日 / 周 / 月 / 年 / 总**五个视角：每个视角的 KPI 带「较上期 +12% / 上期无记录 / 与上期持平」四种态；年与总视图给单次最大容量、最长一次、最长连续天数与首练；图表标题旁标明柱高归一方式，页面底部写明数据口径。数据走 `demo/fitnessStats.ts` 的纯函数（热身组不计、容量 = 重量 × 次数、单侧 ×2），与健身主页同一口径。
+- `apps/nsh-shell` 日程「浏览」改成左二栏的虚拟列表（仅桌面）：打开时列表顶部是今天，往上滑是历史、往下滑是未来；时间跳转器 `< 12月13日~19日 >` 按周前后跳（跨月才把第二个月写全），右侧「今天」一键回到今天；桌面端它在浏览标题行的右边，窄屏仍浮在右下角并放大到 40pt 点击区（26pt 手机上按不准）。列表用原生虚拟化的 `List`：视图模型只给「今天前后各一年」的日期轴与按需投影函数，卡片只为视口附近的行生成（按日期缓存）；隐藏滚动条，状态交给内容与跳转器；打开后有一次有限次数的对齐补跳，避免 `estimatedItemSize` 让真实卡片（一天好几条）落偏。窄屏入口不变（仍是五个视角），同一份列表占满内容区、跳转器抬到底部浮层之上；`list/card` 切换随虚拟列表退场。`tests/agenda-narrow-views.test.tsx` 覆盖今天置顶、按周跳与切视角不回跳。
+- `apps/nsh-shell/src/lib/systemBars.ts`：系统栏与安全区的唯一口径（`statusBarSlot`/`homeBarSlot`/`showMockStatusBar`/`realTopInset`/`sideInsets`/`keyboardLift`），页面不再各自算一遍。
+- 动作库滚动性能（真机 120 Hz 实测）：卡片区改用原生虚拟化的 `List`（分组标题粘顶、两列一行、单元格复用）；`theme.glassBlur()` 在 Android 上关掉 `backdropFilter`；沉浸浮层盖住时把 `<AppShell>` 设为 `display: none`（`visibility: hidden` 会破坏命中测试，长按拖动会失灵）。滚动单帧 32 ms → 8 ms（p90 9 ms），要帧间隔 8.4 ms。见 `docs/performance.md` §13。
+- 组间休息时状态板中间的两张卡（重量 / 次数）换成**休息倒计时**与**下一组建议**（动作、组号、重量 × 次数）；
+  数据来自新增的纯函数 `lib/sessionMachine.restPreview()`，跨动作休息时也能算出下一组。
+- 状态板右下角的「动作详情」卡改成循环演示：卡里只放 GIF（`objectFit: contain`），文字留在抽屉里；
+  状态板显示某动作时用 `Image.prefetch` 预取它的动画，点开详情不用再等下载。占位不再写「轻点下载」。
+- 沉浸页动作名不再提前换行：`Text` 的 `width: "100%"` 包进一层满宽 `View` 才生效，并去掉
+  `letterSpacing: -0.5`（它让中文断行测量偏窄）。
+- 动作库左栏改成「部位 → 肌群」折叠树（`ExerciseLibraryView` + `demo/session.ts`）：部位是文件夹（带条数），点开才列出该部位下的细分肌群；去掉原来的「部位横排」，避免默认落在胸部时看起来只有胸的肌群。`tests/library-tree.test.tsx` 覆盖展开 / 收起 / 选中。
+- `apps/nsh-shell/src/data/exerciseMedia.ts`：动作媒体三层来源（包内资产 → 远程按需 + NSH 图片磁盘缓存 → 无），`setExerciseMediaBase` 支持 embedding 换自建镜像；探测改为「来源可用才加载」，失败可重试。
+- `scripts/build-exercise-media-bundle.mjs`：生成包内媒体清单（`--all` 2648 个 import / `--images-only` / `--limit` / `--ids` / `--clear`），`nsh package` 只打包被 import 的资产这件事由此变成显式选择。
+- `scripts/evaluate-media-recode.mjs`：GIF → 动画 WebP 的体积评估（实测 128.7 MB → 约 43 MB，35%）。
+- `scripts/build-android-apk.mjs`：Android 打包入口，固定包名 `com.gozaoo.rein.v3`，从 `secrets/android/keystore.properties` 读签名，打印产物路径与 SHA-256。
+- `docs/verification/2026-12-12-android-apk-and-system-bars.md`：模拟器范围内的出包、签名、安装、状态栏/手势条/键盘让位验证记录。
 - `rein-identity`（新 crate）：设备记录、注册表、会话票据、能力协商、账号目录约定。
 - `rein-agent-core`：`RunWorker` + `ModelClient`、`DeltaCoalescer`、`MemoryIndex` 检索/更正/遗忘。
 - `rein-plugin-host`：插件包完整性与路径校验（哈希/路径穿越/Windows 保留名/体积上限）。
 
 ### 变更（行为）
 
+- 训练沉浸页加了宽屏版式：横屏 / 平板 / 桌面改成左右分栏（左栏信息区：动作与组进度、参考重量、心率、动作详情、状态板⇄编辑页；右栏操控区：当前组计时、重量、次数、更多·跳过·下一步）。竖屏仍是单栏。横屏窗口只有 ~360–410pt 高，原来底部三层浮窗会把内容压掉一半（见 `docs/design/workout-immersive.md` §2.1）。
 - `CommandPolicy` 从「前缀放行」收紧为「流级 + 账号归属」；`timer:` 必须精确 `timer:main`。
 - 订阅 `cursor` 语义：只有 `state == ready` 才可采纳 `cursor`；`resync_required` 时必须重新取快照或从流头订阅。
 - `SyncSession::on_subscriptions_ready` 新增带 `ReadyState` 的版本；`resync_required` 不再落回 `Ready`。
 - `MemoryIndex::insert` 对跨账号重复 id 统一返回 `MemoryNotFound`（防跨账号探测）。
+- 动作库卡片：**整张卡都是「看要点」的按钮**（`library-points-<id>`），只有右下角的加号例外；「查看动作要点」改成「查看要点」，去掉左上角「讲解」角标。
+- 加号的命中区放大一圈（视觉 30pt → 按压区 44pt；已选块横条 28 → 40），减少「点下去没反应」。
+- 动作库卡片在视口里才播 GIF：`List.onViewableItemsChange` + `ExerciseMedia` 的 `poster` / `play`，露出两成且停住 120 ms 才算「看得见」，同时预取进图片缓存。
+- GIF 节奏修正（`scripts/gif-timing.mjs` + `scripts/normalize-gif-timing.mjs`）：官方素材每个循环只有 1 s 在动（10 帧 × 100 ms）+ 2 s 定格，一次下放 0.5 s。现在把 `< 500 ms` 的运动帧统一抬到 **200 ms**、定格帧原样保留（中位循环 3.0 s → 4.0 s，一次动作 2 s）。只改延时字节：像素、帧数、文件大小都不变，幂等；`sync-exercise-media.mjs` 每次写入媒体后自动跑。
+- 抽屉统一成同一个组件（`src/components/Drawer.tsx`）：纯色淡灰底 + 层级投影（不再用半透明玻璃），顶部拖动条可拖（拖过 28% 高度或甩一把关闭）。覆盖动作详情、心率、详情浮层、安排专注四处。
+- 动作库首屏：包内媒体时跳过三张图的网络探测；行拍平改 `computed`；静帧 `fadeDuration: 0`（见 `docs/performance.md` §14）。
 
 ### 修复
 
+- Android 状态栏被画两遍：壳自绘 44pt 假状态栏与系统状态栏叠在一起（系统画栏的平台不再自绘，改为让出 `safeArea().top`）。
+- 玻璃 Tab 条与底部横条重叠：胶囊底边压进手势区，且壳自绘的假 home 条与系统横条并存（浮层统一按 `safeArea().bottom` 上移，手机不再自绘 home 条）。
+- 软键盘盖住 AI 输入框：edge-to-edge 下 `adjustResize` 不缩窗口，改按 `keyboardFrame()` 让位，会话区随键盘收缩并用 `maintainVisibleContentPosition` 保持贴底。
+- 深色模式状态栏图标不跟随：`nsh.json` 增加 `statusBar.foreground=auto`，并补 `capabilities.statusBar`（缺这条运行时只 warn 并忽略设置）。
+- 顶部空出一整条：状态栏让位被重复计算（根节点一次 + 工具栏/内容偏移一次）。
+- 训练沉浸页浮层（动作库、抽屉、底部浮窗）压到状态栏与手势条上：`position:absolute` 子元素按父节点 border box 定位，父节点的 padding 对它们不生效（改为「外层铺满 + 内层安全区盒子做定位参照」）。
 - 网关 `subscribe`/`resume` 在 `cursor >= 高水位` 时直接回 `ready`，导致客户端 cursor 永久卡死（改为严格三分支）。
 - `CommandService` 无 kind 白名单，任意命令可写入客户端无法投影的事件并使该流永久不可用。
 - 会话账号来自客户端自报，订阅可读取任意账号历史事件（新增 `ticket` 握手与归属校验）。
@@ -47,7 +98,7 @@
 
 ### 已知限制
 
-见 [`docs/release-readiness.md`](docs/release-readiness.md)。要点：无 TLS、无 PostgreSQL、服务端重启即丢、默认仍是 `insecure-dev`、AI Run 端点是 dev 回显、三端未验证。
+见 [`docs/release-readiness.md`](docs/release-readiness.md)。要点：无 TLS、无 PostgreSQL、服务端重启即丢、默认仍是 `insecure-dev`、AI Run 端点是 dev 回显、**Android 仅模拟器验证（真机未验证）**、Windows/macOS 端未实测。
 
 ### 发布就绪（L2，代码层）
 

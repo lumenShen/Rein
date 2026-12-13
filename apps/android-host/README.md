@@ -2,6 +2,40 @@
 
 状态：**骨架、未验证**。当前只有本说明，没有 Gradle 工程、Kotlin 源码或可安装 APK；NSH 的 Android 嵌入方式与精确版本尚未锁定，刻意不生成“看起来可构建”的空工程。所有能力均待真机验证，模拟器结果不能作为发布依据。
 
+## 现在能装到手机上的包从哪来
+
+**不是**这个目录。可安装的 APK 由 NSH 工具链直接产出，入口只有一个脚本：
+
+```bash
+node scripts/build-android-apk.mjs --abi arm64-v8a   # 真机
+node scripts/build-android-apk.mjs --abi x86_64      # 模拟器
+```
+
+- 包名固定 `com.gozaoo.rein.v3`，写在脚本里，不在命令行临时拼；换包名等于换应用身份，升级安装与数据继承全部作废。
+- 签名材料在 `secrets/android/`（`rein-v3-release.jks` + `keystore.properties`），`secrets/` 已进 `.gitignore`，**不入库**。新建密钥库的步骤见验证记录 `docs/verification/2026-12-12-android-apk-and-system-bars.md`。
+- 产物默认在 `dist/android/Rein.apk`，脚本会打印路径、体积与 SHA-256。
+- 构建告警「the app's own library did not build，使用预编译运行时」是 TSX-only 应用的预期路径：`libnsh.so` 用 NSH 自带的官方运行时；要自建原生库需另配 cargo + NDK 的 android target。
+
+## 系统栏与安全区契约（壳层，已实测）
+
+Android 15 起窗口强制 edge-to-edge，系统栏透明，壳必须自己让位。规则集中在 `apps/nsh-shell/src/lib/systemBars.ts`，**不要在页面里另算一遍**：
+
+| 用途 | 用哪个 | 说明 |
+|---|---|---|
+| 顶部让位（页面区） | `statusBarSlot()` | 手机上 = `safeArea().top`（真实状态栏/挖孔）；桌面/网页 = 壳自绘的 44pt 假状态栏 |
+| 是否自绘假状态栏 | `showsMockStatusBar()` | iOS/Android 为 false（系统在画，壳再画就是两个时钟） |
+| 底部让位（浮层） | `homeBarSlot()` | 手势条/三键导航安全区；桌面与网页为 0 |
+| 是否自绘假 home 条 | `showsMockHomeBar()` | 同上，手机上有真横条就别再画 |
+| 全屏沉浸页顶部 | `realTopInset()` | 只算真实系统状态栏，桌面为 0 |
+| 横屏左右 | `sideInsets()` | 挖孔/圆角 |
+| 键盘 | `keyboardLift()` | `keyboardFrame().height`；edge-to-edge 下 `adjustResize` 不会缩窗口，输入区必须自己按它上移 |
+
+布局上的三条铁律（都是踩过的坑）：
+
+1. **状态栏只让一次**。根节点已经留了状态栏那一条，工具栏 / 内容区的偏移要相对页面区算；再加一次就是状态栏下面空出一整条。
+2. **`position: absolute` 的子元素不吃父节点的 padding**，它们按父节点的 border box 定位。全屏浮层（动作库、抽屉、浮窗）必须放在一个「已经让出安全区」的盒子里做定位参照，否则会压到状态栏和手势条上。
+3. **键盘是窗口级的**，不是某一页的属性：会话区按 `keyboardLift()` 缩让位，常驻输入区按它上移，`maintainVisibleContentPosition` 保证列表仍贴底。
+
 ## 定位
 
 薄原生宿主：只负责系统能力、窗口生命周期和 Rust/NSH 桥接，不复制领域规则，不直接实现业务逻辑。

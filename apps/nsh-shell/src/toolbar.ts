@@ -19,6 +19,13 @@ export interface ToolbarInput {
   /** 窗口实际宽度 ≤820px 时为 true（由壳按容器宽度判定，不看设备类型） */
   readonly narrow: boolean;
   readonly navLabel: string;
+  /**
+   * 窄屏详情屏返回键上写的名字（父页面）。
+   *
+   * 二级页（`fitness-all` / `fitness-stats`）的标题不是导航项，返回键写自己会让人
+   * 以为「返回还没发生的上一页」。缺省回落到 `navLabel`。
+   */
+  readonly backLabel?: string;
   readonly dateLabel: string;
   readonly agendaView: AgendaScale;
   /** 桌面内容列偏窄：视角切换移到页面内，工具栏只留标题与新建。 */
@@ -37,8 +44,10 @@ const SEARCH_PLACEHOLDER: Record<ShellPageId, string> = {
   agenda: "搜索日程",
   fitness: "搜索训练",
   "fitness-all": "搜索训练",
+  "fitness-stats": "搜索统计",
   nutrition: "搜索餐次",
   ai: "搜索会话",
+  "ai-settings": "搜索 AI 设置",
   timer: "搜索预设",
   plugins: "搜索插件",
   settings: "搜索设置",
@@ -62,10 +71,20 @@ export function buildToolbarView(input: ToolbarInput): ToolbarView {
     page === "agenda" || page === "ai" || page === "timer" || page === "plugins" || page === "settings";
 
   if (!known) {
-    /* 演示标签占位页：只有标题（窄窗口详情屏带返回胶囊） */
+    /* 二级页（全部记录 / 历史统计）与演示占位页：只有标题（窄窗口详情屏带返回胶囊） */
+    if (narrow && input.mobileSearchOpen) {
+      /* 这些页的清单屏自己过滤 query；搜索条由 Tab Bar 的搜索键展开。
+         不先返回搜索条的话，搜索键会打开一个「点了没反应」的空搜索。 */
+      return {
+        lead: [],
+        title: "",
+        search: { placeholder, value: input.searchQuery, open: true },
+        tools: [],
+      };
+    }
     const back: ToolbarButtonView[] =
       narrow && !listMode
-        ? [{ id: "backToList", icon: "chevL", label: input.navLabel, variant: "back" }]
+        ? [{ id: "backToList", icon: "chevL", label: input.backLabel ?? input.navLabel, variant: "back" }]
         : [];
     return { lead: back, title: input.navLabel, tools: [] };
   }
@@ -86,17 +105,13 @@ export function buildToolbarView(input: ToolbarInput): ToolbarView {
         ? "上一周"
         : input.agendaView === "month"
           ? "上个月"
-          : input.agendaView === "browse"
-            ? "往前 10 天"
-            : "前一天";
+          : "前一天";
     const nextLabel =
       input.agendaView === "week"
         ? "下一周"
         : input.agendaView === "month"
           ? "下个月"
-          : input.agendaView === "browse"
-            ? "往后 10 天"
-            : "后一天";
+          : "后一天";
     lead = [
       { id: "prevPeriod", icon: "chevL", ariaLabel: prevLabel, title: prevLabel },
       { id: "today", label: "今天" },
@@ -115,7 +130,6 @@ export function buildToolbarView(input: ToolbarInput): ToolbarView {
           { id: "scale:week", label: "周", pressed: input.agendaView === "week" },
           { id: "scale:month", label: "月", pressed: input.agendaView === "month" },
           { id: "scale:quadrant", label: "四象限", pressed: input.agendaView === "quadrant" },
-          { id: "scale:browse", label: "浏览", pressed: input.agendaView === "browse" },
         ],
       };
       search = { placeholder, value: input.searchQuery };
@@ -144,7 +158,7 @@ export function buildToolbarView(input: ToolbarInput): ToolbarView {
       ],
     };
     search = { placeholder, value: input.searchQuery };
-    tools = [{ id: "installPlugin", icon: "plus", label: "安装插件", variant: "primary", disabled: true, title: PROTOTYPE_ONLY }];
+    tools = [{ id: "installPlugin", icon: "plus", label: "安装插件", variant: "primary", title: "安装扩展模板或注册自定义插件清单" }];
   } else {
     title = input.settingTitleLabel;
     search = { placeholder, value: input.searchQuery };
@@ -173,7 +187,7 @@ export function buildToolbarView(input: ToolbarInput): ToolbarView {
     } else if (page === "plugins") {
       lead = [];
       leadSegments = undefined;
-      tools = [{ id: "installPlugin", icon: "plus", variant: "primary", disabled: true, title: PROTOTYPE_ONLY }];
+      tools = [{ id: "installPlugin", icon: "plus", variant: "primary", ariaLabel: "安装插件", title: "安装扩展模板或注册自定义插件清单" }];
     } else if (page === "settings") {
       tools = [];
     } else {
@@ -189,7 +203,14 @@ export function buildToolbarView(input: ToolbarInput): ToolbarView {
   const back: ToolbarButtonView[] =
     listMode || !narrow || page === "ai" || page === "agenda"
       ? []
-      : [{ id: "backToList", icon: "chevL", label: input.navLabel, variant: "back" }];
+      : [
+          {
+            id: "backToList",
+            icon: "chevL",
+            label: input.backLabel ?? input.navLabel,
+            variant: "back",
+          },
+        ];
 
   if (narrow && input.mobileSearchOpen) {
     /* 展开搜索条：Tab Bar 搜索键按下时显示在导航行 */

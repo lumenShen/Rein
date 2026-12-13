@@ -12,8 +12,32 @@ const FIRST = "杠铃卧推";
 const SECOND = "哑铃卧推";
 const THIRD = "杠铃高杠深蹲";
 
+/**
+ * 动作库的卡片区是原生虚拟化的 `List`：屏幕外的行根本不存在，所以测试要像人一样
+ * 先滚到它再点。每次先回到顶部，再一格一格往下找。
+ */
+async function pressInLibrary(
+  app: Awaited<ReturnType<typeof open>>,
+  label: string,
+): Promise<void> {
+  try {
+    await app.scroll("id:library-list", -20000);
+  } catch {
+    // 已经在顶部：`scroll` 拒绝滚出内容范围，这不是失败。
+  }
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    try {
+      await app.press(`label:${label}`);
+      return;
+    } catch {
+      await app.scroll("id:library-list", 400);
+    }
+  }
+  throw new Error(`动作库里滚到底也没找到「${label}」`);
+}
+
 async function startPickedSession(app: Awaited<ReturnType<typeof open>>) {
-  await app.press("健身");
+  await app.press("运动");
   await app.waitFor("text:本周运动");
   // 自选动作：浮层直接是动作库（壳里没有带动作明细的课程可照着练）。
   await app.press("label:开始训练");
@@ -21,8 +45,8 @@ async function startPickedSession(app: Awaited<ReturnType<typeof open>>) {
   // 搜索跨部位：搜「卧推」出来的既有胸部的，也有上臂的。
   await app.type("label:搜索动作", "卧推");
   await app.waitUntil(() => app.texts().some((text) => text.startsWith("搜索「卧推」")));
-  await app.press(`label:添加 ${FIRST}`);
-  await app.press(`label:添加 ${SECOND}`);
+  await pressInLibrary(app, `添加 ${FIRST}`);
+  await pressInLibrary(app, `添加 ${SECOND}`);
   await app.waitFor("text:已选 2 个动作");
   await app.press("id:library-primary");
   await app.waitFor("text:准备开做");
@@ -56,7 +80,7 @@ test("沉浸模式：动作库选动作 → 状态板 / 编辑页 → 完成一�
 
   // 状态板的两张卡都能开抽屉。
   await app.press("id:status-heart");
-  await app.waitFor("text:实时读数");
+  await app.waitFor("text:本次曲线");
   await app.press("id:sheet-heart-close");
   await app.press("id:status-detail");
   await app.waitFor("text:动作说明");
@@ -86,7 +110,7 @@ test("沉浸模式：动作库选动作 → 状态板 / 编辑页 → 完成一�
   await app.press("id:dock-page-status");
   await app.waitFor("text:准备开做");
 
-  // 收起：浮层消失，健身页出现恢复胶囊。
+  // 收起：浮层消失，运动页出现恢复胶囊。
   await app.press("id:dock-minimize");
   await app.waitFor("text:继续训练 · 自选训练");
 });
@@ -100,7 +124,7 @@ test("编辑页右下角的加号：从动作库往这一场里补动作", async
   await app.press("id:edit-open-library");
   await app.waitFor("text:添加动作");
 
-  // 动作库里的「查看动作要点」开的是同一个详情抽屉。
+  // 动作库卡片（整张都是按钮）打开的是同一个详情抽屉。
   await app.type("label:搜索动作", "高杠深蹲");
   await app.waitUntil(() => app.texts().some((text) => text.startsWith("搜索「高杠深蹲」")));
   // 动作库 id 是数据集里的固定值（1436 = 杠铃高杠深蹲）。
@@ -108,7 +132,7 @@ test("编辑页右下角的加号：从动作库往这一场里补动作", async
   await app.waitFor("text:动作说明");
   await app.press("id:sheet-detail-close");
 
-  await app.press(`label:添加 ${THIRD}`);
+  await pressInLibrary(app, `添加 ${THIRD}`);
   await app.waitFor("text:这一场已有 3 个动作");
   // 训练中的动作库：已经在这一场里的不能再加。
   expect(app.texts()).toContain("这一场已有 3 个动作");

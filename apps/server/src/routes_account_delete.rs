@@ -242,6 +242,16 @@ pub(crate) async fn delete_account(
         }
     };
 
+    // 事件流之外还有跑步轨迹文件：它们是账号数据，必须一起删。
+    let tracks = state.run_tracks_dir().join(account_id.to_string());
+    match std::fs::remove_dir_all(&tracks) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            tracing::error!(account = %account_id, error = %error, "删除跑步轨迹目录失败（事件已删）");
+        }
+    }
+
     // 审计：只记“谁、来源、各表删了多少行”。不记标题/正文/会话 id（见模块文档）。
     tracing::warn!(
         audit = true,

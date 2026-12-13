@@ -5,8 +5,7 @@ import { Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { Icon } from "./Icon";
-import { METRICS, palette } from "../theme";
-import { statusBarSlot } from "../lib/systemBars";
+import { METRICS, glassBlur, palette } from "../theme";
 import type { Palette } from "../theme";
 import type {
   ToolbarButtonView,
@@ -26,7 +25,7 @@ export interface ToolbarProps {
   readonly onSearchChange: (value: string) => void;
 }
 
-const GLASS_BLUR = "saturate(180%) blur(24px)";
+const GLASS_BLUR = glassBlur(24);
 
 function ToolbarButton(props: {
   readonly button: () => ToolbarButtonView;
@@ -336,7 +335,9 @@ export function Toolbar(props: ToolbarProps) {
               position: "absolute",
               left: 0,
               right: 0,
-              top: statusBarSlot(),
+              // 相对**页面区**定位：页面区顶部已经让出系统状态栏，
+              // 这里再加一次状态栏高度，就是状态栏下面空出一整条的那种空白。
+              top: 0,
               zIndex: 5,
               gap: 10,
               paddingLeft: 16,

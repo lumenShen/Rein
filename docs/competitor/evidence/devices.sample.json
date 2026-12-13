@@ -1,0 +1,162 @@
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "d_cloud",
+      "userId": "QdcpIYNeiw49OMonC4Nfmg2815suRBEZ",
+      "name": "云电脑",
+      "clientPlatform": "cloud",
+      "clientType": "cloud-sandbox",
+      "platform": null,
+      "version": null,
+      "notificationEnabled": null,
+      "status": "active",
+      "lastSeenAt": null,
+      "registeredAt": "1970-01-01T00:00:00.000Z",
+      "updatedAt": "1970-01-01T00:00:00.000Z",
+      "online": true,
+      "iconName": "cloud",
+      "object": "device",
+      "meta": null,
+      "guide": {
+        "showTryItOut": true,
+        "label": "试试看",
+        "message": "请你使用对应的设备访问下载链接吧 https://todayai.cn/",
+        "ref": "gref.v1.eyJpIjoiMTExMTExMTEtMTExMS00MTExLTgxMTEtMDAwMDAwMDAwMDAzIiwidiI6MSwiYyI6eyJzY29wZSI6ImRldmljZSIsImRldmljZVBsYXRmb3JtIjoiY2xvdWQifX0"
+      }
+    },
+    {
+      "id": "d_wJ2v3O0gvSLR",
+      "userId": "QdcpIYNeiw49OMonC4Nfmg2815suRBEZ",
+      "clientMachineId": "9b04cb38e99767c2",
+      "name": "Xiaomi 24069RA21C",
+      "clientPlatform": "android",
+      "clientType": "android-app",
+      "platform": "android-16-arm64-v8a",
+      "version": "1.28.0",
+      "notificationEnabled": false,
+      "status": "active",
+      "lastSeenAt": "2026-12-13T05:15:40.120Z",
+      "registeredAt": "2026-11-07T02:30:58.066Z",
+      "updatedAt": "2026-12-13T05:15:40.193Z",
+      "online": false,
+      "iconName": "smartphone",
+      "object": "device",
+      "meta": {
+        "clientPlatform": "android",
+        "name": "Android Phone",
+        "description": "Android mobile surface for local apps, notifications, clipboard, contacts, location, photos, and device state.",
+        "logoUrl": ""
+      },
+      "guide": {
+        "showTryItOut": true,
+        "label": "下载 Android",
+        "message": "我想在安卓手机上下载 Today，怎么操作？",
+        "ref": "gref.v1.eyJpIjoiZmUxZTY1MzctMzJkYi00MjU1LWE3M2UtOWQ3MGEzZGQwODM4IiwidiI6MX0"
+      }
+    },
+    {
+      "id": "d_pCSJd67wh2cc",
+      "userId": "QdcpIYNeiw49OMonC4Nfmg2815suRBEZ",
+      "clientMachineId": "e05059f5-6113-4c1a-ad64-5ddefd070b0e",
+      "name": "WIN-6B3V0MAB1BJ",
+      "clientPlatform": "windows",
+      "clientType": "windows-connector",
+      "platform": "win32",
+      "version": "1.30.0",
+      "notificationEnabled": true,
+      "status": "active",
+      "lastSeenAt": "2026-12-13T05:35:10.674Z",
+      "registeredAt": "2026-12-13T04:53:51.567Z",
+      "updatedAt": "2026-12-13T05:35:10.674Z",
+      "connectorSnapshot": {
+        "connectors": [
+          {
+            "connectorId": "windows_battery",
+            "granted": false
+          },
+          {
+            "connectorId": "windows_calendar",
+            "granted": false
+          },
+          {
+            "connectorId": "windows_clipboard",
+            "granted": false
+          },
+          {
+            "connectorId": "windows_contacts",
+            "granted": false
+          },
+          {
+            "connectorId": "windows_desktop",
+            "granted": false
+          },
+          {
+            "connectorId": "windows_device",
+            "granted": false
+          },
+          {
+            "connectorId": "windows_documents",
+            "granted": false
+          },
+          {
+            "connectorId": "windows_downloads",
+            "granted": false
+          },
+          {
+            "connectorId": "windows_ghost",
+            "granted": false
+          },
+          {
+            "connectorId": "windows_location",
+            "granted": false
+          },
+          {
+            "connectorId": "windows_mail",
+            "granted": false
+          },
+          {
+            "connectorId": "windows_notes",
+            "granted": false
+          },
+          {
+            "connectorId": "windows_other_files",
+            "granted": false
+          },
+          {
+            "connectorId": "windows_outlook",
+            "granted": false
+          },
+          {
+            "connectorId": "windows_reminders",
+            "granted": false
+          },
+          {
+            "connectorId": "windows_shell",
+            "granted": false
+          },
+          {
+            "connectorId": "windows_system",
+            "granted": false
+          }
+        ],
+        "timestamp": "2026-12-13T05:34:10.719Z"
+      },
+      "online": true,
+      "iconName": "monitor",
+      "object": "device",
+      "meta": {
+        "clientPlatform": "windows",
+        "name": "Windows",
+        "description": "Windows desktop surface for local files, apps, screen context, shell, and automation.",
+        "logoUrl": ""
+      },
+      "guide": {
+        "showTryItOut": true,
+        "label": "试试看",
+        "message": "帮我检查我的 Windows 设备是否已连接，并介绍 Today 能利用我已授予的权限做什么。如果尚未连接，请先引导我完成连接。",
+        "ref": "gref.v1.eyJpIjoiY2ZjMTg2MzEtOGZlNS00NGRhLTkyNDgtODQxZDVjODBlZThkIiwidiI6MX0"
+      }
+    }
+  ]
+}

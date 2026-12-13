@@ -221,6 +221,11 @@ pub(crate) fn timer_view(
         "started_at_server_ms": doc.started_at_server_ms.map(Timestamp::as_millis),
         "ends_at_server_ms": doc.ends_at_server_ms.map(Timestamp::as_millis),
         "remaining_ms": doc.remaining_ms(now),
+        // 正计时的读数（非正计时为 null）：与 `remaining_ms` 互斥，
+        // 壳按 `mode` 决定该显示哪一个。
+        "elapsed_ms": doc.elapsed_ms(now),
+        // 正在执行的计划（颗列表 + 当前第几颗）；没有计划为 null。
+        "plan": doc.plan.as_ref(),
         "server_now_ms": now.as_millis(),
         // 规范化成 `dev_<uuid>`：领域 serde 里 `DeviceId` 是裸 UUID，响应里带前缀才与
         // 其它 HTTP 端点（日程、设备）的 ID 形状一致。

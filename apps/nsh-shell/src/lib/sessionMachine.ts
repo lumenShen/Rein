@@ -182,6 +182,125 @@ export function defaultSet(overrides: Partial<SessionSet> = {}): SessionSet {
   };
 }
 
+/** 一次「按实际表现修正下一组」的结果。 */
+export interface SetPrescription {
+  /** 建议的下一组重量；自重动作为 `null` */
+  readonly weightKg: number | null;
+  /** 建议的下一组次数 */
+  readonly reps: number | null;
+  /** 相对上一组的重量变化（kg，正数为加） */
+  readonly deltaKg: number;
+  /** 一句话依据，直接显示给用户 */
+  readonly reason: string;
+}
+
+/**
+ * 按上一组的**实际表现**给出下一组的处方。
+ *
+ * 这是健身房里真正缺的反馈：练完一组，下一组该不该加、该不该减。
+ * 规则刻意保守——只有「做满目标次数且感觉轻松」才加一档，其余保持；
+ * 没做满就降一档，差得多就降两档。
+ *
+ * | 实际次数 vs 目标 | 难度 | 调整 |
+ * |---|---|---|
+ * | 达到 | 简单 | +1 档 |
+ * | 达到 | 正常 / 未记 | 保持 |
+ * | 达到 | 困难 | 保持（守住） |
+ * | 少 1 次 | 任意 | −1 档 |
+ * | 少 2 次以上 | 任意 | −2 档 |
+ *
+ * 自重动作没有重量可调，改为调次数（简单 +1、没做满 −1）。
+ */
+/**
+ * 把「建议重量」写成当前动作的起始重量。
+ *
+ * 只动**还没做的实做组**：已经做完的是历史，热身的配重是另一件事。
+ * 建议本来就是「今天该从多重开始」，让它停在卡片上不生效等于没做。
+ *
+ * 返回同一对象表示没变化，调用方据此跳过重渲染。
+ */
+export function applyAdviceWeight(state: SessionState, weight: number | null): SessionState {
+  if (weight === null || !(weight > 0)) {
+    return state;
+  }
+  const index = state.exerciseIndex;
+  const exercise = state.exercises[index];
+  if (exercise === undefined) {
+    return state;
+  }
+  let changed = false;
+  const sets = exercise.sets.map((set) => {
+    if (set.kind !== "work" || set.done || set.skipped || set.weightKg === weight) {
+      return set;
+    }
+    changed = true;
+    return { ...set, weightKg: weight };
+  });
+  if (!changed) {
+    return state;
+  }
+  return {
+    ...state,
+    exercises: state.exercises.map((entry, position) =>
+      position === index ? { ...entry, sets } : entry,
+    ),
+  };
+}
+
+export function prescribeNextSet(
+  completed: SessionSet,
+  step: number,
+  targetReps: number,
+): SetPrescription {
+  const actual = completed.reps;
+  const weight = completed.weightKg;
+
+  // 自重：没有重量可调，按次数推进。
+  if (weight === null || weight <= 0) {
+    const hit = actual !== null && actual >= targetReps;
+    const easy = completed.difficulty === "easy";
+    const nextReps = hit && easy ? targetReps + 1 : hit ? targetReps : Math.max(1, targetReps - 1);
+    return {
+      weightKg: null,
+      reps: nextReps,
+      deltaKg: 0,
+      reason:
+        nextReps > targetReps
+          ? `上一组 ${actual} 次很轻松 → 下一组 ${nextReps} 次`
+          : nextReps < targetReps
+            ? `上一组没做满 → 下一组回到 ${nextReps} 次`
+            : `上一组 ${actual} 次正好 → 下一组保持 ${nextReps} 次`,
+    };
+  }
+
+  const hit = actual !== null && actual >= targetReps;
+  const shortfall = actual === null ? 0 : Math.max(0, targetReps - actual);
+  let steps = 0;
+  let reason: string;
+  if (!hit) {
+    steps = shortfall >= 2 ? -2 : -1;
+    reason = `上一组只做了 ${actual} 次（目标 ${targetReps}）→ 降 ${Math.abs(steps)} 档`;
+  } else if (completed.difficulty === "easy") {
+    steps = 1;
+    reason = `上一组 ${actual} 次很轻松 → 加一档`;
+  } else if (completed.difficulty === "hard") {
+    steps = 0;
+    reason = `上一组 ${actual} 次已经很吃力 → 守住不加`;
+  } else {
+    steps = 0;
+    reason = `上一组 ${actual} 次正好 → 保持`;
+  }
+
+  const deltaKg = step > 0 ? step * steps : 0;
+  const next = Math.max(0, Math.round((weight + deltaKg) * 10) / 10);
+  return {
+    weightKg: next,
+    reps: targetReps,
+    deltaKg: next - weight,
+    reason,
+  };
+}
+
 export function createSession(
   exercises: readonly SessionExercise[],
   options: CreateSessionOptions = {},
@@ -267,6 +386,37 @@ function toRest(state: SessionState): SessionState {
   return { ...state, phase: "rest", restLeft: restSecondsFor(state), setElapsed: 0 };
 }
 
+/**
+ * 把上一组的表现写进下一组：加档 / 保持 / 降档。
+ *
+ * 只改「用户没动过」的下一组——如果他自己调过重量，说明有自己的判断，不覆盖。
+ * 判定标准是「下一组重量等于刚才那组」或「还没填」，这也是复制前进的默认形态。
+ */
+function applyPrescription(
+  state: SessionState,
+  afterComplete: SessionState,
+  completed: SessionSet,
+): SessionState {
+  const exercise = state.exercises[state.exerciseIndex];
+  const nextIndex = state.setIndex + 1;
+  const next = exercise?.sets[nextIndex];
+  if (next === undefined || next.done || next.skipped || next.kind !== "work") {
+    return afterComplete;
+  }
+  const untouched = next.weightKg === null || next.weightKg === completed.weightKg;
+  if (!untouched) {
+    return afterComplete;
+  }
+  const step = loadSetupFor(state, state.exerciseIndex).step;
+  const targetReps = completed.reps ?? 8;
+  const prescription = prescribeNextSet(completed, step > 0 ? step : 2.5, targetReps);
+  return replaceSet(afterComplete, state.exerciseIndex, nextIndex, (set) => ({
+    ...set,
+    weightKg: prescription.weightKg,
+    reps: prescription.reps ?? set.reps,
+  }));
+}
+
 export function sessionReducer(state: SessionState, action: SessionAction): SessionState {
   switch (action.type) {
     case "tick": {
@@ -298,16 +448,19 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
       if (state.phase !== "work") {
         return state;
       }
+      const finished = currentSet(state);
       const logged = replaceSet(state, state.exerciseIndex, state.setIndex, (set) => ({
         ...set,
         done: true,
         skipped: false,
         durationSec: state.setElapsed,
       }));
+      // 自适应：按这一组的实际次数与难度，把下一组的重量定下来。
+      const tuned = finished === undefined ? logged : applyPrescription(state, logged, finished);
       // 最后一场的最后一组做完直接结束，不插一段没人会看的休息。
       return isLastSetOfExercise(logged) && state.exerciseIndex + 1 >= state.exercises.length
-        ? advance(logged)
-        : toRest(logged);
+        ? advance(tuned)
+        : toRest(tuned);
     }
     case "skipSet": {
       if (state.phase !== "prepare" && state.phase !== "work") {
@@ -542,6 +695,82 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
 }
 
 /** 当前动作；`done` 阶段为 `undefined`。 */
+/**
+ * 休息中要展示的「下一组」。
+ *
+ * 休息期间 `setIndex` 还停在刚做完的那一组（真正前移发生在休息结束的 `advance()`），
+ * 所以这里自己往后看一格：同一动作的下一组，或者下一个动作的第 1 组。都做完了就给
+ * `state: "done"`——倒计时仍然有用（用户还要等这一轮休息结束）。
+ */
+export interface RestPreview {
+  readonly state: "next" | "done";
+  /** 剩余休息秒数 */
+  readonly left: number;
+  readonly nextExerciseName: string;
+  readonly nextExerciseIndex: number;
+  readonly nextSetIndex: number;
+  readonly nextSetCount: number;
+  readonly nextKind: SetKind;
+  /** 下一组的计划重量；null = 没填，或这类动作不记重量 */
+  readonly nextWeightKg: number | null;
+  /** 下一组的次数 / 计时组的秒数（二选一，另一个是 null） */
+  readonly nextReps: number | null;
+  readonly nextSeconds: number | null;
+}
+
+export function restPreview(state: SessionState): RestPreview | null {
+  if (state.phase !== "rest") {
+    return null;
+  }
+  const base = { left: Math.max(0, state.restLeft) };
+  const exercise = state.exercises[state.exerciseIndex];
+  const lastSet = exercise?.sets[state.setIndex];
+  // 同一动作还有下一组
+  if (exercise !== undefined && state.setIndex + 1 < exercise.sets.length) {
+    return {
+      ...base,
+      state: "next",
+      nextExerciseName: exercise.name,
+      nextExerciseIndex: state.exerciseIndex,
+      nextSetIndex: state.setIndex + 1,
+      nextSetCount: exercise.sets.length,
+      nextKind: exercise.sets[state.setIndex + 1]?.kind ?? "work",
+      nextWeightKg: exercise.sets[state.setIndex + 1]?.weightKg ?? lastSet?.weightKg ?? null,
+      nextReps: exercise.sets[state.setIndex + 1]?.reps ?? lastSet?.reps ?? null,
+      nextSeconds: exercise.sets[state.setIndex + 1]?.seconds ?? lastSet?.seconds ?? null,
+    };
+  }
+  // 下一个动作的第 1 组
+  const nextExercise = state.exercises[state.exerciseIndex + 1];
+  const first = nextExercise?.sets[0];
+  if (nextExercise !== undefined && first !== undefined) {
+    return {
+      ...base,
+      state: "next",
+      nextExerciseName: nextExercise.name,
+      nextExerciseIndex: state.exerciseIndex + 1,
+      nextSetIndex: 0,
+      nextSetCount: nextExercise.sets.length,
+      nextKind: first.kind,
+      nextWeightKg: first.weightKg,
+      nextReps: first.reps,
+      nextSeconds: first.seconds,
+    };
+  }
+  return {
+    ...base,
+    state: "done",
+    nextExerciseName: "",
+    nextExerciseIndex: state.exerciseIndex,
+    nextSetIndex: 0,
+    nextSetCount: 0,
+    nextKind: "work",
+    nextWeightKg: null,
+    nextReps: null,
+    nextSeconds: null,
+  };
+}
+
 export function currentExercise(state: SessionState): SessionExercise | undefined {
   return state.phase === "done" ? undefined : current(state);
 }

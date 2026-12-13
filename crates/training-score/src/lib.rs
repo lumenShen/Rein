@@ -61,7 +61,8 @@ pub use from_workout::{
 pub use muscles::{
     ACTIVATION_WEIGHT, HEAT_LABELS, HeatLevel, Level, MuscleKey, SCORE_BANDS, SCORE_GROUPS,
     ScoreBand, ScoreGroup, ScoreGroupKey, activation_weight, heat_label, heat_level_of,
-    muscle_label, resolve_activation, score_band_of, score_group_of, score_groups,
+    muscle_label, muscles_from_target, resolve_activation, score_band_of, score_group_of,
+    score_groups,
 };
 pub use record::{ExerciseKind, ExerciseRecord, PlanExercise, StrengthSetRecord, WorkoutRecord};
 pub use score::{

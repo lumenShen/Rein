@@ -42,6 +42,16 @@ fn draft() -> NewAgendaItem {
         source_entity_id: "course-42".to_owned(),
         series_id: None,
         recurrence: None,
+        note: Some("带上讲义".to_owned()),
+        location: Some("三教 304".to_owned()),
+        attachments: Vec::new(),
+        check_in: Some(rein_domain::agenda::AgendaCheckIn {
+            count: 1,
+            need: 3,
+            last_completed_at: None,
+        }),
+        detail: None,
+        sync_mode: None,
     }
 }
 

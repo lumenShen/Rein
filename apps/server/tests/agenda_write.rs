@@ -1065,6 +1065,91 @@ async fn oversized_action_route_is_rejected() {
     assert!(agenda_events(&state, account).is_empty());
 }
 
+/// 22) 位置 / 附件 / 打卡 / 插件插槽：写进去要能读回来，且别人只改标题时不能被清空。
+#[tokio::test]
+async fn detail_slots_round_trip_and_survive_patch() {
+    let state = shared_state();
+    let account = AccountId::new();
+
+    let mut body = minimal_body("程序设计基础");
+    body["source_plugin"] = json!("v2.campus");
+    body["location"] = json!("三教 304");
+    body["attachments"] = json!([{
+        "id": "handout",
+        "name": "讲义.pdf",
+        "mime": "application/pdf",
+        "size_bytes": 2048,
+        "uri": "https://example.com/handout.pdf",
+    }]);
+    body["check_in"] = json!({ "count": 1, "need": 3, "last_completed_at": BASE_MS });
+    body["detail"] = json!({
+        "summary": "第 7 周",
+        "fields": [{ "key": "teacher", "label": "教师", "value": "王老师" }],
+        "links": [{ "label": "在课表里打开", "route": "/timetable/course/42" }],
+    });
+    let (status, created) = post_agenda(&state, account, body, None).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let item_id = created["item_id"].as_str().unwrap().to_owned();
+
+    let (_, snapshot) = get_agenda(&state, account).await;
+    let item = items(&snapshot)
+        .iter()
+        .find(|candidate| candidate["item_id"] == json!(item_id))
+        .expect("刚写入的条目必须在快照里");
+    assert_eq!(item["location"], json!("三教 304"));
+    assert_eq!(item["attachments"][0]["name"], json!("讲义.pdf"));
+    assert_eq!(item["check_in"]["need"], json!(3));
+    assert_eq!(item["detail"]["fields"][0]["value"], json!("王老师"));
+    // 生效归属按来源推导：课表投影是 `shared`，业务字段归插件。
+    assert_eq!(item["sync_mode"], json!("shared"));
+}
+
+/// 23) 打卡目标为 0 → 400 并点名 check_in（0 会让「达成目标」永远成立）。
+#[tokio::test]
+async fn invalid_check_in_is_rejected() {
+    let state = shared_state();
+    let account = AccountId::new();
+
+    let mut body = minimal_body("打卡");
+    body["check_in"] = json!({ "count": 0, "need": 0, "last_completed_at": null });
+    let (status, error) = post_agenda(&state, account, body, None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(
+        error["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("check_in")),
+        "错误信息必须点名 check_in: {error}"
+    );
+    assert!(agenda_events(&state, account).is_empty());
+}
+
+/// 24) 显式 `sync_mode` 原样落库：插件说「我全权拥有」时壳必须能读到。
+#[tokio::test]
+async fn explicit_sync_mode_is_stored() {
+    let state = shared_state();
+    let account = AccountId::new();
+
+    let mut body = minimal_body("只读投影");
+    body["source_plugin"] = json!("rein.timetable");
+    body["sync_mode"] = json!("plugin");
+    let (status, created) = post_agenda(&state, account, body, None).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+
+    let (_, snapshot) = get_agenda(&state, account).await;
+    assert_eq!(items(&snapshot)[0]["sync_mode"], json!("plugin"));
+
+    let mut bad = minimal_body("错枚举");
+    bad["sync_mode"] = json!("owner");
+    let (status, error) = post_agenda(&state, account, bad, None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(
+        error["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("sync_mode")),
+        "错误信息必须点名 sync_mode: {error}"
+    );
+}
+
 /// 21) 缺失必填字段 → 400（可读原因），不产生事件。
 #[tokio::test]
 async fn missing_required_fields_are_rejected() {

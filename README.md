@@ -1,221 +1,370 @@
-# Rein
+<div align="center">
 
-Rein 是**以日程为时间主轴的跨平台个人操作系统**：日程负责组织时间，插件（课表、营养、健身、AI）拥有各自业务数据并向日程输出时间投影，Rust 核心持有领域规则与同步语义，AI 在明确边界内行动。
+<img src="assets/icon/rein-icon.svg" width="88" alt="Rein 应用图标">
 
-当前阶段：**v2 重构的框架骨架 + 第一批底层框架系统 + 两轮接线**。crate 边界、协议、存储事务、内存服务端，以及任务/调度、番茄钟（端到端）、专注排程与专注历史、同步可靠性与认证、AI Run（端到端投影与续接）、会话与消息、长记忆检索、身份设备规则已经落地并通过自动化测试。这**不是可发布的产品版本**——发布就绪度按层级评估见 [`docs/release-readiness.md`](docs/release-readiness.md)：**L1 框架/SDK 可发布（预发布标签），L2 服务端与 L3 产品不可发布**。
+# 🐎 Rein
 
-- M0（NSH 技术验证）**未验证**：NSH 未接入、三端未渲染、签名插件未加载。
-- M1（同步骨架）**进行中**：本地事务、outbox、ACK、cursor、分页补发、保留窗口、同账号扇出与背压、命令 kind 白名单与流级校验、`ticket` 握手认证与 loopback 绑定保护、**会话归属 + `conv:` 消息写路径（建会话 → 发消息 → ACK → 另一设备补发）**已有实现与测试；仍**无 PostgreSQL、无崩溃恢复、无真实双设备进程级端到端**。
-- AI Run **已有端到端接线且生成与客户端解耦**：`POST /v1/runs` 同步落库 `run.started` 后 `tokio::spawn` 后台任务，由 `RunWorker` + `EchoModel` 逐条产出 `run.delta`，**每条写库后立即 `fanout`**，客户端离线不影响生成；`GET /v1/runs/{id}?after_seq=&limit=` 支持分页与状态推导；客户端 `RunTracker::resume_text` 支持 B 中途打开续接。但**没有真实模型调用**（`EchoModel` 只回显），没有工具执行，`/v1/protocol` 仍返回 `features.ai_runs = "not_implemented"`。
-- 身份层：设备注册表/票据/能力协商已接入网关 `REIN_AUTH_MODE=ticket` 握手；**默认 `insecure-dev` 仍无认证**，但已强制只能绑定回环地址（非回环需显式覆盖并告警）；设备注册表与票据 TTL 未持久化。
-- 插件只有清单与 UI 说明，**没有可加载的 TSX 包**；Android 宿主只有文档，没有 Gradle 工程；Windows 适配只有纯 Rust 模型，未调用 Win32、未真机验证。
+**把生活的缰绳，交还给你自己**
 
-## 目录结构
+*Your Agenda-Centric Personal Life OS · 以日程为时间主轴的跨平台个人生活管家*
+
+![Self-Hosted & Local-First](https://img.shields.io/badge/Self--Hosted%20%26%20Local--First-22C55E?style=flat-square)
+![Guarded AI](https://img.shields.io/badge/Guarded%20AI-3B82F6?style=flat-square)
+![Rust Workspace](https://img.shields.io/badge/Rust-18%20Crates-F97316?style=flat-square)
+![NSH Shell](https://img.shields.io/badge/NSH-0.8%20TSX-8B5CF6?style=flat-square)
+
+<!-- ══════════ 🎬 TODO：录制 30 秒演示 GIF 后替换下图 ══════════ -->
+<img src="https://placehold.co/800x450/0d1117/8b949e?text=Rein+v3+30s+Demo+GIF+%28Coming+Soon%29" width="800" alt="Rein 30 秒演示 GIF（占位）">
+
+**📅 日程一轴串联全天　·　🤖 有审批边界的 AI 协同　·　💾 零遥测 · 数据 100% 自主**
+
+**[🚀 快速开始](#-快速开始)** ｜ **[🔄 从 v2 迁移](docs/v2-to-v3-migration-guide.md)** ｜ **[🏗️ 架构文档](docs/architecture.md)** ｜ **[📋 发布就绪度](docs/release-readiness.md)**
+
+</div>
+
+---
+
+## 🤔 为什么是 Rein？
+
+你的时间与生活数据，正被撕碎在十几个各自为政的 App 里：
+
+- 💸 待办一个 App，🍅 番茄钟一个，🏋️ 力量训练一个，🏃 跑步又一个 —— **数据孤岛，永远拼不出完整的一天**
+- 📶 装一个 App：注册 → 授权 → 上云 —— **你的生活，在给别人的服务器打工**
+- 🤖 标榜智能的 AI 助手：要么读不到你的真实安排瞎编时间，要么黑盒乱改你的日历 —— **不敢放权，也不敢全信**
+
+**Rein（v3 全新架构）的答案：日程时间主轴 + 模块化领域投影 + 有边界的 AI 协同 + 自托管数据主权。**
+
+| | 😩 传统效率 / 生活 App | 🐎 Rein (v3) |
+| --- | --- | --- |
+| 💾 数据归属 | 厂商云端黑盒 | **本机 SQLite / 自托管服务，零遥测** |
+| 📅 时间视角 | 各模块各自建表，互不相通 | **日程为主轴，课表/专注/训练/跑步统一投影** |
+| 🤖 AI 行动边界 | 要么纯聊天，要么越权乱改 | **只读免打扰，写数据必弹审批卡，支持长记忆** |
+| ✈️ 弱网与多端 | 断网残废，重连丢状态 | **本地乐观写入 + Outbox 队列，权威序号幂等对齐** |
+| 📤 数据去留 | 进来容易，导出难 | **全量原始事件 `NDJSON` 一键导出，两段式彻底销户** |
+
+> [!TIP]
+> 🧩 **业务归模块，时间归日程。** 课表、专注、营养、健身、跑步各自维护专业数据，只向日程主轴输出干净的「时间投影」与详情插槽——在日程里就能一键打卡、记位置与个人批注，同时绝不污染模块的原始业务数据。
+
+---
+
+## ✨ 核心亮点
+
+- 📅 **一条日程主轴，五种观察视角** —— 日 / 周 / 月 / 四象限 / 无限虚拟列表「浏览」自由切换；内置冲突检测与确定性自动排程建议，详情面板集成位置、重复规则、打卡进度条、附件与来源深链。
+- 🤖 **能干活、懂分寸的 AI 管家** —— 接入任意 OpenAI 兼容模型（DeepSeek / OpenAI / 本地 vLLM），支持多步工具链、字符二元组长记忆检索、每日夜间自动提炼（Reflect）与自定义 `skills/*.md`；**凡涉及修改数据必弹审批卡**（同意这一次 / 以后都不用问 / 拒绝）。
+- 🏋️ **硬核力量训练与肌群负荷** —— 沉浸训练页支持桌面/横屏左右分栏与手机单栏自适应，组间自动切换休息倒计时与下一组重量预判；内置 **2600+ 动作库**（「部位 → 肌群」折叠树 + 视口智能播 GIF），提供日/周/月/年/总五维统计与肌群负荷评分。
+- 🏃 **户外跑步与五档心率区间** —— 搭载经实测向量验证的 GPS 闸门、断档处理、自动暂停、配速分段与 ACSM 结算引擎；OpenFreeMap 矢量地图断网自动回退 Canvas 轨迹，支持五档心率区间记录与跨设备轨迹按需拉取。
+- 🍅 **不漂移的时间锚点番茄钟** —— 同步的是「服务器时间锚点 + 语义命令」而非脆弱的每秒倒计时；长短休轮次自动推进，专注片段实时记账并投影回日程。
+- ⚡ **Rust 全栈内核 + NSH 原生壳** —— 18 个职责严明的 Rust Crate（`unsafe_code = "forbid"`，CI 强校验分层依赖）搭配 NSH 0.8 TSX 跨端原生界面：Windows 安装包仅约 12 MB，Android 120Hz 列表滚动单帧约 8 ms。
+
+---
+
+## 🖼️ 眼见为实
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <!-- 🎬 TODO：替换为「日程主轴 · 五维视角」实拍截图 -->
+      <img src="https://placehold.co/640x400/0d1117/8b949e?text=Agenda+5+Views+%26+Detail+Slots" width="100%" alt="日程主轴与详情插槽截图（占位）">
+      <br/><b>📅 日程主轴 · 五维视角</b><br/>
+      <sub>日 / 周 / 月 / 四象限 / 无限浏览，课表、训练、待办一屏尽收</sub>
+    </td>
+    <td width="50%" align="center">
+      <!-- 🎬 TODO：替换为「AI 助手 · 审批卡与长记忆」实拍截图 -->
+      <img src="https://placehold.co/640x400/0d1117/8b949e?text=Guarded+AI+%26+Memory+Panel" width="100%" alt="AI 助手审批卡与记忆面板截图（占位）">
+      <br/><b>🤖 AI 助手 · 审批卡与长记忆</b><br/>
+      <sub>多步工具调用 + 写前确认卡片 + 每日夜间自动提炼记忆</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <!-- 🎬 TODO：替换为「沉浸训练 · 动作库与跑步」实拍截图 -->
+      <img src="https://placehold.co/640x400/0d1117/8b949e?text=Workout+Immersive+%26+GPS+Running" width="100%" alt="沉浸训练与户外跑步截图（占位）">
+      <br/><b>🏋️ 沉浸训练 · 户外跑步与心率</b><br/>
+      <sub>2600+ 动作库、横竖屏自适应状态板、GPS 配速分段与心率曲线</sub>
+    </td>
+    <td width="50%" align="center">
+      <!-- 🎬 TODO：替换为「桌面三栏 / 移动悬浮自适应」实拍截图 -->
+      <img src="https://placehold.co/640x400/0d1117/8b949e?text=Desktop+3-Pane+%26+Mobile+Adaptive" width="100%" alt="桌面三栏与移动端自适应截图（占位）">
+      <br/><b>🍅 专注计时 · 跨端自适应壳层</b><br/>
+      <sub>桌面三栏工作台与手机单列悬浮胶囊同一套 TSX 逻辑</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 🚀 快速开始
+
+> [!IMPORTANT]
+> **当前阶段说明（不伪造完成度）**：本仓库处于 **v3 开发预览阶段（`0.1.0-alpha`）**。
+> - **L1 核心框架（18 Crates）**：1200+ 条 Rust 测试、136 条 Node 单测与分层门禁全绿，达到预发布标准。
+> - **L2 服务端 / L3 客户端**：本机 SQLite 持久化、Windows 原生桌面壳（含 `Rein-setup.exe` 打包）、Android 15 模拟器签名 APK 及 AI 真模型全链路已跑通；但**尚未实现内置 TLS 与 PostgreSQL**，Android / 多平台**真机尚未全量验收**。逐项证据与阻塞项见 [`docs/release-readiness.md`](docs/release-readiness.md)。
+
+### 方式一 · 本地源码运行（服务端 + 原生桌面壳 ✅）
+
+环境要求：`Rust ≥ 1.85`（CI 固定 `1.96.0`）、`Node.js ≥ 22`、本地 `nsh ≥ 0.8` 工具链。
+
+**1. 启动本机服务端（默认仅绑定回环 `127.0.0.1:8080`）**
+
+```bash
+# 快速体验（内存模式，重启清零）
+cargo run -p rein-server
+
+# 推荐：开启本地 SQLite 持久化（重启保留全部事件、日程与会话）
+REIN_SERVER_STORE=sqlite:./app-data/rein.db cargo run -p rein-server
+```
+
+*(可选)* 接入你自己的大模型（未配置时自动退回确定性 `EchoModel`，离线也能跑通全链路）：
+
+```bash
+REIN_AI_BASE_URL=https://api.deepseek.com/v1 \
+REIN_AI_API_KEY=sk-your-key \
+REIN_AI_MODEL=deepseek-chat \
+REIN_SERVER_STORE=sqlite:./app-data/rein.db \
+cargo run -p rein-server
+```
+
+**2. 启动 NSH 原生客户端**
+
+```bash
+# （可选）首次同步动作库演示动画（约 131 MB，落在 gitignore 目录）
+node scripts/sync-exercise-media.mjs --all
+
+cd apps/nsh-shell
+nsh check          # TypeScript 类型检查
+nsh run App.tsx    # 启动原生窗口（默认 1280×820，缩窄至 ≤820 自动切换移动布局）
+```
+
+> ⌨️ **桌面快捷键**：`Ctrl/⌘ + 1..5` 切换主视图　｜　`Ctrl/⌘ + B` 折叠侧栏　｜　`Esc` 依次收起浮层与搜索面板。
+
+<details>
+<summary><b>📦 方式二 · 构建独立安装包（Windows / Android APK）</b></summary>
+
+- **Windows 桌面安装包**（需安装 Inno Setup 6）：
+  ```bash
+  cd apps/nsh-shell
+  nsh package --target windows
+  # 产物位于 apps/nsh-shell/.nsh/out/Rein-setup.exe（约 12.3 MB）与 Rein.zip
+  ```
+- **Android 签名安装包**（包名 `com.gozaoo.rein.v3`，已在 Android 15 x86_64 模拟器验证系统栏与软键盘让位）：
+  ```bash
+  node scripts/build-android-apk.mjs
+  ```
+  验证详情与已知边界见 [`docs/verification/2026-12-12-android-apk-and-system-bars.md`](docs/verification/2026-12-12-android-apk-and-system-bars.md)。
+
+</details>
+
+<details>
+<summary><b>🔄 方式三 · 从旧版 Rein (v2 Tauri) 无损迁移数据</b></summary>
+
+旧版 `rein.db` 里的待办（含备注与三态进度）、教务课表（自动按学期周次展开并写入教室 `location`）、饮食记录、训练容量汇总与 AI 聊天记录（含 Base64 图片解码导出）均可一键迁入 v3，且**幂等防重**：
+
+```bash
+# 1) 先试跑（只读分析，不写任何数据，核对条数与时区）
+cargo run -p rein-v2-import --bin v2-migrate -- \
+  --v2 "/path/to/v2/rein.db" \
+  --v3 "./app-data/rein.db" \
+  --account "acc_0190f0e0-0000-7000-8000-000000000001" \
+  --dry-run
+
+# 2) 核对无误后正式导入（默认按 UTC+8 / 480 分钟换算）
+cargo run -p rein-v2-import --bin v2-migrate -- \
+  --v2 "/path/to/v2/rein.db" \
+  --v3 "./app-data/rein.db" \
+  --account "acc_0190f0e0-0000-7000-8000-000000000001" \
+  --offset-minutes 480 \
+  --attachments-dir "./app-data/v2-attachments"
+```
+
+完整迁移手册见 [`docs/v2-to-v3-migration-guide.md`](docs/v2-to-v3-migration-guide.md)。
+
+</details>
+
+<details>
+<summary><b>🔌 方式四 · 60 秒协议握手联调（HTTP / WebSocket）</b></summary>
+
+`rein-server` 启动后，可直接探测健康状态、协议自述与 WebSocket 帧握手：
+
+```bash
+# 存活与存储就绪探测
+curl http://127.0.0.1:8080/healthz
+curl http://127.0.0.1:8080/readyz
+
+# 查看协议版本、支持帧、23 个标准错误码与当前认证/模型状态
+curl http://127.0.0.1:8080/v1/protocol
+
+# 用 Node 22+ 内置 WebSocket 测试 hello -> welcome 握手
+node -e "const ws=new WebSocket('ws://127.0.0.1:8080/v1/ws');ws.onopen=()=>ws.send(JSON.stringify({v:1,type:'hello',device_id:'dev_0190f0e0-0000-7000-8000-000000000002',client_version:'0.1.0',protocol_version:1,requested_account_id:'acc_0190f0e0-0000-7000-8000-000000000001',known_capability_version:0}));ws.onmessage=e=>{console.log(e.data);ws.close()}"
+```
+
+> **安全提示**：默认 `REIN_AUTH_MODE=insecure-dev` 仅供本机回环联调（尝试绑定非回环地址会被服务端直接拒绝启动）。生产模式（`REIN_ENV=production`）强制要求 `REIN_AUTH_MODE=ticket`、64 位十六进制密钥、`REIN_TLS_MODE=terminated-by-proxy` 与 `sqlite:` 持久化存储，缺一即拒绝启动。详见 [`docs/deployment.md`](docs/deployment.md)。
+
+</details>
+
+---
+
+## 🧩 模块化扩展：把你的工作流「插」进 Rein
+
+Rein 拒绝做成臃肿的单体巨石，而是通过清晰的契约把**模型、技能、业务插件与原生硬件扩展**彻底解耦：
+
+```text
+Rein_v3/
+├── skills/*.md                    # 📝 ① AI 技能文件：纯 Markdown 定制领域工作流（如周报规范、复盘模板）
+├── crates/model-openai/           # 🧠 ② 模型接入层：标准 OpenAI Chat/Tools 协议，任意供应商即插即用
+├── plugins/                       # 🧩 ③ 领域插件清单与边界（installed / enabled / entitled / supported 四态）
+│   ├── focus/                     #      专注排程与番茄记账
+│   ├── timetable/                 #      课程表与日程时间投影
+│   ├── nutrition/                 #      饮食记录与营养边界
+│   ├── fitness/                   #      力量训练、动作库与负荷统计
+│   └── ai-chat/                   #      AI 会话与消息/运行双流消费
+└── apps/nsh-shell/ext/            # 📡 ④ 原生硬件扩展（nshm）
+    ├── rein-run/                  #      Windows Geolocator / Android LocationManager 定位与轨迹落盘
+    └── rein-ble/                  #      BLE GATT 0x2A37 心率带扫描、解析与样本 CSV 落盘
+```
+
+**🚪 三条零门槛扩展路线：**
+
+- **不写代码，调教专属 AI 技能** —— 在配置目录的 `skills/` 下放一份 `.md`（例如规定周报三段式、禁止客套反问），每次对话自动注入系统上下文，AI 严格照章办事。
+- **接入你偏好的本地或云端模型** —— 只要兼容 OpenAI `/chat/completions`（含 `tools` 调用），改两行环境变量即可切换至本地 Ollama / vLLM 或任意云端 API。
+- **按插槽契约接入新领域模块** —— 遵循 [`docs/design/agenda-item-slots.md`](docs/design/agenda-item-slots.md) 的三种同步归属模式（`local_only` / `shared` / `plugin_projected`）与 `rein-plugin-host` 的 Ed25519 签名校验，向日程主轴投射卡片而不耦合主壳。
+
+---
+
+## 🏗️ 技术架构
+
+<details>
+<summary><b>给极客的展开阅读：分层架构与 18 Crate 全景 ▸</b></summary>
+
+```text
+┌──────────────────────────────────────────────────────────────┐
+│  客户端壳层 · apps/nsh-shell (NSH 0.8 TSX) + ext/* 原生扩展   │  桌面三栏 · 移动自适应 · 120Hz 虚拟列表
+├──────────────────────────────────────────────────────────────┤
+│  客户端内核 · client-core / client-sync / plugin-host        │  乐观写入 · Outbox · 七态重连 · Ed25519 验签
+├──────────────────────────────────────────────────────────────┤
+│  共享契约层 · domain ← protocol (零 I/O · 零平台依赖)         │  UUIDv7 · 日程投影 · 6+9 帧 · 23 错误码
+├──────────────────────────────────────────────────────────────┤
+│  服务端内核 · server-core / server-sync / agent-core / ...   │  幂等定序 · 有界邮箱扇出 · AI 工具轮与审批台
+├──────────────────────────────────────────────────────────────┤
+│  持久化与模型 · storage-sqlite / server-store / model-openai │  单事务投影 · SQLite 迁移 · OpenAI 兼容网关
+└──────────────────────────────────────────────────────────────┘
+```
+
+### 核心工程铁律（由 CI `scripts/check-layering.mjs` 强制守护）
+
+1. **纯净领域内核**：`rein-domain` 与 `rein-protocol` 严禁依赖任何 UI、网络、数据库或平台包（`tokio` / `axum` / `rusqlite` / `windows` / `android` / `nsh` 一律禁止），且工作区全局 `unsafe_code = "forbid"`。
+2. **四类数据分治**：状态文档（`doc_id + revision`，如番茄钟）、追加事件（`stream_id + seq`，如日程与消息）、流式运行（`run_id + delta/snapshot`，如 AI 回复）、临时状态绝不混用同一套同步语义。
+3. **写路径不可逆序**：领域校验 → 本地乐观写入 + `Outbox` 入队（同一 SQLite 事务）→ 服务端 `CommandPolicy` 校验、幂等判定与按流分配 `seq` → `ACK` 内嵌权威事件回写（`Rejected` 先回滚乐观投影）并按账号+频道扇出。
+4. **隐私与数据主权内建**：`GET /v1/export` 逐页导出原始事件流 `NDJSON`；`DELETE /v1/account?confirm=<account_id>` 单事务清空十张业务与投影表（保留设备身份以便重新配对），详见 [`docs/privacy.md`](docs/privacy.md)。
+
+### 仓库目录地图
 
 ```text
 Rein_v3/
 ├── apps/
-│   ├── nsh-shell/              # NSH TSX 主壳骨架：路由、日程页、AI 页、插件错误视图（未接入 NSH，不可构建）
-│   ├── android-host/           # Kotlin 原生宿主说明与悬浮窗设计（仅有文档，未生成工程）
-│   └── server/                 # rein-server：HTTP + WebSocket 内存网关（开发骨架）
+│   ├── nsh-shell/              # NSH 0.8 TSX 跨平台主壳（日程/AI/专注/健身/跑步/插件/设置）
+│   ├── android-host/           # Android 原生宿主与悬浮窗设计文档（APK 打包走 scripts/build-android-apk.mjs）
+│   └── server/                 # rein-server：HTTP + WebSocket 网关、票据鉴权、限流、AI Run 与审计
 ├── crates/
-│   ├── domain/                 # 纯领域模型：ID、时间、日程投影、番茄钟、插件四态
-│   ├── protocol/               # 客户端/服务端共享帧、事件信封、错误码与版本规则
-│   ├── storage/                # Repository trait、存储错误与迁移描述（不绑定引擎）
-│   ├── storage-sqlite/         # Windows/Android 本地 SQLite 实现与事件应用事务
-│   ├── client-core/            # 客户端应用服务：乐观写入、outbox、ACK 与权威事件应用
-│   ├── client-sync/            # 连接状态机、指数退避与重连恢复位置（不持有 socket）
-│   ├── plugin-host/            # 插件注册表、Host API 目录、能力授权表
-│   ├── agent-core/             # AI Run 状态机、审批令牌、长记忆条目与可见性
-│   ├── server-core/            # 服务端命令提交：幂等、revision、定序与权威事件
-│   ├── server-sync/            # 内存定序/幂等/事件/outbox、增量补发与快照协商、Hub 扇出与有界队列
-│   ├── identity/               # 设备注册表、连接票据、能力协商与账号目录约定（纯逻辑，不接网关）
-│   └── windows-integration/    # Windows 薄原生适配骨架：窗口放置、显示器回收、能力目录（未调用 Win32）
-├── plugins/
-│   ├── focus/                  # 专注：清单、排程与记账边界（领域规则与计划端点已实现）
-│   ├── timetable/              # 课表：清单、能力、日程投影约定（UI 未实现）
-│   ├── nutrition/              # 营养：清单、能力、导出/删除约定（UI 未实现）
-│   ├── fitness/                # 健身：清单、能力、统计边界（UI 未实现）
-│   └── ai-chat/                # AI 会话：清单、能力、双流消费约定（UI 未实现）
-├── web/
-│   └── storage-indexeddb/      # Web IndexedDB 对象仓库草案（schema.ts 不执行任何访问）
-├── protocol/
-│   ├── fixtures/               # 跨语言黄金样本：hello/subscribe/command/ack/event/snapshot/error
-│   └── json-schema/            # EventEnvelope 与错误对象的外部 schema
-├── docs/                       # 架构、ADR、协议、验证记录与路线图
-├── scripts/check-layering.mjs  # CI 分层依赖检查
-└── .github/workflows/ci.yml    # Rust fmt / clippy / test / layering
+│   ├── domain/                 # 纯领域模型：带前缀 UUIDv7、日程插槽与重复投影、任务排程、番茄钟、心率与跑步摘要
+│   ├── protocol/               # 共享协议：客户端 6 帧、服务端 9 帧、EventEnvelope、版本与错误码契约
+│   ├── storage/                # 存储抽象：10 个同步 Repository trait 与只向前迁移校验（不绑引擎）
+│   ├── storage-sqlite/         # 客户端 SQLite 实现：乐观写入 + Outbox 原子事务、事件级幂等投影
+│   ├── client-core/            # 客户端应用服务：Agenda / Timer / Conversation / RunTracker 续接与回滚
+│   ├── client-sync/            # 连接状态机、指数退避抖动与多流 cursor 恢复帧
+│   ├── plugin-host/            # 插件四态注册表、Host API 配额、账号级授权表、SHA-256 与 Ed25519 签名验证
+│   ├── agent-core/             # AI Run 状态机、工具注册表、一次性/常驻审批令牌、长记忆索引
+│   ├── model-openai/           # OpenAI 兼容模型客户端（支持推理模型 reasoning_content 与标准 tool_calls）
+│   ├── server-core/            # 服务端命令提交：幂等哈希、revision 校验、CommandPolicy、按流定序
+│   ├── server-sync/            # 内存后端、分页补发与保留窗口、BoundedMailbox 背压、Hub 同账号扇出
+│   ├── server-store/           # 服务端 SQLite 持久化引擎、流折叠投影表、全量导出与单事务账号删除
+│   ├── identity/               # 设备注册表、SessionTicket 签发验签、能力协商与 DeviceSnapshot 持久化
+│   ├── training-score/         # 纯函数训练负荷与肌群激活评估、重量推荐、跑步有氧等效折算
+│   ├── run-engine/             # 纯函数跑步引擎：GPS 闸门、自动暂停、配速分段、爬升与 ACSM 结算
+│   ├── v2-import/              # 离线迁移工具（v2-migrate）：只读解析旧版 Rein v2 数据库并幂等导入 v3
+│   └── windows-integration/    # Windows 窗口放置模型、离屏显示器回收与设备能力目录骨架
+├── plugins/                    # 5 个内置领域插件的 manifest.json 与数据边界规范
+├── protocol/                   # 跨语言 JSON fixtures 黄金样本与 JSON Schema
+├── web/storage-indexeddb/      # Web 端 IndexedDB 对象仓库草案
+├── scripts/                    # 分层门禁、APK 构建、图标管线、备份恢复、动作库媒体同步与 GIF 帧率修正
+└── docs/                       # 架构说明、ADR 001..011、协议规范、UI 设计稿、迁移指南与实证验收记录
 ```
 
-## 依赖方向
+</details>
 
-```text
-apps / plugins / platform adapters
-              ↓
-       client-core / server-core
-              ↓
-      domain ← protocol
-              ↓
-       storage interfaces
-```
+<details>
+<summary><b>📊 工程透明度：各模块已实现 / 未实现诚实清单 ▸</b></summary>
 
-> 上图是规范 2.3 的概念分层（箭头表示职责流向，不完全是 Cargo 依赖方向）。实际依赖以 `scripts/check-layering.mjs` 的允许表为准：`rein-storage` 依赖 `rein-domain`/`rein-protocol`（接口返回领域类型），`rein-storage-sqlite` 依赖 `rein-storage`。
+> 仓库准则：**未运行的测试、未做的真机验证、未实现的功能一律标明「未验证 / 未实现」**。
 
-实际允许表以 `scripts/check-layering.mjs` 为准，CI 会拒绝越界依赖：
+| 模块 | 已实现（有代码与测试证据） | 未实现 / 已知边界 |
+| --- | --- | --- |
+| `rein-domain` / `rein-run-engine` / `rein-training-score` | 带前缀 UUIDv7、日程插槽/打卡/附件/重复规则、冲突检测与自动排程建议、任务投影、番茄钟六种语义命令、心率五档区间统计、GPS 跑步分段/ACSM 结算、肌群负荷评分 | 完整 IANA 夏令时与单次重复实例例外；跨账号共享日历冲突语义 |
+| `rein-protocol` | 客户端 6 帧 + 服务端 9 帧、12 种已知 `EventKind`、23 个错误码、42 条协议 fixtures 与 JSON Schema | 按 `kind` 细分的外部 JSON Schema 与跨语言代码生成 |
+| `rein-storage` / `rein-storage-sqlite` / `rein-server-store` | 客户端与服务端 SQLite 迁移、本地乐观写 + Outbox 原子事务、服务端流投影水位表（读写 O(1)/O(N)）、`NDJSON` 导出、单事务销户、`rein-backup` / `rein-restore` 一致性备份脚本 | SQLCipher 本地加密；PostgreSQL 后端与跨步骤 `UnitOfWork` 原子提交 |
+| `rein-client-core` / `rein-client-sync` | 日程 / 番茄钟 / 会话乐观写入与 `Rejected` 安全回滚、`RunTracker` 中途续接、七态重连状态机与退避计算 | 客户端真实 WebSocket 长连接收发循环与 Outbox 自动后台重发调度 |
+| `rein-agent-core` / `rein-model-openai` | `OpenAiModel` 真模型调用、最多 3 轮标准 `tool_calls`（`time.now` / `notes.save` / `agenda.list_day` / `agenda.add_item`）、审批台（单次令牌 + 跨重启常驻放行）、中文二元组记忆检索、夜间每日 Reflect、`skills/*.md` 注入 | 模型 HTTP 流式 SSE 首字输出（当前为整段返回后切块扇出）；记忆自动语义去重；日程修改/删除工具 |
+| `rein-plugin-host` / `plugins/*` | 插件四态注册表、Host API 限额、账号隔离授权表、插件包路径安全校验与 **Ed25519 公钥签名验证** | 签名撤销列表（CRL）；OS 级进程沙箱；可动态加载的独立 `.nshpkg` 插件 UI 包 |
+| `apps/server` / `rein-identity` | HTTP + WS 网关、`production` 启动强门禁、`ticket` 握手鉴权、设备快照原子落盘与撤销 API、按账号令牌桶限流、`/metrics` Prometheus 指标、`/readyz` 探针、跑步轨迹同步端点 | 内置 TLS（生产需前置反向代理终止 TLS）；Ed25519 非对称会话票据与密钥轮换；跨实例横向扇出 |
+| `apps/nsh-shell` / `ext/*` | 日程五视角与 CRUD、AI 页（模型徽章/记忆面板/审批卡）、番茄钟、健身沉浸页与五维统计、2600+ 动作库、户外跑步页（原生定位 + 地图/Canvas 双模）、数据导出与销户；Windows 安装包与 Android 模拟器 APK | Android / macOS / Linux **真机**全量手势与挖孔屏验收；`ext/rein-ble` 蓝牙导出面待工具链升级至 rustc 1.97 启用；Windows 代码签名证书与自动更新 |
 
-- `rein-domain` 不依赖 UI、网络、数据库或平台：禁止 axum / tokio / rusqlite / sqlx / windows / android / nsh（含包名子串匹配）。
-- `rein-protocol` 只依赖 `rein-domain` 与序列化/错误库，同样禁止平台与运行时依赖。
-- 插件不直接依赖另一个插件的内部实现；跨插件协作只能走 Host API 与日程投影。
-- UI 不拼 SQL、不直接改同步表；所有写操作经 `client-core` 与 outbox。
-- 平台原生类型不进入共享协议；服务端不信任客户端自报的 account / device / capability。
-
-## 快速开始
-
-要求：Rust 1.96（CI 固定版本；`Cargo.toml` 的最低支持版本为 1.85）与 Node（仅用于分层检查）。
-
-```bash
-# 1) 全部 Rust 测试（当前工作区骨架）
-cargo test --workspace
-
-# 2) 分层依赖检查
-node scripts/check-layering.mjs
-# 通过时输出：layering check passed (13 crates)
-
-# 3) 启动内存服务端；默认只绑本机 127.0.0.1:8080
-cargo run -p rein-server
-
-# 可选：REIN_BIND=127.0.0.1:9090 cargo run -p rein-server
-```
-
-`GET /healthz` 返回真实字段（`uptime_ms` 随运行时间变化）：
-
-```json
-{
-  "status": "ok",
-  "service": "rein-server",
-  "version": "0.1.0",
-  "protocol_version": 1,
-  "uptime_ms": 1234
-}
-```
-
-`GET /v1/protocol` 返回协议自述。`env` 反映 `REIN_ENV`（`dev` / `production`）；`auth_mode` 反映真实配置：默认 `insecure-dev` 表示**没有认证**，禁止暴露到网络；`REIN_AUTH_MODE=ticket` 时为 `ticket`：
-
-```json
-{
-  "protocol_version": 1,
-  "min_supported_version": 1,
-  "client_frames": ["hello", "subscribe", "unsubscribe", "command", "ping", "resume"],
-  "server_frames": [
-    "welcome", "ack", "event", "snapshot", "subscription_ready",
-    "resync_required", "capabilities_changed", "error", "pong"
-  ],
-  "error_codes": ["AUTH_EXPIRED", "DEVICE_REVOKED"],
-  "auth_mode": "insecure-dev",
-  "features": {
-    "realtime": "in-memory",
-    "persistence": "in-memory",
-    "ai_runs": "not_implemented"
-  }
-}
-```
-
-> `/v1/protocol` 实际返回 23 个错误码，上面只列出前两个；完整列表与说明见 `docs/protocol/README.md`。
-
-WebSocket 入口是 `ws://127.0.0.1:8080/v1/ws`。连接后**必须先发 `hello`**，否则其他帧返回 `PROTOCOL_INVALID_FRAME`（message = `先发送 hello`）。最小 `hello`：
-
-```json
-{
-  "v": 1,
-  "type": "hello",
-  "device_id": "dev_0190f0e0-0000-7000-8000-000000000002",
-  "client_version": "0.1.0",
-  "protocol_version": 1,
-  "requested_account_id": "acc_0190f0e0-0000-7000-8000-000000000001",
-  "known_capability_version": 0
-}
-```
-
-服务端回 `welcome`（字段与 `rein_protocol::Welcome` 一致）：
-
-```json
-{
-  "v": 1,
-  "type": "welcome",
-  "session_id": "sess_1",
-  "account_id": "acc_0190f0e0-0000-7000-8000-000000000001",
-  "device_id": "dev_0190f0e0-0000-7000-8000-000000000002",
-  "server_ts": 1796340000000,
-  "capability_version": 0,
-  "protocol_version": 1,
-  "heartbeat_interval_ms": 25000
-}
-```
-
-用 Node（22+ 自带 WebSocket）快速验证：
-
-```bash
-node -e "const ws=new WebSocket('ws://127.0.0.1:8080/v1/ws');ws.onopen=()=>ws.send(JSON.stringify({v:1,type:'hello',device_id:'dev_0190f0e0-0000-7000-8000-000000000002',client_version:'0.1.0',protocol_version:1,requested_account_id:'acc_0190f0e0-0000-7000-8000-000000000001',known_capability_version:0}));ws.onmessage=e=>{console.log(e.data);ws.close()}"
-```
-
-> 注意：默认 `insecure-dev` 模式下服务端把 `hello.requested_account_id` 直接当作账号，**没有认证、没有设备归属校验**，任何能连到端口的人都能读任意账号；设置 `REIN_AUTH_MODE=ticket` 并配置 `REIN_SERVER_SECRET` 后，握手必须带 `?ticket=`（`TicketIssuer` 签发的 `SessionTicket` JSON 小写十六进制），验签失败返回 401，`hello` 的账号/设备只作为防串号断言（不一致返回 `ACCOUNT_MISMATCH`）。已绑定连接收到第二次 `hello` 会返回 `PROTOCOL_INVALID_FRAME`，切换账号必须新建连接。订阅按严格三分支处理：`cursor == last_seq` 才回 ready，`cursor > last_seq` 回 `resync_required`（不直接补快照），`cursor < last_seq` 才分页补发（单页上限 200）、超窗回 `resync_required`。ACK 后按账号+频道扇出（排除发送者），每会话有界队列；但**默认模式仍无认证、没有后台按时间裁剪、没有跨实例扇出**。重启进程后内存序号清零，客户端 cursor 无法对齐。以上均为 M1 范围。
-
-## 已实现 / 未实现
-
-| crate / 入口 | 已实现（有代码与测试） | 未实现 / 明确缺失 |
-|---|---|---|
-| `rein-domain` | UUIDv7 带前缀实体 ID 与 UTC `Timestamp`/`TimeZoneId`；`AgendaItem` 投影、投影键幂等与按 UTC 周的 `RecurrenceRule`；`TimerDoc` 锚点与六种语义命令（`Skip` 按完成轮次推进 `cycle_index` 并决定长短休）；插件 `installed/enabled/entitled/supported` 四态；任务 `Task` 与 `TaskStatus` 状态机、任务到日程的幂等投影；`TimeInterval`/冲突检测（相邻不算冲突、忽略全天与重复投影）、`FreeBusy`、`ReminderPlan`、不改输入且确定性的可解释自动排程建议 | IANA 时区展开与夏令时（含单次实例例外）；任务的服务端定序、执行与 UI；跨账号（多日历所有者）冲突语义 |
-| `rein-protocol` | 客户端 6 帧、服务端 9 帧（`serde` 扁平 `type` 标签）；`EventEnvelope` 与 9 个已知事件种类；23 个错误码（含 2 个扩展码）；`PROTOCOL_VERSION = 1` 兼容校验、7 个 fixtures 与 2 个 JSON Schema | 每个 `kind` 的完整 payload schema；Run/工具事件 schema；跨语言代码生成 |
-| `rein-storage` | 10 个同步 Repository trait（`AgendaRepository`/`TimerRepository`/`TaskRepository`/`RunRepository`/`ConversationRepository`/`MessageRepository`/`CursorStore`/`OutboxStore`/`EventStore`/`AppliedOpStore`）；`append_message_with_pending` 提供消息与 outbox 的原子写；`ProjectionSync`（`Projected`/`Removed`/`Unchanged`）与 `RunView`/`run_state` 常量；`PendingOp` 携带 `expected_revision`/`correlation_id`；存储错误分区；只向前迁移描述与连续版本校验 | IndexedDB 与 PostgreSQL 后端（SQLite 具体实现放在 `rein-storage-sqlite`，本 crate 不绑定引擎） |
-| `rein-storage-sqlite` | `SqliteStore` 打开/内存模式、6 条迁移与 `PRAGMA user_version`（v3 事件级 `applied_ops` 主键；v4 `pending_ops` 加 `expected_revision`/`correlation_id`；v5 `tasks` 表 + `last_projection_key`；v6 `runs` 表；v7 `conversations` + `messages` 表）；`create_agenda_item_with_pending` 原子写乐观投影与 outbox；`update_timer_doc_with_pending` 原子写番茄钟文档与 outbox；`create_task_with_pending` 在同事务内写任务行 + 投影 + outbox，并按 `last_projection_key` 删除改期前的旧投影（改期换键不能靠幂等覆盖）；`apply_event` 单事务写业务数据 + 事件级 `applied_ops` + cursor，白名单为 `agenda.*`、`timer.changed`、`run.started/delta/snapshot/completed/interrupted`、`message.created`（校验流后缀与 `conversation_id` 一致、`role` 未知即 `Unsupported`、消息与会话行同事务）（校验流与载荷 `run_id` 一致；delta 追加、snapshot 替换、终态保留文本、终态后 delta 不回退状态）；其它 kind 返回 `Unsupported` 且 cursor 不前进 | 加密（SQLCipher）；后台迁移编排；插件表的事务化写入；番茄钟的服务端命令推导（当前 outbox 载荷是操作后的完整文档快照） |
-| `rein-client-core` | `AgendaService` 乐观创建 + outbox 入队（kind = `agenda.item_upserted`）同事务；`acknowledge` 对 `Rejected` **先撤销后不应用**内嵌事件，撤销要求整份条目等价；`TimerService` 六种计时命令与 `timer.changed` outbox、ACK 应用/回滚（整份 `TimerDoc` + `updated_by` 判断，迟到 Rejected 不覆盖已到达权威事件）；`RunTracker` 复用 `EventStore::apply_event` 应用 `run.*`，`resume_text` 支持 B 中途打开续接；`ConversationService` 发送消息（`seq=0` 表示本地未确认、消息行与 outbox 同事务）、`Rejected` 先于 apply 且按 role/text 等价撤销 | 通用命令服务；插件会话服务层；网络发送（由连接层负责）；番茄钟的 `expected_revision` 协商（服务端命令处理未实现） |
-| `rein-client-sync` | `SyncPhase` 七态状态机；指数退避 + 抖动（`Backoff`）；`resume_frame` 携带每流 cursor；非法迁移显式报错 | socket/心跳/收发；outbox 重发；订阅恢复的实际调度 |
-| `rein-plugin-host` | `PluginRegistry` 四态与卸载；8 个 Host API 的版本/超时/负载上限；`GrantTable` 按 `(account, plugin)` 隔离，每次调用检查、撤销立即生效且不影响其它账号；**插件包完整性与路径校验**（SHA-256 清单、路径穿越、Windows 保留名、体积上限，一次返回全部违规） | **无公钥签名与撤销列表**（当前是哈希，不是签名，不能证明发布者）；插件 VM/沙箱；真实数据命名空间与迁移执行 |
-| `rein-agent-core` | `RunRecord` 状态机（终态不可逆、取消幂等）；`ApprovalGrant` 绑定账号/设备/动作/参数（SHA-256 摘要），`verify`/`consume` 均需 `account_id`；`MemoryItem::visible_to(account, scope, now)` 过滤跨账号、已删除与已过期；`RunWorker` + `ModelClient` 抽象（未完成→进行→delta→完成/中断，中断保留已生成文本且幂等）；`EchoModel`（确定性 dev 模型，按 `char` 切块，可驱动 `RunWorker`）；`DeltaCoalescer` 三种上限合帧且终帧不合并；`MemoryIndex` 检索（强制 `visible_to`、作用域/置信度/时间打分）与更正/遗忘 | 真实模型调用与工具执行；记忆持久化与向量检索；Worker 的取消信号与超时（当前由调用方驱动 `step`） |
-| `rein-server-core` | `CommandService` 幂等提交（`op_id` + SHA-256 request hash，含 `expected_revision`）；`expected_revision` 校验；`CommandPolicy` 白名单（kind + 流级 + payload 非空 object）先于定序；`agenda:` 流账号归属校验；按流定序并把权威事件内嵌 ACK；`RunPublisher` 为 Worker 产出 `run.*` 事件（不走 policy/幂等，空 delta 不占序号） | 鉴权上下文注入；真实事务端口/UnitOfWork；PostgreSQL 实现；`RunPublisher` 未接入网关 |
-| `rein-server-sync` | `InMemoryBackend` 实现 5 个端口并模拟唯一约束；outbox 条目与发布标记；`Hub` 同账号/同频道订阅表；`replay`（分页补发、`after_seq` 排他、保留窗口 `RetentionPolicy`、超窗返回 `SnapshotRequired` 而不是残缺历史、快照 `seq` 必须等于流 cursor）；`BoundedMailbox`（`Critical` 永不丢、`Delta` 满则合并且计数、`Normal` 丢弃后标记需快照）；`Hub` 扇出报告与每会话有界队列 | 持久化、崩溃恢复、跨实例扇出；后台按时间裁剪任务；快照 payload 的业务生成 |
-| `apps/server` | 内存后端开发网关：`/healthz`、`/v1/protocol`（`env`/`auth_mode` 反映真实配置）、`/metrics`（Prometheus 文本）、`/v1/ws`；`REIN_ENV=production` 强制 `ticket` + 64 位十六进制密钥 + 禁自助注册 + 覆盖开关失效（任一不满足拒绝启动）；`REIN_AUTH_MODE=insecure-dev`（默认）信任 `hello.requested_account_id` 且**只能绑定回环地址**（非回环需 `REIN_ALLOW_INSECURE_BIND=1` 并每次启动告警），`ticket` 模式要求 `/v1/ws?ticket=<hex(SessionTicket JSON)>` 并通过 `rein_identity::TicketIssuer::verify` 建立会话（缺票据/验签失败 → HTTP 401），hello 的账号/设备降级为防串号断言；命令经 `CommandPolicy` 白名单后才定序，`agenda:`/`conv:` 流校验会话账号归属；`POST /v1/conversations` 显式登记会话归属、`POST /v1/runs` 先同步落 `run.started` 再异步由 `RunWorker` 生成并逐条扇出、`GET /v1/runs/{id}` 按账号分页读事件并推导状态（HTTP 端点账号来自 `?ticket=` 或 `x-rein-account`）；`GET /metrics` 输出 Prometheus 文本、`GET /healthz`（仅存活）、`GET /readyz`（探测存储可用性，失败 503）；`REIN_TLS_MODE` 声明 TLS 终止方（production 必填）；`REIN_LOG_SINK=file:<path>` 日志落盘；按账号写命令令牌桶（默认 20/s、突发 40，`REIN_WRITE_RATE_LIMIT` 可调，超限 `RATE_LIMITED` 且不占 seq）；ACK 后按账号+频道扇出（入队与唤醒同锁产出）；`subscribe` 严格三分支（相等才 ready，超前/超窗发 `resync_required`，落后才补发）；慢客户端按频道粒度清理并只对受影响的频道发 resync；补不齐缺口的快照不下发 | 真实认证仍非默认；设备注册表是进程内存；票据 TTL 固定 5 分钟；多页循环补发（单页 200）；跨实例扇出；`insecure-dev` 下 HTTP 写端点无法认证；Run 后台任务为进程内 `tokio::spawn`，进程重启即丢 |
-| `rein-identity` | 设备记录（platform/app_version/protocol_version/capabilities/capability_version/last_seen_at/revoked_at）与校验；能力集合变更才递增版本；`DeviceRegistry` 的注册/查询/撤销/活跃度/多设备淘汰，跨账号一律 `AccountMismatch`（不泄漏设备存在性）；`SessionTicket` 签发与验签（顺序：签名→过期→设备存在→未撤销→账号一致，常量时间比较）；能力协商增量；账号数据目录约定与连接绑定；`DeviceSnapshot` 持久化格式（显式版本、稳定导出、坏记录跳过、跨账号不夺号） | 生产级签名（现在是 SHA-256 对称绑定，明确不是 HMAC/Ed25519）；**快照的文件读写与启动加载未接**；撤销管理 API；票据 TTL 固定 5 分钟、无密钥轮换；能力协商的 `added/removed` 无历史快照（客户端需全量替换） |
-| `apps/nsh-shell` | 日程页、AI 页、番茄钟页、插件页、设置页、插件错误视图与主题骨架（TSX 源码） | NSH 接入、依赖安装、构建、类型检查、三端渲染（M0 未验证） |
-| `apps/android-host` | 宿主结构、权限与悬浮窗设计文档 | Gradle 工程、Kotlin 代码、APK、真机验证 |
-| `plugins/*` | 5 份 `manifest.json`（host_api=1）与各自的插件边界说明（`focus` 另有已实现的领域规则与计划端点） | 可加载的 TSX UI、数据模块、迁移、签名包 |
-| `web/storage-indexeddb` | 对象仓库与索引草案 | 打开数据库、迁移执行器、WASM 桥接 |
-| `windows-integration` | 纯 Rust 的 `WindowPlacement`/`Rect`/`DisplayInfo` 放置模型与离屏回收（有集成测试）；`CAPABILITIES` 设备能力目录；`DesktopHost` 端口及 `UnavailableDesktopHost` 占位宿主（窗口放置/回收与能力目录本身有实现，不是纯占位） | Win32 调用、真实显示器枚举/`SetWindowPos`、全局热键、桌面层、输入注入与屏幕捕获；真机 DPI 验证 |
-
-## 开发规范摘要
+### 本地门禁命令（提 PR 前必跑）
 
 ```bash
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 node scripts/check-layering.mjs
+node --test apps/nsh-shell/tests/*.mjs
 ```
 
-- 不伪造成功：未运行的测试、未做的真机验证、未实现的功能必须写“未验证 / 未实现”，不能只写“已完成”。
-- 协议与错误码变更：先改 `crates/protocol`（帧/`EventKind`/`ErrorCode`），同步更新 `protocol/fixtures`、`protocol/json-schema` 与 `docs/protocol/README.md`；破坏性变更提升主版本并保留迁移窗口。
-- 新增事件种类必须同时更新 `KNOWN_KINDS`、fixtures、schema 与文档。
-- 数据库迁移只向前；回滚应用包不等于回滚数据库。
-- 写路径顺序不可交换：领域校验 → 本地乐观应用 + outbox（同一事务，原 `op_id`）→ 服务端幂等/定序/事务 → ACK（先应用内嵌权威事件，再按 accepted/duplicate/rejected 更新状态；`Rejected` 还要撤销乐观投影）。
-- 详细约束见 `docs/Rein_v2_重构实施Prompt与技术规范.md`（规范原文）与 `docs/architecture.md`（本仓库落地说明）。
+</details>
 
-## 文档索引
+<details>
+<summary><b>📚 文档导航索引 ▸</b></summary>
 
-| 文档 | 内容 |
-|---|---|
-| `docs/architecture.md` | 分层、四类数据、写路径时序、seq/cursor、事务规则、番茄钟与任务调度投影、AI Run 双流、账号隔离、身份规则、插件四态 |
-| `docs/adr/README.md` | ADR 索引（ADR-001..011）与新增规则 |
-| `docs/adr/0001-workspace-layering.md` | 单仓库 Cargo workspace、六层边界、同步存储 trait、每流 seq |
-| `docs/protocol/README.md` | 帧列表、`EventEnvelope` 字段、错误码、fixtures、版本兼容 |
-| `docs/verification/TEMPLATE.md` | 真机验证记录模板 |
-| `docs/verification/m0-checklist.md` | M0 验证清单（未验证 = 未完成） |
-| `docs/verification/2026-12-09-framework-systems.md` | 第一批底层框架系统的自动化测试证据与已知限制 |
-| `docs/verification/2026-12-09-framework-fixes.md` | 审查发现的 6 个缺陷、修复内容与回归证据（保留失败记录） |
-| `docs/verification/2026-12-09-wiring.md` | 接线轮：outbox 并发元数据、番茄钟/任务/AI Run 端到端、网关加固、策略收紧 |
-| `docs/verification/2026-12-09-conversation.md` | 业务面接线：会话归属、消息投影、`conv:` 写路径、Run 端点 |
-| `docs/release-readiness.md` | **发布就绪度评估**：L1/L2/L3 逐项状态、阻塞原因与本环境无法验证的项 |
-| `docs/deployment.md` | 部署指南：生产配置门槛、TLS 前置代理、指标抓取、数据与持久化现状 |
-| `docs/backup-restore.md` | 备份与恢复：为什么不能 `cp`、脚本用法、已验证场景、演练清单与未实现项 |
-| `docs/performance.md` | 性能基线与优化记录：探针用法、21× 改动、语义代价、评估后不做的项 |
-| `docs/verification/2026-12-10-http-and-nsh-network.md` | HTTP 消息端点与 NSH 网络栈实证（含 `nsh test` 无网络栈的发现）|
-| `docs/roadmap.md` | M0-M5 目标、通过条件与当前状态 |
-| `docs/Rein_v2_重构实施Prompt与技术规范.md` | v2 实施 Prompt 与技术规范全文（只读基线） |
+| 类别 | 文档路径 | 说明 |
+| --- | --- | --- |
+| **总览与架构** | [`docs/architecture.md`](docs/architecture.md) | 六层边界、四类数据、写路径时序、每流 `seq/cursor`、事务规则与同步状态机 |
+| | [`docs/modularization.md`](docs/modularization.md) | 核心大文件拆解原则与模块职责地图 |
+| | [`docs/adr/README.md`](docs/adr/README.md) | 架构决策记录索引（ADR-001 至 ADR-011） |
+| | [`docs/protocol/README.md`](docs/protocol/README.md) | WebSocket/HTTP 帧结构、`EventEnvelope`、错误码与版本兼容约定 |
+| **状态与路线** | [`docs/release-readiness.md`](docs/release-readiness.md) | **发布就绪度评估**：L1 / L2 / L3 逐项实测证据与阻塞清单 |
+| | [`docs/roadmap.md`](docs/roadmap.md) | M0–M5 里程碑目标与通过条件 |
+| | [`CHANGELOG.md`](CHANGELOG.md) | 未发布版本演进与问题修复记录 |
+| **设计与体验** | [`docs/design/shell-ui-spec.md`](docs/design/shell-ui-spec.md) | 桌面三栏与移动悬浮壳层 UI 规范、Tab Bar 收纳与度量 |
+| | [`docs/design/agenda-item-slots.md`](docs/design/agenda-item-slots.md) | 日程详情插槽、三种同步归属模式与插件接入清单 |
+| | [`docs/design/workout-immersive.md`](docs/design/workout-immersive.md) | 力量训练沉浸页横竖屏版式与交互设计 |
+| | [`docs/design/run.md`](docs/design/run.md) / [`heart-rate.md`](docs/design/heart-rate.md) | 户外跑步引擎、地图兜底与蓝牙心率区间方案 |
+| **运维与迁移** | [`docs/v2-to-v3-migration-guide.md`](docs/v2-to-v3-migration-guide.md) | 从旧版 Rein v2 迁移到 v3 的完整操作手册 |
+| | [`docs/deployment.md`](docs/deployment.md) / [`backup-restore.md`](docs/backup-restore.md) | 生产环境变量门槛、TLS 前置代理、Prometheus 指标与一致性备份恢复 |
+| | [`docs/privacy.md`](docs/privacy.md) / [`performance.md`](docs/performance.md) | 数据存放位置、零遥测边界、导出/销户说明与 120Hz 性能优化实测 |
+| **实证记录** | [`docs/verification/2026-12-13-ai-system-final.md`](docs/verification/2026-12-13-ai-system-final.md) | AI 真模型、工具调用、审批卡、长记忆与每日 Reflect 端到端验收记录 |
+| | [`docs/verification/2026-12-12-android-apk-and-system-bars.md`](docs/verification/2026-12-12-android-apk-and-system-bars.md) | Android 15 签名 APK 构建、安装与系统栏/软键盘让位实测记录 |
+
+</details>
+
+---
+
+## 🤝 贡献与支持
+
+- 🐛 **反馈问题与建议**：提交 Issue 时请附上复现步骤、平台环境与相关日志摘要
+- 🔀 **提交 Pull Request**：新功能、文档完善、AI 技能模板与插件设计均欢迎；提交前请确保上方 **5 条本地门禁命令**全绿
+- ⭐ **点亮 Star**：让更多人的时间与生活数据回到自己手里
+
+> 本仓库深度践行 **AI 结对工程（Vibe Coding with Guardrails）**——别怕 Rust 门槛高，18 个模块化 Crate、严密的类型系统、1200+ 条自动化测试与 `check-layering` 分层门禁会替你稳稳兜底。带上你的 AI，一起来！
+
+### ☕ 请开发者喝杯咖啡
+
+如果 Rein 帮到了你，欢迎扫码请开发者喝杯咖啡 —— 你的支持，是这个项目继续奔跑的缰绳。
+
+<div align="center">
+
+<img src="assets/reward-qr.webp" width="240" alt="gozaoo 的赞赏码">
+
+---
+
+**Rein · 缰绳在手，生活自主** 🐎
+
+Made with 🧠 & ❤️ · Built with Rust & NSH
+
+</div>

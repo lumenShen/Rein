@@ -37,6 +37,7 @@ import type {
 
 export interface ShellActions {
   readonly onNavigate: (id: string) => void;
+  readonly onOpenAccount?: () => void;
   readonly onToggleRail: () => void;
   readonly onToolbarAction: (id: string) => void;
   readonly onToolbarSegment: (id: string) => void;
@@ -57,6 +58,11 @@ export interface ShellActions {
 export interface AppShellProps {
   /** 壳级路由标识：五个真实视图或演示标签 id */
   readonly page: ShellPageId | (string & {});
+  /**
+   * 导航高亮项：二级页（健身的全部记录 / 历史统计）仍高亮它的一级页。
+   * 缺省等于 `page`（一级页两者相同）；页面本身的 id 不受影响。
+   */
+  readonly navPage?: string;
   readonly pane: ShellPane;
   readonly railCollapsed: boolean;
   readonly statusTimeLabel: string;
@@ -64,17 +70,46 @@ export interface AppShellProps {
   readonly account: RailAccountView;
   readonly sync: SyncView;
   readonly offlineBanner?: string;
+  /**
+   * 一次性提示（阶段结束通知没送达时的兜底）。
+   *
+   * 系统通知是尽力而为的：没有权限、平台不支持、被限流都会失败。失败时**必须**在界面上
+   * 留一句话，否则「专注结束了」这件事就没有任何出口——这是专注系统里唯一会被真正错过
+   * 的时刻（旧版 `FocusNotice.delivered` 就是为它设的）。
+   */
+  readonly notice?: string | null;
+  readonly onDismissNotice?: () => void;
   readonly searchQuery: string;
   readonly mobileSearchOpen: boolean;
   readonly moreOpen: boolean;
   readonly toolbar: ToolbarInput;
   readonly list: ListView;
+  /**
+   * 桌面左二栏的替身（日程的「浏览」列、番茄钟的「安排专注」面板都走它）。
+   *
+   * 传了它就用它替掉 `ListPane`：浏览列自己带列宽与背景，壳只负责摆在左二栏的位置。
+   */
+  readonly listPane?: JSX.Element;
+  /**
+   * 内容区交给页面自己排版（不再包一层 `Scroll`）。
+   *
+   * 浏览是一条虚拟列表：它需要一只确定的、可滚动的高度，塞进外层 `Scroll` 里
+   * 就只能长成无限高，虚拟化也就失效了。窄屏浏览走这条路。
+   */
+  readonly fill?: boolean;
   /** 列表顶部的自定义区块（健身页的肌肉热力图）。 */
   readonly listHeader?: unknown;
   readonly tabbar: TabBarView;
   readonly dock: AiDockView;
   readonly hist: HistPanelView;
   readonly inspector?: InspectorView;
+  /**
+   * 壳根部的浮层插槽（专注抽屉 / 沉浸层 / 浮条）。
+   *
+   * 不能塞进 `children`：普通页面的 children 在 `Scroll` 里，绝对定位的浮层会跟着内容
+   * 一起滚走。这里与 `HistPanel` / `Inspector` 同级，天然贴着窗口与导航。
+   */
+  readonly overlay?: JSX.Element;
   readonly inspectorContent?: JSX.Element;
   /**
    * 窄屏底部、Tab Bar 之上的一行悬浮操作（目前只给日程放视角切换）。
@@ -205,8 +240,32 @@ export function AppShell(props: AppShellProps) {
           <Text style={{ color: c().warning, fontSize: 12 }}>{props.offlineBanner}</Text>
         </View>
       ) : null}
+      {props.notice ? (
+        <View
+          role="button"
+          accessibilityLabel="关闭提示"
+          onPress={props.onDismissNotice}
+          style={{
+            marginTop: 10,
+            marginLeft: narrow() ? 16 : 20,
+            marginRight: narrow() ? 16 : 20,
+            paddingLeft: 12,
+            paddingRight: 12,
+            paddingTop: 8,
+            paddingBottom: 8,
+            borderRadius: 8,
+            backgroundColor: c().accentSoft,
+          }}
+        >
+          <Text style={{ color: c().accent, fontSize: 12 }}>{props.notice}</Text>
+        </View>
+      ) : null}
       {props.page === "ai" ? (
         props.children
+      ) : props.fill === true ? (
+        <View class="flex-col" style={{ flexGrow: 1, minWidth: 0, minHeight: 0 }}>
+          {props.children}
+        </View>
       ) : (
         <Scroll class="flex-1">
           <View
@@ -217,7 +276,7 @@ export function AppShell(props: AppShellProps) {
                   boxSizing: "border-box",
                   paddingLeft: 16,
                   paddingRight: 16,
-                  paddingTop: 104,
+                  paddingTop: METRICS.narrowHeadH,
                   paddingBottom: contentBottomInset(),
                 }
                 : {
@@ -241,6 +300,7 @@ export function AppShell(props: AppShellProps) {
         onJump={props.actions.onHistJump}
         onClose={props.actions.onCloseHist}
       />
+      {props.overlay}
       {props.inspector ? (
         <Inspector
           view={props.inspector}
@@ -251,6 +311,21 @@ export function AppShell(props: AppShellProps) {
         </Inspector>
       ) : null}
     </View>
+  );
+
+  /**
+   * 桌面左二栏的清单。只创建一次：它跟着 AppShell 重跑重建的话，列表的滚动位置
+   * 与搜索框的焦点都会丢。
+   */
+  const listPane = (
+    <ListPane
+      view={props.list}
+      searchQuery={props.searchQuery}
+      narrow={false}
+      header={props.listHeader}
+      onSearchChange={props.actions.onSearchChange}
+      onRow={props.actions.onListRow}
+    />
   );
 
   return (
@@ -301,11 +376,12 @@ export function AppShell(props: AppShellProps) {
         {narrow() ? null : (
           <Rail
             groups={props.navGroups}
-            activeId={props.page}
+            activeId={props.navPage ?? props.page}
             account={props.account}
             collapsed={props.railCollapsed}
             onToggleCollapsed={props.actions.onToggleRail}
             onNavigate={props.actions.onNavigate}
+            onOpenAccount={props.actions.onOpenAccount}
           />
         )}
         {narrow()
@@ -333,16 +409,9 @@ export function AppShell(props: AppShellProps) {
             )
             : null
           : showList()
-            ? (
-              <ListPane
-                view={props.list}
-                searchQuery={props.searchQuery}
-                narrow={false}
-                header={props.listHeader}
-                onSearchChange={props.actions.onSearchChange}
-                onRow={props.actions.onListRow}
-              />
-            )
+            ? // 左二栏的替身：日程的浏览列、番茄钟的「安排专注」都走这里。
+              // 由调用方决定给不给，壳不再按页面名硬编码。
+              (props.listPane ?? listPane)
             : null}
         {narrow() && props.pane === "list" ? null : content}
       </View>
@@ -398,7 +467,9 @@ export function AppShell(props: AppShellProps) {
         <TabBar
           view={props.tabbar}
           moreOpen={props.moreOpen}
-          showSearchKey={props.page !== "ai"}
+          // 健身主页的左栏只有热力图与两个二级入口，搜索无处可查；
+          // 二级页（全部记录 / 历史统计）与其余页面的清单都吃 query。
+          showSearchKey={props.page !== "ai" && props.page !== "fitness"}
           onNavigate={props.actions.onNavigate}
           onToggleMore={props.actions.onToggleMore}
           onToggleSearch={props.actions.onToggleMobileSearch}
@@ -407,7 +478,7 @@ export function AppShell(props: AppShellProps) {
       {narrow() ? (
         <MorePanel
           items={props.tabbar.items}
-          activeId={props.page}
+          activeId={props.navPage ?? props.page}
           open={props.moreOpen}
           dockHeight={dockHeight()}
           rightInset={

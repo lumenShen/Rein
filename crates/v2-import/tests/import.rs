@@ -1462,19 +1462,27 @@ fn workout_detail_keeps_every_set_and_marks_warmups() {
                         weight_kg: Some(40.0),
                         reps: Some(10),
                         warmup: true,
+                        load_basis: None,
+                        unilateral: None,
                     },
                     WorkoutSet {
                         weight_kg: Some(60.0),
                         reps: Some(8),
                         warmup: false,
+                        load_basis: None,
+                        unilateral: None,
                     },
                     WorkoutSet {
                         weight_kg: Some(60.0),
                         reps: Some(8),
                         warmup: false,
+                        load_basis: None,
+                        unilateral: None,
                     },
                 ],
             }],
+            heart_rate: None,
+            run: None,
         }
     );
 }

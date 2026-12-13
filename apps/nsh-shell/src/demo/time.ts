@@ -80,7 +80,7 @@ export function agendaPeriodTitle(view: AgendaScale, offset: number): string {
   if (view === "week") return weekRangeLabel(key);
   if (view === "month") return scopeTitle("month", key);
   if (view === "quadrant") return `${dateKeyLabel(key)} · 四象限`;
-  return `${dateKeyLabel(key)} 起 10 天`;
+  return "浏览";
 }
 
 export function agendaPeriodShortTitle(view: AgendaScale, offset: number): string {

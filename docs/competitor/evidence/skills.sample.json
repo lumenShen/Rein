@@ -1,0 +1,91 @@
+{
+  "total": 20,
+  "samples": [
+    {
+      "object": "skill",
+      "name": "wecom",
+      "description": "Trigger when the user names an enterprise WeChat surface — 企业微信, 企微, WeCom, 企业微信日程, 企业微信会议, 企业微信邮件, 企业微信文档, 企业微信微盘, 企业微信消息, 企业微信待办, or any “企业微信<X>” phrasing. For generic calendar, messaging, documents, files, email, contacts, spreadsheets, or task requests, this skill is one candidate among the connected providers.",
+      "iconName": "",
+      "source": "builtin",
+      "version": "1.0.0",
+      "displaySourceName": "官方",
+      "showHowItWorks": false,
+      "canDelete": false,
+      "canDisable": false,
+      "providers": [
+        {
+          "id": "wecom",
+          "name": "wecom",
+          "status": "requires_auth"
+        }
+      ],
+      "enabled": true,
+      "guide": {
+        "showTryItOut": true,
+        "label": "修改 Skill",
+        "message": "我想修改「wecom」这个 skill，帮我看看它现在的内容，告诉我可以如何优化。",
+        "ref": "gref.v1.eyJpIjoiMTExMTExMTEtMTExMS00MTExLTgxMTEtMDAwMDAwMDAwMDAyIiwidiI6MSwiYyI6eyJzY29wZSI6InNraWxsIiwic2tpbGxOYW1lIjoid2Vjb20iLCJza2lsbFNvdXJjZSI6ImJ1aWx0aW4ifX0"
+      }
+    },
+    {
+      "object": "skill",
+      "name": "train-ticket-search-booking-and-management",
+      "description": "Train and high-speed rail tickets (火车票/高铁票/动车票), in China (12306) and abroad - use when the user wants to search timetables, seats and fares, compare direct and connecting (中转) options, waitlist (候补、抢票) or book (查火车票、买高铁票、订票); or manage existing orders (改签, 退票, refund, cancel). Rail connectors first where they cover the route; Browser for named sites and fallback. Not for flights, lodging, or general rail info unrelated to tickets.",
+      "iconName": "",
+      "source": "builtin",
+      "version": "1.0.0",
+      "displaySourceName": "官方",
+      "showHowItWorks": false,
+      "canDelete": false,
+      "canDisable": false,
+      "providers": [],
+      "enabled": true,
+      "guide": {
+        "showTryItOut": true,
+        "label": "修改 Skill",
+        "message": "我想修改「train-ticket-search-booking-and-management」这个 skill，帮我看看它现在的内容，告诉我可以如何优化。",
+        "ref": "gref.v1.eyJpIjoiMTExMTExMTEtMTExMS00MTExLTgxMTEtMDAwMDAwMDAwMDAyIiwidiI6MSwiYyI6eyJzY29wZSI6InNraWxsIiwic2tpbGxOYW1lIjoidHJhaW4tdGlja2V0LXNlYXJjaC1ib29raW5nLWFuZC1tYW5hZ2VtZW50Iiwic2tpbGxTb3VyY2UiOiJidWlsdGluIn19"
+      }
+    },
+    {
+      "object": "skill",
+      "name": "today-reminders-cn",
+      "description": "识别用户明确或隐含的提醒需求，选择合适的提醒方式，创建、查询、修改或取消提醒。",
+      "iconName": "",
+      "source": "builtin",
+      "version": "1.0.0",
+      "displaySourceName": "官方",
+      "showHowItWorks": false,
+      "canDelete": false,
+      "canDisable": false,
+      "providers": [],
+      "enabled": true,
+      "guide": {
+        "showTryItOut": true,
+        "label": "修改 Skill",
+        "message": "我想修改「today-reminders-cn」这个 skill，帮我看看它现在的内容，告诉我可以如何优化。",
+        "ref": "gref.v1.eyJpIjoiMTExMTExMTEtMTExMS00MTExLTgxMTEtMDAwMDAwMDAwMDAyIiwidiI6MSwiYyI6eyJzY29wZSI6InNraWxsIiwic2tpbGxOYW1lIjoidG9kYXktcmVtaW5kZXJzLWNuIiwic2tpbGxTb3VyY2UiOiJidWlsdGluIn19"
+      }
+    },
+    {
+      "object": "skill",
+      "name": "taxi-booking",
+      "description": "Use when the user wants to hail, book or price a taxi or ride (打车、叫车、约车、网约车) via Didi (滴滴出行) or CaoCao (曹操出行), whether or not they name a platform. Also use when comparing a taxi with the metro, and for CaoCao departure advice, traffic alerts, orders, payments, driver contact, invoices and aftercare. Excludes general navigation and the historical figure Cao Cao.",
+      "iconName": "",
+      "source": "builtin",
+      "version": "1.1.3",
+      "displaySourceName": "官方",
+      "showHowItWorks": false,
+      "canDelete": false,
+      "canDisable": false,
+      "providers": [],
+      "enabled": true,
+      "guide": {
+        "showTryItOut": true,
+        "label": "修改 Skill",
+        "message": "我想修改「taxi-booking」这个 skill，帮我看看它现在的内容，告诉我可以如何优化。",
+        "ref": "gref.v1.eyJpIjoiMTExMTExMTEtMTExMS00MTExLTgxMTEtMDAwMDAwMDAwMDAyIiwidiI6MSwiYyI6eyJzY29wZSI6InNraWxsIiwic2tpbGxOYW1lIjoidGF4aS1ib29raW5nIiwic2tpbGxTb3VyY2UiOiJidWlsdGluIn19"
+      }
+    }
+  ]
+}

@@ -251,3 +251,107 @@ CREATE TABLE IF NOT EXISTS projection_state (
 
 - 结构上：写路径从「重放整条流」变成「按主键查一行」，读路径从 O(事件数) 变成 O(条目数)；
 - **没有可复现的基准数字**。代理写了一个 100 条 vs 1000 条历史的耗时比值断言，我没有独立复现它的数字，所以这里不写任何毫秒数。
+
+## 13. 真机滚动性能（Android，120 Hz）
+
+**目标**：动作库长列表滚动要贴住屏幕刷新率（这台机器是 120 Hz，单帧预算 8.33 ms）。
+
+### 怎么测
+
+```bash
+export PATH="$ANDROID_HOME/platform-tools:$PATH"
+adb shell cmd display set-user-preferred-display-mode <displayId> 2   # 切到 120 Hz（或用 settings 的
+                                                                      # peak_refresh_rate/min_refresh_rate）
+adb shell am force-stop com.gozaoo.rein.v3
+adb shell am start -W -n com.gozaoo.rein.v3/com.longbridge.nsh.AppActivity
+# 进「健身 → 开始训练 → 动作库」，然后：
+adb shell dumpsys gfxinfo com.gozaoo.rein.v3 reset
+for i in $(seq 1 6); do adb shell input swipe 780 2200 780 700 110; sleep 0.4; done
+adb shell dumpsys gfxinfo com.gozaoo.rein.v3 framestats > frames.txt
+```
+
+`frames.txt` 里看三件事：`50th/90th percentile`（单帧耗时）、`---PROFILEDATA---` 里
+`IntendedVsync` 的间隔（8.4 ms = 按 120 Hz 要帧、16.7 ms = 掉到 60 Hz）、以及
+`FrameCompleted - Vsync`（提交延迟，超过一个 vsync 就说明这帧迟到了）。
+
+### 结果（24069RA21C / Android 16 / 1220×2712 / 120 Hz）
+
+| 版本 | 单帧 p50 | 单帧 p90 | 要帧间隔 | 提交延迟 p50 | 有效帧率 |
+|---|---|---|---|---|---|
+| 基线（动作库用 `Scroll`+`Each`） | 32 ms | 36 ms | 16.7 ms（60 Hz） | 32.7 ms | ~31 fps |
+| 动作库换 `List`（虚拟化） | 30 ms | 34 ms | 16.7 ms | 31.3 ms | ~33 fps |
+| + 关掉 `backdropFilter`（Android） | 13 ms | 16 ms | **8.4 ms（120 Hz）** | 14.2 ms | ~77 fps |
+| + 卡片去掉 `overflow: hidden` / `boxShadow` | 12 ms | 14 ms | 8.4 ms | 13.1 ms | ~83 fps |
+| + 沉浸浮层盖住时把壳 `display: none` | **8 ms** | **9/11 ms** | **8.4 ms（101/120 帧）** | **9.3 ms** | **贴住 120 Hz** |
+
+最后一版的 `p50 8 ms / p90 9 ms` 与 8.33 ms 的预算基本重合：滑动过程中 116/120 帧按 8.4 ms
+要帧，提交延迟 8.8 ms ≈ 一个 vsync。GPU 侧 p50 从 6 ms 降到 4 ms。
+
+### 三个结论（按收益排序）
+
+1. **`backdropFilter` 是最大的一笔**。壳的导航栏、工具栏、Tab Bar、AI 输入条都是玻璃效果
+   （`blur(18–30px)`），每帧都要把背后的内容重新合成一遍：单帧 30–46 ms 里有一大半花在这里，
+   而且与列表有多少内容无关（日程页同样 46 ms）。现在 `theme.glassBlur()` 在 Android 上返回
+   `undefined`，桌面/iOS 保留模糊（那两端没有这个问题，视觉也更好看）。
+2. **长列表必须用 `List`**。163 张卡片塞在 `Scroll`+`Each` 里时每帧都要为整份内容布局；
+   换成原生虚拟化的 `List`（只保留视口附近的行、单元格复用、分组标题粘顶）后，视图从 ~2000
+   个降到 323 个。它本身只把 30 ms 降到 30 ms——**说明当时的瓶颈是模糊，不是列表**；
+   但两者叠加才有 8 ms。
+3. **被盖住的界面不该继续画**。沉浸浮层（动作库 / 训练页）是不透明整屏，底下的壳看不见却照样
+   布局+绘制。`App.tsx` 在 `sessionMounted()` 时把 `<AppShell>` 的 `display` 设成 `none`，
+   单帧从 12 ms 降到 8 ms、GPU 从 5 ms 降到 3–4 ms。这是最后一笔"从 83 fps 到 120 fps"的改动。
+
+   一开始用的是 `visibility: hidden`（数字一样好），但**它会把命中测试搞乱**：真机上传动
+   用例 `tests/session-ui.test.tsx`（长按拎起卡片改顺序）在隐藏壳之后稳定失败，改用
+   `display: none` 后既保留性能又恢复正常。表里那一行就是 `display: none` 的复测数字。
+
+### 仍然存在的成本
+
+- 单帧 8 ms 已经在预算边缘：卡片再多一点特效（阴影、玻璃、模糊）就会回到 60 Hz 那一档。
+- `Total frames rendered` 不是「每秒帧数」的口径：实测 15 次连续滑动 7.7 s 报 1794 帧
+  （≈233/s，120 Hz 下不可能），滑动惯性、同一进程的多个 ViewRootImpl（动作库那一屏同时存在
+  两个）都会掺进来。判断帧率看 `---PROFILEDATA---` 里 `IntendedVsync` 的间隔，不要用总数除时间。
+- `cmd game set --fps 120 <package>` 在这台机器上不可用：应用没有声明 `android:appCategory="game"`。
+  刷新率只能靠系统设置 + `cmd display set-user-preferred-display-mode`，并由 SF 按 120 Hz 供帧。
+
+## 14. 动作库：首屏与懒加载（GIF）
+
+**目标**：打开「动作库」时尽快看到能读的卡片，滑动时不要因为一堆 GIF 同时解码掉帧。
+
+### 检查到的瓶颈（按影响排序）
+
+1. **媒体探测挡在首屏前面**。`probeExerciseMedia()` 先拿三张缩略图做 `Image.getSize`，
+   任意一张成功才把 `exerciseMediaReady` 打开；卡片在那之前只画占位。**媒体在安装包里时
+   这次探测纯属白等**（`asset:` 不需要网络），现在清单非空就直接置位，零往返
+   （`src/lib/exerciseMedia.ts`）。
+2. **GIF 解码是可滚动的最大成本**。库里有 1324 个动画，每个 12 帧（中位）/ 180×180。之前
+   卡片只显示 JPG，所以还好；一旦卡片要播动画，屏幕边上那几行（`List` 的 overscan）
+   会一次性开十几个解码器。现在只有 `onViewableItemsChange` 报上来的行才挂 GIF
+   （`itemVisibleThreshold: 0.2` + `minimumViewTime: 120`），其余显示静帧；被判定「看得见」
+   的同时 `Image.prefetch` 预热，用户停下来的那一瞬间动画已经在缓存里。
+3. **行拍平被重复计算**。`flattenSections()` 与「哪些行是分组标题」原来是两个普通函数，
+   各被属性表达式读一次就重算一次（163 张卡 → 每行 2 张 → 90 多个列表项）。改成
+   `computed` 之后按筛选变化算一次，滚动时为零。
+4. **缩略图的淡入**。`Image` 的默认 `fadeDuration` 在 Android 上是 300 ms，列表滚过去就是
+   「先白一下再出图」。静帧改成 `fadeDuration: 0`。
+5. **GIF 的帧延时**（不是性能，但同一批文件）：1324 个文件实测每个循环里只有 1 s 在动
+   （10 帧 × 100 ms）+ 2 s 定格，一次下放 0.5 s。归一化脚本把运动帧统一抬到 200 ms、定格
+   帧不动（中位循环 3.0 s → 4.0 s，像素不变、幂等），见 `docs/design/workout-immersive.md` §5.2。
+
+### 还没做的
+
+- `src/data/exercises.ts` 820 KB（含 1324 条中文说明）在启动时就被解析：动作库这一屏只需要
+  id / 名字 / 部位 / 肌群 / 器械 / 缩略图路径，说明与 GIF 路径只有详情抽屉用得上。拆成
+  两个模块的前提是 NSH 的动态 `import()` 可用（尚未验证），否则静态 import 一样在启动时
+  解析，拆了也不省时间。
+- 「看得见就播」目前没有并发上限：一屏大约 6 行 × 2 张 = 12 个动画同时在播。真机上如果
+  还有掉帧，下一步是给同时解码的数量设一个常量（例如 8），超出部分排队。
+
+### 怎么复测
+
+```bash
+# 帧延时（只读，不写文件）
+node scripts/normalize-gif-timing.mjs --check
+# 首屏：进「健身 → 开始训练」，看缩略图出现的时间与滚动时的帧耗时（tools/perf 或 gfxinfo）
+nsh test tests/session-ui.test.tsx     # 动作库 → 状态板 → 编辑页的完整按压链路
+```

@@ -18,7 +18,10 @@
 //! 本地投影与权威事件分开保存：只有 [`rein_storage::EventStore::apply_event`] 写入的
 //! 数据才算权威，乐观数据不得混入 `applied_ops`。
 
-use rein_domain::agenda::{AgendaItem, AgendaStatus, Priority, RecurrenceRule};
+use rein_domain::agenda::{
+    AgendaAttachment, AgendaCheckIn, AgendaDetail, AgendaItem, AgendaStatus, AgendaSyncMode,
+    Priority, RecurrenceRule,
+};
 use rein_domain::ids::{AccountId, DeviceId, EntityId, OpId, PluginId, StreamId};
 use rein_domain::time::{TimeZoneId, Timestamp};
 use rein_protocol::{Ack, AckStatus, EventEnvelope};
@@ -59,6 +62,18 @@ pub struct NewAgendaItem {
     /// 重复系列标识；`recurrence` 存在时必填（见领域校验）。
     pub series_id: Option<String>,
     pub recurrence: Option<RecurrenceRule>,
+    /// 备注正文（用户手写）。
+    pub note: Option<String>,
+    /// 自定义位置。
+    pub location: Option<String>,
+    /// 附件元数据。
+    pub attachments: Vec<AgendaAttachment>,
+    /// 打卡状态；`None` = 这条日程不支持打卡。
+    pub check_in: Option<AgendaCheckIn>,
+    /// 来源插件填写的详情插槽。
+    pub detail: Option<AgendaDetail>,
+    /// 字段归属；`None` = 按来源推断（见 `AgendaItem::effective_sync_mode`）。
+    pub sync_mode: Option<AgendaSyncMode>,
 }
 
 /// 乐观创建的结果。
@@ -137,10 +152,15 @@ impl<S: AgendaRepository + OutboxStore + CursorStore> AgendaService<S> {
             status: AgendaStatus::Confirmed,
             priority: draft.priority,
             action_route: draft.action_route,
-            note: None,
+            note: draft.note,
             related_item_id: None,
             // 客户端创建条目的草稿没有训练明细（训练记录由迁移 / 运动插件写入）。
             workout: None,
+            location: draft.location,
+            attachments: draft.attachments,
+            check_in: draft.check_in,
+            detail: draft.detail,
+            sync_mode: draft.sync_mode,
             revision: 0,
         };
         // 乐观数据也必须先过领域校验：非法条目永远不该出现在本地时间轴或 outbox。

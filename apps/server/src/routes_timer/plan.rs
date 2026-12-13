@@ -61,7 +61,7 @@ const DEFAULT_WINDOW_MS: i64 = 24 * 60 * 60 * 1_000;
 /// 缓冲上限：两小时。再长的「提前收手」已经不是缓冲，而是不去做那件事。
 const MAX_BUFFER_MS: i64 = 2 * 60 * 60 * 1_000;
 
-/// `GET /v1/timer/plan?mode=smart|until|count&until=<ms>&count=<n>&buffer_ms=<n>&from=<ms>&to=<ms>`
+/// `GET /v1/timer/plan?mode=smart|until|count&until=<ms>&count=<n>&buffer_ms=<n>&cutoff_ms=<ms>&from=<ms>&to=<ms>`
 ///
 /// 响应字段：
 /// | 字段 | 含义 |
@@ -71,6 +71,8 @@ const MAX_BUFFER_MS: i64 = 2 * 60 * 60 * 1_000;
 /// | `kind` | 智能排程落在哪种情形：`ongoing` / `gap` / `fallback`；其它模式为 `null` |
 /// | `available_ms` | 到截止时刻为止可用的时长 |
 /// | `buffer_ms` | 智能排程生效的空档缓冲 |
+/// | `cutoff_ms` | **夜间终点**（本地 22:00 由壳换算成 UTC 毫秒）。智能排程的计划终点不晚于它；`null` = 不限 |
+/// | `blocked` | 规则性拒绝的原因：`past_night_cutoff`（会排进夜里/已过终点）；`null` = 不是被规则挡住的 |
 /// | `deadline_ms` | 目标截止时刻（兜底为 `null`） |
 /// | `chosen` | 进行中的条目（`ongoing` 才有） |
 /// | `covered` | 与 `chosen` 时间重叠的全部条目 |
@@ -148,6 +150,12 @@ pub(crate) async fn plan_focus(
         .unwrap_or(DEFAULT_SMART_BUFFER_MS)
         .clamp(0, MAX_BUFFER_MS);
 
+    // 夜间终点：壳按本地时区算好「今天 22:00」再传进来——服务端不知道用户的时区，
+    // 也不该猜。没传就是不限（老客户端 / 无作息约束的场景）。
+    let cutoff = query_number::<i64>(&query, "cutoff_ms").map(Timestamp::from_millis);
+
+    // 只有智能排程会被规则挡住；到点 / 按颗数永远 `None`。
+    let mut blocked_reason: Option<rein_domain::focus::SmartPlanBlock> = None;
     let (plan, kind, chosen, covered, next, available_ms, buffer, deadline) = match mode.as_str() {
         "until" => {
             let Some(deadline_ms) = query_number::<i64>(&query, "until") else {
@@ -179,7 +187,7 @@ pub(crate) async fn plan_focus(
             (plan, None, None, Vec::new(), None, available, None, None)
         }
         _ => {
-            let smart = resolve_smart_plan(now, &windows, &config, cycles_done, buffer_ms);
+            let smart = resolve_smart_plan(now, &windows, &config, cycles_done, buffer_ms, cutoff);
             let SmartPlan {
                 plan,
                 kind,
@@ -189,7 +197,10 @@ pub(crate) async fn plan_focus(
                 buffer_ms: buffer,
                 available_ms,
                 deadline,
+                cutoff: _effective_cutoff,
+                blocked,
             } = smart;
+            blocked_reason = blocked;
             (
                 plan,
                 Some(kind),
@@ -215,6 +226,11 @@ pub(crate) async fn plan_focus(
             "chosen": chosen.as_ref().map(window_view),
             "covered": covered.iter().map(window_view).collect::<Vec<_>>(),
             "next": next.as_ref().map(window_view),
+            "cutoff_ms": match mode.as_str() {
+                "smart" => cutoff.map(Timestamp::as_millis),
+                _ => None,
+            },
+            "blocked": blocked_reason.map(rein_domain::focus::SmartPlanBlock::as_str),
             "cycles_done": cycles_done,
             "config": {
                 "focus_ms": config.focus_ms,

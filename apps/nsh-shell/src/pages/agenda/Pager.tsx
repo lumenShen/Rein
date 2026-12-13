@@ -1,25 +1,29 @@
-// 日 / 周 / 月横向翻页：当前页跟着手指走，左右各露出一页邻页预览。
+// 周期横向翻页：当前页跟着手指走，左右各露出一页邻页预览。
+// 日程（日/周/月）与健身历史统计（日/周/月/年）共用这一个组件。
 // 位移阈值与速度阈值由纯模型 pagerTarget 判定；翻页提交后用 200ms 回弹把新页接回中间。
 
 import { View, createAnimatedValue, PanResponder, signal } from "nsh";
 import type { JSX } from "nsh";
 import { pagerTarget } from "../../agenda/model";
-import type { AgendaPeriod } from "./types";
 
-export interface AgendaPagerProps {
+/**
+ * 泛型而不是写死 `AgendaPeriod`：健身历史统计也用同一个翻页器翻它的周期。
+ * 翻页器只关心宽度、位移与松手阈值，周期里装什么与它无关。
+ */
+export interface AgendaPagerProps<T> {
   readonly periods: {
-    readonly prev: AgendaPeriod;
-    readonly current: AgendaPeriod;
-    readonly next: AgendaPeriod;
+    readonly prev: T;
+    readonly current: T;
+    readonly next: T;
   };
   readonly onStep: (direction: -1 | 1) => void;
-  readonly render: (period: AgendaPeriod) => JSX.Element;
+  readonly render: (period: T) => JSX.Element;
 }
 
 const COMMIT_MS = 220;
 const SETTLE_MS = 200;
 
-export function AgendaPager(props: AgendaPagerProps) {
+export function AgendaPager<T>(props: AgendaPagerProps<T>) {
   const width = signal(0);
   const dx = createAnimatedValue(0);
   const busy = signal(false);

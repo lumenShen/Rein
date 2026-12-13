@@ -14,6 +14,7 @@ export type ShellPageId =
   | "fitness-stats"
   | "nutrition"
   | "ai"
+  | "ai-settings"
   | "timer"
   | "plugins"
   | "settings";
@@ -28,6 +29,8 @@ export interface RailAccountView {
   readonly avatarLabel: string;
   readonly nameLabel: string;
   readonly subLabel: string;
+  readonly connected?: boolean;
+  readonly serverLabel?: string;
 }
 
 export interface SyncView {

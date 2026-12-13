@@ -7,8 +7,18 @@ export { NAV_GROUPS, DEMO_TABS, DEMO_ITEMS, DEMO_PRESETS, MODE_LABEL, DEMO_SETTI
 export { DOW, agendaPeriodShortTitle, agendaPeriodTitle, fmt, todayKey, dateKeyForOffset, offsetForKey, dayLabel } from "./demo/time";
 export { UNKNOWN_VALUE, demoSettingsProps, shortId } from "./demo/settings";
 export { aiPluginActive, demoAiProps, isPluginActive } from "./demo/ai";
-export { demoTimerProps } from "./demo/timer";
-export { toFocusPlanView } from "./demo/plan";
+export {
+  MAX_PAUSE_MS,
+  demoTimerProps,
+  liveTimerTick,
+  timerCaption,
+  timerRecords,
+  timerHint,
+  timerToday,
+} from "./demo/timer";
+export { snapUntilToStep, toFocusPlanView, untilFromMs, untilToMs } from "./demo/plan";
+export type { UntilValueShape } from "./demo/plan";
+export { parseWheelInput } from "./components/TimeWheel";
 import { NUTRITION_CONFIG, FITNESS_CONFIG, collectionEntries } from "./demo/collections";
 import { humanizeCategory } from "./lib/category";
 
@@ -20,7 +30,8 @@ export {
   demoCollectionProps,
   fitnessHomeProps,
 } from "./demo/collections";
-export { navItems, navLabel, demoNavGroups, demoAccount, demoSync, demoToolbarInput, demoTabBar, demoDock } from "./demo/shell";
+export { fitnessStatsProps, stepFitnessStatsDate } from "./demo/fitnessStats";
+export { navItems, navLabel, ownerPage, demoNavGroups, demoAccount, demoSync, demoToolbarInput, demoTabBar, demoDock } from "./demo/shell";
 import {
   QUADRANT_META,
   buildBrowsePeriod,
@@ -36,13 +47,19 @@ import { aiPluginActive, demoAiProps, isPluginActive } from "./demo/ai";
 import { demoTimerProps } from "./demo/timer";
 import { agendaSections, dayItems, projected, toAgendaItemView } from "./demo/agenda";
 import { UNKNOWN_VALUE, demoSettingsProps, shortId } from "./demo/settings";
-import { DOW, agendaPeriodShortTitle, agendaPeriodTitle, dateKeyLabel, fmt, todayKey, dateKeyForOffset, offsetForKey, dayLabel, weekDayCaption, weekRangeLabel } from "./demo/time";
+import { DOW, fmt, agendaPeriodShortTitle, agendaPeriodTitle, dateKeyLabel, todayKey, dateKeyForOffset, offsetForKey, dayLabel, weekDayCaption, weekRangeLabel } from "./demo/time";
 import { NAV_GROUPS, DEMO_TABS, DEMO_ITEMS, DEMO_PRESETS, MODE_LABEL, DEMO_SETTINGS, HOST_APIS, DEMO_REPLIES, NO_FOCUS_HINT, FOCUS_SOURCE_PLUGIN } from "./demo/fixtures";
 import type { DemoItemKind, DemoItemStatus, DemoQuadrant, DemoItem, DemoPreset, DemoSetting, SettingsHostFacts, SettingsSyncFacts, DemoPlugin, DemoTimerState, DemoFocusRecord, DemoState, AccountFacts } from "./demo/types";
-import { PRIORITY_LABEL, compareAgendaItems, priorityNeedsMark } from "./lib/agendaPriority";
+import { compareAgendaItems, priorityNeedsMark } from "./lib/agendaPriority";
 import { describeSolution, solvePlates } from "./lib/plates";
+import {
+  annotationsEditable,
+  businessEditable,
+  effectiveSyncMode,
+  formatFileSize,
+} from "./lib/agendaBinding";
+import { dateKeyOfMs, describeRecurrence } from "./lib/agendaRecurrence";
 import type { AgendaPriority } from "./lib/agendaPriority";
-import { Input } from "nsh/base";
 import { Text, View } from "nsh";
 import type { JSX } from "nsh";
 import {
@@ -64,7 +81,6 @@ import type {
 } from "./agenda/model";
 import type {
   AgendaBrowseDayView,
-  AgendaBrowseLayout,
   AgendaBrowsePeriod,
   AgendaChipView,
   AgendaDayPeriod,
@@ -81,7 +97,8 @@ import type {
   AgendaWeekStripDay,
 } from "./pages/AgendaPage";
 import type { AiMessageView, AiPageProps } from "./pages/AiPage";
-import type { PluginsPageProps, PluginDetailView, HostApiDemoView } from "./pages/PluginsPage";
+import type { PluginsPageProps } from "./pages/PluginsPage";
+import type { ManagedPlugin } from "./lib/plugins";
 import type {
   SettingsDeviceView,
   SettingsKeyValueView,
@@ -92,7 +109,8 @@ import type { AgendaItemDto, DeviceDto } from "./host/http";
 import type { TimerCommand, TimerPageProps, TimerStatus } from "./pages/TimerPage";
 import type { ShellNavItem } from "./nav";
 import type { ToolbarInput } from "./toolbar";
-import { METRICS, SOURCE_LABEL, palette } from "./theme";
+import { SOURCE_LABEL, palette } from "./theme";
+import type { AgendaSheetItem } from "./pages/agenda/types";
 import type {
   AiDockView,
   HistHitView,
@@ -186,19 +204,19 @@ const RAW_MESSAGES: readonly RawMessage[] = [
   { day: -2, at: "19:06", role: "user", text: "生成吧。" },
   { day: -2, at: "19:06", role: "assistant", text: "已生成 19:30–21:00「算法作业（专注块）」，确认后写入日程。" },
   { day: -1, at: "08:12", role: "user", text: "早，今天有什么要提前处理的？" },
-  { day: -1, at: "08:12", role: "assistant", text: "三件事：① 13:00 算法作业专注块和 14:00 组会有 10 分钟重叠，建议提前到 12:30 或缩到 50 分钟；② 健身计划今天该练下肢；③ 晚餐记录昨天缺了一天。" },
+  { day: -1, at: "08:12", role: "assistant", text: "三件事：① 13:00 算法作业专注块和 14:00 组会有 10 分钟重叠，建议提前到 12:30 或缩到 50 分钟；② 运动计划今天该练下肢；③ 晚餐记录昨天缺了一天。" },
   { day: -1, at: "08:15", role: "user", text: "专注块缩到 50 分钟。" },
   { day: -1, at: "08:15", role: "assistant", text: "改好了：12:30–13:20，冲突已消除。" },
   { day: -1, at: "12:41", role: "user", text: "午餐吃的是食堂二楼的牛肉面，记一下。" },
   { day: -1, at: "12:41", role: "assistant", text: "已记录午餐：牛肉面（估算 620 kcal，蛋白质 28g）。营养插件负责估算，我只负责把这条投影到时间轴。" },
   { day: -1, at: "17:48", role: "user", text: "训练完有点累，明天别排太满。" },
-  { day: -1, at: "17:48", role: "assistant", text: "记下了：明天上午只保留课表，其余空着。训练负荷会写进健身插件的建议里。" },
+  { day: -1, at: "17:48", role: "assistant", text: "记下了：明天上午只保留课表，其余空着。训练负荷会写进运动插件的建议里。" },
   { day: 0, at: "09:03", role: "user", text: "帮我看下周四下午的组会和训练。" },
   { day: 0, at: "09:03", role: "assistant", text: "组会 14:00–15:00，训练 15:30–16:30，没有重叠；但两者之间只有 30 分钟，含洗澡会紧。要我把训练挪到 16:00 吗？" },
   { day: 0, at: "09:04", role: "user", text: "挪。" },
   { day: 0, at: "09:04", role: "assistant", text: "训练已挪到 16:00–17:00（待确认）。" },
-  { day: 0, at: "13:58", role: "user", text: "下午的空档排一下，想留一小时健身。" },
-  { day: 0, at: "13:58", role: "assistant", text: "16:00–17:00 健身（来自 rein.fitness），并把「算法作业」顺延到 19:00。建议以 proposed 写入，等你确认。" },
+  { day: 0, at: "13:58", role: "user", text: "下午的空档排一下，想留一小时运动。" },
+  { day: 0, at: "13:58", role: "assistant", text: "16:00–17:00 运动（来自 rein.fitness），并把「算法作业」顺延到 19:00。建议以 proposed 写入，等你确认。" },
   { day: 0, at: "14:02", role: "user", text: "先别写，我自己看看。" },
   { day: 0, at: "14:02", role: "assistant", text: "好，两条建议都停在 proposed，不会进你的日程。" },
   { day: 0, at: "14:20", role: "user", text: "番茄钟今天已经几轮了？" },
@@ -229,7 +247,6 @@ export function initialDemoState(): DemoState {
     dayOffset: 0,
     agendaView: "day",
     agendaMonthMode: "list",
-    agendaBrowseLayout: "list",
     query: "",
     mobileSearchOpen: false,
     moreOpen: false,
@@ -239,12 +256,12 @@ export function initialDemoState(): DemoState {
     pluginFilter: "all",
     selAgenda: null,
     selAgendaDate: null,
-    inspectorTitle: "",
-    inspectorNote: "",
     sessionOrigin: null,
     sessionPage: "status",
     sessionChosen: [],
     fitnessMode: "home",
+    fitnessStatsView: "day",
+    fitnessStatsDate: todayKey(),
     heatmap: null,
     sessionAdvice: null,
     pendingWipe: false,
@@ -280,7 +297,6 @@ export function initialDemoState(): DemoState {
     // 这件事在界面上看不出来。
     plugins: [],
     hostLog: "点击上面的 Host API 演示重新鉴权。",
-    inspectorOpen: false,
     aiSettingsOpen: false,
     highlightId: null,
     theme: "system",
@@ -411,6 +427,7 @@ const BASE_ITEMS = DEMO_ITEMS as readonly AgendaBaseItem[];
 export function demoList(
   state: DemoState,
   focusRecords: readonly DemoFocusRecord[] = [],
+  managedPlugins?: readonly ManagedPlugin[],
 ): ListView {
   const page = state.page;
   if (page === "agenda") {
@@ -445,9 +462,38 @@ export function demoList(
       ],
     };
   }
+  if (page === "fitness-stats") {
+    // 二级页 2：历史统计。左栏是全部训练（按时间倒序），点一条下钻到那一天的日视图。
+    const entries = collectionEntries(state.items, "rein.fitness").filter((entry) =>
+      hit(state.query, entry.item.title),
+    );
+    return {
+      title: "历史统计",
+      count: `${entries.length} 次`,
+      searchPlaceholder: "搜索训练",
+      sections: [
+        {
+          title: "按时间倒序",
+          rows: entries.map((entry) => ({
+            id: entry.item.id,
+            kind: "item" as const,
+            title: entry.item.title.split(" · ")[0] ?? entry.item.title,
+            sub: `${entry.dateLabel} · ${Math.max(0, entry.item.end - entry.item.start)} 分钟`,
+            selected: state.fitnessStatsView === "day" && entry.dateKey === state.fitnessStatsDate,
+          })),
+        },
+      ],
+      emptyHint:
+        entries.length === 0
+          ? state.query
+            ? "没有匹配的训练。"
+            : "还没有训练记录。"
+          : undefined,
+    };
+  }
   if (page === "fitness") {
-    // 左二栏在健身页只放热力图 + 一个入口：记录已经移到二级页
-    // （桌面端左栏塞 41 行记录正是用户要求搬走的东西）。
+    // 左二栏在运动页只放两个二级页入口：记录已经移到二级页
+    // （桌面端左栏塞 41 行记录正是用户要求搬走的东西），热力图则在主页里。
     const count = state.items.filter((item) => item.source === "rein.fitness").length;
     if (state.fitnessMode === "records") {
       // 二级页：完整记录列表（编号与训练一样，只是不再折叠）。
@@ -470,7 +516,7 @@ export function demoList(
       };
     }
     return {
-      title: "健身",
+      title: "运动",
       count: `${count} 条`,
       searchPlaceholder: "搜索训练",
       sections: [
@@ -482,6 +528,12 @@ export function demoList(
               kind: "item" as const,
               title: "查看全部记录",
               sub: `${count} 条训练`,
+            },
+            {
+              id: "__stats",
+              kind: "item" as const,
+              title: "历史统计",
+              sub: "日 / 周 / 月 / 年 / 总",
             },
           ],
         },
@@ -540,7 +592,9 @@ export function demoList(
           }));
     const sections: ListSectionView[] = [
       {
-        title: "预设",
+        // 旧版并没有「预设」：它在抽屉里直接调专注/休息时长。这里的三行是**常用组合**，
+        // 点了就把对应时长写进配置；想要别的时长去「安排」里调，不要把这两个概念混成一个。
+        title: "常用组合",
         rows: presets.map((preset) => ({
           id: preset.id,
           kind: "preset" as const,
@@ -565,6 +619,42 @@ export function demoList(
     };
   }
   if (page === "plugins") {
+    if (managedPlugins) {
+      const list = managedPlugins
+        .filter((plugin) => hit(state.query, `${plugin.name}${plugin.id}${plugin.description}`))
+        .filter(
+          (plugin) =>
+            state.pluginFilter === "all" ||
+            (state.pluginFilter === "active") === plugin.active,
+        );
+      return {
+        title: "插件",
+        count: `${list.length} / ${managedPlugins.length}`,
+        searchPlaceholder: "搜索插件",
+        sections: [
+          {
+            rows: list.map((plugin) => {
+              const mounted = plugin.slots.filter((s) => s.mounted).length;
+              return {
+                id: plugin.id,
+                kind: "plugin" as const,
+                title: plugin.name,
+                sub: `${plugin.id} · ${mounted}/${plugin.slots.length} 插槽`,
+                dotOn: plugin.active,
+                selected: state.selPlugin === plugin.id,
+                badges: [
+                  {
+                    label: plugin.active ? "活跃" : "未激活",
+                    tone: plugin.active ? ("accent" as const) : ("warn" as const),
+                  },
+                ],
+              };
+            }),
+          },
+        ],
+        emptyHint: "没有匹配的插件。",
+      };
+    }
     const list = state.plugins
       .filter((plugin) => hit(state.query, `${plugin.name}${plugin.id}`))
       .filter(
@@ -595,6 +685,29 @@ export function demoList(
         },
       ],
       emptyHint: "没有匹配的插件。",
+    };
+  }
+  if (page.startsWith("plugin:") && managedPlugins) {
+    const pluginId = page.slice("plugin:".length);
+    const plugin = managedPlugins.find((p) => p.id === pluginId);
+    const entries = state.items
+      .filter((item) => item.source === pluginId)
+      .filter((item) => hit(state.query, `${item.title}${item.location ?? ""}`));
+    return {
+      title: plugin?.name ?? "插件",
+      count: `${entries.length} 条`,
+      searchPlaceholder: `搜索${plugin?.name ?? "插件"}`,
+      sections: [
+        {
+          rows: entries.map((item) => ({
+            id: item.id,
+            kind: "item" as const,
+            title: item.title,
+            sub: item.allDay ? "全天" : `${fmt(item.start)}–${fmt(item.end)}`,
+          })),
+        },
+      ],
+      emptyHint: "暂无关联条目。",
     };
   }
   if (page === "settings") {
@@ -654,26 +767,18 @@ export function demoHist(state: DemoState): HistPanelView {
   };
 }
 
-function selectedAgendaItem(state: DemoState): DemoItem | undefined {
-  // 从 `state.items` 里找，不是 `DEMO_ITEMS`——否则宿主返回的真实条目点开详情时
-  // 永远是 `undefined`，用户看到的是「点了没反应」。
-  return state.items.find((item) => item.id === state.selAgenda);
-}
-
+/**
+ * 详情浮层：现在只承载 AI 设置。
+ *
+ * 日程条目的「看 / 改 / 删」搬到了 `pages/agenda/ItemSheet.tsx` 的底部面板里——
+ * 原来的浮层把只读字段、两个输入框和四个 28px 的小按钮挤在一起，手机上既看不清
+ * 也点不准。
+ */
 export function demoInspector(state: DemoState): InspectorView | undefined {
   if (state.aiSettingsOpen) {
     return { open: true, title: "AI 设置", sub: "长记忆 / 跨端续接 / 完成通知" };
   }
-  const item = selectedAgendaItem(state);
-  if (!item || !state.inspectorOpen) return undefined;
-  const dateLabel = dateKeyLabel(state.selAgendaDate ?? dateKeyForOffset(state.dayOffset));
-  return {
-    open: true,
-    title: item.title,
-    sub: item.allDay
-      ? `${dateLabel} · 全天 · 来源 ${srcLabel(item.source)}`
-      : `${dateLabel} ${fmt(item.start)}–${fmt(item.end)} · 来源 ${srcLabel(item.source)}`,
-  };
+  return undefined;
 }
 
 function ToggleRow(props: {
@@ -718,7 +823,6 @@ function ToggleRow(props: {
   );
 }
 
-/** 详情浮层内容：日程详情或 AI 设置；按钮通过 update 上抛，由 App 落地。 */
 /**
  * 详情里的分类标签。
  *
@@ -733,27 +837,10 @@ function categoryLabel(item: { readonly category?: string; readonly route?: stri
   return humanizeCategory(item.category ?? item.route);
 }
 
+/** 详情浮层内容：AI 设置；开关通过 update 上抛，由 App 落地。 */
 export function demoInspectorContent(
   state: DemoState,
   update: (next: (state: DemoState) => DemoState) => void,
-  onDelete?: (itemId: string) => void,
-  onShift?: (itemId: string, deltaMinutes: number) => void,
-  onRename?: (itemId: string, title: string) => void,
-  /**
-   * 切换「完成 / 未完成」。
-   *
-   * 可选：没传就不渲染按钮。v3 在 2026-12-11 之前没有「已完成」状态，
-   * v2 里勾掉的待办只能显示成「已取消」——用户看到自己做完的事被取消。
-   */
-  onToggleDone?: (itemId: string) => void,
-  /**
-   * 保存备注。
-   *
-   * 与 `onRename` 同一套约定：草稿在本地，按保存才写。
-   * 备注是用户亲手写的内容，v2 里能改，v3 也必须能改——
-   * 只能看不能改的备注，用户每次都得去别的工具里再记一遍。
-   */
-  onSaveNote?: (itemId: string, note: string) => void,
 ): JSX.Element | undefined {
   const c = () => palette();
   if (state.aiSettingsOpen) {
@@ -781,239 +868,161 @@ export function demoInspectorContent(
     );
   }
 
-  const item = selectedAgendaItem(state);
-  if (!item || !state.inspectorOpen) return undefined;
-  const rows: readonly (readonly [string, string])[] = [
-    [
-      "状态",
-      item.status === "proposed"
-        ? "proposed（AI 建议，待确认）"
-        : item.status === "completed"
-          ? "已完成"
-          : item.status === "in_progress"
-            ? "进行中"
-            : "confirmed",
-    ],
-    // 优先级放在状态旁边：两者一起决定「这条要不要现在处理」。
-    ["优先级", PRIORITY_LABEL[item.priority ?? "normal"]],
-    ["类型", item.kind],
-    // 备注是用户亲手写的内容。v2 的 todos.notes 原先只能丢弃；
-    // 2026-12-11 起迁进 AgendaItem::note，在这里直接显示。
-    ...(item.note !== undefined && item.note.length > 0
-      ? [["备注", item.note] as [string, string]]
-      : []),
-    // 关联条目：专注块指回它服务的待办。
-    //
-    // 找不到对应条目时显示原始 ID 而不是「—」——那至少能让人去搜。
-    // 显示「—」会让人以为没有关联，而实际上只是这条被删了或不在当前列表里。
-    ...(item.relatedItemId !== undefined
-      ? [
-          [
-            "关联",
-            state.items.find((candidate) => candidate.id === item.relatedItemId)?.title ??
-              item.relatedItemId,
-          ] as [string, string],
-        ]
-      : []),
-    // 训练条目的配重参考：`solvePlates` 是纯函数（tests/plates.test.mjs 有 12 条边界测试），
-    // 这里只把常用的三个重量算出来给用户看一眼——健身房里的目标是计划定的，
-    // 提前知道每边挂什么片比到器械前现算快。
-    ...(item.source === "rein.fitness"
-      ? [
-          [
-            "配重参考",
-            [100, 80, 60]
-              .map((kg) => {
-                const solution = solvePlates(kg);
-                return solution === null ? `${String(kg)}kg —` : describeSolution(solution);
-              })
-              .join(" · "),
-          ] as [string, string],
-        ]
-      : []),
-    ["象限", item.quadrant ? `${item.quadrant} · ${QUADRANT_META[item.quadrant].label}` : "未提供"],
-    ["投影键", `${item.source}|${item.id}`],
-    // v2 迁入的条目把分类塞在 `action_route` 里（`v2://category/<name>`）。
-    // 直接显示整串路由对用户没有意义，这里把它拆回「分类 <name>」，
-    // 其它路由原样显示（插件跳转可能就是真的有路由）。
-    ["分类", categoryLabel(item)],
-    ["跳转路由", item.route ?? "—"],
+  return undefined;
+}
+
+/**
+ * 训练条目的只读槽位字段：动作数、正式组、容量。
+ *
+ * 放在这里而不是运动页：日程详情要回答「这次练了什么」，而明细已经在投影里
+ * （`workoutExercises`）。热身组不计入正式组与容量——与统计页同一口径
+ * （见 `demo/fitnessStats.ts`），否则同一次训练在两个页面给出两个数字。
+ */
+function workoutFields(item: DemoItem): readonly {
+  readonly key: string;
+  readonly label: string;
+  readonly value: string;
+}[] {
+  const exercises = item.workoutExercises ?? [];
+  if (exercises.length === 0) return [];
+  let workSets = 0;
+  let volume = 0;
+  for (const exercise of exercises) {
+    for (const set of exercise.sets) {
+      if (set.warmup) continue;
+      workSets += 1;
+      if (set.weight_kg !== null && set.reps !== null) volume += set.weight_kg * set.reps;
+    }
+  }
+  return [
+    { key: "exercises", label: "动作", value: `${String(exercises.length)} 个` },
+    { key: "work_sets", label: "正式组", value: `${String(workSets)} 组` },
+    {
+      key: "volume",
+      label: "容量",
+      value: `${String(Math.round(volume * 10) / 10)} kg`,
+    },
   ];
-  const submitTitle = () => {
-    const next = state.inspectorTitle.trim();
-    onRename?.(item.id, next.length > 0 ? next : item.title);
+}
+
+/**
+ * 日程详情面板的展示模型：把一条投影行翻译成「人能直接读」的字段。
+ *
+ * 面板只认这份结构，不认识 `DemoItem`——来源、分类、象限、配重这些标签的翻译留在这里，
+ * 与列表用同一套文案。`dateKey` 是这次点击所在的那一天（重复事项的同一条会落在不同日期）。
+ */
+export function toAgendaSheetItem(
+  state: DemoState,
+  id: string,
+  dateKey: string,
+): AgendaSheetItem | undefined {
+  const item = state.items.find((entry) => entry.id === id);
+  if (!item) return undefined;
+  const category = item.category ?? item.route;
+  const syncMode = effectiveSyncMode(item.syncMode, item.source);
+  const recurrence =
+    item.recurrence === undefined || item.recurrence === null
+      ? undefined
+      : {
+          ruleLabel: describeRecurrence(item.recurrence),
+          untilLabel:
+            item.recurrence.until === null || item.recurrence.until === undefined
+              ? undefined
+              : `${dateKeyLabel(dateKeyOfMs(item.recurrence.until))}截止`,
+          seriesLabel: item.seriesId,
+        };
+  const checkIn =
+    item.checkIn === undefined
+      ? undefined
+      : {
+          done: item.checkIn.done,
+          need: item.checkIn.need,
+          streak: item.checkIn.streak,
+          lastLabel:
+            item.checkIn.lastAtMs === undefined
+              ? undefined
+              : `最近 ${dateKeyLabel(dateKeyOfMs(item.checkIn.lastAtMs))} ${fmt(
+                  new Date(item.checkIn.lastAtMs).getHours() * 60 +
+                    new Date(item.checkIn.lastAtMs).getMinutes(),
+                )}`,
+        };
+  return {
+    id: item.id,
+    title: item.title,
+    dateKey,
+    startMinute: item.start,
+    endMinute: item.end,
+    allDay: item.allDay === true,
+    sourceId: item.source,
+    sourceLabel: srcLabel(item.source),
+    status: item.status,
+    priority: item.priority,
+    note: item.note,
+    categoryLabel: category === undefined ? undefined : categoryLabel(item),
+    // 找不到对应条目时显示原始 ID 而不是「—」：那至少能让人去搜。
+    relatedTitle:
+      item.relatedItemId === undefined
+        ? undefined
+        : (state.items.find((entry) => entry.id === item.relatedItemId)?.title ??
+          item.relatedItemId),
+    quadrantLabel: item.quadrant ? QUADRANT_META[item.quadrant].label : undefined,
+    conflict: item.conflict,
+    // 训练条目的配重参考：`solvePlates` 是纯函数（tests/plates.test.mjs 有 12 条边界测试），
+    // 这里只把常用的三个重量算出来给用户看一眼——运动房里的目标是计划定的，
+    // 提前知道每边挂什么片比到器械前现算快。
+    plates:
+      item.source === "rein.fitness"
+        ? [100, 80, 60]
+            .map((kg) => {
+              const solution = solvePlates(kg);
+              return solution === null ? `${String(kg)}kg —` : describeSolution(solution);
+            })
+            .join(" · ")
+        : undefined,
+    // ── 详情插槽 ──
+    location: item.location,
+    attachments: (item.attachments ?? []).map((attachment) => ({
+      id: attachment.id,
+      name: attachment.name,
+      uri: attachment.uri,
+      mime: attachment.mime,
+      sizeLabel: formatFileSize(attachment.sizeBytes),
+    })),
+    recurrence,
+    checkIn,
+    binding: {
+      pluginId: item.source,
+      pluginLabel: srcLabel(item.source),
+      entityId: item.entityId,
+      seriesId: item.seriesId,
+      revision: item.revision,
+      route: item.route,
+      mode: syncMode,
+      businessEditable: businessEditable(syncMode),
+      annotationsEditable: annotationsEditable(syncMode),
+      links: item.detail?.links ?? [],
+    },
+    detailSummary: item.detail?.summary,
+    detailFields: [
+      // 来源插件自己填的插槽。
+      ...(item.detail?.fields ?? []).map((field) => ({
+        key: field.key,
+        label: field.label,
+        value: field.value,
+        // 只认四种语气；未知值按普通渲染，插件先写新语气不会让老壳画崩。
+        tone:
+          field.tone === "accent" || field.tone === "warn" || field.tone === "danger"
+            ? field.tone
+            : field.tone === "normal"
+              ? "normal"
+              : undefined,
+      })),
+      // 运动记录没有插件详情插槽，但壳已经拿到了结构化明细（动作 → 组）：
+      // 把它折算成三行只读字段，用户点开就知道「练了什么、多少组、多少容量」。
+      ...workoutFields(item),
+    ],
+    timeZone: item.timeZone,
   };
-  return (
-    <View class="flex-col" style={{ gap: 10 }}>
-      {onRename ? (
-        // 标题草稿存在 `state.inspectorTitle` 里，而不是每敲一个字就发请求：
-        // 日程写入要 revision+1，输入过程中的中间态不该产生版本。
-        <View class="flex-row" style={{ gap: 8 }}>
-          <View style={{ flexGrow: 1 }}>
-            <Input
-              value={state.inspectorTitle}
-              placeholder={item.title}
-              accessibilityLabel="日程标题"
-              submitBehavior="submit"
-              onChange={({ value }: { value: string }) =>
-                update((current) => ({ ...current, inspectorTitle: value }))
-              }
-              onSubmit={submitTitle}
-            />
-          </View>
-          <View
-            role="button"
-            accessibilityLabel="保存标题"
-            onPress={submitTitle}
-            class="items-center justify-center"
-            style={{
-              height: 28,
-              paddingLeft: 12,
-              paddingRight: 12,
-              borderRadius: METRICS.radiusCtl,
-              backgroundColor: c().ctlBg,
-              boxShadow: c().ctlShadow,
-            }}
-          >
-            <Text style={{ color: c().label1, fontSize: 12 }}>保存</Text>
-          </View>
-        </View>
-      ) : null}
-      {onSaveNote ? (
-        // 备注输入与标题同样的「草稿 + 保存」模式。清空后保存会把 note 写成
-        // 空串，服务端据此清掉备注——所以这里不用 `undefined` 表示「未改」。
-        <View class="flex-col" style={{ gap: 6 }}>
-          <Input
-            value={state.inspectorNote}
-            placeholder={item.note ?? "添加备注"}
-            accessibilityLabel="日程备注"
-            submitBehavior="submit"
-            onChange={({ value }: { value: string }) =>
-              update((current) => ({ ...current, inspectorNote: value }))
-            }
-            onSubmit={() => onSaveNote(item.id, state.inspectorNote.trim())}
-          />
-          <View
-            role="button"
-            accessibilityLabel="保存备注"
-            onPress={() => onSaveNote(item.id, state.inspectorNote.trim())}
-            class="items-center justify-center"
-            style={{
-              height: 28,
-              paddingLeft: 12,
-              paddingRight: 12,
-              borderRadius: METRICS.radiusCtl,
-              backgroundColor: c().ctlBg,
-              boxShadow: c().ctlShadow,
-              alignSelf: "flex-start",
-            }}
-          >
-            <Text style={{ color: c().label1, fontSize: 12 }}>保存备注</Text>
-          </View>
-        </View>
-      ) : null}
-      <View class="flex-col" style={{ gap: 6 }}>
-        <Each of={rows}>
-          {(row) => (
-            <View class="flex-row" style={{ gap: 14 }}>
-              <Text style={{ color: c().label2, fontSize: 12, width: 64 }}>{row()[0]}</Text>
-              <Text style={{ color: c().label1, fontSize: 12, flexGrow: 1 }}>{row()[1]}</Text>
-            </View>
-          )}
-        </Each>
-      </View>
-      {item.conflict ? (
-        <View style={{ padding: 10, borderRadius: 8, backgroundColor: c().fill3 }}>
-          <Text style={{ color: c().label1, fontSize: 11 }}>
-            与「组会」时间重叠。冲突检测属于调度服务，壳只展示结果。
-          </Text>
-        </View>
-      ) : null}
-      {item.status === "proposed" ? (
-        <View class="flex-row" style={{ gap: 8 }}>
-          <View
-            role="button"
-            onPress={() => update((s) => ({ ...s, inspectorOpen: false, selAgenda: null }))}
-            class="items-center justify-center"
-            style={{ height: 28, paddingLeft: 12, paddingRight: 12, borderRadius: METRICS.radiusCtl, backgroundColor: c().accent }}
-          >
-            <Text style={{ color: c().accentContrast, fontSize: 12, fontWeight: 500 }}>接受</Text>
-          </View>
-          <View
-            role="button"
-            onPress={() => update((s) => ({ ...s, inspectorOpen: false, selAgenda: null }))}
-            class="items-center justify-center"
-            style={{ height: 28, paddingLeft: 12, paddingRight: 12, borderRadius: METRICS.radiusCtl, backgroundColor: c().ctlBg, boxShadow: c().ctlShadow }}
-          >
-            <Text style={{ color: c().label1, fontSize: 12 }}>忽略</Text>
-          </View>
-        </View>
-      ) : null}
-      {onDelete || onShift ? (
-        // 操作放在详情面板里、和「忽略/接受」同一层级：用户已经在看这条的具体信息，
-        // 这是最不容易误操作的位置。
-        <View class="flex-row" style={{ gap: 8 }}>
-          {onShift ? (
-            <View
-              role="button"
-              onPress={() => onShift(item.id, 60)}
-              class="items-center justify-center"
-              style={{
-                height: 28,
-                paddingLeft: 12,
-                paddingRight: 12,
-                borderRadius: METRICS.radiusCtl,
-                backgroundColor: c().ctlBg,
-                boxShadow: c().ctlShadow,
-              }}
-            >
-              <Text style={{ color: c().label1, fontSize: 12 }}>延后 1 小时</Text>
-            </View>
-          ) : null}
-          {onToggleDone ? (
-          <View
-            role="button"
-            accessibilityLabel={item.status === "completed" ? "标记未完成" : "标记完成"}
-            onPress={() => onToggleDone(item.id)}
-            class="items-center justify-center"
-            style={{
-              height: 28,
-              paddingLeft: 12,
-              paddingRight: 12,
-              borderRadius: METRICS.radiusCtl,
-              backgroundColor: c().ctlBg,
-              boxShadow: c().ctlShadow,
-            }}
-          >
-            <Text style={{ color: c().label1, fontSize: 12 }}>
-              {item.status === "completed" ? "标记未完成" : "标记完成"}
-            </Text>
-          </View>
-          ) : null}
-          {onDelete ? (
-          <View
-            role="button"
-            onPress={() => onDelete(item.id)}
-            class="items-center justify-center"
-            style={{
-              height: 28,
-              paddingLeft: 12,
-              paddingRight: 12,
-              borderRadius: METRICS.radiusCtl,
-              backgroundColor: c().ctlBg,
-              boxShadow: c().ctlShadow,
-            }}
-          >
-            <Text style={{ color: c().label1, fontSize: 12 }}>删除</Text>
-          </View>
-          ) : null}
-        </View>
-      ) : null}
-      <Text style={{ color: c().label2, fontSize: 11 }}>
-        详情数据属于来源插件；日程只存展示与调度所需的投影。
-      </Text>
-    </View>
-  );
 }
 
 /* ───────── 页面 ───────── */
@@ -1024,30 +1033,60 @@ function buildPeriod(state: DemoState, view: AgendaScale, offset: number): Agend
   if (view === "week") return buildWeekPeriod(state, offset);
   if (view === "month") return buildMonthPeriod(state, offset);
   if (view === "quadrant") return buildQuadrantPeriod(state, offset);
-  return buildBrowsePeriod(state, offset);
+  return buildBrowsePeriod(state);
 }
 
 /** 前后翻页后新的相对日偏移；月翻页保留「日」并夹取月末。 */
 export function stepAgendaOffset(view: AgendaScale, offset: number, direction: -1 | 1): number {
   if (view === "day" || view === "quadrant") return offset + direction;
   if (view === "week") return offset + direction * 7;
-  if (view === "browse") return offset + direction * 10;
+  // 浏览是一次性给出的连续日序列，没有「翻一段」：前后跳由列表的时间跳转器做。
+  if (view === "browse") return offset;
   return offsetForKey(stepScope("month", dateKeyForOffset(offset), direction));
+}
+
+/**
+ * 浏览窗口的缓存。
+ *
+ * 一次投影 733 天：选中条目、开关面板这类更新只改 `DemoState` 的其它字段，
+ * `items` 还是同一个数组引用——按引用 + 今天缓存，就不会为每一次点击重算两年。
+ */
+let browseCache: {
+  items: DemoState["items"];
+  today: string;
+  period: AgendaBrowsePeriod;
+} | null = null;
+
+export function browsePeriodOf(state: DemoState): AgendaBrowsePeriod {
+  const today = todayKey();
+  if (browseCache !== null && browseCache.items === state.items && browseCache.today === today) {
+    return browseCache.period;
+  }
+  const period = buildBrowsePeriod(state);
+  browseCache = { items: state.items, today, period };
+  return period;
 }
 
 export function demoAgendaProps(state: DemoState, narrow: boolean, compact = false): AgendaPageProps {
   const currentOffset = state.dayOffset;
-  const periods: AgendaPeriodSet = {
-    prev: buildPeriod(state, state.agendaView, stepAgendaOffset(state.agendaView, currentOffset, -1)),
-    current: buildPeriod(state, state.agendaView, currentOffset),
-    next: buildPeriod(state, state.agendaView, stepAgendaOffset(state.agendaView, currentOffset, 1)),
-  };
+  const browse = browsePeriodOf(state);
+  // 浏览不再按偏移分页：它的「上一段 / 下一段」就是列表自己的时间跳转器。
+  const periods: AgendaPeriodSet =
+    state.agendaView === "browse"
+      ? { prev: browse, current: browse, next: browse }
+      : {
+          prev: buildPeriod(state, state.agendaView, stepAgendaOffset(state.agendaView, currentOffset, -1)),
+          current: buildPeriod(state, state.agendaView, currentOffset),
+          next: buildPeriod(state, state.agendaView, stepAgendaOffset(state.agendaView, currentOffset, 1)),
+        };
 
   return {
     view: state.agendaView,
     periods,
+    browse,
+    browseQuery: state.query,
+    selectedDateKey: dateKeyForOffset(state.dayOffset),
     monthMode: state.agendaMonthMode,
-    browseLayout: state.agendaBrowseLayout,
     narrow,
     compact,
     staleLabel: state.offline ? `离线：显示本地缓存，待同步 ${state.pending} 条` : undefined,
@@ -1058,7 +1097,6 @@ export function demoAgendaProps(state: DemoState, narrow: boolean, compact = fal
     onStep: () => undefined,
     onViewChange: () => undefined,
     onMonthModeChange: () => undefined,
-    onBrowseLayoutChange: () => undefined,
     onToday: () => undefined,
   };
 }
@@ -1105,56 +1143,18 @@ function pluginUsage(
   ];
 }
 
-export function demoPluginsProps(state: DemoState): PluginsPageProps {
-  const plugin = state.plugins.find((item) => item.id === state.selPlugin) ?? state.plugins[0];
-  // 服务端没有「插件安装表」。这里列的是**产生过日程条目的来源插件**——
-  // 是观测到的事实，不是注册状态。
-  //
-  // 原来的四态（已安装 / 已启用 / 已授权 / 当前端受支持）全部来自 `DEMO_PLUGINS`，
-  // 界面因此演示了一个不存在的子系统（见 docs/verification/2026-12-11-ui-audit.md）。
-  // 现在只显示能从 `GET /v1/agenda` 的 `source_plugin` 推出来的东西。
-  if (plugin === undefined) {
-    const empty: PluginDetailView = {
-      id: "",
-      name: "暂无来源",
-      version: "—",
-      active: false,
-      states: [],
-      capabilities: [],
-      usage: [],
-    };
-    return {
-      detail: empty,
-      footnote:
-        "这里列的是「产生过日程条目的来源插件」。本账号目前没有任何带来源的条目，所以是空的。",
-      onToggleState: () => undefined,
-    };
-  }
-  const detail: PluginDetailView = {
-    id: plugin.id,
-    name: plugin.name,
-    version: plugin.version,
-    active: plugin.installed,
-    states: [
-      // 只有这一条是可观测的：这个来源确实产出过条目。
-      // `key` 沿用 `installed`（类型上是固定四态之一），但**标签**说的是
-      // 我们真的知道的事——不是「已安装」。
-      { key: "installed", label: "产生过条目", on: plugin.installed },
-    ],
-    capabilities: plugin.caps.map((cap) => ({
-      // `cap` 是 `v2://workout_plan` 这种路由，直接当徽标会显示内部地址。
-      label: humanizeCategory(cap),
-      granted: plugin.granted.includes(cap),
-    })),
-    usage: pluginUsage(state, plugin.id),
-  };
+export function demoPluginsProps(
+  state: DemoState,
+  managedPlugins: readonly ManagedPlugin[],
+): PluginsPageProps {
+  const plugin =
+    managedPlugins.find((item) => item.id === state.selPlugin) ??
+    managedPlugins[0] ??
+    null;
   return {
-    detail,
-    // Host API 演示已移除：服务端没有可被调用的 host API 端点，
-    // 保留它等于给用户一个点了没反应的面板。
-    footnote:
-      "这些来源来自日程条目的 source_plugin 字段，不是插件注册表——服务端目前没有安装/启用的持久化。",
-    onToggleState: () => undefined,
+    plugin,
+    allPlugins: managedPlugins,
+    usage: plugin ? pluginUsage(state, plugin.id) : [],
   };
 }
 
@@ -1199,6 +1199,10 @@ export function demoTimerCommand(state: DemoState, command: TimerCommand): DemoS
 
 export function demoTimerTick(state: DemoState): DemoState {
   if (state.timer.status !== "running") return state;
+  // 正计时往上加，而且**不**自动跳过：它没有终点，由用户收尾（与领域层同一条规则）。
+  if (state.timer.mode === "count_up") {
+    return { ...state, timer: { ...state.timer, remainingMs: state.timer.remainingMs + 1000 } };
+  }
   const remainingMs = Math.max(0, state.timer.remainingMs - 1000);
   if (remainingMs > 0) return { ...state, timer: { ...state.timer, remainingMs } };
   return demoTimerCommand({ ...state, timer: { ...state.timer, remainingMs: 0 } }, "skip");

@@ -38,7 +38,7 @@ function shortStamp(atMs: number): string {
   return `${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}`;
 }
 
-function toSettingsDevice(device: DeviceDto): SettingsDeviceView {
+function toSettingsDevice(device: DeviceDto, currentDeviceId?: string | null): SettingsDeviceView {
   const revokedAt = device.revoked_at;
   return {
     id: device.device_id,
@@ -51,6 +51,8 @@ function toSettingsDevice(device: DeviceDto): SettingsDeviceView {
         ? `最近活动 ${shortStamp(device.last_seen_at)}`
         : `已撤销 ${shortStamp(revokedAt)}`,
     statusTone: revokedAt === null ? "ok" : "warn",
+    revoked: revokedAt !== null,
+    isCurrent: currentDeviceId !== null && currentDeviceId !== undefined && device.device_id === currentDeviceId,
   };
 }
 
@@ -121,7 +123,7 @@ export function demoSettingsProps(state: DemoState, host: SettingsHostFacts): Se
       // 服务端没有邮箱字段：这里只显示账号 id 的短形式，完整 id 进 accessibilityLabel。
       accountLabel: host.accountId === null ? "账号未知" : shortId(host.accountId),
       accountAriaLabel: host.accountId ?? "账号未知（连接没有账号 id）",
-      devices: host.devices === null ? [] : host.devices.map(toSettingsDevice),
+      devices: host.devices === null ? [] : host.devices.map((d) => toSettingsDevice(d, host.deviceId)),
       error: host.devicesError ? "无法读取设备列表" : undefined,
       loading: host.devices === null && !host.devicesError,
       emptyHint: "暂无已注册设备",
@@ -138,14 +140,13 @@ export function demoSettingsProps(state: DemoState, host: SettingsHostFacts): Se
       title: "隐私说明",
       note: "数据在哪、谁能看、怎么拿走、怎么删",
       rows: [
-        { key: "存储位置", value: "你自己的服务端（SQLite 文件或内存后端）" },
-        { key: "传输", value: "HTTP；部署时应置于 TLS 反向代理之后" },
-        { key: "第三方", value: "无。不向任何外部服务发送数据" },
-        { key: "AI 回复", value: "服务端本地生成，未接入真实模型" },
+        { key: "存储位置", value: "你连接的 Rein 服务端（SQLite 持久化或内存后端）" },
+        { key: "传输安全", value: "本机开发直连 HTTP；公网自托管应置于 HTTPS 反向代理之后" },
+        { key: "第三方", value: "仅在你主动配置外部 AI 模型服务商时向对应接口发请求" },
         { key: "取回数据", value: "数据与安全 → 导出数据（NDJSON）" },
         { key: "删除数据", value: "数据与安全 → 删除账号数据（不可逆）" },
       ],
-      footnote: "壳不缓存业务数据：日程、消息、游标每次从宿主读取。",
+      footnote: "壳不缓存业务数据：日程、消息、游标每次从当前连接的宿主读取。",
     },
     {
       kind: "actions",

@@ -249,6 +249,13 @@ impl Task {
             related_item_id: None,
             // 任务不是训练记录：没有组级明细可放，留 `None` 而不是空数组。
             workout: None,
+            // 任务没有位置、附件、打卡与插件详情插槽；这些字段留给真正需要的来源。
+            location: None,
+            attachments: Vec::new(),
+            check_in: None,
+            detail: None,
+            // 业务字段归任务插件：壳改了会被下一次投影覆盖（缺省即 `shared`）。
+            sync_mode: None,
             revision: self.revision,
         };
         // 投影是跨层数据：一旦这里算出非法条目，下游（存储、同步、渲染）都会带着

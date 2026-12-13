@@ -4,12 +4,14 @@
 // 器械，以及上游的中文动作说明。**演示媒体不在仓库里**（只有相对路径，版权归
 // Gym visual），所以这里留位并署名，不假装已经接入。
 
-import { Text, View } from "nsh";
+import { Scroll, Text, View, effect } from "nsh";
 import { Icon } from "../../components/Icon";
+import { DrawerGrabber, createDrawerDrag, sheetSurface } from "../../components/Drawer";
 import { EXERCISE_MEDIA_ATTRIBUTION } from "../../data/exerciseMedia";
+import { prefetchExerciseMedia } from "../../lib/exerciseMedia";
 import { palette } from "../../theme";
 import { ExerciseMedia } from "./ExerciseMedia";
-import { card, floating } from "./surface";
+import { card } from "./surface";
 
 export interface ExerciseDetailViewProps {
   readonly narrow: boolean;
@@ -29,18 +31,35 @@ export interface ExerciseDetailViewProps {
   readonly gifUrl: string | null;
   /** 媒体文件是否随应用提供（`src/lib/exerciseMedia.ts` 的探针结果） */
   readonly mediaReady: boolean;
+  /**
+   * 抽屉右边要让出的宽度（pt）。
+   *
+   * 分栏里抽屉只盖住左栏信息区：右边是操控区，看动作说明的时候还能接着按。
+   * 竖屏传 0（铺满整个安全区）。
+   */
+  readonly insetRight?: number;
 }
 
 export function ExerciseDetailCard(props: ExerciseDetailViewProps) {
   const c = () => palette();
+  // 状态板一显示这个动作就开始预取它的动画：等用户点开抽屉时字节已经在
+  // NSH 的图片缓存里（内存 + 磁盘），不必再等一次 97 KB 的下载。
+  let prefetched: string | null = null;
+  effect(() => {
+    const url = props.gifUrl;
+    if (url !== prefetched) {
+      prefetched = url;
+      prefetchExerciseMedia([url]);
+    }
+  });
   return (
     <View
       role="button"
       testID="status-detail"
-      accessibilityLabel={`${props.name} 的动作详情`}
+      accessibilityLabel={`${props.name} 的演示动画`}
       onPress={() => props.onOpen?.()}
       class="flex-col"
-      style={[card(props.narrow), { gap: 8, flex: 1, minWidth: 0 }]}
+      style={[card(props.narrow), { gap: 6, flex: 1, minWidth: 0 }]}
     >
       <View class="flex-row items-center" style={{ gap: 6 }}>
         <Icon name="dumbbell" size={14} color={c().label2} />
@@ -49,34 +68,22 @@ export function ExerciseDetailCard(props: ExerciseDetailViewProps) {
         <Icon name="chevR" size={12} color={c().label3} />
       </View>
 
-      <View class="flex-col" style={{ gap: 1 }}>
-        <Text class="line-clamp-1" style={{ color: c().label1, fontSize: 14, fontWeight: "600" }}>
-          {props.name}
-        </Text>
-        <Text class="line-clamp-1" style={{ color: c().label3, fontSize: 11 }}>
-          {props.meta}
-        </Text>
+      {/* 卡片里只放演示动画：文字（名称 / 器械 / 说明）留在点开后的抽屉里，
+          状态板这一格本来就只有半行宽，塞文字会挤成一团。动画自己循环播。 */}
+      <View style={{ flex: 1, minHeight: 96 }}>
+        <ExerciseMedia
+          testID="status-gif"
+          src={props.gifUrl}
+          ready={props.mediaReady}
+          fill
+          radius={12}
+          // 等比缩放放进这张卡：GIF 是 180×180 的方图，卡片比它宽——cover 会把腿裁掉，
+          // contain 才是「在给定高宽里完整显示」。
+          fit="contain"
+          height={96}
+          hint={props.hasMedia ? "" : "没有演示"}
+        />
       </View>
-
-      {/* 组件体只跑一次：说明的第一行要直接读 props，换动作时才会跟着换。 */}
-      <If
-        when={props.instructions.length > 0}
-        else={
-          <Text style={{ color: c().label3, fontSize: 11 }}>动作库里没有这个动作的说明。</Text>
-        }
-      >
-        <Text class="line-clamp-2" style={{ color: c().label2, fontSize: 11 }}>
-          {props.instructions[0] ?? ""}
-        </Text>
-      </If>
-
-      <Text style={{ color: c().label3, fontSize: 10 }}>
-        {props.hasMedia
-          ? props.mediaReady
-            ? "点开看演示动画"
-            : "演示媒体未打包"
-          : "没有演示媒体"}
-      </Text>
     </View>
   );
 }
@@ -93,30 +100,38 @@ function Fact(props: { readonly label: string; readonly value: string }) {
 
 export function ExerciseDetailSheet(props: ExerciseDetailViewProps) {
   const c = () => palette();
+  const insetRight = () => (props.insetRight ?? 0) + 8;
+  // 把手能拖：往下拖过 28%（或甩一把）就关掉，不够就弹回去。
+  const drag = createDrawerDrag({ onDismiss: () => props.onClose?.() });
   return (
     <If when={props.open}>
       <View
         class="flex-col"
         accessibilityLabel="动作详情"
+        onLayout={drag.onLayout}
         style={[
-          floating(),
+          sheetSurface(),
           {
             position: "absolute",
             left: 8,
-            right: 8,
+            // 分栏里让出右边的操控区；竖屏是 8（左右对称）。
+            right: insetRight(),
             bottom: 8,
             zIndex: 9,
-            maxHeight: "78%",
-            gap: 12,
+            // 桌面窗口再宽，抽屉也不该横着铺满一整屏。
+            maxWidth: 560,
+            maxHeight: "84%",
+            gap: 10,
             paddingLeft: 16,
             paddingRight: 16,
-            paddingTop: 10,
-            paddingBottom: 20,
+            paddingTop: 0,
+            paddingBottom: 16,
             borderRadius: 26,
           },
+          drag.panelStyle(),
         ]}
       >
-        <View style={{ width: 36, height: 5, borderRadius: 3, alignSelf: "center", backgroundColor: c().fill5 }} />
+        <DrawerGrabber drag={drag} />
 
         <View class="flex-row items-start" style={{ gap: 8 }}>
           <View class="flex-col" style={{ flex: 1, gap: 2 }}>
@@ -136,60 +151,67 @@ export function ExerciseDetailSheet(props: ExerciseDetailViewProps) {
           </View>
         </View>
 
-        {/* 演示动画：文件随应用提供就显示，没有就留位；只要留了位就必须署名。 */}
-        <View class="flex-col" style={{ gap: 6 }}>
-          <ExerciseMedia
-            testID="detail-gif"
-            src={props.gifUrl}
-            ready={props.mediaReady}
-            height={168}
-            radius={14}
-            hint={props.hasMedia ? "动作演示媒体未打包" : "没有动作演示"}
-          />
-          <If when={props.hasMedia}>
-            <Text style={{ color: c().label3, fontSize: 10 }}>{EXERCISE_MEDIA_ATTRIBUTION}</Text>
-          </If>
-        </View>
+        {/* 说明很长，横屏只有 ~360pt 高：抽屉的内容自己滚，不指望窗口够高。 */}
+        <Scroll
+          scrollbar={false}
+          style={{ flexShrink: 1, minHeight: 0 }}
+          contentStyle={{ gap: 12 }}
+        >
+          {/* 演示动画：文件随应用提供就显示，没有就留位；只要留了位就必须署名。 */}
+          <View class="flex-col" style={{ gap: 6 }}>
+            <ExerciseMedia
+              testID="detail-gif"
+              src={props.gifUrl}
+              ready={props.mediaReady}
+              height={168}
+              radius={14}
+              hint={props.hasMedia ? "" : "没有动作演示"}
+            />
+            <If when={props.hasMedia}>
+              <Text style={{ color: c().label3, fontSize: 10 }}>{EXERCISE_MEDIA_ATTRIBUTION}</Text>
+            </If>
+          </View>
 
-        <View class="flex-row" style={{ gap: 12, flexWrap: "wrap" }}>
-          <Fact label="部位" value={props.meta.split(" · ")[0] ?? "—"} />
-          <Fact label="目标肌群" value={props.target} />
-          <Fact label="器械" value={props.meta.split(" · ")[1] ?? "—"} />
-          <Fact
-            label="协同肌群"
-            value={props.secondary.length === 0 ? "—" : props.secondary.join("、")}
-          />
-        </View>
+          <View class="flex-row" style={{ gap: 12, flexWrap: "wrap" }}>
+            <Fact label="部位" value={props.meta.split(" · ")[0] ?? "—"} />
+            <Fact label="目标肌群" value={props.target} />
+            <Fact label="器械" value={props.meta.split(" · ")[1] ?? "—"} />
+            <Fact
+              label="协同肌群"
+              value={props.secondary.length === 0 ? "—" : props.secondary.join("、")}
+            />
+          </View>
 
-        <View style={{ height: 1, backgroundColor: c().separator }} />
+          <View style={{ height: 1, backgroundColor: c().separator }} />
 
-        <View class="flex-col" style={{ gap: 6 }}>
-          <Text style={{ color: c().label2, fontSize: 12, fontWeight: "600" }}>动作说明</Text>
-          <If
-            when={props.instructions.length > 0}
-            else={
-              <Text style={{ color: c().label3, fontSize: 12 }}>动作库里没有这个动作的说明。</Text>
-            }
-          >
-            <Each of={props.instructions}>
-              {(line, index) => (
-                <View class="flex-row" style={{ gap: 8 }}>
-                  <Text
-                    style={{
-                      color: c().label3,
-                      fontSize: 12,
-                      fontVariant: ["tabular-nums"],
-                      width: 16,
-                    }}
-                  >
-                    {String(index() + 1)}
-                  </Text>
-                  <Text style={{ color: c().label1, fontSize: 12, flex: 1 }}>{line()}</Text>
-                </View>
-              )}
-            </Each>
-          </If>
-        </View>
+          <View class="flex-col" style={{ gap: 6 }}>
+            <Text style={{ color: c().label2, fontSize: 12, fontWeight: "600" }}>动作说明</Text>
+            <If
+              when={props.instructions.length > 0}
+              else={
+                <Text style={{ color: c().label3, fontSize: 12 }}>动作库里没有这个动作的说明。</Text>
+              }
+            >
+              <Each of={props.instructions}>
+                {(line, index) => (
+                  <View class="flex-row" style={{ gap: 8 }}>
+                    <Text
+                      style={{
+                        color: c().label3,
+                        fontSize: 12,
+                        fontVariant: ["tabular-nums"],
+                        width: 16,
+                      }}
+                    >
+                      {String(index() + 1)}
+                    </Text>
+                    <Text style={{ color: c().label1, fontSize: 12, flex: 1 }}>{line()}</Text>
+                  </View>
+                )}
+              </Each>
+            </If>
+          </View>
+        </Scroll>
       </View>
     </If>
   );

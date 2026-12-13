@@ -11,6 +11,7 @@ use crate::handshake::*;
 use crate::imports::*;
 #[allow(unused_imports)]
 use crate::routes_memories;
+use crate::routes_plugins;
 use crate::routes_providers;
 use crate::routes_reflect;
 use crate::routes_search;
@@ -115,6 +116,12 @@ pub fn app(state: Arc<AppState>) -> Router {
         // 审批：先查待办，再交决定。见 `approval_desk` 的模块文档。
         .route("/v1/runs/{run_id}/approvals", get(routes_run::list_approvals))
         .route("/v1/runs/{run_id}/approvals/{request_id}", post(routes_run::decide_approval))
+        // 账号级「以后都不用问」放行管理：设置页列出已放行工具并支持随时撤销。
+        .route("/v1/approvals/standing", get(routes_run::list_standing_approvals))
+        .route(
+            "/v1/approvals/standing/{tool_name}",
+            delete(routes_run::revoke_standing_approval),
+        )
         // 全文搜索：跨会话或限定单个会话。见 `routes_search` 的模块文档。
         .route("/v1/messages/search", get(routes_search::search_messages))
         // 模型服务商：界面靠它回答"我配了什么、能用哪些模型"。
@@ -131,6 +138,20 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route("/v1/providers/{provider_id}", delete(routes_providers::delete_provider))
         .route("/v1/providers/active", post(routes_providers::set_active_model))
         .route("/v1/providers/test", post(routes_providers::test_provider))
+        // 插件管理：四态开关、能力授权、配置项、插槽视图、自定义插件安装与 Host API 实时鉴权。
+        .route(
+            "/v1/plugins",
+            get(routes_plugins::list_plugins).post(routes_plugins::install_plugin),
+        )
+        .route(
+            "/v1/plugins/{plugin_id}",
+            axum::routing::patch(routes_plugins::patch_plugin)
+                .delete(routes_plugins::uninstall_plugin),
+        )
+        .route(
+            "/v1/plugins/{plugin_id}/host-api-test",
+            post(routes_plugins::test_plugin_host_api),
+        )
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }

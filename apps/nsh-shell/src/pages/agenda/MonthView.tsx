@@ -4,6 +4,7 @@
 import { Canvas, Text, View } from "nsh";
 import { palette, withAlpha } from "../../theme";
 import type { Palette } from "../../theme";
+import { Icon } from "../../components/Icon";
 import { AgendaChip, EmptyHint, PillButton, SourceDot, percent } from "./shared";
 import type {
   AgendaItemView,
@@ -20,6 +21,8 @@ export interface MonthViewProps {
   readonly onSelectDay: (dateKey: string) => void;
   readonly onOpenDay: (dateKey: string) => void;
   readonly onSelectItem: (id: string, dateKey: string) => void;
+  /** 选中日为空时给一条「新建日程」的入口。 */
+  readonly onCreateAt?: (dateKey: string, startMinute: number) => void;
 }
 
 const MODE_LABEL: Record<AgendaMonthMode, string> = {
@@ -265,6 +268,7 @@ function MonthDayAgenda(props: {
   readonly narrow: boolean;
   readonly onOpenDay: (dateKey: string) => void;
   readonly onSelectItem: (id: string, dateKey: string) => void;
+  readonly onCreateAt?: (dateKey: string, startMinute: number) => void;
 }) {
   const c = () => palette();
   const allDay = () => props.cell.items.filter((item) => item.allDay === true);
@@ -316,7 +320,29 @@ function MonthDayAgenda(props: {
       </View>
 
       {props.cell.count === 0 ? (
-        <EmptyHint text="这一天没有安排。" narrow={props.narrow} />
+        <View class="flex-col" style={{ gap: 8, paddingBottom: 10 }}>
+          <EmptyHint text="这一天没有安排。" narrow={props.narrow} />
+          <If when={props.onCreateAt !== undefined}>
+            <View
+              role="button"
+              accessibilityLabel={`在 ${monthDayLabel(props.cell.dateKey)} 新建日程`}
+              onPress={() => props.onCreateAt?.(props.cell.dateKey, 9 * 60)}
+              class="flex-row items-center justify-center"
+              style={{
+                marginLeft: 12,
+                marginRight: 12,
+                height: 36,
+                gap: 4,
+                borderRadius: 10,
+                backgroundColor: c().accentSoft,
+              }}
+              activeStyle={{ opacity: 0.6 }}
+            >
+              <Icon name="plus" size={12} color={c().accent} />
+              <Text style={{ color: c().accent, fontSize: 13, fontWeight: 600 }}>在这天新建</Text>
+            </View>
+          </If>
+        </View>
       ) : (
         <View class="flex-col" style={{ paddingLeft: 12, paddingRight: 12, paddingTop: 7, paddingBottom: 9 }}>
           {allDay().length > 0 ? (
@@ -329,6 +355,7 @@ function MonthDayAgenda(props: {
                     sourceId: item.sourceId,
                   })}
                   narrow={() => props.narrow}
+                  onPress={() => props.onSelectItem(item.id, item.dateKey)}
                 />
               ))}
             </View>
@@ -461,6 +488,7 @@ export function MonthView(props: MonthViewProps) {
           narrow={narrow()}
           onOpenDay={props.onOpenDay}
           onSelectItem={props.onSelectItem}
+          onCreateAt={props.onCreateAt}
         />
       ) : null}
 

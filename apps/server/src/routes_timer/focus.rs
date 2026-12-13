@@ -68,6 +68,11 @@ impl FocusSegment {
             related_item_id: None,
             // 专注块不是训练记录。
             workout: None,
+            location: None,
+            attachments: Vec::new(),
+            check_in: None,
+            detail: None,
+            sync_mode: None,
             revision: 1,
         };
         // 与日程写端点同一条规则：落库前用**读侧那一个** `validate` 校验一次，
@@ -97,24 +102,43 @@ pub(crate) fn ending_focus_segment(
     if !matches!(command, TimerCommand::Skip) {
         return None;
     }
-    if doc.status == TimerStatus::Idle || doc.mode != TimerMode::Focus {
+    if doc.status == TimerStatus::Idle {
         return None;
     }
-    let started_at_ms = doc.started_at_server_ms?.as_millis();
-    let planned_ms = doc.config.duration_of(TimerMode::Focus);
-    // 暂停中的段不随时间推进：已专注 = 计划时长 − 冻结的剩余时间。
-    let elapsed_ms = match doc.status {
-        TimerStatus::Running => {
-            // 跑满之后 `ends_at_server_ms` 已经过去：段在锚点处结束，等待用户按键的时间
-            // 不属于这段专注（否则「专注 25 分钟」会被写成「专注 47 分钟」）。
-            let ends_at_ms = doc
-                .ends_at_server_ms
-                .map_or_else(|| now.as_millis(), |ends| ends.as_millis());
-            ends_at_ms.min(now.as_millis()) - started_at_ms
+    // 正计时：没有「计划时长」，段长就是已累计的读数。
+    //
+    // 用 `planned_ms = elapsed` 让这段算作**完整**段而不是中止段：用户是主动收尾的，
+    // 它没有「该跑多久」这回事，把它记成「中途停下」会让今日账里的中断数凭空空涨。
+    let (started_at_ms, elapsed_ms, planned_ms) = match doc.mode {
+        TimerMode::CountUp => {
+            let started_at_ms = doc.started_at_server_ms?.as_millis();
+            let elapsed_ms = doc.elapsed_ms(now)?;
+            (
+                started_at_ms,
+                elapsed_ms,
+                elapsed_ms.max(MIN_RECORDED_FOCUS_MS),
+            )
         }
-        TimerStatus::Paused => planned_ms - doc.remaining_ms_on_pause.unwrap_or(planned_ms),
-        // 上面已经排除了 Idle；这里必须给出一个值而不是 panic。
-        TimerStatus::Idle => return None,
+        TimerMode::Focus => {
+            let started_at_ms = doc.started_at_server_ms?.as_millis();
+            let planned_ms = doc.config.duration_of(TimerMode::Focus);
+            // 暂停中的段不随时间推进：已专注 = 计划时长 − 冻结的剩余时间。
+            let elapsed_ms = match doc.status {
+                TimerStatus::Running => {
+                    // 跑满之后 `ends_at_server_ms` 已经过去：段在锚点处结束，等待用户按键的
+                    // 时间不属于这段专注（否则「专注 25 分钟」会被写成「专注 47 分钟」）。
+                    let ends_at_ms = doc
+                        .ends_at_server_ms
+                        .map_or_else(|| now.as_millis(), |ends| ends.as_millis());
+                    ends_at_ms.min(now.as_millis()) - started_at_ms
+                }
+                TimerStatus::Paused => planned_ms - doc.remaining_ms_on_pause.unwrap_or(planned_ms),
+                // 上面已经排除了 Idle；这里必须给出一个值而不是 panic。
+                TimerStatus::Idle => return None,
+            };
+            (started_at_ms, elapsed_ms, planned_ms)
+        }
+        TimerMode::ShortBreak | TimerMode::LongBreak => return None,
     };
     if elapsed_ms < MIN_RECORDED_FOCUS_MS {
         return None;

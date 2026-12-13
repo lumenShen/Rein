@@ -176,8 +176,26 @@ cycle_index、started_at_server_ms、ends_at_server_ms、remaining_ms_on_pause�
   喂进上述函数，返回计划与「为什么这么排」的素材（`kind`、`chosen`、`covered`、`next`、
   `available_ms`、`buffer_ms`、`deadline_ms`）。**只读**：不写事件、不落库——计划是「如果
   现在开始会这么排」的预览，把它做成同步文档会引入第二份「当前计划是什么」的状态。
-- 计划目前**不驱动执行**：`POST /v1/timer` 仍按单一阶段循环，末颗缩短与颗间自动续跑需要把
-  计划放进同步文档（未做，见 [`plugins/focus/README.md`](../plugins/focus/README.md)）。
+- 计划**驱动执行**：`POST /v1/timer` 接受 `start_plan { rounds }`，把排好的颗列表写进文档的
+  `plan: { rounds, index }`。此后 `skip` 在计划内按颗推进——专注结束进这一颗声明的休息
+  （`long_break` 决定长短），休息结束进下一颗并**用下一颗自己的 `focus_ms`**（末颗因此可以是
+  12 分钟，而用户保存的 `config.focus_ms` 仍是 25）。计划走完自动回 `idle` 并清空计划。
+  `plan: None` 时行为与只有单阶段循环的旧文档完全一致（向后兼容的关键）。
+- **正计时**（`TimerMode::CountUp`）：`start_count_up` 进入，不倒数、没有终点锚点，
+  `remaining_ms` 恒为 `null`、读数由 `elapsed_ms` 给出；暂停冻结在 `elapsed_ms_on_pause`，
+  续跑把起点前移已累计毫秒（读数因此连续，不需要第二累加器）；`skip` 结束正计时回 `idle`
+  并按实际投入写一条**完整**的专注记录（用户主动收尾，不该记成「中途停下」）。
+- 协议形状的取舍写在 [`docs/adr/0002`](adr/0002-focus-plan-and-count-up.md)：新字段一律
+  `Option` + `skip_serializing_if`，旧快照解析后行为不变；新增模式属于**需要升级客户端**的
+  变更，已在 ADR 与发布说明里标注。
+- 壳侧有两条与锚点配合的纪律（都在 `apps/nsh-shell`）：①**读数按锚点重算**——`GET` 给的
+  `remaining_ms` 只是取的那一刻的值，`liveTimerTick` 每秒按 `ends_at_server_ms` / `elapsed_ms`
+  推进，暂停原地不动；②**页面说的是执行中的计划**——`GET /v1/timer` 带上文档里的
+  `plan { rounds, index }`，环内「第 N 颗 / 共 M 颗」用它而不是「如果现在开始会怎么排」的预览。
+- 暂停看门狗（累计 9 分钟自动结束本段）在壳侧计时，**不进**文档：它约束的是「这台设备前有
+  没有人」，进同步流会让两台设备的暂停计时互相打架。
+- 读数归零时由壳**自己收尾**（发 `skip` → 服务端按实际 elapsed 记账 → 读回新阶段 → 发通知），
+  因为服务端不会自动推进；正计时没有终点，不走这条。通知走平台能力，发不出去时界面留一句话。
 - **专注记录不是独立表**：一段专注结束（`skip` / `complete`）时，`POST /v1/timer` 向
   `agenda:<账号>` 追加一条 `source_plugin = "rein.focus"` 的条目，`source_entity_id` 由该段
   起点派生（`focus:timer:main:<started_at_ms>`，同一段永远同一个键）。标题取**实际 elapsed**
@@ -273,7 +291,8 @@ supported：当前平台、Host API 版本与最低应用版本是否满足
 | AI Run Worker + delta 合帧 + 记忆检索 | 已实现并有测试（纯逻辑/内存）；无模型调用、工具执行、持久化、网关订阅 |
 | AI Run 投影与续接 | 已实现并有端到端测试（`RunPublisher` → `run.*` → `runs` 表 → `resume_text`）；无真实模型、无工具执行、无网关 Run 端点 |
 | 任务存储与投影 | 已实现并有测试（`tasks` 表 v5、改期删旧投影键、同事务 outbox）；无服务端任务命令、无 UI |
-| 专注排程与计划端点 | 已实现并有测试（`rein-domain::focus` 的三种排法 + `GET /v1/timer/plan`，含「只读不写事件」「已取消条目不占时间」「长休按已完成轮次偏移」）；计划**不驱动执行**，末颗缩短与颗间自动续跑未做 |
+| 专注排程与计划端点 | 已实现并有测试（`rein-domain::focus` 的三种排法 + `GET /v1/timer/plan`，含「只读不写事件」「已取消条目不占时间」「长休按已完成轮次偏移」） |
+| 正计时与计划执行 | 已实现并有测试（`TimerMode::CountUp` + `TimerDoc.plan` + `start_count_up` / `start_plan`；末颗用计划时长、计划走完自动清空、坏计划 400 且不写事件） |
 | 专注历史 | 已实现并有测试（结束专注段追加 `rein.focus` 日程条目、幂等键、中止段标题、短于 1 秒不记录）；统计是派生读，无 `pomodoro_sessions` 表 |
 | 会话与消息 | 已实现并有测试（`conversations`/`messages` 表 v7、`message.created` 投影、`append_message_with_pending` 同事务、`seq=0` 标记未确认）；无消息删除接口、无 update/delete |
 | 会话归属 | 已实现并有测试（`ConversationPort` + `register_conversation` + `submit` 归属校验 + `POST /v1/conversations`）；归属表仅进程内，重启需重新登记 |

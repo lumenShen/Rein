@@ -103,7 +103,7 @@ v2 存的是**本地时间**（`2026-03-01` + `540` 分钟）。v3 存 UTC 毫�
 | `workouts`（旧简单层） | 日程条目 | 与上面的详细层按 `session_id` 去重合并 |
 | `pomodoro_sessions` | 日程条目 | 专注块，`related_item_id` **指回它服务的待办** |
 | `ai_chats` + `ai_chat_messages` | 对话 + 消息 | 正文完整；图片按需导出 |
-| `campus_semesters` + `campus_courses` + `campus_sessions` | 日程条目 | 课程表：每条上课安排 × 它覆盖的**每一周**展开成一条。标题是「课程名 · 教室」 |
+| `campus_semesters` + `campus_courses` + `campus_sessions` | 日程条目 | 课程表：每条上课安排 × 它覆盖的**每一周**展开成一条。标题是课程名，教室写进 `location`（2026-12-13 起；此前拼在标题里），详情插槽写入「学期第 N 周」 |
 | `workout_plans` | — | 只计数：v3 没有「计划」这个概念，训练本身已经迁了 |
 
 ### 课程表为什么要展开成几百条

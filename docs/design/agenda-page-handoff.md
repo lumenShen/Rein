@@ -58,12 +58,14 @@ nsh run App.tsx
 | `apps/nsh-shell/src/pages/agenda/shared.tsx` | 日程子视图共用样式与小组件 | 已接入 |
 | `apps/nsh-shell/src/pages/agenda/WeekView.tsx` | 桌面 7 列周视图 + 窄屏周条/周议程 | 已接入 |
 | `apps/nsh-shell/src/pages/agenda/MonthView.tsx` | 6×7 月格 + 四种显示方式 + 选中日议程 | 已接入 |
-| `apps/nsh-shell/src/pages/agenda/BrowseView.tsx` | 10 天浏览，列表/卡片 | 已接入 |
+| `apps/nsh-shell/src/pages/agenda/BrowseView.tsx` | 浏览：虚拟列表（今天在顶部）+ 右下角时间跳转器 | 已接入 |
 | `apps/nsh-shell/src/pages/agenda/QuadrantView.tsx` | 四象限分桶展示 | 已接入（mock 数据） |
 | `apps/nsh-shell/src/pages/agenda/Pager.tsx` | 窄屏日/周/月横向翻页器 | 已接入 |
 | `apps/nsh-shell/src/pages/agenda/PeriodSwitch.tsx` | 窄屏/紧凑桌面周期切换 | 已接入 |
+| `apps/nsh-shell/src/pages/agenda/ItemSheet.tsx` | 日程详情 / 编辑 / 新建面板（窄屏底部 Sheet、桌面右侧面板） | 已接入 |
 | `apps/nsh-shell/tests/agenda.test.mjs` | 纯模型单测 26 项 | 通过 |
 | `apps/nsh-shell/tests/agenda-ui.test.tsx` | 窄屏滑动切日/周/月 | 通过 |
+| `apps/nsh-shell/tests/agenda-sheet.test.tsx` | 详情面板：看 → 改 → 存、取消、删除确认、空白处新建、月历空态新建 | 通过 |
 | `apps/nsh-shell/prototype/agenda.html` | 可交互原型（独立 HTML，未接 Host API） | 参考 |
 | `docs/design/agenda-page-handoff.md` | 本文件 | 新增 |
 
@@ -73,10 +75,10 @@ nsh run App.tsx
 
 | 路径 | 改动 |
 |---|---|
-| `apps/nsh-shell/App.tsx` | 接入 `agendaView` / `agendaMonthMode` / `agendaBrowseLayout` / `selAgendaDate`；前后翻页、视角切换、日/月/浏览回调；`agendaCompact` 计算 |
+| `apps/nsh-shell/App.tsx` | 接入 `agendaView` / `agendaMonthMode` / `selAgendaDate`；前后翻页、视角切换、日/月回调；`agendaCompact` 计算；宽屏左二栏渲染 `BrowsePane`，窄屏浏览走 `fill` 内容区 |
 | `apps/nsh-shell/src/app.tsx` | 日程内容列偏窄时隐藏同步胶囊，给 5 个视角分段让位 |
 | `apps/nsh-shell/src/demo.tsx` | 扩展演示数据（全天、重复课程、象限、need/done）；`demoAgendaProps` 构建五种 period；`agendaPeriodTitle` 等日期标题 |
-| `apps/nsh-shell/src/toolbar.ts` | 日程 5 个视角分段；`prevPeriod` / `nextPeriod`；紧凑工具栏；新建按钮 tooltip |
+| `apps/nsh-shell/src/toolbar.ts` | 日程 4 个视角分段（浏览常驻左二栏）；`prevPeriod` / `nextPeriod`；紧凑工具栏；新建按钮 tooltip |
 | `apps/nsh-shell/src/pages/AgendaPage.tsx` | 五视角编排；日视图时间轴 + 全天行；窄屏周期切换与翻页器 |
 | `apps/nsh-shell/README.md` | 更新日程能力、目录与测试命令 |
 | `docs/design/agenda-page-architecture.md` | 增加「落地进展」「未落地」与现状修正 |
@@ -89,21 +91,21 @@ nsh run App.tsx
 
 ### 3.1 桌面
 
-- 工具栏：`< 今天 >`、当前周期标题、日 / 周 / 月 / 四象限 / 浏览分段、搜索、新建日程（禁用）。
+- 工具栏：`< 今天 >`、当前周期标题、日 / 周 / 月 / 四象限 / 浏览分段、搜索、新建日程。
 - 日：周条只在窄屏出现；桌面直接显示页面标题、统计胶囊、全天行、时间轴。
 - 周：7 列时间轴，全天行按日分列；事件块最多两行标题；点击日头进入日视图。
 - 月：6×7 月格；顶部四模式切换；点击月格进入日视图。
-- 四象限：2×2 卡片；每项显示来源点、标题、时间；点击进入详情浮层。
+- 四象限：2×2 卡片；每项显示来源点、标题、时间；点击打开详情面板。
 - 浏览：锚点起 10 天；列表 / 卡片切换；「打开」或卡片底部进入日视图。
 - 内容列 <760 时：工具栏只留标题和新建，周期切换移到页面内（复用 `PeriodSwitch`）。
 
 ### 3.2 窄屏（壳宽 ≤820）
 
-- 顶部：返回、日期标题、新建（禁用）。
+- 顶部：返回、日期标题、新建。
 - 周期切换行：上一段 / 下一段 / 日 / 周 / 月 / 四象限 / 浏览 / 今天。
 - 日：周条、统计胶囊、全天胶囊、时间轴。
 - 周：周条 + 纵向周议程；点周条某天进入日视图。
-- 月：紧凑 6×7 格；点格只选中日期，下方显示选中日议程；「查看当天」进入日视图。
+- 月：紧凑 6×7 格；点格只选中日期，下方显示选中日议程；「查看当天」进入日视图；选中日为空时给「在这天新建」。
 - 日 / 周 / 月内容区横向翻页：
   - 轴向锁：横向位移 >10px 且 >纵向 1.15 倍。
   - 提交阈值：距离 >56px 或速度 >0.35；否则回弹。
@@ -164,7 +166,10 @@ export interface AgendaPageProps {
   view: AgendaScale;                 // day | week | month | quadrant | browse
   periods: AgendaPeriodSet;          // prev / current / next
   monthMode: AgendaMonthMode;        // list | timeline | progress | trend
-  browseLayout: AgendaBrowseLayout;  // list | card
+  browse: AgendaBrowsePeriod;        // 以今天为中心的日序列（虚拟列表）
+  browseQuery?: string;              // 浏览列的搜索词
+  selectedDateKey: string;           // 浏览里高亮的那一天
+  browseBottomInset?: number;        // 时间跳转器让开底部浮层
   narrow?: boolean;
   compact?: boolean;                 // 桌面内容列 <760：页内周期切换
   staleLabel?: string;
@@ -175,12 +180,27 @@ export interface AgendaPageProps {
   onStep: (direction: -1 | 1) => void;
   onViewChange: (view: AgendaScale) => void;
   onMonthModeChange: (mode: AgendaMonthMode) => void;
-  onBrowseLayoutChange: (layout: AgendaBrowseLayout) => void;
   onToday: () => void;
 }
 ```
 
-`onSelectItem` 必须带 `dateKey`：同一基础事项在周/月里会出现多次，仅用 `id` 无法定位到选中的 occurrence 日期。`DemoState.selAgendaDate` 保存这个日期，详情浮层用它显示正确日期。
+`onSelectItem` 必须带 `dateKey`：同一基础事项在周/月里会出现多次，仅用 `id` 无法定位到选中的 occurrence 日期。`DemoState.selAgendaDate` 保存这个日期，详情面板用它显示正确日期。
+
+`onCreateAt(dateKey, startMinute)` 是「在哪一刻新建」：日视图点时间轴空白处（对齐到半小时）、月历空态按钮都走它；不传就不响应这些点击。
+
+### 4.1.1 详情面板（`pages/agenda/ItemSheet.tsx`）
+
+一条日程的看 / 改 / 删全在这一个面板里，窄屏与桌面共用同一份内容：
+
+| 模式 | 窄屏 | 桌面 | 内容 |
+|---|---|---|---|
+| `view` | 底部 Sheet，半屏（可上拉到全高） | 右侧 400pt 面板 | 标题、日期时间、状态/冲突/优先级胶囊、备注；「更多信息」展开只读字段 |
+| `edit` / `create` | 底部 Sheet，直接铺满 | 右侧同一面板 | 标题、日期步进、全天开关、起止时间、优先级分段、备注 |
+
+- 操作区走 `Sheet` 的 `footer`：贴在看得到的那部分面板底部，任何档位都在，长备注不会把它顶出屏幕。
+- 「保存 / 删除」失败时草稿保留，错误文案显示在操作区上方；「取消」回到查看模式（新建时直接关闭），不发请求。
+- 草稿由宿主持有（`AgendaSheetDraft`，放在 `App.tsx` 的 signal 里）：页面组件不存业务状态，只画与上抛。
+- 删除走 `AlertDialog` 二次确认（窄屏 `actionSheet`，桌面 `alert`）；AI 建议条目在界面上写作「忽略」，同一个删除动作两处说法一致。
 
 ### 4.2 周期视图模型
 
@@ -233,7 +253,6 @@ interface AgendaItemView {
 dayOffset: number;                  // 相对今天的天偏移
 agendaView: AgendaScale;            // 当前视角
 agendaMonthMode: AgendaMonthMode;   // 月历显示方式
-agendaBrowseLayout: AgendaBrowseLayout;
 selAgenda: string | null;           // 基础事项 id
 selAgendaDate: string | null;       // 选中 occurrence 的日期键
 ```

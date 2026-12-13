@@ -88,3 +88,16 @@ fn colloquial_names_hit_the_right_primary_muscle() {
         "碎颅者应打到三头"
     );
 }
+
+#[test]
+fn v2_口语名推肩也能解析() {
+    // v2 里最常见的写法之一；没有这条，「器械推肩」会解析不到肌群，
+    // 建议直接变成 None。
+    let Some(map) = resolve_activation("器械推肩") else {
+        panic!("器械推肩 应该解析到三角肌");
+    };
+    assert!(
+        map.contains_key(&MuscleKey::DeltAnt),
+        "应命中三角肌前束：{map:?}"
+    );
+}

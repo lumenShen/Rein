@@ -1,0 +1,46 @@
+[package]
+name = "rein-run"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT OR Apache-2.0"
+keywords = ["nshm"]
+description = "跑步原生模块：定位、引擎与轨迹存储（应用自带 nshm）"
+
+[workspace]
+
+[features]
+default = []
+# 兼容 `nsh add --features nsh`；nsh-core 现在是必需依赖。
+nsh = []
+windows-location = ["dep:windows", "dep:windows-future"]
+
+[dependencies]
+nsh-core = "0.8.1"
+rein-run-engine = { path = "../../../../crates/run-engine" }
+rein-domain = { path = "../../../../crates/domain" }
+serde = "1"
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", optional = true, features = [
+  "Foundation",
+  "Devices_Geolocation",
+  "Win32_System_Com",
+] }
+windows-future = { version = "0.3.2", optional = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+nsh-platform-android = "0.8.1"
+ndk-context = "0.1"
+
+[package.metadata.nsh.android]
+permissions = [
+  "android.permission.ACCESS_FINE_LOCATION",
+  "android.permission.ACCESS_COARSE_LOCATION",
+  "android.permission.ACCESS_BACKGROUND_LOCATION",
+  "android.permission.FOREGROUND_SERVICE",
+  "android.permission.FOREGROUND_SERVICE_LOCATION",
+  "android.permission.POST_NOTIFICATIONS",
+  "android.permission.WAKE_LOCK",
+]

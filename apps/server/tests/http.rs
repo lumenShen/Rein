@@ -3234,3 +3234,39 @@ async fn providers_view_reports_config_location() {
         "必须给出配置文件路径: {path}"
     );
 }
+
+/// 账号级「以后都不用问」放行：可列出已注册工具，撤销幂等且按账号隔离。
+#[tokio::test]
+async fn standing_approvals_http_lists_tools_and_revokes_idempotently() {
+    let state = Arc::new(AppState::new());
+    let account = AccountId::new();
+
+    let (status, body) = call_json(
+        state.clone(),
+        "GET",
+        "/v1/approvals/standing",
+        Some(account),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["standing"].as_array().map(Vec::len), Some(0));
+    let tools = body["tools"].as_array().expect("必须返回已注册工具清单");
+    assert!(
+        tools.iter().any(|t| t["name"] == "notes.save"),
+        "工具清单应包含 notes.save: {tools:?}"
+    );
+
+    // 幂等撤销未放行的工具：回 200 且 revoked=false，不报错。
+    let (status, body) = call_json(
+        state.clone(),
+        "DELETE",
+        "/v1/approvals/standing/notes.save",
+        Some(account),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["tool"], "notes.save");
+    assert_eq!(body["revoked"], false);
+}

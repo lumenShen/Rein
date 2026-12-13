@@ -105,8 +105,13 @@ pub(crate) fn applied_response(ack: &Ack) -> Response {
         Json(json!({
             "revision": doc.revision,
             "status": doc.status.as_str(),
+            "mode": doc.mode.as_str(),
             "ends_at_server_ms": doc.ends_at_server_ms.map(Timestamp::as_millis),
             "remaining_ms": doc.remaining_ms(now),
+            // 正计时没有「剩余」，读数在这里；别的模式为 null。
+            "elapsed_ms": doc.elapsed_ms(now),
+            // 正在执行的计划（颗列表 + 当前第几颗）；没有计划为 null。
+            "plan": doc.plan.as_ref(),
             "seq": seq,
         })),
     )

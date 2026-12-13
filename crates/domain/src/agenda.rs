@@ -187,6 +187,136 @@ impl RecurrenceRule {
     }
 }
 
+/// 位置上限（字符数）。够写「三教 304 · 靠窗第二排」，又不至于让详情面板被一行地址占满。
+pub const MAX_LOCATION_CHARS: usize = 200;
+/// 单条日程最多附件数。附件是元数据，不做分页列表：超过这个数量应该交给来源插件。
+pub const MAX_ATTACHMENTS: usize = 20;
+/// 插件详情字段上限。
+pub const MAX_DETAIL_FIELDS: usize = 24;
+/// 插件详情深链上限。
+pub const MAX_DETAIL_LINKS: usize = 8;
+/// 打卡计数的上限（同时用于 `count` 与 `need`）。
+pub const MAX_CHECKIN_COUNT: u32 = 999;
+
+/// 日程附件（只存元数据）。
+///
+/// 文件本身由来源插件或用户的文件库持有，日程只保存「怎么找到它」。`uri` 可以是
+/// `https://`、`file://` 或插件路由，壳原样交给系统打开：解析前缀会让未知协议变成
+/// 打不开的附件，而不解析时最坏也只是系统说「没有对应的应用」。
+///
+/// 为什么不内联内容：`agenda_items.doc` 是整条投影的 JSON，把图片塞进来会让一个
+/// 时间轴查询把所有附件一起读出来。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgendaAttachment {
+    /// 附件标识，在**同一条日程内**唯一。插件用自己的实体 ID 即可。
+    pub id: String,
+    /// 展示名（文件名或标题），不能为空。
+    pub name: String,
+    /// MIME 类型；未知时省略，而不是编一个 `application/octet-stream`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime: Option<String>,
+    /// 字节数；来源不知道时省略。用于详情面板显示 `1.2 MB`，不参与校验。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
+    /// 打开地址：`https://` / `file://` / 插件路由。
+    pub uri: String,
+}
+
+/// 打卡状态：投影上的**用户事实**。
+///
+/// `None` 与 `count = 0` 含义不同：前者是「这条日程不能打卡」（例如会议），
+/// 后者是「可以打卡，但还没有打过」。用 `count = 0` 冒充「不支持」会让每一条日程
+/// 都长出一个永远停在那里的打卡按钮。
+///
+/// 归属：用户自定义日程由壳自己维护；插件投影默认是 `shared` 模式，打卡仍归用户
+/// （`need` 可以来自插件，`count` 是用户行为）。插件想完全接管时把 `sync_mode`
+/// 设成 `plugin`，届时壳不再写这两个字段。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgendaCheckIn {
+    /// 已打卡次数。
+    pub count: u32,
+    /// 目标次数（≥1），例如「每周 3 次」的 3。
+    pub need: u32,
+    /// 最近一次打卡时刻（UTC 毫秒）；从未打过时省略。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_completed_at: Option<Timestamp>,
+}
+
+impl AgendaCheckIn {
+    /// 是否已经达成目标。
+    #[must_use]
+    pub const fn is_done(self) -> bool {
+        self.count >= self.need
+    }
+}
+
+/// 来源插件塞进详情面板的一个只读字段（**插槽**）。
+///
+/// 壳不解释 `key`，只按顺序画 `label: value`。插件想展示教室、教师、学期周次、
+/// 签到码、成绩占比……都往这里写，不需要改协议、也不需要改壳。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgendaDetailField {
+    /// 稳定键，供插件在更新时定位同一条字段（插件自己的命名空间）。
+    pub key: String,
+    /// 显示名。
+    pub label: String,
+    /// 已翻译好的值。壳不做单位换算或格式化——插件知道自己的数据长什么样。
+    pub value: String,
+    /// 语气：`normal` / `accent` / `warn` / `danger`。未知值按普通处理。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<String>,
+}
+
+/// 来源插件提供的深链（「在课表里打开」「查看签到记录」……）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgendaDetailLink {
+    /// 按钮文案。
+    pub label: String,
+    /// 插件路由，与 `action_route` 同一格式。
+    pub route: String,
+}
+
+/// 来源插件填写的详情插槽。
+///
+/// 这是「双向绑定」里插件**输出**的那一半：壳把条目投影渲染出来，插件在这里补充
+/// 壳不认识的业务字段。另一半（壳 → 插件）是写路径上的 `source_plugin` +
+/// `source_entity_id` + `series_id`：壳改完投影后，插件下一次投影用同一组键覆盖回来，
+/// 从而不会产生第二条条目（见 `docs/design/agenda-item-slots.md`）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgendaDetail {
+    /// 一句话摘要，显示在标题下方（例如「第 7–8 周 · 周三 14:30–16:05」）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<AgendaDetailField>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<AgendaDetailLink>,
+}
+
+/// 谁拥有这条投影的字段。
+///
+/// 三种模式对应三种编辑能力，缺省按来源推断（见 [`AgendaItem::effective_sync_mode`]）：
+///
+/// - [`AgendaSyncMode::Local`]：壳自己写的日程，全部字段可改；
+/// - [`AgendaSyncMode::Shared`]：标题 / 时间 / 重复归来源插件，备注、打卡、附件归用户。
+///   壳可以改用户字段，改业务字段时必须走「写回来源」，否则下一次投影会覆盖掉；
+/// - [`AgendaSyncMode::Plugin`]：整条归插件，壳只读，只提供「在插件里编辑」。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgendaSyncMode {
+    Local,
+    Shared,
+    Plugin,
+}
+
+/// 壳自己写入的条目所属插件。
+///
+/// 这几个来源没有真实插件进程，`source_entity_id` 由写入口按 `item_id` 派生，
+/// 所以它们的缺省同步模式是 [`AgendaSyncMode::Local`]：
+/// - `rein.manual` / `rein.app`：HTTP 写端点创建的用户日程；
+/// - `rein.agenda`：壳内日程页自己投影的条目（演示与本地习惯）。
+pub const LOCAL_SOURCE_PLUGINS: [&str; 3] = ["rein.manual", "rein.app", "rein.agenda"];
+
 /// 投影唯一键：同一来源实体的同一 occurrence 只允许一条投影。
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ProjectionKey {
@@ -257,6 +387,31 @@ pub struct AgendaItem {
     /// 与「这条日程不是训练」）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workout: Option<WorkoutDetail>,
+    /// 自定义位置（教室、房间、线上会议链接的展示名）。
+    ///
+    /// 与 `action_route` 分开：路由是「点了跳哪」，位置是「人怎么过去」。原先 v2 的
+    /// 课程只有教室，导入时被迫拼进标题（`程序设计基础 · 17204新`），于是标题既不能
+    /// 搜索也不能排序；有了这个字段，标题回到标题、教室回到教室。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
+    /// 附件元数据（按数组顺序展示）。
+    ///
+    /// `Vec` 而不是 `Option<Vec>`：空数组与「没有附件」在展示上是一件事，多一层
+    /// `Option` 只会让写路径的 PATCH 合并多一个「空数组是不是清空」的分支。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<AgendaAttachment>,
+    /// 打卡状态；`None` = 这条日程不支持打卡。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_in: Option<AgendaCheckIn>,
+    /// 来源插件填写的详情插槽（壳不解释内容）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<AgendaDetail>,
+    /// 字段归属；缺省按来源推断（见 [`AgendaItem::effective_sync_mode`]）。
+    ///
+    /// 用 `Option` 而不是带缺省的枚举：存量投影里没有这个字段，如果 serde 缺省成
+    /// `shared`，所有 `rein.manual` 的历史条目都会突然变成「只读」。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_mode: Option<AgendaSyncMode>,
     /// 服务端权威 revision；客户端乐观数据不得伪造递增值。
     pub revision: u64,
 }
@@ -270,6 +425,41 @@ impl AgendaItem {
             source_entity_id: self.source_entity_id.clone(),
             occurrence_key: self.occurrence_key(),
         }
+    }
+
+    /// 实际生效的字段归属。
+    ///
+    /// 缺省值按来源推断而不是写死在 serde 缺省里，见 [`AgendaItem::sync_mode`]。
+    #[must_use]
+    pub fn effective_sync_mode(&self) -> AgendaSyncMode {
+        self.sync_mode.unwrap_or_else(|| {
+            if LOCAL_SOURCE_PLUGINS.contains(&self.source_plugin.as_str()) {
+                AgendaSyncMode::Local
+            } else {
+                // 插件投影：业务字段归插件，备注/打卡/附件归用户。
+                AgendaSyncMode::Shared
+            }
+        })
+    }
+
+    /// 业务字段（标题 / 时间 / 重复）能否在壳里直接改。
+    ///
+    /// `shared` 模式下业务字段归插件：壳改了也会被下一次投影覆盖，所以界面必须
+    /// 显示「去来源插件修改」，而不是让用户白改一次。
+    #[must_use]
+    pub fn business_fields_writable(&self) -> bool {
+        self.effective_sync_mode() == AgendaSyncMode::Local
+    }
+
+    /// 用户字段（备注 / 打卡 / 附件 / 位置）能否在壳里改。
+    ///
+    /// `plugin` 模式连这些也不归壳：那是插件自己的日程，壳只能看。
+    #[must_use]
+    pub fn annotations_writable(&self) -> bool {
+        matches!(
+            self.effective_sync_mode(),
+            AgendaSyncMode::Local | AgendaSyncMode::Shared
+        )
     }
 
     #[must_use]
@@ -306,6 +496,127 @@ impl AgendaItem {
             && route.len() > 512
         {
             return Err(DomainError::InvalidRecurrence("action_route 过长"));
+        }
+        if let Some(location) = &self.location
+            && location.chars().count() > MAX_LOCATION_CHARS
+        {
+            return Err(DomainError::InvalidAgendaExtras("location 过长"));
+        }
+        self.validate_attachments()?;
+        self.validate_check_in()?;
+        self.validate_detail()?;
+        Ok(())
+    }
+
+    fn validate_attachments(&self) -> Result<(), DomainError> {
+        if self.attachments.len() > MAX_ATTACHMENTS {
+            return Err(DomainError::InvalidAgendaExtras("attachments 数量超过上限"));
+        }
+        let mut seen: Vec<&str> = Vec::with_capacity(self.attachments.len());
+        for attachment in &self.attachments {
+            if attachment.id.trim().is_empty() || attachment.id.len() > 64 {
+                return Err(DomainError::InvalidAgendaExtras(
+                    "attachment.id 不能为空且不超过 64 字节",
+                ));
+            }
+            // 同一条日程里 id 重复会让「删掉第二个附件」删掉第一个：列表按下标渲染，
+            // 而写回是按 id 的，两个 id 相同的项无法区分。
+            if seen.contains(&attachment.id.as_str()) {
+                return Err(DomainError::InvalidAgendaExtras(
+                    "attachment.id 在同一条日程内不能重复",
+                ));
+            }
+            seen.push(&attachment.id);
+            let name = attachment.name.trim();
+            if name.is_empty() || name.chars().count() > 120 {
+                return Err(DomainError::InvalidAgendaExtras(
+                    "attachment.name 不能为空且不超过 120 字符",
+                ));
+            }
+            if attachment.uri.trim().is_empty() || attachment.uri.len() > 2048 {
+                return Err(DomainError::InvalidAgendaExtras(
+                    "attachment.uri 不能为空且不超过 2048 字节",
+                ));
+            }
+            if let Some(mime) = &attachment.mime
+                && (mime.trim().is_empty() || mime.len() > 120)
+            {
+                return Err(DomainError::InvalidAgendaExtras(
+                    "attachment.mime 不能为空且不超过 120 字节",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_check_in(&self) -> Result<(), DomainError> {
+        let Some(check_in) = self.check_in else {
+            return Ok(());
+        };
+        // `need = 0` 会让「达成目标」永远成立（`count >= 0`），打卡卡片一打开就是
+        // 已完成状态。它不是一个合法的目标，直接拒绝而不是悄悄抬到 1。
+        if check_in.need == 0 || check_in.need > MAX_CHECKIN_COUNT {
+            return Err(DomainError::InvalidAgendaExtras(
+                "check_in.need 必须在 1..=999",
+            ));
+        }
+        if check_in.count > MAX_CHECKIN_COUNT {
+            return Err(DomainError::InvalidAgendaExtras(
+                "check_in.count 不能超过 999",
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_detail(&self) -> Result<(), DomainError> {
+        let Some(detail) = &self.detail else {
+            return Ok(());
+        };
+        if detail.fields.len() > MAX_DETAIL_FIELDS {
+            return Err(DomainError::InvalidAgendaExtras(
+                "detail.fields 数量超过上限",
+            ));
+        }
+        for field in &detail.fields {
+            if field.key.trim().is_empty() || field.key.len() > 96 {
+                return Err(DomainError::InvalidAgendaExtras(
+                    "detail.fields[].key 不能为空且不超过 96 字节",
+                ));
+            }
+            if field.label.chars().count() > 40 {
+                return Err(DomainError::InvalidAgendaExtras(
+                    "detail.fields[].label 不超过 40 字符",
+                ));
+            }
+            if field.value.chars().count() > 500 {
+                return Err(DomainError::InvalidAgendaExtras(
+                    "detail.fields[].value 不超过 500 字符",
+                ));
+            }
+        }
+        if detail.links.len() > MAX_DETAIL_LINKS {
+            return Err(DomainError::InvalidAgendaExtras(
+                "detail.links 数量超过上限",
+            ));
+        }
+        for link in &detail.links {
+            if link.label.trim().is_empty() || link.label.chars().count() > 40 {
+                return Err(DomainError::InvalidAgendaExtras(
+                    "detail.links[].label 不能为空且不超过 40 字符",
+                ));
+            }
+            if link.route.trim().is_empty() || link.route.len() > 512 {
+                return Err(DomainError::InvalidAgendaExtras(
+                    "detail.links[].route 不能为空且不超过 512 字节",
+                ));
+            }
+        }
+        if let Some(summary) = &detail.summary
+            && summary.chars().count() > 200
+        {
+            return Err(DomainError::InvalidAgendaExtras(
+                "detail.summary 不超过 200 字符",
+            ));
         }
         Ok(())
     }
@@ -378,6 +689,11 @@ mod tests {
             note: None,
             related_item_id: None,
             workout: None,
+            location: Some("三教 304".to_owned()),
+            attachments: Vec::new(),
+            check_in: None,
+            detail: None,
+            sync_mode: None,
             revision: 3,
         }
     }
@@ -437,5 +753,157 @@ mod tests {
         object.as_object_mut().unwrap().remove("workout");
         let old: AgendaItem = serde_json::from_value(object).unwrap();
         assert!(old.workout.is_none());
+    }
+
+    #[test]
+    fn detail_slots_round_trip_and_stay_absent_when_empty() {
+        let a = item();
+        let json = serde_json::to_string(&a).unwrap();
+        // 没有插槽内容的条目不该多出四个 null/空数组键：老事件的载荷形状保持不变。
+        for key in [
+            "\"detail\"",
+            "\"attachments\"",
+            "\"check_in\"",
+            "\"sync_mode\"",
+        ] {
+            assert!(!json.contains(key), "{key} 不该出现在 {json}");
+        }
+
+        let mut with_slots = item();
+        with_slots.location = Some("三教 304".to_owned());
+        with_slots.attachments = vec![AgendaAttachment {
+            id: "a1".to_owned(),
+            name: "讲义.pdf".to_owned(),
+            mime: Some("application/pdf".to_owned()),
+            size_bytes: Some(2048),
+            uri: "https://example.com/handout.pdf".to_owned(),
+        }];
+        with_slots.check_in = Some(AgendaCheckIn {
+            count: 2,
+            need: 3,
+            last_completed_at: Some(Timestamp::from_millis(1_767_546_000_000)),
+        });
+        with_slots.detail = Some(AgendaDetail {
+            summary: Some("第 7–8 周".to_owned()),
+            fields: vec![AgendaDetailField {
+                key: "teacher".to_owned(),
+                label: "教师".to_owned(),
+                value: "王老师".to_owned(),
+                tone: None,
+            }],
+            links: vec![AgendaDetailLink {
+                label: "在课表里打开".to_owned(),
+                route: "/timetable/course/42".to_owned(),
+            }],
+        });
+        with_slots.sync_mode = Some(AgendaSyncMode::Shared);
+        with_slots.validate().unwrap();
+
+        let json = serde_json::to_string(&with_slots).unwrap();
+        let back: AgendaItem = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, with_slots);
+    }
+
+    #[test]
+    fn validate_rejects_out_of_range_extras() {
+        let mut empty_attachment_name = item();
+        empty_attachment_name.attachments = vec![AgendaAttachment {
+            id: "a1".to_owned(),
+            name: "   ".to_owned(),
+            mime: None,
+            size_bytes: None,
+            uri: "https://example.com/x".to_owned(),
+        }];
+        assert!(matches!(
+            empty_attachment_name.validate(),
+            Err(DomainError::InvalidAgendaExtras(_))
+        ));
+
+        let mut duplicate_attachment = item();
+        duplicate_attachment.attachments = vec![
+            AgendaAttachment {
+                id: "same".to_owned(),
+                name: "一".to_owned(),
+                mime: None,
+                size_bytes: None,
+                uri: "https://example.com/1".to_owned(),
+            },
+            AgendaAttachment {
+                id: "same".to_owned(),
+                name: "二".to_owned(),
+                mime: None,
+                size_bytes: None,
+                uri: "https://example.com/2".to_owned(),
+            },
+        ];
+        assert!(duplicate_attachment.validate().is_err());
+
+        let mut zero_need = item();
+        zero_need.check_in = Some(AgendaCheckIn {
+            count: 0,
+            need: 0,
+            last_completed_at: None,
+        });
+        // `need = 0` 会让「达成目标」永远成立，必须拒绝而不是悄悄抬到 1。
+        assert!(zero_need.validate().is_err());
+
+        let mut too_many_fields = item();
+        too_many_fields.detail = Some(AgendaDetail {
+            summary: None,
+            fields: (0..=MAX_DETAIL_FIELDS)
+                .map(|index| AgendaDetailField {
+                    key: format!("k{index}"),
+                    label: "字段".to_owned(),
+                    value: "值".to_owned(),
+                    tone: None,
+                })
+                .collect(),
+            links: Vec::new(),
+        });
+        assert!(too_many_fields.validate().is_err());
+    }
+
+    #[test]
+    fn sync_mode_is_derived_from_source_when_absent() {
+        let mut manual = item();
+        manual.source_plugin = PluginId::parse("rein.manual").unwrap();
+        manual.sync_mode = None;
+        assert_eq!(manual.effective_sync_mode(), AgendaSyncMode::Local);
+        assert!(manual.business_fields_writable());
+        assert!(manual.annotations_writable());
+
+        // v2 迁入 / 课表投影：业务字段归插件，备注与打卡仍可在壳里改。
+        let mut course = item();
+        course.source_plugin = PluginId::parse("v2.campus").unwrap();
+        course.sync_mode = None;
+        assert_eq!(course.effective_sync_mode(), AgendaSyncMode::Shared);
+        assert!(!course.business_fields_writable());
+        assert!(course.annotations_writable());
+
+        // 插件显式声明只读：连备注都不给壳改。
+        let mut owned = item();
+        owned.sync_mode = Some(AgendaSyncMode::Plugin);
+        assert!(!owned.business_fields_writable());
+        assert!(!owned.annotations_writable());
+    }
+
+    #[test]
+    fn check_in_done_compares_count_with_need() {
+        assert!(
+            !AgendaCheckIn {
+                count: 2,
+                need: 3,
+                last_completed_at: None
+            }
+            .is_done()
+        );
+        assert!(
+            AgendaCheckIn {
+                count: 3,
+                need: 3,
+                last_completed_at: None
+            }
+            .is_done()
+        );
     }
 }

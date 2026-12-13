@@ -25,6 +25,7 @@ use axum::response::{IntoResponse, Response};
 use rein_training_score::advice::{TrainingAdviceInput, compute_training_advice};
 use rein_training_score::record::{ExerciseKind, ExerciseRecord, PlanExercise, StrengthSetRecord};
 use rein_training_score::score::{TrainingScoreInput, compute_training_score};
+use rein_training_score::{ScoreGroupKey, score_group_of};
 use serde_json::{Value, json};
 
 use crate::AppState;
@@ -40,10 +41,17 @@ struct HistoryRow {
     weight_kg: Option<f64>,
     reps: Option<f64>,
     workout_id: i64,
+    load_basis: Option<String>,
+    unilateral: Option<bool>,
 }
 
 struct AdviceRequest {
     exercises: Vec<String>,
+    /// 动作名 → 动作库英文 target（`pectorals` / `delts` …）。
+    ///
+    /// 由壳从动作库里取，服务端据此定主攻肌群：比从中文名猜准得多，
+    /// 也是「器械推肩」这类口语名唯一能落到三角肌的途径。
+    targets: std::collections::BTreeMap<String, String>,
     history: Vec<HistoryRow>,
     self_rating: Option<u8>,
 }
@@ -71,6 +79,11 @@ fn parse_request(value: &Value) -> Option<AdviceRequest> {
                         weight_kg: row.get("weight_kg").and_then(Value::as_f64),
                         reps: row.get("reps").and_then(Value::as_f64),
                         workout_id: row.get("workout_id").and_then(Value::as_i64).unwrap_or(0),
+                        load_basis: row
+                            .get("load_basis")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
+                        unilateral: row.get("unilateral").and_then(Value::as_bool),
                     })
                 })
                 .collect()
@@ -80,8 +93,19 @@ fn parse_request(value: &Value) -> Option<AdviceRequest> {
         .get("self_rating")
         .and_then(Value::as_u64)
         .and_then(|rating| u8::try_from(rating).ok());
+    let targets = value
+        .get("targets")
+        .and_then(Value::as_object)
+        .map(|object| {
+            object
+                .iter()
+                .filter_map(|(name, target)| Some((name.clone(), target.as_str()?.to_owned())))
+                .collect()
+        })
+        .unwrap_or_default();
     Some(AdviceRequest {
         exercises,
+        targets,
         history,
         self_rating,
     })
@@ -149,6 +173,8 @@ pub(crate) async fn advice(
                 kind: ExerciseKind::default(),
                 weight_kg: Some(weight),
                 reps: Some(reps),
+                load_basis: row.load_basis.clone(),
+                unilateral: row.unilateral,
                 ..StrengthSetRecord::default()
             })
         })
@@ -191,6 +217,7 @@ pub(crate) async fn advice(
         median_reps.insert(name, Some(sorted[mid]));
     }
 
+    let target_by_name = &request.targets;
     // 动作库：用请求里出现的动作名现造，肌群表留空（crate 会按名字回退解析）。
     let mut library: Vec<ExerciseRecord> = Vec::new();
     for name in request
@@ -205,6 +232,8 @@ pub(crate) async fn advice(
             id: name.clone(),
             name: name.clone(),
             muscles: std::collections::BTreeMap::new(),
+            // 壳从动作库带过来的英文 target；没有就靠名字规则。
+            target: target_by_name.get(name.as_str()).cloned(),
             weight_step: Some(weight_step_for(name)),
             default_reps: median_reps.get(name.as_str()).copied().flatten(),
             default_sets: None,
@@ -280,9 +309,28 @@ fn advice_view(
             "today_ceiling": item.today_ceiling,
             "readiness": item.readiness,
             "rationale": item.rationale,
+            // 置信度：measured 有本动作历史 / transferred 同肌群外推 / first 首次
+            "confidence": item.confidence,
+            "transfer_from": item.transfer_from,
             "anchor_note": item.anchor_note,
         }));
     }
+    // 把细肌群的 MEV/MAV/MRV 合并到 10 个评估组。
+    //
+    // **取最大值，不能求和**：一组卧推同时练胸大肌上束和下束，如果两块的 MEV
+    // 相加就会得到「胸要 16 组起步」这种数字；「背」组里有背阔、菱形、斜方、
+    // 竖脊，一求和变成 25–72 组，完全没法照着练。
+    // 取最大 = 「组里最难满足的那块肌肉决定这条线」，与训练计划的安排一致。
+    let mut group_load: std::collections::BTreeMap<ScoreGroupKey, (f64, f64, f64)> =
+        std::collections::BTreeMap::new();
+    for row in &result.muscle_load {
+        let group = score_group_of(row.muscle);
+        let entry = group_load.entry(group).or_insert((0.0, 0.0, 0.0));
+        entry.0 = entry.0.max(row.mev);
+        entry.1 = entry.1.max(row.mav);
+        entry.2 = entry.2.max(row.mrv);
+    }
+
     json!({
         "summary": result.summary,
         // 肌肉热力图：10 个评估组的分数与 5 档热力。
@@ -295,16 +343,32 @@ fn advice_view(
             "groups": score
                 .groups
                 .iter()
-                .map(|group| json!({
-                    "key": format!("{:?}", group.group),
-                    "label": group.label,
-                    "score": group.score,
-                    "level": group.level,
-                    "band": group.band,
-                    "band_hint": group.band_hint,
-                    "sets": (group.sets * 10.0).round() / 10.0,
-                    "idle": group.idle,
-                }))
+                .map(|group| {
+                    // 该组本周实际练了几组，以及 MEV/MAV/MRV 目标区间。
+                    // 界面据此给「今天这块练 12–18 组」，而不是只给一个分数。
+                    let (mev, mav, mrv) = group_load
+                        .get(&group.group)
+                        .map_or((Value::Null, Value::Null, Value::Null), |(a, b, c)| {
+                            (
+                                json!((a * 10.0).round() / 10.0),
+                                json!((b * 10.0).round() / 10.0),
+                                json!((c * 10.0).round() / 10.0),
+                            )
+                        });
+                    json!({
+                        "key": format!("{:?}", group.group),
+                        "label": group.label,
+                        "score": group.score,
+                        "level": group.level,
+                        "band": group.band,
+                        "band_hint": group.band_hint,
+                        "sets": (group.sets * 10.0).round() / 10.0,
+                        "idle": group.idle,
+                        "mev": mev,
+                        "mav": mav,
+                        "mrv": mrv,
+                    })
+                })
                 .collect::<Vec<_>>(),
         },
         "readiness": {

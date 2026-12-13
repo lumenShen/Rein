@@ -23,6 +23,10 @@
  * 同步后必须保留署名：界面上每个留了媒体位的地方都写着
  *   © Gym visual — https://gymvisual.com/
  *
+ * 同步时会把 GIF 的「运动帧」统一到 200 ms（定格帧不动）：上游每个循环里只有 1 秒在动
+ * （10 帧 × 100 ms，一次下放 0.5 秒），另外 2 秒是定格——快到不真实。只改延时字段、不动
+ * 像素，幂等。原理与实测数据见 `scripts/gif-timing.mjs`。
+ *
  * 无第三方依赖，Node 18+。
  */
 
@@ -31,6 +35,7 @@ import { copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { GIF_MOTION_FRAME_MS, normalizeGifTiming } from './gif-timing.mjs';
 
 const REPO = 'hasaneyldrm/exercises-dataset';
 const BRANCH = 'main';
@@ -99,6 +104,21 @@ async function copyFromInput(input, relative, file) {
   await copyFile(source, file);
 }
 
+/**
+ * 同步下来的 GIF 顺手把「运动帧」统一到 200 ms（定格帧不动）。
+ *
+ * 上游的节奏是：每个循环里只有 1 秒在动（10 帧 × 100 ms），另外 2 秒是定格——一次下放
+ * 0.5 秒，快到不真实。写盘后把 < 500 ms 的帧抬到 200 ms，一次动作变 2 s、循环 ~4 s。
+ * 只改延时字段、幂等，原理见 `scripts/gif-timing.mjs`。
+ */
+async function normalizeGifFile(file) {
+  if (!file.toLowerCase().endsWith('.gif')) return 0;
+  const patch = normalizeGifTiming(await readFile(file));
+  if (!patch.ok || patch.changed === 0) return 0;
+  await writeFile(file, patch.buffer);
+  return patch.changed;
+}
+
 async function loadRecords(options) {
   const data = JSON.parse(await readFile(SOURCE_FILE, 'utf8'));
   assert.ok(Array.isArray(data) && data.length > 0, 'exercises.json 为空');
@@ -162,6 +182,7 @@ async function main() {
   let done = 0;
   let skipped = 0;
   let failed = 0;
+  let normalized = 0;
   const queue = [...items];
 
   const worker = async () => {
@@ -174,9 +195,11 @@ async function main() {
           skipped += 1;
         } else if (options.input !== null) {
           await copyFromInput(options.input, item.relative, file);
+          normalized += await normalizeGifFile(file);
           done += 1;
         } else {
           await fetchTo(RAW_BASE + encodePath(item.relative), file);
+          normalized += await normalizeGifFile(file);
           done += 1;
         }
         if ((done + skipped) % 40 === 0) {
@@ -191,6 +214,13 @@ async function main() {
 
   await Promise.all(Array.from({ length: options.concurrency }, () => worker()));
   console.log(`完成：新写入 ${done}，已有 ${skipped}，失败 ${failed}。`);
+  if (normalized > 0) {
+    console.log(
+      `其中 ${normalized} 个运动帧被抬到 ${GIF_MOTION_FRAME_MS} ms（定格帧不动），见 scripts/gif-timing.mjs。`,
+    );
+  } else if (done > 0) {
+    console.log(`新写入的 GIF 已经是标准节奏（运动帧 ≥ ${GIF_MOTION_FRAME_MS} ms）。`);
+  }
   if (failed > 0) {
     process.exitCode = 1;
   }

@@ -4,7 +4,7 @@
 import { Scroll, Text, View } from "nsh";
 import { titleBar } from "nsh/desktop";
 import { Icon } from "./Icon";
-import { METRICS, palette } from "../theme";
+import { METRICS, glassBlur, palette } from "../theme";
 import type { RailAccountView, RailGroupView } from "../view";
 
 export interface RailProps {
@@ -14,6 +14,7 @@ export interface RailProps {
   readonly collapsed: boolean;
   readonly onToggleCollapsed: () => void;
   readonly onNavigate: (id: string) => void;
+  readonly onOpenAccount?: () => void;
 }
 
 export function Rail(props: RailProps) {
@@ -28,7 +29,7 @@ export function Rail(props: RailProps) {
         backgroundColor: c().sidebarBg,
         borderRightWidth: 1,
         borderRightColor: c().separator,
-        backdropFilter: "saturate(180%) blur(20px)",
+        backdropFilter: glassBlur(20),
       }}
     >
       <View
@@ -162,36 +163,61 @@ export function Rail(props: RailProps) {
 
           <View
             role="button"
-            accessibilityLabel="账号"
+            accessibilityLabel="我的账号与服务器"
+            accessibilityState={{ selected: props.activeId === "settings" }}
+            tooltip={
+              props.account.serverLabel
+                ? `我的账号 · ${props.account.serverLabel}`
+                : "我的账号与服务器连接"
+            }
+            onPress={() => (props.onOpenAccount ? props.onOpenAccount() : props.onNavigate("settings"))}
             class={collapsed ? "flex-row items-center justify-center" : "flex-row items-center"}
             style={{
               marginTop: "auto",
               gap: 8,
               padding: 8,
               borderRadius: METRICS.radiusRow,
+              backgroundColor: props.activeId === "settings" ? c().fillSel : "transparent",
             }}
-            hoverStyle={{ backgroundColor: c().fill3 }}
+            hoverStyle={{ backgroundColor: props.activeId === "settings" ? c().fillSel : c().fill3 }}
+            activeStyle={{ backgroundColor: c().fill4 }}
           >
-            <View
-              class="items-center justify-center"
-              style={{
-                width: 26,
-                height: 26,
-                borderRadius: 13,
-                backgroundImage: "linear-gradient(160deg,#8fb8ff,#0078f0)",
-              }}
-            >
-              <Text style={{ color: "#ffffff", fontSize: 11, fontWeight: 600 }}>
-                {props.account.avatarLabel}
-              </Text>
+            <View style={{ position: "relative", flexShrink: 0 }}>
+              <View
+                class="items-center justify-center"
+                style={{
+                  width: 28,
+                  height: 28,
+                  borderRadius: 14,
+                  backgroundImage: "linear-gradient(160deg,#8fb8ff,#0078f0)",
+                }}
+              >
+                <Text style={{ color: "#ffffff", fontSize: 11, fontWeight: 600 }}>
+                  {props.account.avatarLabel}
+                </Text>
+              </View>
+              <View
+                style={{
+                  position: "absolute",
+                  right: -1,
+                  bottom: -1,
+                  width: 9,
+                  height: 9,
+                  borderRadius: 5,
+                  backgroundColor: props.account.connected ? c().success : c().warning,
+                  boxShadow: `0 0 0 1.5px ${c().ctlBg}`,
+                }}
+              />
             </View>
             {collapsed ? null : (
-              <View class="flex-col" style={{ minWidth: 0 }}>
-                <Text class="truncate" style={{ color: c().label1, fontSize: 12 }}>
+              <View class="flex-col" style={{ minWidth: 0, flex: 1 }}>
+                <Text class="truncate" style={{ color: c().label1, fontSize: 12, fontWeight: 500 }}>
                   {props.account.nameLabel}
                 </Text>
                 <Text class="truncate" style={{ color: c().label2, fontSize: 11 }}>
-                  {props.account.subLabel}
+                  {props.account.serverLabel
+                    ? `${props.account.serverLabel} · ${props.account.connected ? "在线" : "未连接"}`
+                    : props.account.subLabel}
                 </Text>
               </View>
             )}

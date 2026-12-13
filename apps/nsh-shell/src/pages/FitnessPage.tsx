@@ -57,9 +57,13 @@ export interface FitnessEntryView {
 }
 
 export interface FitnessDetailView {
+  /** 这条记录的条目 id：详情卡上的动作（如「存为课程」）要拿它回查。 */
+  readonly id?: string;
   readonly title: string;
   readonly meta: string;
   readonly lines: readonly { readonly label: string; readonly value: string }[];
+  /** 有动作明细才存得成课程 */
+  readonly savable?: boolean;
 }
 
 export interface FitnessPageProps {
@@ -85,6 +89,13 @@ export interface FitnessPageProps {
   readonly onStartSession?: () => void;
   /** 点播放：用这条记录的动作明细开一场训练，并带上这张卡片的矩形作为放大起点。 */
   readonly onPlay?: (id: string, origin: SessionOrigin | null) => void;
+  /**
+   * 把这条记录的动作与组存成课程模板。
+   *
+   * 与「照着再练一遍」不同：那是原样复制这一次；存成课程之后可以改名、加减动作、
+   * 改处方，下次从「训练课程」直接开练。营养页不传这个回调，那颗按钮就不画。
+   */
+  readonly onSaveAsCourse?: (id: string) => void;
   /**
    * 进行中的训练。收起沉浸模式后这里出现一条胶囊，点一下回到场上。
    *
@@ -222,6 +233,31 @@ export function FitnessPage(props: FitnessPageProps) {
               <Text style={{ color: c.label1, fontSize: 12, flex: 1 }}>{line.value}</Text>
             </View>
           ))}
+          {/*
+            存为课程：这条记录的动作与组直接变成一门课的初始处方。
+            只在有明细时出现——没有组就没东西可存，画一颗点不动的按钮更糟。
+          */}
+          {props.onSaveAsCourse === undefined ||
+          detail.id === undefined ||
+          detail.savable !== true ? null : (
+            <View
+              role="button"
+              testID={`save-as-course-${detail.id}`}
+              accessibilityLabel={`把 ${detail.title} 存为课程`}
+              onPress={() => props.onSaveAsCourse?.(detail.id ?? "")}
+              class="items-center justify-center"
+              style={{
+                marginTop: 4,
+                height: 36,
+                borderRadius: 12,
+                backgroundColor: c.fill3,
+              }}
+            >
+              <Text style={{ color: c.label1, fontSize: 12.5, fontWeight: "600" }}>
+                存为课程
+              </Text>
+            </View>
+          )}
         </View>
       )}
 

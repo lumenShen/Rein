@@ -435,7 +435,7 @@ async fn protocol_reports_release_env() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["env"], "dev", "默认环境必须是 dev: {body}");
     assert_eq!(body["auth_mode"], "insecure-dev");
-    assert_eq!(body["features"]["ai_runs"], "not_implemented");
+    assert_eq!(body["features"]["ai_runs"], "echo");
 
     let (state, _issuer) = production_state();
     let (status, body) = get_json(state, "/v1/protocol").await;
@@ -447,7 +447,7 @@ async fn protocol_reports_release_env() {
     assert_eq!(body["auth_mode"], "ticket");
     // 发布状态描述的是配置门槛，不是能力：AI Run 仍是 dev 回显。
     assert_eq!(
-        body["features"]["ai_runs"], "not_implemented",
+        body["features"]["ai_runs"], "echo",
         "不得因为声明 production 就把未实现的能力标成可用"
     );
 }

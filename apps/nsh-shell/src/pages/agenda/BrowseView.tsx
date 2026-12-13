@@ -1,45 +1,74 @@
-// 浏览视图：从锚点日期起 10 天，列表 / 卡片两种布局。
-// 卡片是横向滚动流，列表按日分组；两者共用同一份 AgendaBrowseDayView。
+// 浏览：以今天为锚点的连续日程流。
+//
+// 打开之后列表顶部第一个就是今天：往上滑是历史，往下滑是未来。日期序列一次给到
+// 前后一年，但只有视口附近的行会被建出来（`List` 原生虚拟化 + 单元格复用）——
+// 两年 × 每天若干条并不需要同时存在于视图树里。
+//
+// 右下角的时间跳转器按「周」前后跳：`<` / `>` 是上一周 / 下一周，`今天` 回到今天；
+// 标签写出当前可见那一周的日期范围，跨月时才把第二个月的月份也写出来。
 
-import { Scroll, Text, View } from "nsh";
-import { palette, sourceColor, withAlpha } from "../../theme";
-import { EmptyHint, PillButton, SourceDot } from "./shared";
+import { List, Text, View, computed, effect, signal } from "nsh";
+import type { ListRef, ViewToken } from "nsh";
+import { addDays, startOfWeek } from "../../agenda/model";
+import { Icon } from "../../components/Icon";
+import { METRICS, palette, sourceColor, withAlpha } from "../../theme";
+import { GLASS_BLUR, MONO_FONT } from "./shared";
 import type {
   AgendaBrowseDayView,
-  AgendaBrowseLayout,
   AgendaBrowsePeriod,
   AgendaItemView,
 } from "./types";
 
 export interface BrowseViewProps {
   readonly browse: AgendaBrowsePeriod;
-  readonly layout: AgendaBrowseLayout;
   readonly narrow: boolean;
-  readonly onLayoutChange: (layout: AgendaBrowseLayout) => void;
+  /** 搜索词：只留下命中的日期（条目 / 日期 / 星期任一命中即可）。 */
+  readonly query?: string;
+  /** 右侧主视图正在看的那一天：在列表里高亮出来。 */
+  readonly selectedDateKey?: string;
+  /** 底部悬浮层盖住的高度：时间跳转器与列表尾部按它让位。 */
+  readonly bottomInset?: number;
   readonly onOpenDay: (dateKey: string) => void;
   readonly onSelectItem: (id: string, dateKey: string) => void;
 }
 
-function dayTitle(day: AgendaBrowseDayView): string {
-  return `${Number(day.dateKey.slice(5, 7))}月${Number(day.dateKey.slice(8, 10))}日`;
+function dayTitle(dateKey: string): string {
+  return `${Number(dateKey.slice(5, 7))}月${Number(dateKey.slice(8, 10))}日`;
 }
 
+/** 日期键 → 「2027年1月3日」：跨年的那一端要把年份写出来。 */
+function yearTitle(dateKey: string): string {
+  return `${dateKey.slice(0, 4)}年${dayTitle(dateKey)}`;
+}
+
+function dayMatches(day: AgendaBrowseDayView, needle: string): boolean {
+  if (`${dayTitle(day.dateKey)}${day.caption}`.toLowerCase().includes(needle)) {
+    return true;
+  }
+  return [...day.allDay, ...day.items].some((item) =>
+    `${item.title}${item.sourceLabel}`.toLowerCase().includes(needle),
+  );
+}
+
+/** 日程流里的一行：时间 · 来源色条 · 标题 · 来源。 */
 function BrowseRow(props: {
-  readonly item: AgendaItemView;
+  readonly item: () => AgendaItemView;
+  readonly narrow: boolean;
   readonly onPress: (id: string, dateKey: string) => void;
 }) {
   const c = () => palette();
-  const tint = sourceColor(props.item.sourceId, c());
+  const item = () => props.item();
+  const tint = () => sourceColor(item().sourceId, c());
   return (
     <View
       role="button"
-      accessibilityLabel={`${props.item.title} ${props.item.startLabel} 到 ${props.item.endLabel}`}
-      onPress={() => props.onPress(props.item.id, props.item.dateKey)}
+      accessibilityLabel={`${item().title} ${item().startLabel} 到 ${item().endLabel}`}
+      onPress={() => props.onPress(item().id, item().dateKey)}
       class="flex-row"
       style={{
         gap: 8,
-        paddingTop: 5,
-        paddingBottom: 5,
+        paddingTop: props.narrow ? 7 : 5,
+        paddingBottom: props.narrow ? 7 : 5,
         paddingLeft: 4,
         paddingRight: 4,
         borderRadius: 8,
@@ -49,247 +78,506 @@ function BrowseRow(props: {
     >
       <Text
         style={{
-          width: 38,
+          width: props.narrow ? 42 : 38,
           flexShrink: 0,
           color: c().label2,
-          fontSize: 10,
+          fontSize: props.narrow ? 11 : 10,
           fontVariant: ["tabular-nums"],
-          paddingTop: 2,
+          paddingTop: props.narrow ? 2 : 1,
         }}
       >
-        {props.item.allDay ? "全天" : props.item.startLabel}
+        {item().allDay ? "全天" : item().startLabel}
       </Text>
-      <View style={{ width: 3, flexShrink: 0, borderRadius: 2, backgroundColor: tint }} />
+      <View style={{ width: 3, flexShrink: 0, borderRadius: 2, backgroundColor: tint() }} />
       <View class="flex-row items-center" style={{ gap: 6, minWidth: 0, flexGrow: 1 }}>
-        <Text class="truncate" style={{ color: c().label1, fontSize: 12.5, minWidth: 0, flexGrow: 1 }}>
-          {props.item.title}
+        <Text
+          class="truncate"
+          style={{ color: c().label1, fontSize: props.narrow ? 13.5 : 12.5, minWidth: 0, flexGrow: 1 }}
+        >
+          {item().title}
         </Text>
-        {props.item.status === "proposed" ? (
-          <View style={{ paddingLeft: 5, paddingRight: 5, borderRadius: 4, backgroundColor: tint }}>
+        {item().status === "proposed" ? (
+          <View style={{ paddingLeft: 5, paddingRight: 5, borderRadius: 4, backgroundColor: tint() }}>
             <Text style={{ color: "#ffffff", fontSize: 9, fontWeight: 600 }}>建议</Text>
           </View>
         ) : null}
-        <Text style={{ color: c().label2, fontSize: 10, flexShrink: 0 }}>{props.item.sourceLabel}</Text>
+        <Text style={{ color: c().label2, fontSize: props.narrow ? 10.5 : 10, flexShrink: 0 }}>
+          {item().sourceLabel}
+        </Text>
       </View>
     </View>
   );
 }
 
-function DayHeader(props: {
-  readonly day: AgendaBrowseDayView;
+/** 一天的卡片：日期头 + 条目；没有安排时留一行「没有安排」，日期链不断。 */
+function DayCard(props: {
+  readonly day: () => AgendaBrowseDayView;
   readonly narrow: boolean;
-  readonly onOpenDay: (dateKey: string) => void;
-}) {
-  const c = () => palette();
-  return (
-    <View
-      class="flex-row items-baseline"
-      style={{
-        gap: 7,
-        paddingLeft: 10,
-        paddingRight: 10,
-        paddingTop: 9,
-        paddingBottom: 6,
-        borderBottomWidth: 1,
-        borderBottomColor: c().separator,
-        backgroundColor: props.day.selected ? c().accentSoft : props.day.today ? c().fill1 : c().fill1,
-      }}
-    >
-      <Text style={{ color: c().label1, fontSize: 13, fontWeight: 600, fontVariant: ["tabular-nums"] }}>
-        {dayTitle(props.day)}
-      </Text>
-      <Text style={{ color: c().label2, fontSize: 11 }}>
-        {`${props.day.caption}${props.day.today ? " · 今天" : ""}`}
-      </Text>
-      <Text style={{ marginLeft: "auto", color: c().label2, fontSize: 10 }}>{`${props.day.count} 项`}</Text>
-      <View
-        role="button"
-        onPress={() => props.onOpenDay(props.day.dateKey)}
-        style={{ paddingLeft: 8, paddingRight: 8, paddingTop: 2, paddingBottom: 2, borderRadius: 10, backgroundColor: c().fill3 }}
-        hoverStyle={{ backgroundColor: c().fill4 }}
-      >
-        <Text style={{ color: c().label1, fontSize: 10 }}>打开</Text>
-      </View>
-    </View>
-  );
-}
-
-function BrowseList(props: BrowseViewProps) {
-  const c = () => palette();
-  const days = () => props.browse.days.filter((day) => day.count > 0);
-  if (days().length === 0) {
-    return <EmptyHint text="未来 10 天没有安排。" narrow={props.narrow} />;
-  }
-  return (
-    <View class="flex-col" style={{ gap: 10 }}>
-      {days().map((day) => (
-        <View
-          class="flex-col"
-          style={{
-            borderRadius: 14,
-            backgroundColor: c().panelBg,
-            boxShadow: `0 0 0 0.5px ${c().separator}`,
-            overflow: "hidden",
-          }}
-        >
-          <DayHeader day={day} narrow={props.narrow} onOpenDay={props.onOpenDay} />
-          <View class="flex-col" style={{ paddingLeft: 10, paddingRight: 10, paddingTop: 5, paddingBottom: 6 }}>
-            {day.allDay.map((item) => (
-              <BrowseRow item={item} onPress={props.onSelectItem} />
-            ))}
-            {day.items.map((item) => (
-              <BrowseRow item={item} onPress={props.onSelectItem} />
-            ))}
-          </View>
-        </View>
-      ))}
-    </View>
-  );
-}
-
-function BrowseCard(props: {
-  readonly day: AgendaBrowseDayView;
-  readonly narrow: boolean;
+  readonly selected: boolean;
   readonly onOpenDay: (dateKey: string) => void;
   readonly onSelectItem: (id: string, dateKey: string) => void;
 }) {
   const c = () => palette();
-  const visible = () => [...props.day.allDay, ...props.day.items].slice(0, 4);
-  const more = () => Math.max(0, props.day.count - visible().length);
+  const day = () => props.day();
+  const rows = () => [...day().allDay, ...day().items];
   return (
     <View
       class="flex-col"
+      testID={`agenda-browse-day-${day().dateKey}`}
       style={{
-        width: props.narrow ? 286 : 340,
-        flexShrink: 0,
-        borderRadius: 16,
-        backgroundColor: c().panelBg,
-        boxShadow: `0 0 0 0.5px ${c().separator}`,
+        borderRadius: props.narrow ? 16 : 14,
+        backgroundColor: props.narrow ? c().glassBg : c().panelBg,
+        boxShadow: props.narrow ? c().hairlineShadow : `0 0 0 0.5px ${c().separator}`,
+        backdropFilter: props.narrow ? GLASS_BLUR : undefined,
         overflow: "hidden",
       }}
     >
       <View
         class="flex-row items-baseline"
         style={{
-          gap: 6,
-          paddingLeft: 12,
-          paddingRight: 12,
-          paddingTop: 11,
-          paddingBottom: 8,
-          backgroundColor: props.day.selected ? c().accentSoft : props.day.today ? withAlpha(c().accent, 0.06) : c().fill1,
+          gap: 7,
+          paddingLeft: 10,
+          paddingRight: 10,
+          paddingTop: props.narrow ? 10 : 9,
+          paddingBottom: props.narrow ? 7 : 6,
           borderBottomWidth: 1,
           borderBottomColor: c().separator,
+          backgroundColor: props.selected
+            ? c().accentSoft
+            : day().today
+              ? withAlpha(c().accent, 0.07)
+              : c().fill1,
         }}
       >
-        <Text style={{ color: c().label1, fontSize: 15, fontWeight: 600, fontVariant: ["tabular-nums"] }}>
-          {dayTitle(props.day)}
+        <Text
+          style={{
+            color: c().label1,
+            fontSize: props.narrow ? 14 : 13,
+            fontWeight: 600,
+            fontVariant: ["tabular-nums"],
+          }}
+        >
+          {dayTitle(day().dateKey)}
         </Text>
-        <Text style={{ color: c().label2, fontSize: 11 }}>
-          {`${props.day.caption}${props.day.today ? " · 今天" : ""}`}
+        <Text style={{ color: c().label2, fontSize: props.narrow ? 11.5 : 11 }}>
+          {`${day().caption}${day().today ? " · 今天" : ""}`}
         </Text>
-        <Text style={{ marginLeft: "auto", color: c().label2, fontSize: 10 }}>{`${props.day.count} 项`}</Text>
+        <Text style={{ marginLeft: "auto", color: c().label2, fontSize: 10 }}>{`${day().count} 项`}</Text>
+        <View
+          role="button"
+          accessibilityLabel={`打开 ${dayTitle(day().dateKey)}`}
+          onPress={() => props.onOpenDay(day().dateKey)}
+          style={{
+            paddingLeft: 8,
+            paddingRight: 8,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 10,
+            backgroundColor: c().fill3,
+          }}
+          hoverStyle={{ backgroundColor: c().fill4 }}
+        >
+          <Text style={{ color: c().label1, fontSize: 10 }}>打开</Text>
+        </View>
       </View>
 
-      <View class="flex-col" style={{ paddingLeft: 12, paddingRight: 12, paddingTop: 7, paddingBottom: 9, gap: 4 }}>
-        {visible().length === 0 ? (
-          <Text style={{ color: c().label3, fontSize: 12, paddingTop: 8, paddingBottom: 8 }}>没有事项</Text>
+      <View
+        class="flex-col"
+        style={{
+          paddingLeft: 10,
+          paddingRight: 10,
+          paddingTop: props.narrow ? 6 : 5,
+          paddingBottom: props.narrow ? 7 : 6,
+        }}
+      >
+        {rows().length === 0 ? (
+          <Text
+            style={{
+              color: c().label3,
+              fontSize: props.narrow ? 12.5 : 12,
+              paddingTop: 6,
+              paddingBottom: 6,
+              paddingLeft: 4,
+            }}
+          >
+            没有安排
+          </Text>
         ) : (
-          visible().map((item) => (
-            <View
-              role="button"
-              onPress={() => props.onSelectItem(item.id, item.dateKey)}
-              class="flex-row items-center"
-              style={{
-                gap: 6,
-                minWidth: 0,
-                paddingTop: 4,
-                paddingBottom: 4,
-                paddingLeft: 5,
-                paddingRight: 5,
-                borderRadius: 6,
-                backgroundColor: withAlpha(sourceColor(item.sourceId, c()), 0.07),
-              }}
-              hoverStyle={{ backgroundColor: withAlpha(sourceColor(item.sourceId, c()), 0.14) }}
-            >
-              <SourceDot sourceId={item.sourceId} size={5} />
-              <Text class="truncate" style={{ color: c().label1, fontSize: 12, minWidth: 0, flexGrow: 1 }}>
-                {item.title}
-              </Text>
-              <Text style={{ color: c().label2, fontSize: 9.5, flexShrink: 0 }}>
-                {item.allDay ? "全天" : item.startLabel}
-              </Text>
-            </View>
+          rows().map((item) => (
+            <BrowseRow item={() => item} narrow={props.narrow} onPress={props.onSelectItem} />
           ))
         )}
-        {more() > 0 ? (
-          <Text style={{ color: c().label3, fontSize: 10, paddingTop: 2 }}>{`还有 ${more()} 项`}</Text>
-        ) : null}
+      </View>
+    </View>
+  );
+}
+
+/** 跳转器里的圆形键（`<` / `>`）；窄屏给 40pt 的点击区，拇指要点得中。 */
+function JumpKey(props: {
+  readonly icon: "chevL" | "chevR";
+  readonly label: string;
+  readonly onPress: () => void;
+  readonly size: number;
+}) {
+  const c = () => palette();
+  return (
+    <View
+      role="button"
+      accessibilityLabel={props.label}
+      onPress={props.onPress}
+      class="items-center justify-center"
+      style={{ width: props.size, height: props.size, flexShrink: 0, borderRadius: props.size / 2 }}
+      hoverStyle={{ backgroundColor: c().iosSel }}
+    >
+      <Icon
+        name={props.icon}
+        size={Math.round(props.size * 0.5)}
+        color={c().label1}
+        strokeWidth={2}
+      />
+    </View>
+  );
+}
+
+/**
+ * 时间跳转器：`< 12月13日~19日 >` + `今天`。
+ *
+ * 桌面端放在浏览标题那一行的最右边（不压列表）；窄屏绝对定位在右下角，尺寸整体放大
+ * ——手机上 26pt 的键按不准，40pt 才是可点的下限。
+ */
+function JumperBody(props: {
+  readonly label: string;
+  readonly onPrev: () => void;
+  readonly onNext: () => void;
+  readonly onToday: () => void;
+  readonly narrow: boolean;
+}) {
+  const c = () => palette();
+  const height = (): number => (props.narrow ? 40 : 26);
+  const fontSize = (): number => (props.narrow ? 13 : 11);
+  return (
+    <View testID="agenda-browse-jumper" class="flex-row items-center" style={{ gap: props.narrow ? 8 : 6 }}>
+      <View
+        class="flex-row items-center"
+        role="group"
+        accessibilityLabel="按周跳转"
+        style={{
+          height: height(),
+          flexShrink: 0,
+          gap: 2,
+          paddingLeft: props.narrow ? 0 : 1,
+          paddingRight: props.narrow ? 0 : 1,
+          borderRadius: height() / 2,
+          backgroundColor: c().glassBg,
+          boxShadow: c().glassShadow,
+          backdropFilter: GLASS_BLUR,
+        }}
+      >
+        <JumpKey icon="chevL" label="上一周" onPress={props.onPrev} size={height()} />
+        <Text
+          style={{
+            color: c().label1,
+            fontSize: fontSize(),
+            fontFamily: MONO_FONT,
+            fontVariant: ["tabular-nums"],
+            paddingLeft: 2,
+            paddingRight: 2,
+          }}
+        >
+          {props.label}
+        </Text>
+        <JumpKey icon="chevR" label="下一周" onPress={props.onNext} size={height()} />
       </View>
 
       <View
         role="button"
-        onPress={() => props.onOpenDay(props.day.dateKey)}
-        class="items-center"
+        accessibilityLabel="回到今天"
+        onPress={props.onToday}
+        class="items-center justify-center"
         style={{
-          marginTop: "auto",
-          paddingTop: 7,
-          paddingBottom: 8,
-          borderTopWidth: 1,
-          borderTopColor: c().separator,
+          height: height(),
+          flexShrink: 0,
+          paddingLeft: props.narrow ? 16 : 8,
+          paddingRight: props.narrow ? 16 : 8,
+          borderRadius: height() / 2,
+          backgroundColor: c().glassBg,
+          boxShadow: c().glassShadow,
+          backdropFilter: GLASS_BLUR,
         }}
-        hoverStyle={{ backgroundColor: c().fill3 }}
+        hoverStyle={{ backgroundColor: c().iosSel }}
       >
-        <Text style={{ color: c().accent, fontSize: 11, fontWeight: 500 }}>打开当天</Text>
+        <Text style={{ color: c().iosAccent, fontSize: fontSize(), fontWeight: 600 }}>今天</Text>
       </View>
+    </View>
+  );
+}
+
+/** 桌面左二栏要的浏览数据。传访问器而不是值：列只创建一次，值随状态更新。 */
+export interface BrowsePaneSource {
+  readonly browse: AgendaBrowsePeriod;
+  readonly query?: string;
+  readonly selectedDateKey: string;
+  readonly onOpenDay: (dateKey: string) => void;
+  readonly onSelectItem: (id: string, dateKey: string) => void;
+}
+
+/** 桌面左二栏：浏览列自带列背景与右分隔线，直接替掉原来的清单列。 */
+export function BrowsePane(props: { readonly source: () => BrowsePaneSource }) {
+  const c = () => palette();
+  const s = () => props.source();
+  return (
+    <View
+      class="flex-col"
+      accessibilityLabel="浏览"
+      style={{
+        width: METRICS.listW,
+        minHeight: 0,
+        backgroundColor: c().listBg,
+        borderRightWidth: 1,
+        borderRightColor: c().separator,
+      }}
+    >
+      <BrowseView
+        browse={s().browse}
+        query={s().query}
+        selectedDateKey={s().selectedDateKey}
+        onOpenDay={(dateKey) => s().onOpenDay(dateKey)}
+        onSelectItem={(id, dateKey) => s().onSelectItem(id, dateKey)}
+        narrow={false}
+      />
     </View>
   );
 }
 
 export function BrowseView(props: BrowseViewProps) {
   const c = () => palette();
-  return (
-    <View class="flex-col" style={{ gap: 10 }}>
-      <View class="flex-row items-center" style={{ gap: 8 }}>
-        <View class="flex-row items-center" style={{ marginLeft: "auto", gap: 2, padding: 2, borderRadius: 8, backgroundColor: c().fill3 }}>
-          <PillButton
-            label="列表"
-            active={props.layout === "list"}
-            narrow={props.narrow}
-            onPress={() => props.onLayoutChange("list")}
-          />
-          <PillButton
-            label="卡片"
-            active={props.layout === "card"}
-            narrow={props.narrow}
-            onPress={() => props.onLayoutChange("card")}
-          />
-        </View>
-      </View>
+  /** 列表里当前第一条可见行；跳转器按它算「这一周」。 */
+  const topIndex = signal(0);
+  const listRef = signal<ListRef | null>(null);
 
-      {props.layout === "card" ? (
-        <Scroll
-          horizontal
-          scrollbar={false}
-          contentStyle={{
-            flexDirection: "row",
-            gap: 12,
-            paddingLeft: props.narrow ? 2 : 0,
-            paddingRight: props.narrow ? 2 : 0,
-            paddingBottom: 2,
+  /**
+   * 日期轴：只有日期字符串。
+   *
+   * 整段历史不预先展开成卡片——`dayOf` 只为视口附近的行调用，投影结果按日期缓存；
+   * 滚过去的日子留在缓存里，回头再看不用重算。
+   */
+  const keys = computed<readonly string[]>(() => {
+    const axis: string[] = [];
+    const end = props.browse.endKey;
+    for (let key = props.browse.startKey; key <= end; key = addDays(key, 1)) axis.push(key);
+    return axis;
+  });
+
+  let cacheOwner: AgendaBrowsePeriod = props.browse;
+  let cache = new Map<string, AgendaBrowseDayView>();
+  const dayFor = (dateKey: string): AgendaBrowseDayView => {
+    if (cacheOwner !== props.browse) {
+      cacheOwner = props.browse;
+      cache = new Map();
+    }
+    const hit = cache.get(dateKey);
+    if (hit !== undefined) return hit;
+    const day = props.browse.dayOf(dateKey);
+    cache.set(dateKey, day);
+    return day;
+  };
+
+  /** 搜索词命中哪些日期（只在有搜索词时扫一遍；其余时候直接就是日期轴）。 */
+  const rows = computed<readonly string[]>(() => {
+    const needle = (props.query ?? "").trim().toLowerCase();
+    if (needle.length === 0) return keys();
+    return keys().filter((dateKey) => dayMatches(dayFor(dateKey), needle));
+  });
+
+  const indexForDate = (dateKey: string): number => {
+    const list = rows();
+    if (list.length === 0) return 0;
+    let low = 0;
+    let high = list.length - 1;
+    let found = 0;
+    while (low <= high) {
+      const middle = (low + high) >> 1;
+      if (list[middle] <= dateKey) {
+        found = middle;
+        low = middle + 1;
+      } else {
+        high = middle - 1;
+      }
+    }
+    return found;
+  };
+
+  /**
+   * 打开时的置顶行：今天（有搜索词时是第一个结果）。
+   *
+   * 只在挂载时读一次——之后滚动位置归列表自己管，选中条目、打开面板都不该把用户
+   * 从历史里拽回今天。
+   */
+  const startIndex = (() => {
+    if ((props.query ?? "").trim().length > 0) return 0;
+    const index = props.browse.startKey <= props.browse.dateKey
+      ? indexForDate(props.browse.dateKey)
+      : 0;
+    return Math.max(0, index);
+  })();
+  topIndex.set(startIndex);
+
+  /** 打开时把今天顶到视口顶端：需要的话补跳，最多三次。 */
+  const alignTarget = signal<number | null>(startIndex);
+  const alignTries = signal(0);
+
+  const anchorKey = (): string => {
+    const list = rows();
+    if (list.length === 0) return props.browse.dateKey;
+    return list[Math.min(Math.max(topIndex(), 0), list.length - 1)];
+  };
+  const weekStartKey = (): string => startOfWeek(anchorKey(), true);
+
+  /** `12月13日~19日`：同一月只写一次月份，跨月 / 跨年才把右边写全。 */
+  const rangeLabel = (): string => {
+    const startKey = weekStartKey();
+    const endKey = addDays(startKey, 6);
+    const left = dayTitle(startKey);
+    if (startKey.slice(0, 7) === endKey.slice(0, 7)) {
+      return `${left}~${Number(endKey.slice(8, 10))}日`;
+    }
+    const right = endKey.slice(0, 4) === startKey.slice(0, 4) ? dayTitle(endKey) : yearTitle(endKey);
+    return `${left}~${right}`;
+  };
+
+  const jumpTo = (dateKey: string): void => {
+    if (rows().length === 0) return;
+    const index = indexForDate(dateKey);
+    alignTarget.set(null);
+    topIndex.set(index);
+    listRef()?.scrollToIndex({ index, viewPosition: 0, animated: true });
+  };
+  const stepWeek = (direction: -1 | 1): void => jumpTo(addDays(weekStartKey(), direction * 7));
+
+  /**
+   * 搜索词一变就回到结果顶部（清空则回到今天）。
+   *
+   * 列表不会因为 `each` 变了而自己重排滚动位置：不显式跳一下就会出现
+   * 「搜到 3 条，但视口还停在一个空日期上」。
+   */
+  const searchKey = signal((props.query ?? "").trim());
+  effect(() => {
+    const key = (props.query ?? "").trim();
+    if (key === searchKey()) return;
+    searchKey.set(key);
+    jumpTo(key.length === 0 ? props.browse.dateKey : rows()[0] ?? props.browse.dateKey);
+  });
+
+  /**
+   * 视口里第一条可见行 = 跳转器说的「这一周」；打开时把今天顶到视口顶端的补跳也在这里。
+   *
+   * `initialScrollIndex` 用的是 `estimatedItemSize`：真实卡片一天好几条，比估算高，
+   * 列表在不认识这段内容时会落得偏上几行。等旁边的行量出来再补跳一次，通常就中；
+   * 用户一旦自己滚动或按了跳转器，就立刻收手（`alignTarget` 置空）。
+   */
+  const onViewable = (info: { viewableItems: ViewToken<string>[] }): void => {
+    let first = Number.POSITIVE_INFINITY;
+    for (const token of info.viewableItems) {
+      if (token.isViewable && token.index < first) first = token.index;
+    }
+    if (first === Number.POSITIVE_INFINITY) return;
+    if (first !== topIndex()) topIndex.set(first);
+
+    const wanted = alignTarget();
+    if (wanted === null) return;
+    if (first === wanted || alignTries() >= 3) {
+      alignTarget.set(null);
+      return;
+    }
+    alignTries.set(alignTries() + 1);
+    // 先让原生列表把这一带的行量出来，再补一次；不做动画，免得来回晃。
+    setTimeout(() => {
+      listRef()?.scrollToIndex({ index: wanted, viewPosition: 0, animated: false });
+    }, 80);
+  };
+
+  const inset = (): number => props.bottomInset ?? (props.narrow ? 16 : 12);
+
+  return (
+    <View class="flex-col" style={{ flexGrow: 1, minHeight: 0, position: "relative" }}>
+      {props.narrow ? null : (
+        <View
+          class="flex-row items-center"
+          style={{
+            height: METRICS.headH,
+            flexShrink: 0,
+            gap: 8,
+            paddingLeft: 12,
+            paddingRight: 8,
+            borderBottomWidth: 1,
+            borderBottomColor: c().separator,
           }}
         >
-          {props.browse.days.map((day) => (
-            <BrowseCard
-              day={day}
-              narrow={props.narrow}
-              onOpenDay={props.onOpenDay}
-              onSelectItem={props.onSelectItem}
-            />
-          ))}
-        </Scroll>
-      ) : (
-        <BrowseList {...props} />
+          <Text style={{ color: c().label1, fontSize: 15, fontWeight: 600 }}>浏览</Text>
+          <View style={{ flexGrow: 1, minWidth: 0 }} />
+          {/* 桌面端：跳转器在标题行右边，不压在列表上。 */}
+          <JumperBody
+            label={rangeLabel()}
+            onPrev={() => stepWeek(-1)}
+            onNext={() => stepWeek(1)}
+            onToday={() => jumpTo(props.browse.dateKey)}
+            narrow={false}
+          />
+        </View>
       )}
+
+      <List
+        testID="agenda-browse-list"
+        style={{ flexGrow: 1, minHeight: 0 }}
+        contentStyle={{
+          paddingLeft: props.narrow ? 12 : 10,
+          paddingRight: props.narrow ? 12 : 10,
+          paddingTop: props.narrow ? 4 : 8,
+          // 尾部让出跳转器的高度：最后一天不该被它压住。
+          paddingBottom: inset() + (props.narrow ? 64 : 52),
+          gap: props.narrow ? 10 : 8,
+        }}
+        each={rows()}
+        keyExtractor={(dateKey) => dateKey}
+        estimatedItemSize={props.narrow ? 150 : 132}
+        initialScrollIndex={startIndex}
+        // 状态由内容与跳转器说话，不靠滚动条。
+        scrollbar={false}
+        viewabilityConfig={{ itemVisibleThreshold: 0.25 }}
+        onViewableItemsChange={onViewable}
+        ref={(node: ListRef | null) => listRef.set(node)}
+      >
+        {(dateKey) => (
+          <DayCard
+            day={() => dayFor(dateKey())}
+            narrow={props.narrow}
+            selected={props.selectedDateKey === dateKey()}
+            onOpenDay={props.onOpenDay}
+            onSelectItem={props.onSelectItem}
+          />
+        )}
+      </List>
+
+      {props.narrow ? (
+        <View
+          style={{
+            position: "absolute",
+            right: 12,
+            bottom: inset(),
+            zIndex: 6,
+            pointerEvents: "box-none",
+          }}
+        >
+          {/* 窄屏：拇指够得到的右下角，40pt 键。 */}
+          <JumperBody
+            label={rangeLabel()}
+            onPrev={() => stepWeek(-1)}
+            onNext={() => stepWeek(1)}
+            onToday={() => jumpTo(props.browse.dateKey)}
+            narrow={true}
+          />
+        </View>
+      ) : null}
     </View>
   );
 }

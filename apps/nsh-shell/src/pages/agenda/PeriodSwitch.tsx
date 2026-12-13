@@ -1,9 +1,12 @@
-// 周期切换：上一段 / 下一段 / 日周月四象限浏览 / 回到今天。
+// 周期切换：上一段 / 下一段 / 视角分段 / 回到今天。
 //
 // 两种形态：
 //   - inline（缺省）：桌面内容列偏窄时放在页面顶部，替工具栏分段承担视角切换。
 //   - floating：窄屏放在底部 Tab Bar 之上的一行。视角切换是日程页最高频的操作，
 //     放顶部拇指够不到；放到底部后页面顶部只留标题与新建。
+//
+// 视角列表由调用方传入：日程是「日周月四象限浏览」，健身历史统计是「日周月年总」。
+// 同一个组件、同一套材质，避免两页各写一个长得像但不一致的切换条。
 
 import { Text, View } from "nsh";
 import { Icon } from "../../components/Icon";
@@ -11,17 +14,29 @@ import { palette } from "../../theme";
 import { GLASS_BLUR } from "./shared";
 import type { AgendaScale } from "./types";
 
-export interface PeriodSwitchProps {
-  readonly view: AgendaScale;
-  readonly onViewChange: (view: AgendaScale) => void;
+export interface PeriodSwitchItem<T extends string> {
+  readonly id: T;
+  readonly label: string;
+}
+
+export interface PeriodSwitchProps<T extends string = AgendaScale> {
+  readonly view: T;
+  readonly onViewChange: (view: T) => void;
+  /** 视角分段。至少两项；顺序即显示顺序。 */
+  readonly items: readonly PeriodSwitchItem<T>[];
   readonly onPrev: () => void;
   readonly onNext: () => void;
   readonly onToday: () => void;
   /** floating = 底部悬浮玻璃条；缺省是页面内联形态。 */
   readonly variant?: "inline" | "floating";
+  /** 「总」这类没有前后可翻的视角：隐藏两个翻页键，而不是留一个点了没反应的按钮。 */
+  readonly steppable?: boolean;
+  /** 同上：总视图里没有「今天」可回（它不属于某一天）。 */
+  readonly showToday?: boolean;
 }
 
-const ITEMS: readonly { readonly id: AgendaScale; readonly label: string }[] = [
+/** 日程页的五个视角。导出是为了让调用方不必再抄一份文案。 */
+export const AGENDA_PERIOD_ITEMS: readonly PeriodSwitchItem<AgendaScale>[] = [
   { id: "day", label: "日" },
   { id: "week", label: "周" },
   { id: "month", label: "月" },
@@ -29,9 +44,16 @@ const ITEMS: readonly { readonly id: AgendaScale; readonly label: string }[] = [
   { id: "browse", label: "浏览" },
 ];
 
-/** 三字标签（四象限 / 浏览）在窄槽位里要小一号，否则挤掉相邻分段。 */
-function labelSize(id: AgendaScale, base: number): number {
-  return id === "quadrant" || id === "browse" ? base - 1 : base;
+/**
+ * 桌面的四个视角：浏览已经常驻左二栏，不再占工具栏与页内分段的一个位置。
+ * 窄屏仍用五个（浏览是主内容区的一个视角）。
+ */
+export const AGENDA_DESKTOP_PERIOD_ITEMS: readonly PeriodSwitchItem<AgendaScale>[] =
+  AGENDA_PERIOD_ITEMS.filter((item) => item.id !== "browse");
+
+/** 两字以上的标签（四象限 / 浏览）在窄槽位里要小一号，否则挤掉相邻分段。 */
+function labelSize(label: string, base: number): number {
+  return label.length > 1 ? base - 1 : base;
 }
 
 function GlassKey(props: {
@@ -68,17 +90,19 @@ function GlassKey(props: {
 }
 
 /** 页面内联形态：四块并列（上一段 / 下一段 / 分段 / 今天）。 */
-function InlineSwitch(props: PeriodSwitchProps) {
+function InlineSwitch<T extends string>(props: PeriodSwitchProps<T>) {
   const c = () => palette();
+  const steppable = () => props.steppable !== false;
+  const showToday = () => props.showToday !== false;
   return (
     <View class="flex-row items-center" style={{ gap: 6 }}>
-      <GlassKey icon="chevL" onPress={props.onPrev} />
-      <GlassKey icon="chevR" onPress={props.onNext} />
+      {steppable() ? <GlassKey icon="chevL" onPress={props.onPrev} /> : null}
+      {steppable() ? <GlassKey icon="chevR" onPress={props.onNext} /> : null}
 
       <View
         class="flex-row items-center"
         role="group"
-        accessibilityLabel="日程视角"
+        accessibilityLabel="周期视角"
         style={{
           flexGrow: 1,
           flexShrink: 1,
@@ -90,11 +114,12 @@ function InlineSwitch(props: PeriodSwitchProps) {
           backgroundColor: c().fill3,
         }}
       >
-        {ITEMS.map((item) => {
+        {props.items.map((item) => {
           const active = () => props.view === item.id;
           return (
             <View
               role="button"
+              accessibilityLabel={item.label}
               accessibilityState={{ pressed: active() }}
               onPress={() => props.onViewChange(item.id)}
               class="items-center justify-center"
@@ -113,7 +138,7 @@ function InlineSwitch(props: PeriodSwitchProps) {
               <Text
                 style={{
                   color: active() ? c().label1 : c().label2,
-                  fontSize: labelSize(item.id, 12),
+                  fontSize: labelSize(item.label, 12),
                   fontWeight: active() ? 600 : 400,
                   numberOfLines: 1,
                 }}
@@ -125,7 +150,7 @@ function InlineSwitch(props: PeriodSwitchProps) {
         })}
       </View>
 
-      <GlassKey label="今天" onPress={props.onToday} />
+      {showToday() ? <GlassKey label="今天" onPress={props.onToday} /> : null}
     </View>
   );
 }
@@ -157,14 +182,16 @@ function RoundKey(props: {
  * 只有两块：四块并列在 390px 上会挤成碎片，也是「丑」的主要来源。
  * 材质与 Tab Bar 对齐（同一套玻璃底 + 落影），半径 22 与主胶囊同高。
  */
-function FloatingSwitch(props: PeriodSwitchProps) {
+function FloatingSwitch<T extends string>(props: PeriodSwitchProps<T>) {
   const c = () => palette();
+  const steppable = () => props.steppable !== false;
+  const showToday = () => props.showToday !== false;
   return (
     <View class="flex-row items-center" style={{ gap: 8, pointerEvents: "auto" }}>
       <View
         class="flex-row items-center"
         role="group"
-        accessibilityLabel="日程视角"
+        accessibilityLabel="周期视角"
         style={{
           flexGrow: 1,
           flexShrink: 1,
@@ -178,13 +205,14 @@ function FloatingSwitch(props: PeriodSwitchProps) {
           backdropFilter: GLASS_BLUR,
         }}
       >
-        <RoundKey icon="chevL" label="上一段" onPress={props.onPrev} />
+        {steppable() ? <RoundKey icon="chevL" label="上一段" onPress={props.onPrev} /> : null}
 
-        {ITEMS.map((item) => {
+        {props.items.map((item) => {
           const active = () => props.view === item.id;
           return (
             <View
               role="button"
+              accessibilityLabel={item.label}
               accessibilityState={{ pressed: active() }}
               onPress={() => props.onViewChange(item.id)}
               class="items-center justify-center"
@@ -204,7 +232,7 @@ function FloatingSwitch(props: PeriodSwitchProps) {
               <Text
                 style={{
                   color: active() ? c().label1 : c().label2,
-                  fontSize: labelSize(item.id, 13),
+                  fontSize: labelSize(item.label, 13),
                   fontWeight: active() ? 600 : 400,
                   numberOfLines: 1,
                 }}
@@ -215,33 +243,35 @@ function FloatingSwitch(props: PeriodSwitchProps) {
           );
         })}
 
-        <RoundKey icon="chevR" label="下一段" onPress={props.onNext} />
+        {steppable() ? <RoundKey icon="chevR" label="下一段" onPress={props.onNext} /> : null}
       </View>
 
-      <View
-        role="button"
-        accessibilityLabel="今天"
-        onPress={props.onToday}
-        class="items-center justify-center"
-        style={{
-          height: 44,
-          flexShrink: 0,
-          paddingLeft: 14,
-          paddingRight: 14,
-          borderRadius: 22,
-          backgroundColor: c().glassBg,
-          boxShadow: c().glassShadow,
-          backdropFilter: GLASS_BLUR,
-        }}
-        hoverStyle={{ backgroundColor: c().iosSel }}
-      >
-        <Text style={{ color: c().iosAccent, fontSize: 13, fontWeight: 600 }}>今天</Text>
-      </View>
+      {showToday() ? (
+        <View
+          role="button"
+          accessibilityLabel="今天"
+          onPress={props.onToday}
+          class="items-center justify-center"
+          style={{
+            height: 44,
+            flexShrink: 0,
+            paddingLeft: 14,
+            paddingRight: 14,
+            borderRadius: 22,
+            backgroundColor: c().glassBg,
+            boxShadow: c().glassShadow,
+            backdropFilter: GLASS_BLUR,
+          }}
+          hoverStyle={{ backgroundColor: c().iosSel }}
+        >
+          <Text style={{ color: c().iosAccent, fontSize: 13, fontWeight: 600 }}>今天</Text>
+        </View>
+      ) : null}
     </View>
   );
 }
 
-export function PeriodSwitch(props: PeriodSwitchProps) {
+export function PeriodSwitch<T extends string>(props: PeriodSwitchProps<T>) {
   if (props.variant === "floating") return <FloatingSwitch {...props} />;
   return <InlineSwitch {...props} />;
 }

@@ -5,7 +5,7 @@ import { Scroll, Text, View } from "nsh";
 import { Icon } from "./Icon";
 import { splitTabs, overflowCurrent } from "../nav";
 import type { ShellNavItem } from "../nav";
-import { METRICS, palette } from "../theme";
+import { METRICS, glassBlur, palette } from "../theme";
 import { homeBarSlot } from "../lib/systemBars";
 import type { TabBarView } from "../view";
 
@@ -31,7 +31,7 @@ export interface MorePanelProps {
   readonly onClose: () => void;
 }
 
-const GLASS_BLUR = "saturate(180%) blur(24px)";
+const GLASS_BLUR = glassBlur(24);
 
 function TabKey(props: {
   readonly item: () => ShellNavItem;
@@ -196,7 +196,7 @@ export function MorePanel(props: MorePanelProps) {
           borderRadius: METRICS.moreRadius,
           backgroundColor: c().glassBg,
           boxShadow: c().glassKeyShadow,
-          backdropFilter: "saturate(180%) blur(30px)",
+          backdropFilter: glassBlur(30),
         }}
       >
         <Scroll>

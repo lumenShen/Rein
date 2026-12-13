@@ -28,6 +28,11 @@ pub(crate) fn agenda_item(start_at: Timestamp, end_at: Timestamp) -> AgendaItem 
         note: None,
         related_item_id: None,
         workout: None,
+        location: None,
+        attachments: Vec::new(),
+        check_in: None,
+        detail: None,
+        sync_mode: None,
         revision: 1,
     }
 }

@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "rein-ble",
+      "version": "0.1.0",
+      "path": "ext/rein-ble",
+      "module": "rein-ble"
+    },
+    {
+      "name": "rein-run",
+      "version": "0.1.0",
+      "path": "ext/rein-run",
+      "module": "rein-run"
+    }
+  ]
+}

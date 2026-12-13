@@ -119,6 +119,37 @@ function isDualFormMachine(name: string): boolean {
  * `equipment` 用的是动作库的原始英文值（`barbell` / `dumbbell` / `leverage machine` …），
  * `name` 用中文名：双形态机器与单臂动作只能从名字里认。
  */
+/**
+ * 从中文动作名推断负重读法。
+ *
+ * 只在器材字段为空/认不出时使用（见 `inferLoadSetup` 的 `default` 分支）。
+ * v2 的历史动作名不在 1324 条动作库里，没有 `equipment`，只能靠名字。
+ *
+ * 顺序很重要：先判断「挂片」（杠铃类），再判断「手持」，最后「插片」。
+ * 「史密斯卧推」同时含「推」与「史密斯」，先命中挂片才对。
+ */
+function inferFromChineseName(name: string): Partial<LoadSetup> | null {
+  if (name.length === 0) {
+    return null;
+  }
+  if (/史密斯|杠铃|EZ|曲杆/.test(name)) {
+    return { basis: "side", barKg: DEFAULT_BAR_KG, step: 2.5 };
+  }
+  if (/哑铃|壶铃/.test(name)) {
+    return { basis: "hand", barKg: 0, step: 2.5 };
+  }
+  if (/绳索|龙门|滑轮|钢索/.test(name)) {
+    return { basis: "stack", barKg: 0, step: 5 };
+  }
+  if (/器械|蝴蝶机|哈克|倒蹬|推胸机|腿屈伸|腿弯举|髋/.test(name)) {
+    return { basis: "stack", barKg: 0, step: 5 };
+  }
+  if (/自重|徒手|俯卧撑|引体|悬垂/.test(name)) {
+    return { basis: "bw", barKg: 0, step: 0 };
+  }
+  return null;
+}
+
 export function inferLoadSetup(equipment: string, name: string): LoadSetup {
   const base: LoadSetup = {
     basis: null,
@@ -163,9 +194,16 @@ export function inferLoadSetup(equipment: string, name: string): LoadSetup {
     case "body weight":
     case "weighted":
       return { ...base, basis: "bw" };
-    default:
-      // 认不出的器械按自重：少显示一个重量输入，比猜错口径安全。
+    default: {
+      // 器械字段为空（v2 迁移来的动作名在 1324 条库里查不到）时，从中文名推。
+      // 不回退的话「反向蝴蝶机飞鸟」会被标成「自重」，用户就没法填配重了。
+      const byName = inferFromChineseName(name);
+      if (byName !== null) {
+        return { ...base, ...byName };
+      }
+      // 真认不出才按自重：少显示一个重量输入，比猜错口径安全。
       return { ...base, basis: "bw" };
+    }
   }
 }
 

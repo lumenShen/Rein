@@ -29,7 +29,7 @@
 //! | `date` + `start_min` | `start_at_utc` | 本地零点 + 分钟；`start_min` 为空 → 全天条目 |
 //! | `duration_min` | `end_at_utc` | 四舍五入到整分钟；缺失 / 非正 → 1 分钟（0 长度区间会被 v3 拒绝） |
 //! | `type` | `action_route` | `v2://workout/<type>`（详细版用 `v2://workout_plan/<plan_id>`，两者不撞） |
-//! | `note` | — | **丢弃**并按条计入 `dropped_workout_notes`（与待办 / 餐次备注分开计） |
+//! | `note` | — | **丢弃**并按条计入 `dropped_workout_notes`（与待办 / 餐次备注分开计）。`AgendaItem.note` 现在有位置，但运动备注是训练内的记录，留在这里会与「这条日程的备注」混淆） |
 //!
 //! `kcal` / `intensity` / `effort` / `hr_json` 没有对应的 v3 字段，同样丢弃（不单独计数：
 //! 它们是数值型附属信息，与用户手写的备注不同类）。
@@ -156,7 +156,7 @@ pub(crate) fn plan(
     let mut agenda = Vec::with_capacity(workouts.len() + detailed.agenda.len());
     for (row, link) in workouts.iter().zip(&links) {
         // 备注先计数、再决定这条记录的去向：无论它是被合并、迁出还是跳过，`note` 都会丢
-        // （v3 的 `AgendaItem` 没有正文）。漏掉合并的那部分，报告就会说“没有备注丢失”，
+        // （运动备注不写进日程投影，见模块文档）。漏掉合并的那部分，报告就会说“没有备注丢失”，
         // 而用户明明写过。
         if row
             .note
@@ -447,6 +447,11 @@ fn map_row(
         related_item_id: None,
         // 简单版没有逐组明细（明细挂在详细版的 `workout_sets` 上）：留 `None`，不造空数组。
         workout: None,
+        location: None,
+        attachments: Vec::new(),
+        check_in: None,
+        detail: None,
+        sync_mode: None,
         revision: 0,
     }))
 }

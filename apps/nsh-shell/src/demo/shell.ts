@@ -19,36 +19,90 @@ import { shortId } from "./settings";
 import { projected } from "./agenda";
 import { todayKey } from "./time";
 import { aiPluginActive, isPluginActive } from "./ai";
+import {
+  extraPluginNavItems,
+  isAiDockVisible,
+  isCoreNavItemVisible,
+  type ManagedPlugin,
+} from "../lib/plugins";
 
-export function navItems(state: DemoState): readonly ShellNavItem[] {
-  const base = NAV_GROUPS.flatMap((group) => group.items);
-  return base.concat(DEMO_TABS.slice(0, state.demoTabCount));
+/**
+ * 二级页在导航里归属哪个一级页。
+ *
+ * 「全部记录」与「历史统计」不是导航项：让侧栏 / Tab Bar 留空会比「高亮运动」
+ * 更像页面丢了。页面 id 仍保持二级页自己的（路由、工具栏标题都靠它）。
+ */
+export function ownerPage(page: string): string {
+  if (page === "fitness-all" || page === "fitness-stats") return "fitness";
+  if (page === "ai-settings") return "ai";
+  return page;
 }
 
-export function navLabel(state: DemoState): string {
-  return navItems(state).find((item) => item.id === state.page)?.label ?? "";
+/** 二级页自己的标题：它们不在导航项里，`navLabel` 需要单独给名字。 */
+const SUBPAGE_LABEL: Readonly<Record<string, string>> = {
+  "fitness-all": "全部记录",
+  "fitness-stats": "历史统计",
+  "ai-settings": "AI 控制中心",
+};
+
+export function navItems(
+  state: DemoState,
+  managedPlugins?: readonly ManagedPlugin[],
+): readonly ShellNavItem[] {
+  const base = NAV_GROUPS.flatMap((group) =>
+    managedPlugins
+      ? group.items.filter((item) => isCoreNavItemVisible(item.id, managedPlugins))
+      : group.items,
+  );
+  const extras = managedPlugins ? extraPluginNavItems(managedPlugins) : [];
+  return base.concat(extras).concat(DEMO_TABS.slice(0, state.demoTabCount));
 }
 
-export function demoNavGroups(state: DemoState): readonly RailGroupView[] {
+export function navLabel(
+  state: DemoState,
+  managedPlugins?: readonly ManagedPlugin[],
+): string {
+  return (
+    navItems(state, managedPlugins).find((item) => item.id === state.page)?.label ??
+    SUBPAGE_LABEL[state.page] ??
+    (state.page.startsWith("plugin:")
+      ? managedPlugins?.find((p) => `plugin:${p.id}` === state.page)?.name ?? "插件"
+      : "")
+  );
+}
+
+export function demoNavGroups(
+  state: DemoState,
+  managedPlugins?: readonly ManagedPlugin[],
+): readonly RailGroupView[] {
   const conflicts = projected(state.items, todayKey()).filter((item) => item.conflict).length;
-  const inactive = state.plugins.filter((plugin) => !isPluginActive(plugin)).length;
+  const inactive = managedPlugins
+    ? managedPlugins.filter((plugin) => !plugin.active).length
+    : state.plugins.filter((plugin) => !isPluginActive(plugin)).length;
   const groups: RailGroupView[] = NAV_GROUPS.map((group) => ({
     title: group.title,
-    items: group.items.map((item) => ({
-      ...item,
-      badgeLabel:
-        item.id === "agenda"
-          ? conflicts
-            ? `${conflicts} 冲突`
-            : undefined
-          : item.id === "plugins"
-            ? inactive
-              ? `${inactive} 未激活`
+    items: group.items
+      .filter((item) => !managedPlugins || isCoreNavItemVisible(item.id, managedPlugins))
+      .map((item) => ({
+        ...item,
+        badgeLabel:
+          item.id === "agenda"
+            ? conflicts
+              ? `${conflicts} 冲突`
               : undefined
-            : undefined,
-      live: item.id === "timer" ? state.timer.status === "running" : undefined,
-    })),
+            : item.id === "plugins"
+              ? inactive
+                ? `${inactive} 未激活`
+                : undefined
+              : undefined,
+        live: item.id === "timer" ? state.timer.status === "running" : undefined,
+      })),
   }));
+  const extras = managedPlugins ? extraPluginNavItems(managedPlugins) : [];
+  if (extras.length > 0) {
+    // 插在「工作区」与「系统」之间，让用户清晰感知新挂载的插件入口。
+    groups.splice(1, 0, { title: "插件视图", items: extras });
+  }
   if (state.demoTabCount > 0) {
     groups.push({ title: "演示标签", items: DEMO_TABS.slice(0, state.demoTabCount) });
   }
@@ -58,7 +112,13 @@ export function demoNavGroups(state: DemoState): readonly RailGroupView[] {
 export function demoAccount(facts: AccountFacts): RailAccountView {
   const account = facts.accountId;
   if (account === null) {
-    return { avatarLabel: "?", nameLabel: "账号未知", subLabel: "未连接宿主" };
+    return {
+      avatarLabel: "?",
+      nameLabel: "账号未知",
+      subLabel: "未连接宿主",
+      connected: false,
+      serverLabel: facts.serverName,
+    };
   }
   const deviceLabel =
     facts.deviceCount === null
@@ -71,6 +131,8 @@ export function demoAccount(facts: AccountFacts): RailAccountView {
     avatarLabel: account.slice(0, 1).toUpperCase(),
     nameLabel: shortId(account),
     subLabel: facts.connected ? `已登录 · ${deviceLabel}` : "未连接宿主",
+    connected: facts.connected,
+    serverLabel: facts.serverName,
   };
 }
 
@@ -80,14 +142,26 @@ export function demoSync(connected: boolean): SyncView {
     : { state: "offline", label: "未连接宿主" };
 }
 
-export function demoToolbarInput(state: DemoState, narrow: boolean, agendaCompact = false): ToolbarInput {
-  const plugin = state.plugins.find((item) => item.id === state.selPlugin);
+export function demoToolbarInput(
+  state: DemoState,
+  narrow: boolean,
+  agendaCompact = false,
+  managedPlugins?: readonly ManagedPlugin[],
+): ToolbarInput {
+  const managed = managedPlugins?.find((item) => item.id === state.selPlugin);
+  const plugin = managed ?? state.plugins.find((item) => item.id === state.selPlugin);
   const setting = DEMO_SETTINGS.find((item) => item.id === state.selSetting);
   return {
     page: state.page,
     pane: state.pane,
     narrow,
-    navLabel: navLabel(state),
+    navLabel: navLabel(state, managedPlugins),
+    backLabel:
+      state.page === "fitness-all" || state.page === "fitness-stats"
+        ? "运动"
+        : state.page === "ai-settings"
+          ? "AI"
+          : undefined,
     dateLabel: narrow
       ? agendaPeriodTitle(state.agendaView, state.dayOffset)
       : agendaPeriodShortTitle(state.agendaView, state.dayOffset),
@@ -104,18 +178,24 @@ export function demoToolbarInput(state: DemoState, narrow: boolean, agendaCompac
   };
 }
 
-export function demoTabBar(state: DemoState): TabBarView {
+export function demoTabBar(
+  state: DemoState,
+  managedPlugins?: readonly ManagedPlugin[],
+): TabBarView {
   return {
-    items: navItems(state),
-    activeId: state.page,
+    items: navItems(state, managedPlugins),
+    activeId: ownerPage(state.page),
     searchKeyPressed: state.mobileSearchOpen,
     searchKeyLabel: "搜索",
   };
 }
 
-export function demoDock(state: DemoState): AiDockView {
+export function demoDock(
+  state: DemoState,
+  managedPlugins?: readonly ManagedPlugin[],
+): AiDockView {
   return {
-    enabled: aiPluginActive(state),
+    enabled: managedPlugins ? isAiDockVisible(managedPlugins) : aiPluginActive(state),
     placeholder: "给 AI 发消息…",
     value: state.composer,
     streaming: state.aiStreaming,

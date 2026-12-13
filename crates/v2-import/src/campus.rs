@@ -25,7 +25,7 @@
 //! v2 可以有多个学期。全展开会让同一天的课重复出现（老学期的课早就上完了）。
 //! 这是**刻意的取舍**，计数写进报告（`campus_semesters_skipped`），不隐瞒。
 
-use rein_domain::agenda::{AgendaItem, AgendaStatus, Priority};
+use rein_domain::agenda::{AgendaDetail, AgendaItem, AgendaStatus, AgendaSyncMode, Priority};
 use rein_domain::ids::PluginId;
 use rein_domain::time::Timestamp;
 use rusqlite::Connection;
@@ -205,22 +205,21 @@ pub(crate) fn plan_campus(
             // 否则第 3 周和第 4 周去重时会互相吞掉。
             let source_entity_id = format!("v2:campus:{}:{week}", session.session_id);
             let id = ids::entity_id(&source_entity_id, start)?;
-            let title = match session
+            // 教室放 `location` 而不是拼进标题：拼进标题后标题既不能按课程名搜索，
+            // 也不能排序（见 `AgendaItem::location` 的文档）。房间为空时留 `None`。
+            let room = session
                 .room
                 .as_deref()
                 .map(str::trim)
                 .filter(|room| !room.is_empty())
-            {
-                Some(room) => format!("{} · {room}", session.course_name),
-                None => session.course_name.clone(),
-            };
+                .map(ToOwned::to_owned);
             items.push(AgendaItem {
                 id,
                 account_id: options.account_id,
                 source_plugin: plugin.clone(),
                 source_entity_id,
                 series_id: Some(format!("v2:campus:{}", session.session_id)),
-                title,
+                title: session.course_name.clone(),
                 start_at_utc: start,
                 end_at_utc: end,
                 // 与待办一致：不写时区，让壳用本地时区显示。
@@ -234,6 +233,19 @@ pub(crate) fn plan_campus(
                 related_item_id: None,
                 // 课程不是训练记录。
                 workout: None,
+                location: room,
+                attachments: Vec::new(),
+                check_in: None,
+                // 详情插槽：v2 的课程表只存「第几周」，没有教师/学分。
+                // 把周次放进插槽，壳就能在详情面板显示「学期第 N 周」，
+                // 而不必解析标题或 `source_entity_id`。
+                detail: Some(AgendaDetail {
+                    summary: Some(format!("学期第 {week} 周")),
+                    fields: Vec::new(),
+                    links: Vec::new(),
+                }),
+                // 课表插件拥有标题/时间；备注与打卡仍归用户。
+                sync_mode: Some(AgendaSyncMode::Shared),
                 revision: 0,
             });
             report.campus_items += 1;

@@ -1,0 +1,356 @@
+name: Release
+
+# 自动二进制发版 + 版本号监听工作流：
+#   1. 推送到 main 时，detect 任务自动校验 Cargo.toml / nsh.json / package.json 版本一致性；
+#      一旦检测到版本号升级且对应 v* Tag 尚未发布，自动进入全平台构建并在 publish 阶段
+#      原子创建 v<version> Tag 与 GitHub Release（绕开 GITHUB_TOKEN 推 Tag 不触发二次工作流的限制）。
+#   2. 也支持手动推送 Tag（git tag v0.1.1 && git push origin v0.1.1）或 Actions 页面手动触发。
+#   3. 升版辅助命令：node scripts/release-version.mjs --bump <new-version>
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号（不带 v，例如 0.1.0-alpha.1；留空则读取 Cargo.toml）'
+        required: false
+        default: ''
+      prerelease:
+        description: '是否标记为 Pre-release（auto = 含 -alpha/-beta/-rc 时自动勾选）'
+        required: false
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - 'true'
+          - 'false'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NSH_VERSION: v0.8.1
+
+jobs:
+  detect:
+    name: 检测版本变更
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.check.outputs.should_release }}
+      version: ${{ steps.check.outputs.version }}
+      tag: ${{ steps.check.outputs.tag }}
+      create_tag: ${{ steps.check.outputs.create_tag }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+      reason: ${{ steps.check.outputs.reason }}
+    steps:
+      - name: Checkout（含完整历史与 Tag）
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 校验版本号并判定是否触发发版
+        id: check
+        env:
+          GITHUB_BEFORE: ${{ github.event.before }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: node scripts/release-version.mjs --detect-ci
+
+      - name: 写入判定摘要
+        shell: bash
+        run: |
+          {
+            echo "### Release 版本监听判定"
+            echo ""
+            echo "| 项 | 值 |"
+            echo "| --- | --- |"
+            echo "| 触发发版 | \`${{ steps.check.outputs.should_release }}\` |"
+            echo "| 目标版本 | \`${{ steps.check.outputs.tag }}\` |"
+            echo "| 自动打 Tag | \`${{ steps.check.outputs.create_tag }}\` |"
+            echo "| Pre-release | \`${{ steps.check.outputs.prerelease }}\` |"
+            echo "| 原因 | ${{ steps.check.outputs.reason }} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build-rust:
+    name: 构建 · Rust 二进制 (${{ matrix.target_name }})
+    needs: detect
+    if: needs.detect.outputs.should_release == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target_name: linux-x86_64
+            os: ubuntu-latest
+            archive: tar.gz
+            ext: ''
+          - target_name: windows-x86_64
+            os: windows-latest
+            archive: zip
+            ext: '.exe'
+          - target_name: macos-aarch64
+            os: macos-latest
+            archive: tar.gz
+            ext: ''
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: 编译 rein-server 与 v2-migrate
+        run: cargo build --release -p rein-server -p rein-v2-import --bin rein-server --bin v2-migrate
+
+      - name: 打包二进制归档（Unix）
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        env:
+          VERSION: ${{ needs.detect.outputs.version }}
+          TARGET: ${{ matrix.target_name }}
+        run: |
+          mkdir -p dist-release-out
+          tar -czf "dist-release-out/rein-server-${VERSION}-${TARGET}.tar.gz" -C target/release rein-server
+          tar -czf "dist-release-out/rein-v2-migrate-${VERSION}-${TARGET}.tar.gz" -C target/release v2-migrate
+          ls -lh dist-release-out
+
+      - name: 打包二进制归档（Windows）
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.detect.outputs.version }}
+          TARGET: ${{ matrix.target_name }}
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-release-out | Out-Null
+          Compress-Archive -Path "target/release/rein-server.exe" -DestinationPath "dist-release-out/rein-server-$env:VERSION-$env:TARGET.zip" -Force
+          Compress-Archive -Path "target/release/v2-migrate.exe" -DestinationPath "dist-release-out/rein-v2-migrate-$env:VERSION-$env:TARGET.zip" -Force
+          Get-ChildItem dist-release-out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-${{ matrix.target_name }}
+          path: dist-release-out/*
+          if-no-files-found: error
+
+  build-windows-app:
+    name: 构建 · Windows 客户端 (NSH)
+    needs: detect
+    if: needs.detect.outputs.should_release == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: 安装 NSH (${{ env.NSH_VERSION }})
+        shell: pwsh
+        run: |
+          irm https://nsh.dev/install.ps1 | iex
+          "$env:LOCALAPPDATA\nsh\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: 准备 Inno Setup 6（产出 setup.exe）
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            choco install innosetup -y --no-progress
+          }
+          $innoDir = "C:\Program Files (x86)\Inno Setup 6"
+          if (Test-Path $innoDir) {
+            $innoDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: 打包 Windows 客户端
+        shell: pwsh
+        working-directory: apps/nsh-shell
+        env:
+          RELEASE_VERSION: ${{ needs.detect.outputs.version }}
+        run: |
+          nsh --version
+          nsh package --target windows --app-version "$env:RELEASE_VERSION"
+
+      - name: 收集 Windows 客户端产物
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.detect.outputs.version }}
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-release-out | Out-Null
+          $outDir = "apps/nsh-shell/.nsh/out"
+          $setup = Join-Path $outDir "Rein-setup.exe"
+          $zip = Join-Path $outDir "Rein.zip"
+          if (Test-Path $setup) {
+            Copy-Item $setup "dist-release-out/Rein-$env:VERSION-windows-x86_64-setup.exe"
+          } else {
+            Write-Warning "未生成 Rein-setup.exe，将仅上传便携压缩包"
+          }
+          if (Test-Path $zip) {
+            Copy-Item $zip "dist-release-out/Rein-$env:VERSION-windows-x86_64.zip"
+          }
+          $files = Get-ChildItem dist-release-out
+          if ($files.Count -eq 0) {
+            Write-Error "未在 $outDir 找到 Windows 客户端产物"
+            exit 1
+          }
+          $files
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: client-windows-x86_64
+          path: dist-release-out/*
+          if-no-files-found: error
+
+  build-android-app:
+    name: 构建 · Android 客户端 (APK)
+    needs: detect
+    if: needs.detect.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    env:
+      REIN_ANDROID_KEYSTORE_BASE64: ${{ secrets.REIN_ANDROID_KEYSTORE_BASE64 }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: 检查 Android 签名密钥
+        id: keystore
+        run: |
+          if [ -z "$REIN_ANDROID_KEYSTORE_BASE64" ]; then
+            echo "have=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::未配置 REIN_ANDROID_KEYSTORE_BASE64，将使用 NSH 调试密钥产出测试版 APK（正式覆盖安装需配置 Android 签名 Secrets）"
+          else
+            echo "have=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 安装 NSH (${{ env.NSH_VERSION }}) 与 Android 组件
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$HOME/.nsh/bin:$PATH"
+          nsh --version
+          nsh component add android
+
+      - name: 写入 Android 签名配置
+        if: steps.keystore.outputs.have == 'true'
+        run: |
+          mkdir -p secrets/android
+          echo "$REIN_ANDROID_KEYSTORE_BASE64" | base64 -d > secrets/android/rein-v3-release.jks
+          cat > secrets/android/keystore.properties <<EOF
+          storeFile=secrets/android/rein-v3-release.jks
+          storePassword=${{ secrets.REIN_ANDROID_KEYSTORE_PASSWORD }}
+          keyAlias=${{ secrets.REIN_ANDROID_KEY_ALIAS }}
+          keyPassword=${{ secrets.REIN_ANDROID_KEY_PASSWORD }}
+          EOF
+
+      - name: 构建正式签名 APK（arm64-v8a）
+        if: steps.keystore.outputs.have == 'true'
+        env:
+          VERSION: ${{ needs.detect.outputs.version }}
+        run: |
+          node scripts/build-android-apk.mjs --abi arm64-v8a --out dist/android -- --app-version "$VERSION"
+          mkdir -p dist-release-out
+          APK=$(find dist/android -maxdepth 1 -name '*.apk' | head -n1)
+          [ -n "$APK" ] || { echo "未找到生成的 APK"; exit 1; }
+          cp "$APK" "dist-release-out/Rein-${VERSION}-android-arm64-v8a.apk"
+          ls -lh dist-release-out
+
+      - name: 构建调试签名 APK（未配置 Secrets 时的降级路径）
+        if: steps.keystore.outputs.have == 'false'
+        env:
+          VERSION: ${{ needs.detect.outputs.version }}
+        run: |
+          mkdir -p dist/android dist-release-out
+          (
+            cd apps/nsh-shell
+            nsh package --target android --id com.gozaoo.rein.v3 --abi arm64-v8a --app-version "$VERSION" --out ../../dist/android
+          )
+          APK=$(find dist/android -maxdepth 1 -name '*.apk' | head -n1)
+          [ -n "$APK" ] || { echo "未找到生成的 APK"; exit 1; }
+          cp "$APK" "dist-release-out/Rein-${VERSION}-android-arm64-v8a-debug-signed.apk"
+          ls -lh dist-release-out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: client-android-arm64
+          path: dist-release-out/*.apk
+          if-no-files-found: error
+
+  publish:
+    name: 发布 · 汇总校验并创建 GitHub Release
+    needs: [detect, build-rust, build-windows-app, build-android-app]
+    if: needs.detect.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ needs.detect.outputs.tag }}
+      VERSION: ${{ needs.detect.outputs.version }}
+      PRERELEASE: ${{ needs.detect.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 下载全部平台产物
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: 生成 SHA256SUMS.txt
+        run: |
+          (
+            cd release-assets
+            sha256sum * | sort -k2 > SHA256SUMS.txt
+          )
+          ls -lh release-assets
+          cat release-assets/SHA256SUMS.txt
+
+      - name: 创建或更新 GitHub Release（自动打 Tag）
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG 已存在，覆盖上传最新构建产物"
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            FLAGS=(--target "${{ github.sha }}" --title "Rein $TAG" --generate-notes)
+            if [ "$PRERELEASE" = "true" ]; then
+              FLAGS+=(--prerelease)
+            fi
+            gh release create "$TAG" "${FLAGS[@]}" release-assets/*
+          fi
+
+      - name: 写入发布摘要
+        run: |
+          {
+            echo "### 🎉 Rein $TAG 发布完成"
+            echo ""
+            echo "校验和（\`SHA256SUMS.txt\`）："
+            echo '```text'
+            cat release-assets/SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
