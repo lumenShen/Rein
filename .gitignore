@@ -1,10 +1,12 @@
-# Rust
+# Rust（根工作区与各 ext / 子 crate 的构建目录都排除）
 /target/
+**/target/
 **/*.rs.bk
 *.pdb
 
 # 本地数据与运行时产物（不上传任何用户数据）
 /app-data/
+/apps/server/.rein/
 *.db
 *.db-shm
 *.db-wal
@@ -35,6 +37,9 @@ dist/
 local.properties
 *.apk
 *.aab
+
+# nsh 扩展（apps/nsh-shell/ext）的 java 中间产物：jar 是 nsh package 的输入，需入库
+**/*.class
 
 # 编辑器与系统
 .vscode/
