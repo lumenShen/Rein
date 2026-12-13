@@ -160,6 +160,9 @@ const ALLOWED = {
       "rein-agent-core",
       // Run 的模型来源：配置了远端模型就用它，否则回显。
       "rein-model-openai",
+      // 插件包的安装、完整性与路径校验都在 rein-plugin-host：服务端只管归属与路由，
+      // 自己再写一份解包逻辑必然会与插件宿主漂移（这是评审过的边界放宽）。
+      "rein-plugin-host",
       "rein-domain",
       "rein-identity",
       "rein-protocol",
