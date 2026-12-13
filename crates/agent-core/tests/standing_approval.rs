@@ -9,8 +9,8 @@ use rein_agent_core::{
     AgentError, ApprovalGrant, StandingApproval, StandingTable, Tool, ToolCall, ToolContext,
     ToolRegistry, ToolRisk, ToolSpec, digest_parameters, focus_tools, text_param,
 };
-use rein_domain::time::Timestamp;
 use rein_domain::ids::{AccountId, DeviceId};
+use rein_domain::time::Timestamp;
 use serde_json::{Value, json};
 
 const NOW_MS: i64 = 1_796_400_000_000;
@@ -28,8 +28,7 @@ fn ctx<'a>(account: AccountId, device: DeviceId) -> ToolContext<'a> {
 }
 
 const PURGE_PARAMS: &[rein_agent_core::ToolParam] = &[text_param("scope")];
-const SAVE_PARAMS: &[rein_agent_core::ToolParam] =
-    &[text_param("text"), text_param("day")];
+const SAVE_PARAMS: &[rein_agent_core::ToolParam] = &[text_param("text"), text_param("day")];
 
 /// 一个永远成功的破坏性工具：用来证明"删除类也会被放行"。
 struct DestructiveTool;
@@ -164,7 +163,11 @@ fn revoked_standing_approval_requires_a_prompt_again() {
     assert!(table.allows(account, "test.save_note"));
 
     assert!(
-        table.revoke(account, "test.save_note", Timestamp::from_millis(NOW_MS + 1)),
+        table.revoke(
+            account,
+            "test.save_note",
+            Timestamp::from_millis(NOW_MS + 1)
+        ),
         "撤销已存在的放行应返回 true"
     );
     assert!(!table.allows(account, "test.save_note"));

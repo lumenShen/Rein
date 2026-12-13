@@ -126,7 +126,8 @@ impl ProviderRegistry {
             let mut spec = ModelSpec::bare(model);
             // 默认假设支持工具：这一期只有 OpenAI 兼容端点，且我们能验证的模型都支持。
             // 用户可以用 `MODEL_LIST` 里的 `<...:fc>` 精确覆盖，或干脆不写。
-            spec.capabilities.insert(crate::model_list::Capability::FunctionCall);
+            spec.capabilities
+                .insert(crate::model_list::Capability::FunctionCall);
             builtin.push(spec);
         }
 
@@ -343,7 +344,11 @@ impl ProviderRegistry {
                 models: outcome.models,
                 enabled: stored.enabled,
             };
-            match registry.providers.iter_mut().find(|item| item.id == provider.id) {
+            match registry
+                .providers
+                .iter_mut()
+                .find(|item| item.id == provider.id)
+            {
                 Some(existing) => {
                     // 覆盖层：密钥为空时保留环境变量里的那把——
                     // 用户在界面里改个 base URL 不该把密钥清空。
@@ -353,7 +358,10 @@ impl ProviderRegistry {
                     } else {
                         provider.api_key.clone()
                     };
-                    *existing = Provider { api_key, ..provider };
+                    *existing = Provider {
+                        api_key,
+                        ..provider
+                    };
                 }
                 None => registry.providers.push(provider),
             }
@@ -376,10 +384,7 @@ impl ProviderRegistry {
     /// # Errors
     ///
     /// 校验失败或写盘失败时返回人话错误。
-    pub fn upsert(
-        store: &dyn SecretStore,
-        draft: StoredProvider,
-    ) -> Result<Self, String> {
+    pub fn upsert(store: &dyn SecretStore, draft: StoredProvider) -> Result<Self, String> {
         let id = draft.id.trim().to_ascii_lowercase();
         validate_provider_id(&id)?;
         let base_url = draft.base_url.trim().trim_end_matches('/').to_owned();
@@ -541,8 +546,15 @@ mod store_tests {
         update.base_url = "https://changed.example.com/v1".to_owned();
         let registry = ProviderRegistry::upsert(&store, update).unwrap();
 
-        let provider = registry.providers().iter().find(|i| i.id == "acme").unwrap();
-        assert_eq!(provider.base_url, "https://changed.example.com/v1", "改地址要生效");
+        let provider = registry
+            .providers()
+            .iter()
+            .find(|i| i.id == "acme")
+            .unwrap();
+        assert_eq!(
+            provider.base_url, "https://changed.example.com/v1",
+            "改地址要生效"
+        );
         assert_eq!(
             provider.api_key, "sk-abcdefghijklmnop",
             "没重输密钥时必须保留原来那把"
@@ -574,7 +586,10 @@ mod store_tests {
         let store = temp_store("remove");
         ProviderRegistry::upsert(&store, draft("acme")).unwrap();
         assert!(ProviderRegistry::remove(&store, "acme").unwrap());
-        assert!(!ProviderRegistry::remove(&store, "acme").unwrap(), "删两次不该报错");
+        assert!(
+            !ProviderRegistry::remove(&store, "acme").unwrap(),
+            "删两次不该报错"
+        );
         let registry = ProviderRegistry::load(&store).unwrap();
         assert!(!registry.providers().iter().any(|i| i.id == "acme"));
     }
@@ -586,7 +601,10 @@ mod store_tests {
         ProviderRegistry::set_active_model(&store, "m").unwrap();
         let registry = ProviderRegistry::load(&store).unwrap();
         assert_eq!(
-            registry.resolve_active().model.map(|model| model.id.as_str()),
+            registry
+                .resolve_active()
+                .model
+                .map(|model| model.id.as_str()),
             Some("m")
         );
     }

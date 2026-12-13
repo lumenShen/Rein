@@ -101,10 +101,14 @@ pub(crate) async fn search_messages(
             vec![conversation_id]
         }
         None => {
-            let listed = state
-                .with_ports(|backend| backend.list_conversations(account_id, MAX_CONVERSATIONS_SCANNED));
+            let listed = state.with_ports(|backend| {
+                backend.list_conversations(account_id, MAX_CONVERSATIONS_SCANNED)
+            });
             match listed {
-                Ok(rows) => rows.into_iter().map(|summary| summary.conversation_id).collect(),
+                Ok(rows) => rows
+                    .into_iter()
+                    .map(|summary| summary.conversation_id)
+                    .collect(),
                 Err(error) => {
                     tracing::error!(account = %account_id, error = %error, "搜索前读取会话列表失败");
                     return internal_error("读取会话失败，请稍后重试");

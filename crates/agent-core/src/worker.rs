@@ -23,9 +23,9 @@ use rein_domain::ids::RunId;
 use rein_domain::time::Timestamp;
 
 use crate::error::AgentError;
-use crate::tools::ToolCall;
 use crate::memory::MemorySnippet;
 use crate::run::{RunRecord, RunStatus};
+use crate::tools::ToolCall;
 
 /// 取消时写入信号的原因文本。取消与中断在信号层同形（都是“不再产出文本、
 /// 文本原样保留”），区别只在 `RunRecord::status` 是 `cancelled` 还是 `interrupted`。

@@ -243,7 +243,10 @@ fn parse_head(head: &str) -> (String, Option<String>, Option<String>) {
     let (left, display) = match head.split_once('=') {
         Some((left, display)) => {
             let display = display.trim();
-            (left.trim(), Some(display.to_owned()).filter(|d| !d.is_empty()))
+            (
+                left.trim(),
+                Some(display.to_owned()).filter(|d| !d.is_empty()),
+            )
         }
         None => (head.trim(), None),
     };
@@ -261,9 +264,7 @@ fn parse_head(head: &str) -> (String, Option<String>, Option<String>) {
 }
 
 /// 解析尖括号内容：第一个纯数字是上下文长度，其余是能力标签。
-fn parse_capabilities(
-    raw: Option<&str>,
-) -> (Option<u32>, BTreeSet<Capability>, Vec<String>) {
+fn parse_capabilities(raw: Option<&str>) -> (Option<u32>, BTreeSet<Capability>, Vec<String>) {
     let mut max_tokens = None;
     let mut capabilities = BTreeSet::new();
     let mut warnings = Vec::new();
@@ -271,7 +272,12 @@ fn parse_capabilities(
     let Some(raw) = raw else {
         return (None, capabilities, warnings);
     };
-    for (index, field) in raw.split(':').map(str::trim).filter(|f| !f.is_empty()).enumerate() {
+    for (index, field) in raw
+        .split(':')
+        .map(str::trim)
+        .filter(|f| !f.is_empty())
+        .enumerate()
+    {
         // 只看第一个字段是不是数字：LobeHub 约定"第一个是 maxToken"，
         // 但用户很容易把它写在后面（`<fc:8192>`），那种情况给一条明确的警告，
         // 而不是悄悄当成一个未知能力标签。
@@ -391,7 +397,11 @@ mod tests {
     fn max_tokens_in_wrong_position_is_explained() {
         let outcome = parse_model_list("+m<fc:8192>", &builtin());
         assert_eq!(outcome.warnings.len(), 1);
-        assert!(outcome.warnings[0].contains("第一位"), "{:?}", outcome.warnings);
+        assert!(
+            outcome.warnings[0].contains("第一位"),
+            "{:?}",
+            outcome.warnings
+        );
         let model = outcome.models.iter().find(|m| m.id == "m").unwrap();
         assert!(model.supports_tools(), "能力仍然要生效");
         assert_eq!(model.max_tokens, None, "位置错的数字不猜");

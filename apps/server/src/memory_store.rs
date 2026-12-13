@@ -473,14 +473,16 @@ mod tests {
     fn empty_content_is_rejected() {
         let path = temp_path("empty");
         let mut store = MemoryStore::load(&path);
-        assert!(store
-            .remember(
-                AccountId::new(),
-                "   ",
-                MemorySource::UserExplicit,
-                Timestamp::from_millis(1)
-            )
-            .is_err());
+        assert!(
+            store
+                .remember(
+                    AccountId::new(),
+                    "   ",
+                    MemorySource::UserExplicit,
+                    Timestamp::from_millis(1)
+                )
+                .is_err()
+        );
     }
 }
 
@@ -584,7 +586,11 @@ mod relevance_tests {
     fn unrelated_query_still_returns_recent_memories() {
         let store = store_with("unrelated", &["用户喜欢跑步"]);
         // 查询与记忆毫无重叠：仍然要返回，否则模型会以为"我什么都不记得"。
-        assert_eq!(store.retrieve(AccountId::new(), "zzz", 5).len(), 0, "账号不同必须为空");
+        assert_eq!(
+            store.retrieve(AccountId::new(), "zzz", 5).len(),
+            0,
+            "账号不同必须为空"
+        );
     }
 }
 

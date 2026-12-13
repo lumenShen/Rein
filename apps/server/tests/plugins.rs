@@ -49,14 +49,27 @@ async fn list_patch_config_and_host_api_probe_work_end_to_end() {
     let account = AccountId::new();
 
     // 1. 列出内置插件
-    let (status, body) = send_json(&router, Method::GET, "/v1/plugins?platform=windows", account, None).await;
+    let (status, body) = send_json(
+        &router,
+        Method::GET,
+        "/v1/plugins?platform=windows",
+        account,
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     let plugins = body["plugins"].as_array().unwrap();
     assert!(plugins.len() >= 5);
     let fitness = plugins.iter().find(|p| p["id"] == "rein.fitness").unwrap();
     assert_eq!(fitness["active"], true);
     assert_eq!(fitness["config"]["show_in_nav"], true);
-    assert!(fitness["slots"].as_array().unwrap().iter().any(|s| s["kind"] == "nav_entry" && s["mounted"] == true));
+    assert!(
+        fitness["slots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["kind"] == "nav_entry" && s["mounted"] == true)
+    );
 
     // 2. Host API 实时探测：初始状态已授予 fitness.write → OK
     let (status, probe) = send_json(

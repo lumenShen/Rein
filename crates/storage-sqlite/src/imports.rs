@@ -24,9 +24,8 @@ pub(crate) use rein_storage::repo::{
     AgendaRepository, AppliedOpStore, ApplyOutcome, CONVERSATION_TITLE_MAX_LEN,
     ConversationRepository, ConversationView, CursorStore, EventStore, MESSAGE_PAGE_MAX_LIMIT,
     MessageContent, MessageRepository, MessageRole, MessageSearchHit, MessageView, OutboxStore,
-    PendingOp,
-    PendingOpState,
-    ProjectionSync, RunRepository, RunView, TaskRepository, TimerRepository, run_state,
+    PendingOp, PendingOpState, ProjectionSync, RunRepository, RunView, TaskRepository,
+    TimerRepository, run_state,
 };
 pub(crate) use rusqlite::{
     Connection, OptionalExtension, Transaction, TransactionBehavior, params,

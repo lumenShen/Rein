@@ -482,7 +482,10 @@ impl AppState {
     }
 
     /// 列出某账号当前有效的「以后都不用问」放行记录。
-    pub(crate) fn list_standing(&self, account: AccountId) -> Vec<rein_agent_core::StandingApproval> {
+    pub(crate) fn list_standing(
+        &self,
+        account: AccountId,
+    ) -> Vec<rein_agent_core::StandingApproval> {
         self.standing
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

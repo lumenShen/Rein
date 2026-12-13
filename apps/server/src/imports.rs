@@ -28,7 +28,9 @@ pub(crate) use axum::{Json, Router};
 pub(crate) use serde_json::{Value, json};
 pub(crate) use tower_http::trace::TraceLayer;
 
-pub(crate) use rein_domain::ids::{AccountId, ConversationId, DeviceId, MessageId, RunId, StreamId};
+pub(crate) use rein_domain::ids::{
+    AccountId, ConversationId, DeviceId, MessageId, RunId, StreamId,
+};
 pub(crate) use rein_domain::time::Timestamp;
 pub(crate) use rein_identity::VerifiedSession;
 pub(crate) use rein_protocol::{

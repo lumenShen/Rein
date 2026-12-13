@@ -17,7 +17,6 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
-
 /// 用户对一次审批请求的决定。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApprovalDecision {
@@ -85,14 +84,20 @@ impl ApprovalDesk {
 
     /// 登记一条待审批请求。
     pub fn register(&self, approval: PendingApproval) {
-        let mut pending = self.pending.lock().unwrap_or_else(|error| error.into_inner());
+        let mut pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         pending.insert(approval.request_id.clone(), approval);
     }
 
     /// 某次 Run 当前待办（只返回还没决定的）。
     #[must_use]
     pub fn pending_for(&self, run_id: &str) -> Vec<PendingApproval> {
-        let pending = self.pending.lock().unwrap_or_else(|error| error.into_inner());
+        let pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         pending
             .values()
             .filter(|item| item.run_id == run_id && item.decision.is_none())
@@ -102,7 +107,10 @@ impl ApprovalDesk {
 
     /// 记录用户的决定。返回是否命中一条存在的请求（幂等：同一请求重复决定返回 `false`）。
     pub fn decide(&self, request_id: &str, decision: ApprovalDecision) -> bool {
-        let mut pending = self.pending.lock().unwrap_or_else(|error| error.into_inner());
+        let mut pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         match pending.get_mut(request_id) {
             Some(item) if item.decision.is_none() => {
                 item.decision = Some(decision);
@@ -115,26 +123,38 @@ impl ApprovalDesk {
     /// 读一次决定（不改动状态，供等待方轮询）。
     #[must_use]
     pub fn decision_of(&self, request_id: &str) -> Option<ApprovalDecision> {
-        let pending = self.pending.lock().unwrap_or_else(|error| error.into_inner());
+        let pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         pending.get(request_id).and_then(|item| item.decision)
     }
 
     /// 移除一条请求（Run 收尾时调用，避免表随运行时间增长）。
     pub fn forget(&self, request_id: &str) {
-        let mut pending = self.pending.lock().unwrap_or_else(|error| error.into_inner());
+        let mut pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         pending.remove(request_id);
     }
 
     /// 清空某次 Run 的全部请求。
     pub fn forget_run(&self, run_id: &str) {
-        let mut pending = self.pending.lock().unwrap_or_else(|error| error.into_inner());
+        let mut pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         pending.retain(|_, item| item.run_id != run_id);
     }
 
     /// 当前登记的请求总数（诊断用）。
     #[must_use]
     pub fn len(&self) -> usize {
-        let pending = self.pending.lock().unwrap_or_else(|error| error.into_inner());
+        let pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         pending.len()
     }
 }
@@ -205,10 +225,7 @@ mod tests {
             ApprovalDecision::Always,
             ApprovalDecision::Deny,
         ] {
-            assert_eq!(
-                ApprovalDecision::parse(decision.as_str()),
-                Some(decision)
-            );
+            assert_eq!(ApprovalDecision::parse(decision.as_str()), Some(decision));
         }
         assert_eq!(ApprovalDecision::parse("whatever"), None);
     }

@@ -179,9 +179,7 @@ impl MessageRepository for SqliteStore {
         // 内容与检索投影必须在**同一事务**里写：先写 parts 后写 search_text 的间隙
         // 崩溃，会留下"消息在、搜不到"的状态，而且没有任何地方能发现它。
         let mut conn = self.connection()?;
-        let tx = conn
-            .transaction()
-            .map_err(|err| map_sqlite_error(&err))?;
+        let tx = conn.transaction().map_err(|err| map_sqlite_error(&err))?;
         let updated = write_message_content(&tx, account_id, conversation_id, message_id, content)?;
         tx.commit().map_err(|err| map_sqlite_error(&err))?;
         Ok(updated)
@@ -418,14 +416,7 @@ pub(crate) fn read_message_content(
                 conversation_id.to_string(),
                 id.to_string()
             ],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                ))
-            },
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()
         .map_err(|err| map_sqlite_error(&err))?;
@@ -439,9 +430,10 @@ pub(crate) fn read_message_content(
         // 而不是猜一个默认值把一条坏消息渲染成"正常但永远转圈"。
         .map_err(|err| StorageError::Corrupt(format!("messages.state 非法：{err}")))?;
     let run_id = match run_id {
-        Some(raw) => Some(RunId::parse(&raw).map_err(|err| {
-            StorageError::Corrupt(format!("messages.run_id 非法：{err}"))
-        })?),
+        Some(raw) => Some(
+            RunId::parse(&raw)
+                .map_err(|err| StorageError::Corrupt(format!("messages.run_id 非法：{err}")))?,
+        ),
         None => None,
     };
 
@@ -498,7 +490,6 @@ pub(crate) fn write_message_content(
 
     Ok(conn.changes() > 0)
 }
-
 
 /// 全文搜索。
 ///
@@ -562,8 +553,8 @@ fn search_fts(
             SearchRow::read,
         )
         .map_err(|err| map_sqlite_error(&err))?
-    .collect::<rusqlite::Result<Vec<_>>>()
-    .map_err(|err| map_sqlite_error(&err))?;
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|err| map_sqlite_error(&err))?;
 
     rows.into_iter().map(SearchRow::into_hit).collect()
 }
@@ -580,7 +571,7 @@ fn search_like(
     let escaped = query
         .replace('\\', "\\\\")
         .replace('%', "\\%")
-        .replace('_', "\\_");;
+        .replace('_', "\\_");
     let pattern = format!("%{escaped}%");
 
     let mut sql = String::from(
@@ -600,8 +591,8 @@ fn search_like(
             SearchRow::read,
         )
         .map_err(|err| map_sqlite_error(&err))?
-    .collect::<rusqlite::Result<Vec<_>>>()
-    .map_err(|err| map_sqlite_error(&err))?;
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|err| map_sqlite_error(&err))?;
 
     rows.into_iter().map(SearchRow::into_hit).collect()
 }
@@ -624,9 +615,8 @@ impl SearchRow {
 
     fn into_hit(self) -> Result<MessageSearchHit, StorageError> {
         Ok(MessageSearchHit {
-            message_id: MessageId::parse(&self.message_id).map_err(|err| {
-                StorageError::Corrupt(format!("messages.message_id 非法：{err}"))
-            })?,
+            message_id: MessageId::parse(&self.message_id)
+                .map_err(|err| StorageError::Corrupt(format!("messages.message_id 非法：{err}")))?,
             conversation_id: ConversationId::parse(&self.conversation_id).map_err(|err| {
                 StorageError::Corrupt(format!("messages.conversation_id 非法：{err}"))
             })?,
@@ -664,8 +654,10 @@ pub(crate) fn apply_message_committed(
         )));
     }
 
-    let message_id = MessageId::parse(message_payload_str(payload, "message_id")?)
-        .map_err(|err| StorageError::Unsupported(format!("message.committed 的 message_id 非法：{err}")))?;
+    let message_id =
+        MessageId::parse(message_payload_str(payload, "message_id")?).map_err(|err| {
+            StorageError::Unsupported(format!("message.committed 的 message_id 非法：{err}"))
+        })?;
 
     let raw_state = message_payload_str(payload, "state")?;
     let state = MessageState::parse(raw_state).map_err(|err| {
@@ -673,10 +665,11 @@ pub(crate) fn apply_message_committed(
     })?;
 
     let run_id = match payload.get("run_id") {
-        Some(serde_json::Value::String(raw)) if !raw.trim().is_empty() => Some(
-            RunId::parse(raw)
-                .map_err(|err| StorageError::Unsupported(format!("message.committed 的 run_id 非法：{err}")))?,
-        ),
+        Some(serde_json::Value::String(raw)) if !raw.trim().is_empty() => {
+            Some(RunId::parse(raw).map_err(|err| {
+                StorageError::Unsupported(format!("message.committed 的 run_id 非法：{err}"))
+            })?)
+        }
         _ => None,
     };
 
@@ -684,7 +677,9 @@ pub(crate) fn apply_message_committed(
         .get("parts")
         .ok_or_else(|| StorageError::Unsupported("message.committed 缺少 parts".to_owned()))?;
     let parts: Vec<MessagePart> = serde_json::from_value(parts_value.clone()).map_err(|err| {
-        StorageError::Unsupported(format!("message.committed 的 parts 不是合法的 parts 数组：{err}"))
+        StorageError::Unsupported(format!(
+            "message.committed 的 parts 不是合法的 parts 数组：{err}"
+        ))
     })?;
     if parts.is_empty() {
         return Err(StorageError::Unsupported(

@@ -7,7 +7,6 @@ use super::types::*;
 #[allow(unused_imports)]
 use super::*;
 
-
 /// 消息的结构化内容。
 ///
 /// 与 [`MessageView`] 分开的原因：`MessageView` 是"列表里那一行"（角色 + 正文 + 时间 + seq），

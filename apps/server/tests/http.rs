@@ -2693,7 +2693,10 @@ async fn cancel_run_interrupts_running_run_and_keeps_partial_text() {
     )
     .await;
     assert_eq!(status, StatusCode::ACCEPTED, "取消请求必须 202: {body}");
-    assert_eq!(body["status"], "cancelling", "202 必须如实声明仍在收尾: {body}");
+    assert_eq!(
+        body["status"], "cancelling",
+        "202 必须如实声明仍在收尾: {body}"
+    );
     assert_eq!(body["run_id"].as_str(), Some(run_id.to_string().as_str()));
 
     let body = wait_for_run_status(&state, account, run_id, "interrupted").await;
@@ -2748,7 +2751,11 @@ async fn cancel_run_is_idempotent_and_does_not_enumerate_runs() {
         Value::Null,
     )
     .await;
-    assert_eq!(status, StatusCode::ACCEPTED, "取消已结束的 Run 必须幂等 202");
+    assert_eq!(
+        status,
+        StatusCode::ACCEPTED,
+        "取消已结束的 Run 必须幂等 202"
+    );
 
     // 不存在的 Run：同样 202（否则端点会变成 Run 枚举器）。
     let missing = RunId::new();
@@ -2778,7 +2785,10 @@ async fn cancel_run_is_idempotent_and_does_not_enumerate_runs() {
     .await;
     assert_eq!(status, StatusCode::ACCEPTED);
     let body = http_get_run(&state, account, &format!("/v1/runs/{run_id}")).await;
-    assert_eq!(body["status"], "completed", "别人的取消不得改变本账号 Run 的终态");
+    assert_eq!(
+        body["status"], "completed",
+        "别人的取消不得改变本账号 Run 的终态"
+    );
 }
 
 /// 非法 run_id 是**请求错误**，不是"不存在"：必须 400 而不是 202。
@@ -2818,12 +2828,18 @@ async fn completed_run_writes_two_message_events_with_parts() {
     let kinds: Vec<&str> = events.iter().map(|event| event.kind.as_str()).collect();
     // 一轮对话 = 用户消息 + assistant 消息，各自 created + committed，共 4 条。
     assert_eq!(
-        kinds.iter().filter(|kind| **kind == "message.created").count(),
+        kinds
+            .iter()
+            .filter(|kind| **kind == "message.created")
+            .count(),
         2,
         "用户与 assistant 各一条 created: {kinds:?}"
     );
     assert_eq!(
-        kinds.iter().filter(|kind| **kind == "message.committed").count(),
+        kinds
+            .iter()
+            .filter(|kind| **kind == "message.committed")
+            .count(),
         2,
         "两条消息各提交一次: {kinds:?}"
     );
@@ -2840,7 +2856,9 @@ async fn completed_run_writes_two_message_events_with_parts() {
         Some(run_id.to_string().as_str()),
         "committed 必须回指生成它的 Run"
     );
-    let parts = committed.payload["parts"].as_array().expect("parts 必须是数组");
+    let parts = committed.payload["parts"]
+        .as_array()
+        .expect("parts 必须是数组");
     assert_eq!(parts.len(), 1, "当前实现只产出正文 part");
     assert_eq!(parts[0]["kind"], "text");
     assert_eq!(
@@ -2937,15 +2955,21 @@ async fn search_finds_both_sides_of_a_turn() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let hits = body["hits"].as_array().expect("hits 必须是数组");
     assert_eq!(hits.len(), 2, "用户与 assistant 各命中一条: {body}");
-    let roles: Vec<&str> = hits
-        .iter()
-        .filter_map(|hit| hit["role"].as_str())
-        .collect();
-    assert!(roles.contains(&"user"), "必须能搜到用户自己说的话: {roles:?}");
-    assert!(roles.contains(&"assistant"), "必须能搜到 AI 的回复: {roles:?}");
+    let roles: Vec<&str> = hits.iter().filter_map(|hit| hit["role"].as_str()).collect();
+    assert!(
+        roles.contains(&"user"),
+        "必须能搜到用户自己说的话: {roles:?}"
+    );
+    assert!(
+        roles.contains(&"assistant"),
+        "必须能搜到 AI 的回复: {roles:?}"
+    );
     for hit in hits {
         let snippet = hit["snippet"].as_str().expect("必须有片段");
-        assert!(snippet.contains("[爬山]") || snippet.contains("爬山"), "片段应带命中词: {snippet}");
+        assert!(
+            snippet.contains("[爬山]") || snippet.contains("爬山"),
+            "片段应带命中词: {snippet}"
+        );
         assert_eq!(
             hit["conversation_id"].as_str(),
             Some(conversation.to_string().as_str())
@@ -3021,7 +3045,11 @@ async fn search_rejects_missing_query_and_foreign_conversations() {
         Value::Null,
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "非法 conversation_id 必须 400");
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "非法 conversation_id 必须 400"
+    );
 }
 
 /// 指定会话时只搜它：两个会话各说一句话，限定其中一个只能命中所属的那条。
@@ -3055,7 +3083,9 @@ async fn search_can_be_scoped_to_one_conversation() {
     let (status, body) = call_json(
         state.clone(),
         "GET",
-        &format!("/v1/messages/search?q=%E5%90%8C%E4%B8%80%E5%8F%A5%E8%AF%9D&conversation_id={first}"),
+        &format!(
+            "/v1/messages/search?q=%E5%90%8C%E4%B8%80%E5%8F%A5%E8%AF%9D&conversation_id={first}"
+        ),
         Some(account),
         Value::Null,
     )
@@ -3064,7 +3094,10 @@ async fn search_can_be_scoped_to_one_conversation() {
     let hits = body["hits"].as_array().unwrap();
     assert_eq!(hits.len(), 2, "限定会话后只剩这一个会话的两条: {body}");
     for hit in hits {
-        assert_eq!(hit["conversation_id"].as_str(), Some(first.to_string().as_str()));
+        assert_eq!(
+            hit["conversation_id"].as_str(),
+            Some(first.to_string().as_str())
+        );
     }
 }
 

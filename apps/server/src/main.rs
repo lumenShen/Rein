@@ -21,8 +21,8 @@ use rein_server::auth::{BindAllowance, bind_allowance, read_allow_insecure_bind}
 use rein_server::logging::{self, LogFormat, LogSink};
 use rein_server::tls_config::{ENV_TLS_MODE, TlsMode};
 use rein_server::{
-    ai_runs_feature, AppState, AuthMode, AuthState, INSECURE_DEV_AUTH_MODE, ReleaseEnv,
-    SERVICE_NAME, ServerStoreConfig, WriteRateLimit, app,
+    AppState, AuthMode, AuthState, INSECURE_DEV_AUTH_MODE, ReleaseEnv, SERVICE_NAME,
+    ServerStoreConfig, WriteRateLimit, ai_runs_feature, app,
 };
 
 /// 未设置 `REIN_BIND` 时的默认监听地址。只绑本机回环：`insecure-dev` 模式下不得默认暴露到网络。

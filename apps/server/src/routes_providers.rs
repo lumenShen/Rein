@@ -39,7 +39,8 @@ fn load_registry() -> Result<ProviderRegistry, String> {
 /// `api_key` 只出现打码形态；`config_path` 告诉用户"配置到底存在哪个文件"——
 /// 少了这一条，用户在文件系统里找不到它就只能猜。
 fn registry_view(registry: &ProviderRegistry) -> serde_json::Value {
-    let providers: Vec<serde_json::Value> = registry.providers().iter().map(provider_view).collect();
+    let providers: Vec<serde_json::Value> =
+        registry.providers().iter().map(provider_view).collect();
 
     let active = registry.resolve_active();
     let active_view = active.provider.map(|provider| {

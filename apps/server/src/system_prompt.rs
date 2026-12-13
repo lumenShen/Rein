@@ -62,7 +62,10 @@ pub fn build(now: Timestamp, tools: &ToolRegistry, skills_dir: &Path) -> String 
                 Some("destructive") => "不可逆，需要同意",
                 _ => "会修改数据，需要同意",
             };
-            out.push_str(&format!("- {}（{}）：{}\n", prompt.name, risk, prompt.summary));
+            out.push_str(&format!(
+                "- {}（{}）：{}\n",
+                prompt.name, risk, prompt.summary
+            ));
         }
     }
 
@@ -90,8 +93,15 @@ pub fn describe_now(now: Timestamp) -> String {
     let hour = ms_of_day / 3_600_000;
     let minute = (ms_of_day % 3_600_000) / 60_000;
     // 1970-01-01 是星期四（4）。
-    let weekday = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
-        [(days + 3).rem_euclid(7) as usize];
+    let weekday = [
+        "星期一",
+        "星期二",
+        "星期三",
+        "星期四",
+        "星期五",
+        "星期六",
+        "星期日",
+    ][(days + 3).rem_euclid(7) as usize];
     format!("{year}-{month:02}-{day:02} {hour:02}:{minute:02}（UTC+8，{weekday}）")
 }
 
@@ -196,7 +206,10 @@ mod tests {
             &tools,
             &temp_dir("empty"),
         );
-        assert!(prompt.contains("2026-12-13 21:04"), "没有时间锚点模型会瞎猜日期");
+        assert!(
+            prompt.contains("2026-12-13 21:04"),
+            "没有时间锚点模型会瞎猜日期"
+        );
         assert!(prompt.contains("不知道就直说"), "缺少不要编造的准则");
         assert!(prompt.contains("time.now"), "工具清单缺失");
         assert!(

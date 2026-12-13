@@ -38,9 +38,8 @@
 use rein_domain::ids::{AccountId, ConversationId, MessageId, RunId, StreamId};
 use rein_domain::time::Timestamp;
 use rein_protocol::event::{
-    STEP_COMPLETED, STEP_STARTED,
     MESSAGE_COMMITTED, MESSAGE_CREATED, RUN_COMPLETED, RUN_DELTA, RUN_INTERRUPTED, RUN_SNAPSHOT,
-    RUN_STARTED,
+    RUN_STARTED, STEP_COMPLETED, STEP_STARTED,
 };
 use rein_protocol::{EventEnvelope, EventKind, PROTOCOL_VERSION, ProtocolError};
 use serde_json::json;

@@ -61,10 +61,10 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use rein_agent_core::echo::EchoModel;
-use rein_model_openai::{OpenAiConfig, OpenAiModel};
 use rein_agent_core::{ModelRequest, RunRecord, RunWorker, WorkerSignal};
 use rein_domain::ids::{AccountId, ConversationId, DeviceId, MessageId, RunId, StreamId};
 use rein_domain::time::Timestamp;
+use rein_model_openai::{OpenAiConfig, OpenAiModel};
 use rein_protocol::event::{RUN_COMPLETED, RUN_INTERRUPTED, RUN_STARTED};
 use rein_protocol::{ErrorCode, EventEnvelope};
 use rein_server_core::{RunPublisher, ServerError as CoreServerError};
@@ -645,16 +645,14 @@ async fn drive_run(
             // "AI 说过什么"从此是会话里的权威事实，而不是前端自己拼的一串字符串。
             // 失败不影响 Run 终态：正文在 `run:` 流里仍然完整，客户端能照常显示。
             if let Some(text) = completed_text {
-                if let Err(error) =
-                    commit_assistant_message(
-                        &state,
-                        account,
-                        conversation,
-                        run_id,
-                        &text,
-                        &tool_steps,
-                    )
-                {
+                if let Err(error) = commit_assistant_message(
+                    &state,
+                    account,
+                    conversation,
+                    run_id,
+                    &text,
+                    &tool_steps,
+                ) {
                     tracing::error!(
                         run_id = %run_id,
                         error = %error,
@@ -901,7 +899,6 @@ async fn run_tool_rounds(
             rein_agent_core::ModelStep::ToolCall(call) => call,
         };
 
-
         let title = tools
             .summary_of(&call.name)
             .unwrap_or_else(|| call.name.clone());
@@ -998,14 +995,16 @@ async fn execute_tool(
         let title = tools
             .summary_of(&call.name)
             .unwrap_or_else(|| call.name.clone());
-        state.approvals().register(crate::approval_desk::PendingApproval {
-            request_id: request_id.clone(),
-            run_id: run_id.to_string(),
-            tool: call.name.clone(),
-            title,
-            risk: tools.risk_of(&call.name).unwrap_or("writes_own_data"),
-            decision: None,
-        });
+        state
+            .approvals()
+            .register(crate::approval_desk::PendingApproval {
+                request_id: request_id.clone(),
+                run_id: run_id.to_string(),
+                tool: call.name.clone(),
+                title,
+                risk: tools.risk_of(&call.name).unwrap_or("writes_own_data"),
+                decision: None,
+            });
 
         let deadline = std::time::Instant::now() + crate::approval_desk::APPROVAL_TIMEOUT;
         let decision = loop {
@@ -1164,9 +1163,11 @@ impl rein_agent_core::ModelClient for OnceModel {
         &mut self,
         _request: &rein_agent_core::ModelRequest,
     ) -> Result<rein_agent_core::ModelResponse, rein_agent_core::AgentError> {
-        self.response.take().ok_or_else(|| rein_agent_core::AgentError::ModelFailed {
-            reason: "预置响应已被取走：Worker 被多推进了一步".to_owned(),
-        })
+        self.response
+            .take()
+            .ok_or_else(|| rein_agent_core::AgentError::ModelFailed {
+                reason: "预置响应已被取走：Worker 被多推进了一步".to_owned(),
+            })
     }
 }
 
@@ -1392,7 +1393,10 @@ impl AppState {
 /// `catch_unwind`：`with_backend_mut` 保证互斥量里的句柄不会丢，但它写回的是**这里换出
 /// 的占位后端**；一旦 `f` panic，真实数据就会随栈展开丢失。把放回动作包在 unwind 之外，
 /// 再把 panic 继续抛出，语义与 `with_backend_mut` 保持一致。
-pub(crate) fn with_publisher<T>(state: &AppState, f: impl FnOnce(&mut RunPublisher<Backend>) -> T) -> T {
+pub(crate) fn with_publisher<T>(
+    state: &AppState,
+    f: impl FnOnce(&mut RunPublisher<Backend>) -> T,
+) -> T {
     state.with_backend_mut(|backend| {
         let mut publisher = RunPublisher::new(std::mem::take(backend));
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut publisher)));

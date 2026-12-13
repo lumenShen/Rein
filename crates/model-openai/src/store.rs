@@ -99,9 +99,11 @@ impl StoredConfig {
 
     /// 建立或刷新一条放行（幂等：同一账号+工具只保留一条）。
     pub fn allow_standing(&mut self, account_id: &str, tool_name: &str, now_ms: i64) {
-        match self.standing.iter_mut().find(|item| {
-            item.account_id == account_id && item.tool_name == tool_name
-        }) {
+        match self
+            .standing
+            .iter_mut()
+            .find(|item| item.account_id == account_id && item.tool_name == tool_name)
+        {
             Some(existing) => {
                 existing.revoked_at_ms = None;
                 existing.created_at_ms = now_ms;
@@ -118,7 +120,9 @@ impl StoredConfig {
     /// 撤销一条放行。返回是否命中了有效条目。
     pub fn revoke_standing(&mut self, account_id: &str, tool_name: &str, now_ms: i64) -> bool {
         match self.standing.iter_mut().find(|item| {
-            item.account_id == account_id && item.tool_name == tool_name && item.revoked_at_ms.is_none()
+            item.account_id == account_id
+                && item.tool_name == tool_name
+                && item.revoked_at_ms.is_none()
         }) {
             Some(existing) => {
                 existing.revoked_at_ms = Some(now_ms);
@@ -195,10 +199,7 @@ impl SecretStore for JsonFileStore {
             Ok(raw) => raw,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => {
-                return Err(format!(
-                    "读不到配置文件 {}：{error}",
-                    self.path.display()
-                ));
+                return Err(format!("读不到配置文件 {}：{error}", self.path.display()));
             }
         };
         let parsed: StoredConfig = serde_json::from_str(&raw).map_err(|error| {
@@ -262,7 +263,8 @@ fn write_secret_file(path: &Path, contents: &str) -> Result<(), String> {
     }
     #[cfg(not(unix))]
     {
-        std::fs::write(path, contents).map_err(|error| format!("写不了 {}：{error}", path.display()))
+        std::fs::write(path, contents)
+            .map_err(|error| format!("写不了 {}：{error}", path.display()))
     }
 }
 

@@ -281,7 +281,6 @@ FROM messages
 WHERE account_id = ?1 AND conversation_id = ?2 AND message_id = ?3
 ";
 
-
 /// 读取消息的结构化内容。`parts` 为 `NULL` 表示 v9 之前写入的老消息，由调用方用 `text` 合成。
 pub(crate) const SELECT_MESSAGE_CONTENT: &str = "
 SELECT parts, state, run_id, text

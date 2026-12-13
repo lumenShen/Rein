@@ -281,10 +281,9 @@ impl PluginStore {
     /// 配置文件路径说明。
     #[must_use]
     pub fn location(&self) -> String {
-        self.path.as_ref().map_or_else(
-            || "in-memory".to_owned(),
-            |path| path.display().to_string(),
-        )
+        self.path
+            .as_ref()
+            .map_or_else(|| "in-memory".to_owned(), |path| path.display().to_string())
     }
 
     /// 列出指定账号下全部插件（内置 + 该账号已安装的自定义插件）。
@@ -311,7 +310,8 @@ impl PluginStore {
             for custom in account.custom_plugins.values() {
                 if let Ok(manifest) = PluginManifest::parse(&custom.manifest_json) {
                     let schema = custom_config_schema(&manifest);
-                    let state = self.effective_override_for_custom(&manifest, &schema, account_data);
+                    let state =
+                        self.effective_override_for_custom(&manifest, &schema, account_data);
                     plugins.push(build_plugin_view(
                         &manifest,
                         &custom.name,
@@ -346,10 +346,8 @@ impl PluginStore {
         let account_key = account_id.to_string();
         let target = self.resolve_plugin_def(&account_key, plugin_id)?;
 
-        let mut current = self.effective_override_from_def(
-            &target,
-            self.data.accounts.get(&account_key),
-        );
+        let mut current =
+            self.effective_override_from_def(&target, self.data.accounts.get(&account_key));
 
         if let Some(enabled) = req.enabled {
             current.enabled = enabled;
@@ -552,10 +550,8 @@ impl PluginStore {
     ) -> Result<HostApiTestResponse, PluginStoreError> {
         let account_key = account_id.to_string();
         let target = self.resolve_plugin_def(&account_key, plugin_id)?;
-        let current = self.effective_override_from_def(
-            &target,
-            self.data.accounts.get(&account_key),
-        );
+        let current =
+            self.effective_override_from_def(&target, self.data.accounts.get(&account_key));
 
         let activation = target.manifest.evaluate(
             true,
@@ -699,8 +695,8 @@ impl PluginStore {
                 .collect(),
             config: default_config_map(&spec.config_schema),
         };
-        if let Some(saved) = account_data
-            .and_then(|account| account.overrides.get(spec.manifest.id.as_str()))
+        if let Some(saved) =
+            account_data.and_then(|account| account.overrides.get(spec.manifest.id.as_str()))
         {
             defaults.enabled = saved.enabled;
             defaults.entitled = saved.entitled;
@@ -728,8 +724,8 @@ impl PluginStore {
                 .collect(),
             config: default_config_map(schema),
         };
-        if let Some(saved) = account_data
-            .and_then(|account| account.overrides.get(manifest.id.as_str()))
+        if let Some(saved) =
+            account_data.and_then(|account| account.overrides.get(manifest.id.as_str()))
         {
             defaults.enabled = saved.enabled;
             defaults.entitled = saved.entitled;
@@ -757,8 +753,8 @@ impl PluginStore {
                 .collect(),
             config: default_config_map(&def.config_schema),
         };
-        if let Some(saved) = account_data
-            .and_then(|account| account.overrides.get(def.manifest.id.as_str()))
+        if let Some(saved) =
+            account_data.and_then(|account| account.overrides.get(def.manifest.id.as_str()))
         {
             defaults.enabled = saved.enabled;
             defaults.entitled = saved.entitled;
@@ -789,7 +785,9 @@ impl PluginStore {
             .map_err(|error| PluginStoreError::Io(format!("写入临时文件失败：{error}")))?;
         if let Err(error) = std::fs::rename(&tmp, path) {
             let _ = std::fs::remove_file(&tmp);
-            return Err(PluginStoreError::Io(format!("替换插件配置文件失败：{error}")));
+            return Err(PluginStoreError::Io(format!(
+                "替换插件配置文件失败：{error}"
+            )));
         }
         Ok(())
     }
@@ -920,10 +918,7 @@ fn capability_meta(cap: &str) -> (&'static str, &'static str) {
 }
 
 fn bool_cfg(config: &Map<String, Value>, key: &str, default: bool) -> bool {
-    config
-        .get(key)
-        .and_then(Value::as_bool)
-        .unwrap_or(default)
+    config.get(key).and_then(Value::as_bool).unwrap_or(default)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -962,7 +957,12 @@ fn build_plugin_view(
         })
         .collect();
 
-    let slots = build_slots(manifest, &state.granted_capabilities, &state.config, activation.active);
+    let slots = build_slots(
+        manifest,
+        &state.granted_capabilities,
+        &state.config,
+        activation.active,
+    );
 
     let host_apis: Vec<HostApiSummaryView> = HostApiCatalog::all()
         .iter()
@@ -972,8 +972,7 @@ fn build_plugin_view(
             version: api.version,
             timeout_ms: api.timeout_ms,
             max_payload_bytes: api.max_payload_bytes,
-            authorized: activation.active
-                && state.granted_capabilities.contains(api.capability),
+            authorized: activation.active && state.granted_capabilities.contains(api.capability),
         })
         .collect();
 

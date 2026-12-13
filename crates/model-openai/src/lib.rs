@@ -35,7 +35,9 @@ pub use provider::{ActiveModel, Provider, ProviderRegistry};
 
 use std::time::Duration;
 
-use rein_agent_core::{AgentError, FinishReason, ModelClient, ModelRequest, ModelResponse, ModelStep, ToolPrompt};
+use rein_agent_core::{
+    AgentError, FinishReason, ModelClient, ModelRequest, ModelResponse, ModelStep, ToolPrompt,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -237,13 +239,17 @@ impl OpenAiModel {
             call = call.set(name, value);
         }
 
-        let response = call.send_json(body).map_err(|error| AgentError::ModelFailed {
-            reason: describe_transport_error(error),
-        })?;
+        let response = call
+            .send_json(body)
+            .map_err(|error| AgentError::ModelFailed {
+                reason: describe_transport_error(error),
+            })?;
         let status = response.status();
-        let text = response.into_string().map_err(|error| AgentError::ModelFailed {
-            reason: format!("读取响应体失败：{error}"),
-        })?;
+        let text = response
+            .into_string()
+            .map_err(|error| AgentError::ModelFailed {
+                reason: format!("读取响应体失败：{error}"),
+            })?;
 
         if status >= 400 {
             return Err(AgentError::ModelFailed {
@@ -253,7 +259,10 @@ impl OpenAiModel {
 
         let parsed: ChatCompletion =
             serde_json::from_str(&text).map_err(|error| AgentError::ModelFailed {
-                reason: format!("响应不是合法的 chat.completion：{error}；正文 {}", truncate(&text, 300)),
+                reason: format!(
+                    "响应不是合法的 chat.completion：{error}；正文 {}",
+                    truncate(&text, 300)
+                ),
             })?;
         parsed
             .choices
@@ -287,7 +296,12 @@ impl ModelClient for OpenAiModel {
     ) -> Result<ModelStep, AgentError> {
         let choice = self.send(&self.build_body(request, tools))?;
 
-        if let Some(call) = choice.message.tool_calls.as_ref().and_then(|list| list.first()) {
+        if let Some(call) = choice
+            .message
+            .tool_calls
+            .as_ref()
+            .and_then(|list| list.first())
+        {
             let name = call.function.name.clone().unwrap_or_default();
             if name.trim().is_empty() {
                 return Err(AgentError::ModelFailed {
@@ -299,7 +313,10 @@ impl ModelClient for OpenAiModel {
                 Value::Object(serde_json::Map::new())
             } else {
                 serde_json::from_str::<Value>(&raw).map_err(|error| AgentError::ModelFailed {
-                    reason: format!("工具参数不是合法 JSON：{error}；原文 {}", truncate(&raw, 200)),
+                    reason: format!(
+                        "工具参数不是合法 JSON：{error}；原文 {}",
+                        truncate(&raw, 200)
+                    ),
                 })?
             };
             return Ok(ModelStep::ToolCall(rein_agent_core::ToolCall {
@@ -478,7 +495,10 @@ mod tests {
         assert_eq!(messages.len(), 2, "一条 system + 一条 user");
         assert_eq!(messages[0]["role"], "system");
         assert!(
-            messages[0]["content"].as_str().unwrap().contains("用户偏好上午专注"),
+            messages[0]["content"]
+                .as_str()
+                .unwrap()
+                .contains("用户偏好上午专注"),
             "记忆必须进 system"
         );
         assert!(
@@ -505,7 +525,6 @@ mod tests {
             "必须是 ModelFailed，实际: {error:?}"
         );
     }
-
 }
 
 // ---------------------------------------------------------------------------
@@ -536,7 +555,11 @@ pub struct PingOutcome {
 ///
 /// 便宜、无副作用，而且顺带回答"这把钥匙看得到哪些模型"——那正是用户下一步要问的。
 #[must_use]
-pub fn ping_provider(base_url: &str, api_key: &str, extra_headers: &[(String, String)]) -> PingOutcome {
+pub fn ping_provider(
+    base_url: &str,
+    api_key: &str,
+    extra_headers: &[(String, String)],
+) -> PingOutcome {
     let url = format!("{}/models", base_url.trim_end_matches('/'));
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(20))
@@ -579,9 +602,7 @@ pub fn ping_provider(base_url: &str, api_key: &str, extra_headers: &[(String, St
                     }
                     (code as u16, format!("服务商返回 HTTP {code}：{trimmed}"))
                 }
-                ureq::Error::Transport(transport) => {
-                    (0_u16, format!("连不上：{transport}"))
-                }
+                ureq::Error::Transport(transport) => (0_u16, format!("连不上：{transport}")),
             };
             PingOutcome {
                 ok: false,

@@ -2826,7 +2826,7 @@ fn run_delta_appends_in_engine_and_terminal_text_wins() {
 
 #[test]
 fn message_content_round_trips_and_feeds_the_full_text_index() {
-    use rein_domain::message::{MessageState, MessagePart, TextFormat};
+    use rein_domain::message::{MessagePart, MessageState, TextFormat};
     use rein_storage::repo::MessageContent;
 
     let store = {
@@ -2840,7 +2840,10 @@ fn message_content_round_trips_and_feeds_the_full_text_index() {
 
     let mut store = store;
     store
-        .upsert_conversation(account, &conversation_view(conversation, Some("结构化"), BASE, BASE))
+        .upsert_conversation(
+            account,
+            &conversation_view(conversation, Some("结构化"), BASE, BASE),
+        )
         .unwrap();
     store
         .append_message(
@@ -2881,9 +2884,11 @@ fn message_content_round_trips_and_feeds_the_full_text_index() {
     };
 
     // 1) 写回：必须命中已有消息行。
-    assert!(store
-        .put_message_content(account, conversation, message_id, &content)
-        .unwrap());
+    assert!(
+        store
+            .put_message_content(account, conversation, message_id, &content)
+            .unwrap()
+    );
 
     // 2) 读回：parts 逐字段相等（含 state 与 run_id）。
     let read = store
@@ -2893,7 +2898,9 @@ fn message_content_round_trips_and_feeds_the_full_text_index() {
     assert_eq!(read, content);
 
     // 3) 索引：卡片正文里的三字片段能被 MATCH 命中——证明"卡片进索引"不是纸面承诺。
-    let hits = store.search_messages(account, "十点上课", None, 10).unwrap();
+    let hits = store
+        .search_messages(account, "十点上课", None, 10)
+        .unwrap();
     assert_eq!(hits.len(), 1, "卡片正文必须进全文索引");
     assert_eq!(hits[0].message_id, message_id);
     assert!(
@@ -2908,19 +2915,25 @@ fn message_content_round_trips_and_feeds_the_full_text_index() {
 
     // 4) 覆盖写要能把旧词从索引里删掉（否则搜索会命中"已经不存在的内容"）。
     let mut narrowed = content.clone();
-    narrowed.parts.retain(|part| {
-        !matches!(part, MessagePart::Card { .. })
-    });
+    narrowed
+        .parts
+        .retain(|part| !matches!(part, MessagePart::Card { .. }));
     narrowed.parts.push(MessagePart::Text {
         text: "改成了别的说法".to_owned(),
         format: TextFormat::Plain,
     });
-    assert!(store
-        .put_message_content(account, conversation, message_id, &narrowed)
-        .unwrap());
-    let stale = store.search_messages(account, "十点上课", None, 10).unwrap();
+    assert!(
+        store
+            .put_message_content(account, conversation, message_id, &narrowed)
+            .unwrap()
+    );
+    let stale = store
+        .search_messages(account, "十点上课", None, 10)
+        .unwrap();
     assert!(stale.is_empty(), "被删掉的 part 必须同时从索引里消失");
-    let fresh = store.search_messages(account, "别的说法", None, 10).unwrap();
+    let fresh = store
+        .search_messages(account, "别的说法", None, 10)
+        .unwrap();
     assert_eq!(fresh.len(), 1, "新内容必须立刻可搜");
 }
 
@@ -2935,7 +2948,10 @@ fn message_content_falls_back_to_text_for_rows_written_before_v9() {
     let legacy = MessageId::new();
 
     store
-        .upsert_conversation(account, &conversation_view(conversation, Some("老消息"), BASE, BASE))
+        .upsert_conversation(
+            account,
+            &conversation_view(conversation, Some("老消息"), BASE, BASE),
+        )
         .unwrap();
     // 只写正文、不写 parts：模拟 v9 之前写入的行。
     store
@@ -2956,7 +2972,11 @@ fn message_content_falls_back_to_text_for_rows_written_before_v9() {
         .get_message_content(account, conversation, legacy)
         .unwrap()
         .expect("老消息必须能读出来");
-    assert_eq!(content.state, MessageState::Final, "老消息不能被标成还在生成");
+    assert_eq!(
+        content.state,
+        MessageState::Final,
+        "老消息不能被标成还在生成"
+    );
     assert_eq!(content.parts.len(), 1, "老消息合成单段正文");
     match &content.parts[0] {
         rein_domain::message::MessagePart::Text { text, .. } => {
@@ -2992,9 +3012,15 @@ fn put_message_content_reports_missing_message_row_instead_of_creating_one() {
             },
         )
         .unwrap();
-    assert!(!updated, "没有消息行时必须返回 false（顺序错了，不该默默插一行）");
     assert!(
-        store.list_messages(account, conversation, 0, 10).unwrap().is_empty(),
+        !updated,
+        "没有消息行时必须返回 false（顺序错了，不该默默插一行）"
+    );
+    assert!(
+        store
+            .list_messages(account, conversation, 0, 10)
+            .unwrap()
+            .is_empty(),
         "不允许因为写内容而多出一条消息"
     );
 }
@@ -3002,7 +3028,7 @@ fn put_message_content_reports_missing_message_row_instead_of_creating_one() {
 /// `message.committed` 的投影：补齐 parts、刷新索引，且**不**新建消息行。
 #[test]
 fn message_committed_event_fills_parts_and_index_without_creating_rows() {
-    use rein_domain::message::{MessageState, MessagePart, TextFormat};
+    use rein_domain::message::{MessagePart, MessageState, TextFormat};
     use rein_protocol::event::MESSAGE_COMMITTED;
 
     let mut store = SqliteStore::open_in_memory().unwrap();
@@ -3013,7 +3039,10 @@ fn message_committed_event_fills_parts_and_index_without_creating_rows() {
     let stream = StreamId::conversation(conversation);
 
     store
-        .upsert_conversation(account, &conversation_view(conversation, Some("提交"), BASE, BASE))
+        .upsert_conversation(
+            account,
+            &conversation_view(conversation, Some("提交"), BASE, BASE),
+        )
         .unwrap();
 
     // 先有 message.created（带 seq），再谈 message.committed。
@@ -3064,13 +3093,18 @@ fn message_committed_event_fills_parts_and_index_without_creating_rows() {
     );
 
     // 只有 step 里才有的词必须能搜到——证明投影确实刷新了索引。
-    let hits = store.search_messages(account, "今天的日程", None, 10).unwrap();
+    let hits = store
+        .search_messages(account, "今天的日程", None, 10)
+        .unwrap();
     assert_eq!(hits.len(), 1, "步骤内容必须进索引");
     assert_eq!(hits[0].message_id, message);
 
     // 不允许因为 committed 而多出一条消息。
     assert_eq!(
-        store.list_messages(account, conversation, 0, 10).unwrap().len(),
+        store
+            .list_messages(account, conversation, 0, 10)
+            .unwrap()
+            .len(),
         1
     );
 }
@@ -3109,8 +3143,10 @@ fn message_committed_without_created_is_rejected_and_keeps_cursor() {
         None,
         "失败时 cursor 不得推进"
     );
-    assert!(store
-        .list_messages(account, conversation, 0, 10)
-        .unwrap()
-        .is_empty());
+    assert!(
+        store
+            .list_messages(account, conversation, 0, 10)
+            .unwrap()
+            .is_empty()
+    );
 }

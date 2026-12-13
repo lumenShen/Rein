@@ -409,13 +409,17 @@ impl ToolRegistry {
     /// 工具的一句话说明（步骤行的标题用它）。
     #[must_use]
     pub fn summary_of(&self, name: &str) -> Option<String> {
-        self.tools.get(name).map(|tool| tool.spec().summary.to_owned())
+        self.tools
+            .get(name)
+            .map(|tool| tool.spec().summary.to_owned())
     }
 
     /// 某个工具是否需要审批（供界面判断"这一轮会不会弹窗"）。
     #[must_use]
     pub fn needs_approval(&self, name: &str) -> Option<bool> {
-        self.tools.get(name).map(|tool| tool.spec().risk.needs_approval())
+        self.tools
+            .get(name)
+            .map(|tool| tool.spec().risk.needs_approval())
     }
 }
 
@@ -530,7 +534,9 @@ impl Tool for AddAgendaItemTool {
     }
 
     fn execute(&self, arguments: &Value, ctx: &ToolContext<'_>) -> Result<Value, AgentError> {
-        let port = ctx.agenda_write.ok_or(AgentError::ToolUnavailable("agenda.add_item"))?;
+        let port = ctx
+            .agenda_write
+            .ok_or(AgentError::ToolUnavailable("agenda.add_item"))?;
         let title = arguments
             .get("title")
             .and_then(Value::as_str)
@@ -553,7 +559,9 @@ impl Tool for AddAgendaItemTool {
             return Err(AgentError::InvalidQuery("start_hour 必须在 0..24 之间"));
         }
         if !(5..=24 * 60).contains(&duration_minutes) {
-            return Err(AgentError::InvalidQuery("duration_minutes 必须在 5..1440 之间"));
+            return Err(AgentError::InvalidQuery(
+                "duration_minutes 必须在 5..1440 之间",
+            ));
         }
 
         let (day_from_ms, _) = day_bounds(ctx.now.as_millis(), day_offset)?;
@@ -585,7 +593,9 @@ impl Tool for ListAgendaDayTool {
     }
 
     fn execute(&self, arguments: &Value, ctx: &ToolContext<'_>) -> Result<Value, AgentError> {
-        let port = ctx.agenda.ok_or(AgentError::ToolUnavailable("agenda.list_day"))?;
+        let port = ctx
+            .agenda
+            .ok_or(AgentError::ToolUnavailable("agenda.list_day"))?;
         // 相对今天的天偏移：0=今天，1=明天，-1=昨天。用偏移而不是绝对日期，
         // 是因为模型算日期经常出错，而"明天"换算成 +1 天永远是对的。
         let offset = arguments
@@ -623,7 +633,9 @@ fn day_bounds(now_ms: i64, offset_days: i64) -> Result<(i64, i64), AgentError> {
     const DAY_MS: i64 = 24 * 60 * 60 * 1000;
     const OFFSET_MS: i64 = 8 * 60 * 60 * 1000;
     if !(-365..=365).contains(&offset_days) {
-        return Err(AgentError::InvalidQuery("day_offset 必须在 -365..=365 之间"));
+        return Err(AgentError::InvalidQuery(
+            "day_offset 必须在 -365..=365 之间",
+        ));
     }
     let local = now_ms + OFFSET_MS + offset_days * DAY_MS;
     let day_start_local = local - local.rem_euclid(DAY_MS);
@@ -640,7 +652,12 @@ pub trait NotesPort: Send + Sync {
     /// # Errors
     ///
     /// 写不进去时返回可读错误。**不要**吞掉：用户以为记下了、实际丢了，是最糟的结果。
-    fn append(&self, account_id: AccountId, text: &str, now: Timestamp) -> Result<String, AgentError>;
+    fn append(
+        &self,
+        account_id: AccountId,
+        text: &str,
+        now: Timestamp,
+    ) -> Result<String, AgentError>;
 }
 
 /// 写一条笔记。

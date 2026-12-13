@@ -131,7 +131,8 @@ fn collect_material(state: &Arc<AppState>, account: AccountId, day_start_ms: i64
         let stream = StreamId::conversation(conversation.conversation_id);
         let mut after_seq = 0_u64;
         loop {
-            let outcome = state.with_ports(|ports| ports.replay_page(account, &stream, after_seq, 200));
+            let outcome =
+                state.with_ports(|ports| ports.replay_page(account, &stream, after_seq, 200));
             let Ok(ReplayResult::Events(page)) = outcome else {
                 break;
             };
@@ -195,12 +196,7 @@ fn read_notes(state: &Arc<AppState>) -> Vec<String> {
     };
     raw.lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter_map(|value| {
-            value
-                .get("text")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        })
+        .filter_map(|value| value.get("text").and_then(Value::as_str).map(str::to_owned))
         .collect()
 }
 
@@ -255,14 +251,11 @@ pub fn parse_candidates(raw: &str) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     for item in items {
         // 兼容两种写法：字符串数组与 `{"content": ...}` 对象数组。
-        let content = item
-            .as_str()
-            .map(str::to_owned)
-            .or_else(|| {
-                item.get("content")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            });
+        let content = item.as_str().map(str::to_owned).or_else(|| {
+            item.get("content")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
         let Some(content) = content else {
             continue;
         };
@@ -282,14 +275,7 @@ pub fn parse_candidates(raw: &str) -> Result<Vec<String>, String> {
 pub fn is_sensitive(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     const NEEDLES: [&str; 8] = [
-        "sk-",
-        "oc_sk_",
-        "api_key",
-        "apikey",
-        "password",
-        "passwd",
-        "token",
-        "secret",
+        "sk-", "oc_sk_", "api_key", "apikey", "password", "passwd", "token", "secret",
     ];
     NEEDLES.iter().any(|needle| lower.contains(needle))
 }
@@ -339,7 +325,8 @@ mod tests {
 
     #[test]
     fn parses_json_inside_code_fence_with_chatter() {
-        let raw = "好的，总结如下：\n```json\n[{\"content\":\"用户偏好上午专注\"}]\n```\n希望有用。";
+        let raw =
+            "好的，总结如下：\n```json\n[{\"content\":\"用户偏好上午专注\"}]\n```\n希望有用。";
         let items = parse_candidates(raw).unwrap();
         assert_eq!(items, vec!["用户偏好上午专注"]);
     }
@@ -386,6 +373,10 @@ mod tests {
         assert_eq!(start, 1_797_091_200_000, "必须是本地零点");
         // 本地零点换算回 UTC 之后当然不是"整天数"——
         // 正确的判据是「加回 8 小时之后」正好落在整日边界上。
-        assert_eq!((start + 8 * 3_600_000) % 86_400_000, 0, "本地零点必须对齐整日");
+        assert_eq!(
+            (start + 8 * 3_600_000) % 86_400_000,
+            0,
+            "本地零点必须对齐整日"
+        );
     }
 }

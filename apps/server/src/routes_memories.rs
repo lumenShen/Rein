@@ -105,11 +105,9 @@ pub(crate) async fn create_memory(
         &body.content,
         rein_agent_core::MemorySource::UserExplicit,
     ) {
-        Ok(memory_id) => (
-            StatusCode::CREATED,
-            Json(json!({ "memory_id": memory_id })),
-        )
-            .into_response(),
+        Ok(memory_id) => {
+            (StatusCode::CREATED, Json(json!({ "memory_id": memory_id }))).into_response()
+        }
         Err(reason) => (
             StatusCode::BAD_REQUEST,
             Json(json!({ "error": "invalid_request", "message": reason })),

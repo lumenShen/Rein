@@ -103,6 +103,7 @@
 //!   在线订阅者也能实时收到 `run.delta`。顺序与不变式见 [`routes_run`] 的模块文档；
 //! - 仍然**没有**逐 channel 的资源级授权（账号内设备/插件授权，规范 4.3 的下一层）。
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+pub mod agenda_port;
 pub mod auth;
 pub mod backend;
 pub mod devices;
@@ -116,7 +117,6 @@ pub mod routes_agenda_write;
 pub mod routes_conv;
 pub mod routes_conversations_list;
 pub mod routes_export;
-pub mod agenda_port;
 
 pub mod approval_desk;
 
@@ -131,8 +131,8 @@ pub mod routes_memories;
 pub mod routes_messages;
 pub mod routes_plugins;
 pub mod routes_providers;
-pub mod routes_run;
 pub mod routes_reflect;
+pub mod routes_run;
 pub mod routes_search;
 pub mod routes_timer;
 pub mod store_config;

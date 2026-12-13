@@ -364,11 +364,16 @@ mod fts_probe {
     fn fts5_is_available_in_this_build() {
         let conn = rusqlite::Connection::open_in_memory().expect("内存库可以打开");
         let enabled: i64 = conn
-            .query_row("SELECT sqlite_compileoption_used('ENABLE_FTS5')", [], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT sqlite_compileoption_used('ENABLE_FTS5')",
+                [],
+                |row| row.get(0),
+            )
             .expect("编译选项查询必须成功");
-        assert_eq!(enabled, 1, "这份 SQLite 构建没有 FTS5，搜索必须走 LIKE 降级");
+        assert_eq!(
+            enabled, 1,
+            "这份 SQLite 构建没有 FTS5，搜索必须走 LIKE 降级"
+        );
     }
 
     /// trigram 分词器探针。
@@ -389,16 +394,25 @@ mod fts_probe {
         .expect("trigram 分词器必须可用");
 
         let long: i64 = conn
-            .query_row("SELECT count(*) FROM probe WHERE probe MATCH ?1", ["下午的课"], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT count(*) FROM probe WHERE probe MATCH ?1",
+                ["下午的课"],
+                |row| row.get(0),
+            )
             .expect("三字以上应走 MATCH");
         assert_eq!(long, 1, "trigram 必须能命中三字以上的中文短语");
 
         // 两字：trigram 匹配不到。这不是 bug，而是"两字查询必须换 LIKE"的证据。
         let short: i64 = conn
-            .query_row("SELECT count(*) FROM probe WHERE probe MATCH ?1", ["课表"], |row| row.get(0))
+            .query_row(
+                "SELECT count(*) FROM probe WHERE probe MATCH ?1",
+                ["课表"],
+                |row| row.get(0),
+            )
             .expect("两字查询本身不报错");
-        assert_eq!(short, 0, "trigram 对两字查询无能为力，搜索层必须降级到 LIKE");
+        assert_eq!(
+            short, 0,
+            "trigram 对两字查询无能为力，搜索层必须降级到 LIKE"
+        );
     }
 }

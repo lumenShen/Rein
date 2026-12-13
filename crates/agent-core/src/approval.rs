@@ -208,10 +208,7 @@ impl StandingTable {
     /// 撤销一条放行。返回是否真的存在（不存在时返回 `false` 而不是报错：
     /// 撤销是幂等操作，界面上重复点不应该出现错误）。
     pub fn revoke(&mut self, account_id: AccountId, tool_name: &str, now: Timestamp) -> bool {
-        match self
-            .entries
-            .get_mut(&(account_id, tool_name.to_owned()))
-        {
+        match self.entries.get_mut(&(account_id, tool_name.to_owned())) {
             Some(entry) => {
                 entry.revoked_at = Some(now);
                 true
