@@ -40,7 +40,9 @@ test("主内容仍有状态与操控，但不重复计划卡", async () => {
 
   // 状态：读数 + 模式说明。
   expect(texts.some((text) => text.includes("25:00"))).toBe(true);
-  expect(texts).toContain("专注 · 第 1 轮");
+  // 本机模式下计划是读得到的（本机日程 + 4 颗兜底），所以环内说明给的是颗数，
+  // 而不是「计划没读到」时的中性文案。
+  expect(texts.some((text) => text.includes("共 4 颗"))).toBe(true);
   // 操控：开始 + 沉浸入口。
   expect(texts).toContain("开始专注");
   expect(texts).toContain("专注模式");
@@ -49,7 +51,9 @@ test("主内容仍有状态与操控，但不重复计划卡", async () => {
 
   // 计划卡在桌面端不渲染：它已经在左二栏里。「时间不足」只该出现一次（左栏底栏），
   // 出现两次说明主内容又画了一份。
-  expect(texts.filter((text) => text === "时间不足").length).toBe(1);
+  // 左二栏的安排面板会自己排一份草案（不再停在「读不到计划」）：
+  // 有 4 颗兜底，底栏写颗数，不写「时间不足」（那是读到了、只是排不下时说的话）。
+  expect(texts.filter((text) => text === "时间不足").length).toBe(0);
 });
 
 test("桌面端只有一层安排面板", async () => {

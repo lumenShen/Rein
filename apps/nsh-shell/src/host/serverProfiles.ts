@@ -33,6 +33,8 @@ export interface ServerProfile {
 export interface ServerProfilesState {
   readonly activeId: string;
   readonly profiles: readonly ServerProfile[];
+  /** 用户主动选择「仅本机使用」时为 true：启动不自动连接服务器，随时可在设置页重连同步。 */
+  readonly offlineOnly?: boolean;
 }
 
 export interface ServerProfileDraft {
@@ -275,6 +277,7 @@ export function upsertServerProfile(
   return {
     activeId: activate ? profile.id : state.activeId,
     profiles: nextProfiles,
+    offlineOnly: activate ? false : state.offlineOnly,
   };
 }
 
@@ -353,13 +356,15 @@ export function parseServerProfiles(raw: string | null): ServerProfilesState {
   const activeId = profiles.some((p) => p.id === requestedActive)
     ? requestedActive
     : DEFAULT_LOCAL_SERVER_ID;
-  return { activeId, profiles };
+  const offlineOnly = obj.offlineOnly === true;
+  return offlineOnly ? { activeId, profiles, offlineOnly: true } : { activeId, profiles };
 }
 
 export function serializeServerProfiles(state: ServerProfilesState): string {
   return JSON.stringify({
     activeId: state.activeId,
     profiles: state.profiles,
+    ...(state.offlineOnly === true ? { offlineOnly: true } : {}),
   });
 }
 

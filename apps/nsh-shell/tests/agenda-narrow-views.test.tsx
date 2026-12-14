@@ -9,6 +9,8 @@
 
 import { open, expect, test } from "nsh/test";
 
+import { seedStorage, todayAt } from "./local-seed";
+
 const DOW = "日一二三四五六";
 
 function dateLabel(date: Date): string {
@@ -43,7 +45,16 @@ function monthDay(date: Date): string {
 }
 
 test("窄屏：切走再回日程，五个视角与日期导航仍可达", async () => {
-  const app = await open("../App.tsx", { platform: "windows", width: 390, height: 844 });
+  // 壳不再用演示数据兜底：没有条目时四象限显示的是空态，
+  // 所以「有数据时视角长什么样」必须自己种一条日程。
+  const app = await open("../App.tsx", {
+    platform: "windows",
+    width: 390,
+    height: 844,
+    storage: seedStorage([
+      { title: "写方案", start_at_utc: todayAt(9), end_at_utc: todayAt(10), priority: "urgent" },
+    ]),
+  });
 
   await app.press("运动");
   await app.wait(200);
@@ -62,11 +73,11 @@ test("窄屏：切走再回日程，五个视角与日期导航仍可达", async
   expect(app.texts().some((text) => text.includes("–"))).toBe(true);
 
   await app.press("月");
-  await app.wait(200);
+  await app.waitFor(`text:${monthLabel(new Date())}`);
   expect(app.texts()).toContain(monthLabel(new Date()));
 
   await app.press("四象限");
-  await app.wait(200);
+  await app.waitFor("text:重要且紧急");
   expect(app.texts()).toContain("重要且紧急");
 
   await app.press("浏览");
@@ -87,7 +98,14 @@ test("窄屏：切走再回日程，五个视角与日期导航仍可达", async
 });
 
 test("窄屏日程：搜索键进清单屏，关掉搜索回到视角页", async () => {
-  const app = await open("../App.tsx", { platform: "windows", width: 390, height: 844 });
+  const app = await open("../App.tsx", {
+    platform: "windows",
+    width: 390,
+    height: 844,
+    storage: seedStorage([
+      { title: "英语听力", start_at_utc: todayAt(8), end_at_utc: todayAt(9) },
+    ]),
+  });
 
   await app.press("label:搜索");
   await app.wait(200);

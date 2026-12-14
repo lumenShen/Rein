@@ -49,7 +49,9 @@ test("手机上点番茄钟直接进计时页，不经过预设列表", async ()
 test("手机上环内的说明用计时状态说话，而不是模式名", async () => {
   const app = await openTimerOnPhone();
   const texts = app.texts();
-  // 计划没读到（网络不可达）时退回中性的「模式 · 第 N 轮」，不编一个「共 4 颗」。
-  expect(texts).toContain("专注 · 第 1 轮");
-  expect(texts.some((text) => text.includes("智能安排"))).toBe(false);
+  // 本机模式没有日程时，计划是 4 颗兜底——这是读到了计划，不是「读不到」。
+  // 环内说明因此报颗数，并说清它来自智能排程，而不是只报模式名。
+  expect(texts.some((text) => text.includes("智能安排"))).toBe(true);
+  expect(texts.some((text) => text.includes("共 4 颗"))).toBe(true);
+  expect(texts.some((text) => text.includes("时间不足"))).toBe(false);
 });

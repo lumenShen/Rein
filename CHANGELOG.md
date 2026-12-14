@@ -4,6 +4,21 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-14
+
+### 新增
+
+- **离线优先：全功能本地完整可用，服务端同步变为可选附加能力**
+  - **本机训练引擎**（`src/host/local/training.ts`）：本地实现 39 肌群 / 10 大肌群热力图（MEV/MAV/MRV）、Epley/Brzycki e1RM 重量建议、同肌群器械迁移与单次训练三重得分。
+  - **本机 AI 助手**（`src/host/local/ai.ts`）：支持本机持久化会话/消息/记忆/自动放行、模型服务商 CRUD 与 LobeHub `model_list` 解析、直连本地 Ollama/vLLM 或 OpenAI 兼容 API、6 项本地工具调用与审批卡、全文搜索与每日 `Reflect`，以及零配置离线助手。
+  - **本机插件管理与全量导出**（`src/host/local/host.ts`）：内置与自定义插件的开关、配置、能力授权、安装卸载与 Host API 鉴权全部持久化在 `rein.local.v1`；NDJSON 导出自动脱敏 API Key，零明文泄露。
+  - **写穿透容错与「仅本机使用」模式**（`src/host/resilient.ts`、`serverProfiles.ts`、`SettingsPage.tsx`）：在线读写镜像入本机，中途断网自动无缝回退并标脏；设置页提供「断开并仅本机使用」与「连接并同步 / 立即同步」。
+- **应用内版本更新监听与弹窗提醒**（`src/lib/appVersion.ts`、`src/lib/appUpdate.ts`、`src/components/UpdateDialog.tsx`）
+  - 启动检查 + 30 分钟后台轮询 + 窗口回到前台按冷却自动监听 GitHub Releases 最新正式版，并按平台（Windows 安装包 / Android APK / 发布页）匹配下载链接。
+  - 实现「同一新版本最多允许忽略 1 次」持久化策略（`rein.update.state.v1`）：首次弹出提供「忽略本次更新（剩 1 次）」，再次提醒时隐藏忽略/关闭入口并禁止蒙层与 `Esc` 绕过；离线时自动检查保持静默不打扰；设置页新增「版本与更新」卡片支持手动检查。
+  - `scripts/release-version.mjs` 纳入 `src/lib/appVersion.ts` 同步校验与一键升版。
+- **系统预设训练课程**（`src/data/coursePresets.ts`）：内置推日 / 肩臂日 / 拉日 / 肩日 / 腿日只读预设，可直接整份开练或复制为个人课程。
+
 ### 变更（行为）
 
 - **动作演示动画默认启用**：`apps/nsh-shell/src/data/exerciseMedia.ts` 新增「本地已同步资产」这一层
@@ -13,6 +28,11 @@
   读不到再退回远程 raw + NSH 图片磁盘缓存；打包后文件不随包发出，探针失败自动回退，行为不变。
 - 探测顺序因此变成「包内清单 → 本地同步资产 → 远程」；`exerciseMediaSource` 多一个 `"local"`，
   占位处的「重试」会重跑同一套顺序。`tests/exercise-media.test.mjs` 补三条本地层用例。
+
+### 修复
+
+- 修复本机番茄钟缩短末颗误标「中止」与兜底排程显示「0 分钟排 4 颗」的问题，与 Rust 领域层对齐。
+- 修复启动已处于本机模式时后台探测失败触发多余全量重绘、打断移动端底栏手势的问题。
 
 ## [0.1.0] - 2026-12-13
 

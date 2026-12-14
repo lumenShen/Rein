@@ -39,6 +39,14 @@ export interface CourseSetTemplate {
   readonly weightKg: number | null;
   readonly reps: number | null;
   readonly warmup: boolean;
+  /**
+   * 这组做完后的休息秒数；null = 跟着默认值（`DEFAULT_REST_SECONDS`）。
+   *
+   * 为什么不按动作存：v2 的课程是「每个动作一个休息」，但 v3 的会话是**按组**走
+   * （`SessionSet.restSec`），同一动作的后几组常比第一组歇得久。按组存才能原样
+   * 带进训练；写成 null 的老课程行为完全不变。
+   */
+  readonly restSec: number | null;
 }
 
 export interface CourseExerciseTemplate {
@@ -97,7 +105,7 @@ export function courseStats(course: TrainingCourse): CourseStats {
   for (const exercise of course.exercises) {
     for (const set of exercise.sets) {
       setCount += 1;
-      seconds += (set.reps ?? FALLBACK_REPS) * DEFAULT_REP_SECONDS + DEFAULT_REST_SECONDS;
+      seconds += (set.reps ?? FALLBACK_REPS) * DEFAULT_REP_SECONDS + (set.restSec ?? DEFAULT_REST_SECONDS);
     }
   }
   return {
@@ -173,6 +181,7 @@ function templateSets(sets: RecordExerciseLike["sets"]): CourseSetTemplate[] {
     weightKg: set.weight_kg ?? null,
     reps: set.reps ?? null,
     warmup: set.warmup === true,
+    restSec: null,
   }));
 }
 
@@ -219,6 +228,7 @@ export function courseExercisesOf(
       weightKg: set.plannedWeightKg ?? set.weightKg,
       reps: set.reps,
       warmup: set.kind === "warmup",
+      restSec: set.restSec,
     })),
   }));
 }
@@ -269,7 +279,7 @@ export function sessionOfCourse(
                 weightKg: set.weightKg,
                 plannedWeightKg: set.weightKg,
                 reps: set.reps,
-                restSec: DEFAULT_REST_SECONDS,
+                restSec: set.restSec ?? DEFAULT_REST_SECONDS,
               }),
             ),
     };

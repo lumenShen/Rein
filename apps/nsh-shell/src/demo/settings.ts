@@ -140,13 +140,20 @@ export function demoSettingsProps(state: DemoState, host: SettingsHostFacts): Se
       title: "隐私说明",
       note: "数据在哪、谁能看、怎么拿走、怎么删",
       rows: [
-        { key: "存储位置", value: "你连接的 Rein 服务端（SQLite 持久化或内存后端）" },
-        { key: "传输安全", value: "本机开发直连 HTTP；公网自托管应置于 HTTPS 反向代理之后" },
+        {
+          key: "存储位置",
+          value: host.localMode
+            ? "本机持久化存储（rein.local.v1），连接服务器后按需同步"
+            : "本机持久化存储 + 你连接的 Rein 服务端（SQLite 持久化或内存后端）",
+        },
+        { key: "传输安全", value: "本机模式不产生业务网络流量；公网自托管应置于 HTTPS 反向代理之后" },
         { key: "第三方", value: "仅在你主动配置外部 AI 模型服务商时向对应接口发请求" },
-        { key: "取回数据", value: "数据与安全 → 导出数据（NDJSON）" },
+        { key: "取回数据", value: "数据与安全 → 导出数据（NDJSON，不含明文 API Key）" },
         { key: "删除数据", value: "数据与安全 → 删除账号数据（不可逆）" },
       ],
-      footnote: "壳不缓存业务数据：日程、消息、游标每次从当前连接的宿主读取。",
+      footnote: host.localMode
+        ? "当前为本机模式：日程、专注、训练、AI 对话与插件配置全部落在本机，离线也能完整使用。"
+        : "所有核心数据均优先落在本机副本中，连接服务器作为可选的跨设备同步能力。",
     },
     {
       kind: "actions",

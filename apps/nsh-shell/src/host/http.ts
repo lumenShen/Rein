@@ -1011,11 +1011,16 @@ export class HttpHostApi {
       }[];
     };
   }> {
-    const response = await fetch(`${this.baseUrl}/v1/training/advice`, {
-      method: "POST",
-      headers: { ...this.headers, "content-type": "application/json" },
-      body: JSON.stringify(input),
-    });
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}/v1/training/advice`, {
+        method: "POST",
+        headers: { ...this.headers, "content-type": "application/json" },
+        body: JSON.stringify(input),
+      });
+    } catch (cause) {
+      throw new HostApiError("NETWORK", 0, `无法连接 ${this.baseUrl}：${String(cause)}`);
+    }
     if (!response.ok) {
       throw new HostApiError("ADVICE_FAILED", response.status, await response.text());
     }

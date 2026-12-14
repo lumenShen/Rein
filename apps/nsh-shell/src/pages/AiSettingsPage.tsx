@@ -391,10 +391,10 @@ function ProvidersTab(props: {
           else={
             <View class="flex-col" style={{ gap: 4 }}>
               <Text style={{ color: c().label2, fontSize: 13 }}>
-                还没有配置模型服务商（当前退回回显模式 EchoModel）。
+                还没有配置模型服务商（当前使用本机离线助手处理日程、专注与笔记指令）。
               </Text>
               <Text style={{ color: c().label3, fontSize: 11 }}>
-                点击右上角「添加服务商」，填入 OpenAI 兼容的 API 地址（到 /v1）、密钥和模型列表即可立即生效，无需重启服务。
+                点击右上角「添加服务商」，填入本地 Ollama / vLLM 或任意 OpenAI 兼容 API（到 /v1）即可在本机直接使用大模型，无需连接 Rein 服务器。
               </Text>
             </View>
           }

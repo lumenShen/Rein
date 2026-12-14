@@ -293,6 +293,8 @@ function ToolbarSearch(props: {
 }
 
 function pillColors(c: Palette, state: string): { bg: string; fg: string; dot: string } {
+  // 本机模式是**正常状态**：用中性色，不用警示色（那里没有故障，只是还没连服务器）。
+  if (state === "local") return { bg: c.fill3, fg: c.label2, dot: c.label3 };
   if (state === "offline") return { bg: c.warningSoft, fg: c.warning, dot: c.warning };
   if (state === "syncing") return { bg: c.accentSoft, fg: c.accent, dot: c.accent };
   return { bg: c.fill3, fg: c.label2, dot: c.success };

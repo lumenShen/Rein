@@ -7,6 +7,7 @@
 //   - `crates/model-openai/Cargo.toml`（若显式声明了 version）
 //   - `apps/nsh-shell/nsh.json` (`version`)
 //   - `apps/nsh-shell/package.json` (`version`)
+//   - `apps/nsh-shell/src/lib/appVersion.ts` (`APP_VERSION`)
 //
 // 用法：
 //   node scripts/release-version.mjs --check               # 校验各处版本号一致且合法
@@ -25,6 +26,7 @@ const FILES = {
   modelOpenAiCargo: join(ROOT, "crates", "model-openai", "Cargo.toml"),
   nshJson: join(ROOT, "apps", "nsh-shell", "nsh.json"),
   nshPkgJson: join(ROOT, "apps", "nsh-shell", "package.json"),
+  appVersionTs: join(ROOT, "apps", "nsh-shell", "src", "lib", "appVersion.ts"),
 };
 
 const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/;
@@ -146,6 +148,12 @@ function readWorkspaceVersions() {
     }
   }
 
+  if (existsSync(FILES.appVersionTs)) {
+    const tsText = readFileSync(FILES.appVersionTs, "utf8");
+    const m = /export\s+const\s+APP_VERSION\s*=\s*"([^"]+)"/.exec(tsText);
+    items.push({ label: "apps/nsh-shell/src/lib/appVersion.ts", version: m ? m[1] : null });
+  }
+
   return { rootVersion, items };
 }
 
@@ -206,8 +214,20 @@ function runBump(rawNext) {
   pkgObj.version = next;
   writeFileSync(FILES.nshPkgJson, JSON.stringify(pkgObj, null, 2).replace(/\n/g, pkgEol) + pkgEol, "utf8");
 
+  if (existsSync(FILES.appVersionTs)) {
+    const tsRaw = readFileSync(FILES.appVersionTs, "utf8");
+    const replacedTs = tsRaw.replace(
+      /export\s+const\s+APP_VERSION\s*=\s*"[^"]+"/,
+      `export const APP_VERSION = "${next}"`,
+    );
+    if (replacedTs === tsRaw && !tsRaw.includes(`APP_VERSION = "${next}"`)) {
+      fail("未在 apps/nsh-shell/src/lib/appVersion.ts 找到 APP_VERSION 声明");
+    }
+    writeFileSync(FILES.appVersionTs, replacedTs, "utf8");
+  }
+
   console.log(`已同步更新版本号 -> ${next}（nsh.json build: ${prevBuild} -> ${nshObj.build}）`);
-  console.log(`下一步：git add Cargo.toml crates/model-openai/Cargo.toml apps/nsh-shell/nsh.json apps/nsh-shell/package.json`);
+  console.log(`下一步：git add Cargo.toml crates/model-openai/Cargo.toml apps/nsh-shell/nsh.json apps/nsh-shell/package.json apps/nsh-shell/src/lib/appVersion.ts`);
   console.log(`        git commit -m "chore(release): v${next}" && git push origin main`);
 }
 

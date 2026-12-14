@@ -460,7 +460,7 @@ test("今日账：完整与中途停下分开算，不合成一个虚高总数",
   expect(today.interruptedMin).toBe(3);
 });
 
-test("没有读到计划时，番茄钟页不画计划条也不编数字", async () => {
+test("本机模式没有日程时，番茄钟页给 4 颗兜底而不编截止时刻", async () => {
   // 手机尺寸：桌面端把计划面板常驻在左二栏，"安排专注" 必然出现，这条要验的是**主内容**
   // 不画计划条也不编数字，所以放在手机形态下跑（那里抽屉是关着的）。
   const app = await open("../App.tsx", {
@@ -476,11 +476,14 @@ test("没有读到计划时，番茄钟页不画计划条也不编数字", async
   await app.wait(350);
 
   const texts = app.texts();
-  // 抽屉没开：既没有「安排专注」，也没有「预计 … 结束」。
+  // 抽屉没开：不显示「安排专注」，也不显示「预计结束」底栏。
   expect(texts.some((text) => text.includes("安排专注"))).toBe(false);
   expect(texts.some((text) => text.includes("预计") && text.includes("结束"))).toBe(false);
-  expect(texts.some((text) => text.includes("共 ") && text.includes("颗"))).toBe(false);
-  // 计划根本没读到（`plan` 为 null，不是「读到了但排不出来」）：整块不渲染，
-  // 连「时间不足」都不该出现——那是读到了、只是排不下时才说的话。
+  // 本机模式永远读得到计划（本机库就是权威）：没有可排的安排时给 4 颗兜底，
+  // 明说着「今天没有后续安排 · 4 颗兜底」，不编「收手」截止时刻，也不报「时间不足」。
+  expect(texts.some((text) => text.includes("智能安排"))).toBe(true);
+  expect(texts.some((text) => text.includes("共 4 颗"))).toBe(true);
+  expect(texts.some((text) => text.includes("今天没有后续安排 · 4 颗兜底"))).toBe(true);
+  expect(texts.some((text) => text.includes("收手"))).toBe(false);
   expect(texts.some((text) => text.includes("时间不足"))).toBe(false);
 });

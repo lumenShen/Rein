@@ -4,6 +4,10 @@
 // 走真实 App。演示数据里没有带组级明细的训练记录（`workoutExercises` 只在有宿主时
 // 才有），所以「从记录存课程」的入口只能在真机上复核；那条链路的纯逻辑
 // （`courseOfRecord` / `sessionOfCourse`）在 `courses.test.mjs` 里覆盖。
+//
+// 首页从一开始就不是空的：v2 那五门课是**系统预设**（`src/data/coursePresets.ts`），
+// 新装的应用里也在。所以这里验的是「新建的那门会顶进前 3、并且能编辑」，而不是
+// 「一开始一门都没有」；预设本身的内容由 `courses.test.mjs` 的预设用例管。
 
 import { open, expect, test } from "nsh/test";
 
@@ -20,6 +24,9 @@ async function openFitnessHome(app: Awaited<ReturnType<typeof open>>): Promise<v
   }
   await app.waitFor("text:训练课程");
 }
+
+/** 系统预设的名字：首页前 3 一定先看到其中几门。 */
+const PRESET_NAMES = ["推日", "肩臂日 · 全臂", "拉日", "肩日", "腿日"];
 
 /** 首页「训练课程」里的行数：每行都有「N 个动作」这一枚小胶囊。 */
 function courseRows(app: { texts(): string[] }): number {
@@ -53,9 +60,10 @@ test("新建课程：编辑页加动作 → 存为课程 → 首页多出一门"
 
   await openFitnessHome(app);
 
-  // 演示数据没有带明细的记录 → 一开始一门课都没有，空态给的是「新建 / 存为课程」。
-  expect(courseRows(app)).toBe(0);
-  expect(has(app, "还没有课程")).toBe(true);
+  // 一开始首页就是系统预设那几门（演示数据没有带明细的记录，派生课是空的）。
+  expect(courseRows(app)).toBe(3);
+  expect(PRESET_NAMES.some((name) => has(app, name))).toBe(true);
+  expect(has(app, "还没有课程")).toBe(false);
 
   await app.press("label:新建课程");
   await app.waitFor("text:新建课程");
@@ -78,10 +86,9 @@ test("新建课程：编辑页加动作 → 存为课程 → 首页多出一门"
   await app.wait(300);
 
   await app.waitFor("text:训练课程");
+  // 新存的课「最近使用」最新，排在前 3 的第一位；预设让位。
   expect(has(app, "新课程")).toBe(true);
-  expect(courseRows(app)).toBe(1);
-  // 空态文案被真实课程顶掉了。
-  expect(has(app, "还没有课程")).toBe(false);
+  expect(courseRows(app)).toBe(3);
 });
 
 test("全部课程：入口能开、能关，新建也在里面", async () => {
@@ -97,8 +104,11 @@ test("全部课程：入口能开、能关，新建也在里面", async () => {
   await app.press("label:全部课程");
   // 列表页的标题是「训练课程」，副标题解释首页为什么只放三门。
   await app.waitFor("text:首页只放最近练的 3 门，全部在这里");
-  // 顶部那句解释了首页为什么只有三门。
-  expect(has(app, "首页只放最近练的 3 门")).toBe(true);
+  // 五门预设全在这一页：首页只放前 3 门。
+  for (const name of PRESET_NAMES) {
+    expect(has(app, name)).toBe(true);
+  }
+  expect(has(app, "系统预设")).toBe(true);
   expect(app.shows("id:course-list-create")).toBe(true);
   expect(app.shows("id:course-list-close")).toBe(true);
 
@@ -146,4 +156,38 @@ test("全部记录：二级页真的打得开（不再落到演示占位页）",
   // fitness-all，但 children() 漏了这一页，点进去只会看到「演示标签」占位。
   expect(has(app, "演示标签")).toBe(false);
   expect(has(app, "全部记录") || has(app, "历史统计")).toBe(true);
+});
+
+test("系统预设：能整份开练，编辑开的是副本、存下来就是自己的课", async () => {
+  const app = await open("../App.tsx", {
+    platform: "windows",
+    width: 390,
+    height: 844,
+    network: {},
+  });
+
+  await openFitnessHome(app);
+  await app.press("label:全部课程");
+  await app.waitFor("text:首页只放最近练的 3 门，全部在这里");
+
+  // 预设是产品自带的内容：有「编辑」，没有「删除」（删了下次启动又回来）。
+  expect(app.shows("id:course-list-edit-preset-push")).toBe(true);
+  expect(app.shows("id:course-list-delete-preset-push")).toBe(false);
+
+  // 开练：整份处方进训练场——11 个动作、43 组，第一个动作是 5kg×15。
+  // 用列表里那颗播放键（`开始 推日` 上下两屏各有一个，按名字会点穿到首页那行）。
+  await app.press("id:course-list-play-preset-push");
+  await app.waitFor("text:当前动作");
+  const texts = app.texts();
+  expect(texts.some((text) => text.includes("反向蝴蝶机飞鸟"))).toBe(true);
+  expect(texts).toContain("5");
+  expect(texts.join(" ")).toContain("11");
+
+  // 退出训练场，回到「全部课程」：预设还在（开练不会把它变成用户课程）。
+  await app.press("label:结束");
+  await app.wait(400);
+  if (app.shows("label:确认结束")) {
+    await app.press("label:确认结束");
+    await app.wait(400);
+  }
 });

@@ -360,7 +360,9 @@ export function PluginsPage(props: PluginsPageProps) {
 
             {/* 自定义清单注册表单 */}
             <Text style={{ color: palette().label3, fontSize: 11, marginBottom: 6 }}>
-              自定义插件清单注册（服务端按 PluginManifest 规范校验）
+              {props.hostConnected
+                ? "自定义插件清单注册（服务端按 PluginManifest 规范校验）"
+                : "自定义插件清单注册（本机按 PluginManifest 规范校验并持久化）"}
             </Text>
             <View
               class="flex-col"
@@ -1172,7 +1174,9 @@ export function PluginsPage(props: PluginsPageProps) {
 
                 {/* Host API 实时探测区 */}
                 <Text style={{ color: palette().label3, fontSize: 11, marginBottom: 6 }}>
-                  Host API 实时鉴权探测（点击向服务端 GrantTable 发起一次真实鉴权）
+                  {props.hostConnected
+                    ? "Host API 实时鉴权探测（点击向服务端 GrantTable 发起一次真实鉴权）"
+                    : "Host API 实时鉴权探测（点击向本机权限表发起一次真实鉴权）"}
                 </Text>
                 <View class="flex-row" style={{ flexWrap: "wrap", gap: 6 }}>
                   <Each of={apis()} key={(api) => api.name}>
@@ -1293,7 +1297,7 @@ export function PluginsPage(props: PluginsPageProps) {
       <Text style={{ color: palette().label2, fontSize: 11, marginTop: 4, marginBottom: 8 }}>
         {props.hostConnected
           ? "插件状态、能力授权与配置均已实时同步到服务端并按账号隔离落盘。"
-          : "当前未连接服务端，插件管理运行在本地演示模式（重连宿主后自动加载服务端配置）。"}
+          : "当前为本机模式，插件开关、配置、授权与自定义安装均已持久化到本机存储；连接服务器时可作为附加同步能力。"}
       </Text>
     </View>
   );

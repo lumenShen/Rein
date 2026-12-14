@@ -89,8 +89,8 @@ function course(overrides = {}) {
         id: "0001",
         name: "杠铃卧推",
         sets: [
-          { weightKg: 40, reps: 12, warmup: true },
-          { weightKg: 60, reps: 8, warmup: false },
+          { weightKg: 40, reps: 12, warmup: true, restSec: null },
+          { weightKg: 60, reps: 8, warmup: false, restSec: null },
         ],
       },
     ],
@@ -113,7 +113,12 @@ test("历史记录 → 课程：动作名解析成库 id，空的组不进来", 
     parsed.exercises.map((exercise) => exercise.id),
     ["0001", "自建动作"],
   );
-  assert.deepEqual(parsed.exercises[0].sets[0], { weightKg: 40, reps: 12, warmup: true });
+  assert.deepEqual(parsed.exercises[0].sets[0], {
+    weightKg: 40,
+    reps: 12,
+    warmup: true,
+    restSec: null,
+  });
   assert.equal(parsed.lastUsedAt, null);
   assert.equal(parsed.updatedAt, NOW);
 });
@@ -331,4 +336,94 @@ test("本地存储：序列化 → 解析回来是同一份（含 null 与来源
 
 test("存储键带 v1：解析规则变了换键，旧值留着不读", () => {
   assert.equal(COURSE_STORE_KEY, "rein.courses.v1");
+});
+
+/* ───────── 系统预设（v2 那五门课） ───────── */
+
+const { COURSE_PRESETS } = await import("../src/data/coursePresets.ts");
+const { EXERCISE_LIBRARY } = await import("../src/data/exercises.ts");
+
+/** v2 «全部课程» 卡片上的五门，顺序也照抄。 */
+const PRESET_NAMES = ["推日", "肩臂日 · 全臂", "拉日", "肩日", "腿日"];
+
+test("系统预设：五门课，名字与顺序照 v2 的列表", () => {
+  assert.deepEqual(
+    COURSE_PRESETS.map((course) => course.name),
+    PRESET_NAMES,
+  );
+  // id 是产品的，不能和用户课程（course-N）或记录派生（record-…）撞。
+  for (const course of COURSE_PRESETS) {
+    assert.match(course.id, /^preset-[a-z]+$/);
+    assert.equal(course.lastUsedAt, null);
+    assert.equal(course.sourceItemId, null);
+  }
+});
+
+test("系统预设：每门都能开练（动作、组、次数都在）", () => {
+  for (const course of COURSE_PRESETS) {
+    assert.equal(courseUsable(course), true, `${course.name} 不能开练`);
+    const stats = courseStats(course);
+    assert.ok(stats.exerciseCount > 0, `${course.name} 没有动作`);
+    assert.ok(stats.minutes > 0, `${course.name} 估不出时长`);
+    for (const exercise of course.exercises) {
+      assert.ok(exercise.name.trim().length > 0, `${course.name} 有匿名动作`);
+      assert.ok(exercise.sets.length > 0, `${course.name} / ${exercise.name} 没有组`);
+      for (const set of exercise.sets) {
+        // 正式组必须写清次数；热身组是「—」（v2 不给热身的重量和次数）。
+        if (!set.warmup) {
+          assert.ok((set.reps ?? 0) > 0, `${course.name} / ${exercise.name} 正式组没有次数`);
+        }
+        assert.ok((set.restSec ?? 0) > 0, `${course.name} / ${exercise.name} 没有休息`);
+      }
+    }
+  }
+});
+
+test("系统预设：动作 id 要么对得上动作库，要么用原名当自建动作", () => {
+  const libraryIds = new Set(EXERCISE_LIBRARY.map((entry) => entry.id));
+  const libraryNames = new Set(EXERCISE_LIBRARY.map((entry) => entry.name));
+  for (const course of COURSE_PRESETS) {
+    for (const exercise of course.exercises) {
+      const resolved = libraryIds.has(exercise.id) || libraryNames.has(exercise.name);
+      const fallback = exercise.id === exercise.name;
+      assert.ok(
+        resolved || fallback,
+        `${course.name} / ${exercise.name}：id ${exercise.id} 既不在动作库，也不是原名作自建动作`,
+      );
+    }
+  }
+});
+
+test("系统预设：没有重复动作（同一个动作在一门课里只该出现一次）", () => {
+  for (const course of COURSE_PRESETS) {
+    const ids = course.exercises.map((exercise) => exercise.id);
+    assert.equal(new Set(ids).size, ids.length, `${course.name} 有重复动作`);
+  }
+});
+
+test("系统预设：转成训练清单后，休息与热身组原样带过去", () => {
+  const push = COURSE_PRESETS.find((course) => course.name === "推日");
+  const exercises = sessionOfCourse(push, () => null);
+  // 第 4 个动作是杠铃卧推：2 组热身 + 4 组 55kg×8，休息 150s。
+  const bench = exercises[3];
+  assert.equal(bench.name, "杠铃卧推");
+  assert.equal(bench.sets.length, 6);
+  assert.deepEqual(
+    bench.sets.map((set) => set.kind),
+    ["warmup", "warmup", "work", "work", "work", "work"],
+  );
+  assert.equal(bench.sets[5].weightKg, 55);
+  assert.equal(bench.sets[5].reps, 8);
+  assert.equal(bench.sets[5].restSec, 150);
+  // 自重动作的重量是 null，不是 0。
+  const dip = exercises.find((exercise) => exercise.name === "双杠臂屈伸");
+  assert.equal(dip.sets.every((set) => set.weightKg === null), true);
+});
+
+test("系统预设：落库再解析回来是同一份（以后「另存为我的课程」靠它）", () => {
+  const round = new Map(parseCourses(serializeCourses(COURSE_PRESETS)).map((c) => [c.id, c]));
+  assert.equal(round.size, COURSE_PRESETS.length);
+  for (const course of COURSE_PRESETS) {
+    assert.deepEqual(round.get(course.id), course);
+  }
 });

@@ -39,16 +39,20 @@ test("抽屉给出四种排法，默认是智能", async () => {
   expect(texts.some((text) => text.includes("排到下一个待办之前"))).toBe(true);
 });
 
-test("宿主不可达时明说读不到，底栏写「时间不足」", async () => {
+test("本机模式读不到日程时给 4 颗兜底，不编截止时刻", async () => {
   const app = await openSheet();
   const texts = app.texts();
-  expect(texts.some((text) => text.includes("读不到计划：宿主未连接"))).toBe(true);
-  // 底栏：不编颗数、不编结束时刻。
-  expect(texts).toContain("时间不足");
-  expect(texts).toContain("至少留 10 分钟");
-  expect(texts.some((text) => text.includes("预计结束"))).toBe(true);
-  // 任何「共 N 颗」都不该出现。
-  expect(texts.some((text) => text.includes("共 ") && text.includes("颗"))).toBe(false);
+  // 本机模式永远有一个权威日程源（本机库），所以不存在「读不到计划」：
+  // 没有可排的安排时给 4 颗兜底，而不是把用户晾在「时间不足」上。
+  expect(texts.some((text) => text.includes("读不到计划"))).toBe(false);
+  expect(texts.some((text) => text.includes("时间不足"))).toBe(false);
+  expect(texts.some((text) => text.includes("至少留 10 分钟"))).toBe(false);
+  // 抽屉与主内容一致展示「4 颗兜底」与实际可用总时长（不再是 0 分钟），底栏展示预计结束时间。
+  expect(texts.some((text) => text.includes("今天没有后续安排 · 4 颗兜底"))).toBe(true);
+  expect(texts.some((text) => text.includes("共 4 颗"))).toBe(true);
+  expect(texts.some((text) => text.includes("0 分钟排"))).toBe(false);
+  expect(texts.some((text) => text.includes("115 分钟排 4 颗"))).toBe(true);
+  expect(texts).toContain("预计结束");
 });
 
 test("时长就在抽屉里调：专注 5..120、休息 5..30", async () => {

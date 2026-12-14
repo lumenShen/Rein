@@ -34,7 +34,12 @@ export interface RailAccountView {
 }
 
 export interface SyncView {
-  readonly state: "online" | "syncing" | "offline";
+  /**
+   * `local` = 本机模式：数据在本机可用，只是还没和服务器对上。
+   * 它既不是「在线」（没有服务器）也不是「离线」（功能没坏），所以单独一档——
+   * 用 offline 的警示色会让用户以为出错了。
+   */
+  readonly state: "online" | "syncing" | "offline" | "local";
   readonly label: string;
 }
 

@@ -14,10 +14,12 @@ export interface CourseListRowView {
   readonly name: string;
   /** `5 个动作 · 18 组 · 约 42 分钟` */
   readonly meta: string;
-  /** `今天练过` / `还没练过` / `来自记录` */
+  /** `今天练过` / `还没练过` / `来自记录` / `系统预设` */
   readonly hint: string;
-  /** 用户自己存的（可编辑 / 可删）；从历史派生的那条只读 */
+  /** 能打开编辑页（预设打开的是副本）；从历史派生的那条连入口都不给 */
   readonly editable: boolean;
+  /** 能删。预设是产品自带的内容，删不掉——想改就另存一份自己的课 */
+  readonly deletable: boolean;
   readonly playable: boolean;
 }
 
@@ -65,7 +67,7 @@ export function CourseListPage(props: { readonly view: () => CourseListView }) {
           <Text style={{ color: c().accent, fontSize: 12 }}>编辑</Text>
         </View>
       ) : null}
-      {item.editable ? (
+      {item.deletable ? (
         <View
           role="button"
           testID={`course-list-delete-${item.id}`}

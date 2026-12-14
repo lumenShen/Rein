@@ -111,6 +111,16 @@ export function demoNavGroups(
 
 export function demoAccount(facts: AccountFacts): RailAccountView {
   const account = facts.accountId;
+  // 本机模式：身份是本机设备，不是账号。写成「未连接宿主」会让用户以为丢了登录态。
+  if (facts.localMode === true) {
+    return {
+      avatarLabel: "本",
+      nameLabel: "本机用户",
+      subLabel: "本机模式 · 数据保存在这台设备",
+      connected: false,
+      serverLabel: "本机模式",
+    };
+  }
   if (account === null) {
     return {
       avatarLabel: "?",
@@ -136,7 +146,15 @@ export function demoAccount(facts: AccountFacts): RailAccountView {
   };
 }
 
-export function demoSync(connected: boolean): SyncView {
+export function demoSync(
+  connected: boolean,
+  local = false,
+  pending: string | null = null,
+): SyncView {
+  // 三档：已连接 / 本机模式 / 未连接宿主（理由见 `SyncView.state` 的注释）。
+  if (!connected && local) {
+    return { state: "local", label: pending === null ? "本机模式" : "本机 · 待同步" };
+  }
   return connected
     ? { state: "online", label: "已连接" }
     : { state: "offline", label: "未连接宿主" };

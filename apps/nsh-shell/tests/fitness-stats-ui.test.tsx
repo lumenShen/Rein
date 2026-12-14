@@ -5,6 +5,8 @@
 
 import { open, expect, test } from "nsh/test";
 
+import { seedStorage, todayAt, workoutItem } from "./local-seed";
+
 test("窄屏：从运动主页进历史统计，日 / 周 / 月 / 年 / 总五个视角都能切", async () => {
   // `network: {}`：不连本机宿主，用演示数据，结果与本机是否开着 rein-server 无关。
   const app = await open("../App.tsx", {
@@ -58,6 +60,9 @@ test("窄屏：统计页的搜索键进历史清单，关掉搜索回到统计",
     width: 390,
     height: 844,
     network: {},
+    storage: seedStorage([
+      workoutItem({ title: "长跑 · 6.20 km", startAt: todayAt(7), endAt: todayAt(8) }),
+    ]),
   });
 
   await app.press("运动");
@@ -86,6 +91,9 @@ test("宽屏：统计页内联周期切换与左栏历史列表", async () => {
     width: 1280,
     height: 820,
     network: {},
+    storage: seedStorage([
+      workoutItem({ title: "运动：下肢训练", startAt: todayAt(9), endAt: todayAt(10) }),
+    ]),
   });
 
   await app.press("运动");
@@ -93,9 +101,9 @@ test("宽屏：统计页内联周期切换与左栏历史列表", async () => {
   await app.press("label:历史统计");
   await app.waitFor("text:训练场次");
 
-  // 左二栏是全部训练（按时间倒序），不是另一份「本周」摘要。
+  // 内容区的训练记录列表：真实数据只有一条，标题就是日程条目的标题。
   const texts = app.texts();
-  expect(texts).toContain("按时间倒序");
+  expect(texts).toContain("训练记录");
   expect(texts).toContain("运动：下肢训练");
 
   // 宽屏没有底部悬浮行：切换条在页面顶部。

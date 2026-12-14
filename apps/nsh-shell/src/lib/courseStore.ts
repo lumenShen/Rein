@@ -38,6 +38,7 @@ function parseSet(raw: unknown): CourseSetTemplate | null {
     weightKg: num(set.weightKg),
     reps: num(set.reps),
     warmup: bool(set.warmup),
+    restSec: num(set.restSec),
   };
 }
 
@@ -122,6 +123,7 @@ export function serializeCourses(courses: readonly TrainingCourse[]): string {
           weightKg: set.weightKg,
           reps: set.reps,
           warmup: set.warmup,
+          restSec: set.restSec,
         })),
       })),
       lastUsedAt: course.lastUsedAt,

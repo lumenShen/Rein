@@ -170,6 +170,8 @@ export interface SettingsHostFacts {
   readonly deviceId?: string | null;
   /** 宿主是否已经成功连上：没连上时不能说「已登录」。 */
   readonly connected: boolean;
+  /** 是否处于本机模式（离线完整可用）。 */
+  readonly localMode?: boolean;
   /** `GET /v1/devices` 的结果；null = 还没读到。 */
   readonly devices: readonly DeviceDto[] | null;
   /** 设备列表读取失败：界面显示「无法读取」，不能退化成「暂无设备」。 */
@@ -337,4 +339,6 @@ export interface AccountFacts {
   readonly devicesError: boolean;
   /** 当前连接的服务器名称（用于侧栏账号卡展示）。 */
   readonly serverName?: string;
+  /** 是否本机模式（没有服务器）：账号卡要说「本机」，不能说「未连接宿主」当作故障。 */
+  readonly localMode?: boolean;
 }

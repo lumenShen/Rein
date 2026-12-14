@@ -22,6 +22,11 @@ interface Memory {
 
 function host(memories: Memory[]): Record<string, (request: StubRequest) => StubResponse> {
   return {
+    // 连上服务器 = 能读出日程。缺了这个桩，壳会判定「服务器不可达」并回落到本机模式，
+    // 而本机模式没有服务商配置接口（那条链是服务端职责）——这组用例要验的正是服务端那条链。
+    [`GET ${BASE}/v1/agenda`]: () => ({
+      body: { items: [], cursor: 0, has_more: false },
+    }),
     [`GET ${BASE}/v1/conversations`]: () => ({
       body: {
         conversations: [

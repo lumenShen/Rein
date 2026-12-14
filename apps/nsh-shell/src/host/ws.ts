@@ -21,6 +21,7 @@
 // 轮询路径（降级用）同理——它只限制"多久算死"，不限制"多久算完"。
 
 import type { HostApiConfig } from "./http";
+import { APP_VERSION } from "../lib/appVersion";
 
 /** Run 流的终态。与服务端 `derive_run_status` 的取值一致。 */
 export type RunStreamStatus = "completed" | "interrupted";
@@ -278,7 +279,7 @@ export function subscribeRun(
       send({
         type: "hello",
         device_id: config.deviceId ?? "dev_local_shell",
-        client_version: "0.1.0",
+        client_version: APP_VERSION,
         protocol_version: 1,
         requested_account_id: config.accountId ?? "",
         known_capability_version: 0,
