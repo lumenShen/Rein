@@ -12,6 +12,7 @@ import { FocusImmersive } from "./src/components/FocusImmersive";
 import { FocusPlanSheet } from "./src/components/FocusPlanSheet";
 import type { FocusPlanMode } from "./src/components/FocusPlanSheet";
 import { UpdateDialog } from "./src/components/UpdateDialog";
+import { ToastOverlay, toastDurationMs, type ToastMessage, type ToastTone } from "./src/components/Toast";
 import { createUpdateWatcher, type UpdateWatcherSnapshot } from "./src/lib/appUpdate";
 import {
   ensureNotificationPermission,
@@ -22,6 +23,7 @@ import type { ShellActions } from "./src/app";
 import { RoutesView } from "./src/routes";
 import { PeriodSwitch } from "./src/pages/agenda/PeriodSwitch";
 import { FITNESS_STATS_SCALES } from "./src/pages/FitnessStats";
+import { FitnessSidebarSummary } from "./src/pages/FitnessHome";
 import { DemoPlaceholderPage } from "./src/pages/DemoPlaceholder";
 import { HomePlaceholder } from "./src/pages/HomePlaceholder";
 import { PluginSurfacePage } from "./src/pages/PluginSurfacePage";
@@ -54,7 +56,7 @@ import {
 import * as demo from "./src/demo";
 import { SOURCE_LABEL } from "./src/theme";
 import { parseDateKey } from "./src/agenda/model";
-import { statusBarSlot, WINDOW_TITLE_HEIGHT } from "./src/lib/systemBars";
+import { homeBarSlot, keyboardLift, statusBarSlot, WINDOW_TITLE_HEIGHT } from "./src/lib/systemBars";
 import {
   annotationsEditable,
   businessEditable,
@@ -105,7 +107,7 @@ import { RunPage } from "./src/pages/RunPage";
 import type { RunPhase } from "./src/pages/RunPage";
 import { RunDetail } from "./src/pages/RunDetail";
 import { RunMapLibre, resetRunMap } from "./src/components/run/RunMapLibre";
-import type { RunMapApi } from "./src/components/run/RunMapLibre";
+import type { RunMapApi, RunMapLocation } from "./src/components/run/RunMapLibre";
 import {
   formatKm,
   formatRunTime,
@@ -230,22 +232,27 @@ import {
   createAcademicAdapter,
   emptyTimetableDocument,
   examCountdown,
+  hideTimetableProjection,
   logoutTimetableAccount,
   mergeSyncedTimetable,
   parseTimetableDocument,
   projectTimetableToAgenda,
   removeTimetableCourse,
   removeTimetableExam,
+  restoreHiddenTimetableProjections,
   serializeTimetableDocument,
   syncAcademicSystem,
+  updateTimetableSettings,
   upsertManualCourse,
   upsertManualExam,
   type ManualCourseDraft,
   type ManualExamDraft,
   type TimetableDocument,
+  type TimetableSettings,
 } from "./src/lib/timetable";
 import type { TimetableNotice } from "./src/pages/TimetablePage";
 import type { TimetableTab } from "./src/pages/timetable/palette";
+import { TimetableBottomBar } from "./src/pages/timetable/TimetableBottomBar";
 import { TimetableListPane } from "./src/pages/timetable/TimetableListPane";
 import {
   TimetableDetailSheet,
@@ -471,6 +478,8 @@ const TARGET_BY_NAME = new Map<string, string>();
   const runPace = signal<number | null>(null);
   const runAutoPaused = signal(false);
   const runPoints = signal<readonly RunPoint[]>([]);
+  const runCurrentLocation = signal<RunMapLocation | null>(null);
+  const runLocating = signal(false);
   const runGpsText = signal("定位中");
   const runGoal = signal<RunGoalConfig>({ kind: "open" });
   const runAutoPause = signal(true);
@@ -532,6 +541,42 @@ const TARGET_BY_NAME = new Map<string, string>();
       console.warn("课程读取失败：", error);
     });
 
+  // ---- 全局底部悬浮胶囊提示框（Toast）：替代各页面主内容区的内联横幅与关闭 × ----
+  const appToast = signal<ToastMessage | null>(null);
+  let appToastSeq = 0;
+  let appToastTimer: ReturnType<typeof setTimeout> | null = null;
+  const dismissToast = () => {
+    if (appToastTimer !== null) {
+      clearTimeout(appToastTimer);
+      appToastTimer = null;
+    }
+    appToast.set(null);
+  };
+  const showToast = (text: string, tone: ToastTone = "info", durationMs?: number) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    appToastSeq += 1;
+    appToast.set({ id: appToastSeq, text: trimmed, tone });
+    if (appToastTimer !== null) clearTimeout(appToastTimer);
+    appToastTimer = setTimeout(() => {
+      appToast.set(null);
+      appToastTimer = null;
+    }, durationMs ?? toastDurationMs(trimmed, tone));
+  };
+  /** 兼容 `{ ok, text }` 通知写入接口：统一弹出底部胶囊提示，不在内容区堆横幅。 */
+  const createToastNotice = <T extends { readonly ok: boolean; readonly text: string }>() => ({
+    set: (value: T | null) => {
+      if (value === null) return;
+      showToast(value.text, value.ok ? "success" : "error");
+    },
+  });
+  const createTextToastNotice = (tone: ToastTone = "info") => ({
+    set: (value: string | null) => {
+      if (value === null) return;
+      showToast(value, tone);
+    },
+  });
+
   // ---- 高校课表与考试（抽象教务适配器 + 桂电 EAMS5 + 自动日程投影） ----
   const timetableDoc = signal<TimetableDocument>(emptyTimetableDocument());
   const timetableTab = signal<TimetableTab>("week");
@@ -540,9 +585,19 @@ const TARGET_BY_NAME = new Map<string, string>();
   const timetableShowNonCurrentWeek = signal<boolean>(false);
   const timetableSyncing = signal<boolean>(false);
   const timetableProgress = signal<string | null>(null);
-  const timetableNotice = signal<TimetableNotice | null>(null);
+  const timetableNotice = createToastNotice<TimetableNotice>();
   const timetableLoginOpen = signal<boolean>(false);
+  const timetableLoginInitialKind = signal<string | null>(null);
   const timetableLoginError = signal<string | null>(null);
+  const openTimetableLogin = (preferredSystemKind?: string) => {
+    timetableLoginInitialKind.set(
+      typeof preferredSystemKind === "string" && preferredSystemKind.length > 0
+        ? preferredSystemKind
+        : null,
+    );
+    timetableLoginError.set(null);
+    timetableLoginOpen.set(true);
+  };
   const timetableCaptchaDataUrl = signal<string | null>(null);
   const timetableSelectedCourseId = signal<string | null>(null);
   const timetableSelectedExamId = signal<string | null>(null);
@@ -555,6 +610,9 @@ const TARGET_BY_NAME = new Map<string, string>();
       timetableDoc.set(parsed);
       const sem = activeSemesterOf(parsed);
       timetableSelectedWeek.set(sem ? computeCurrentWeek(sem, new Date()).week : 1);
+      // 启动生命周期：先按本地文档重投影（状态按时间推进、被删的课次不复活），
+      // 需要的话再后台同步一次教务。见 `bootstrapTimetable`。
+      void bootstrapTimetable(parsed);
     })
     .catch((error: unknown) => {
       console.warn("课表读取失败：", error);
@@ -569,7 +627,7 @@ const TARGET_BY_NAME = new Map<string, string>();
   const managedPlugins = signal<readonly ManagedPlugin[]>(defaultManagedPlugins());
   const pluginConfigPath = signal<string | undefined>(undefined);
   const pluginBusy = signal(false);
-  const pluginNotice = signal<PluginNotice | null>(null);
+  const pluginNotice = createToastNotice<PluginNotice>();
   const pluginInstallOpen = signal(false);
   const pluginHostApiLog = signal<string>("");
   // 初始就是空数组，而不是 `null`。
@@ -646,8 +704,8 @@ const TARGET_BY_NAME = new Map<string, string>();
    * 每秒的检查会反复看到「读数为 0」，没有这个标记就会连发多条 `skip`，把一整个计划跑完。
    */
   const autoAdvancedFor = signal<number | null>(null);
-  /** 通知没送达时的界面兜底文案（`null` = 没有提示）。 */
-  const focusNotice = signal<string | null>(null);
+  /** 通知没送达时的界面兜底文案：走全局底部胶囊提示。 */
+  const focusNotice = createTextToastNotice("info");
   /** 沉浸层：0 = 关闭，1 = 专注层，2 = 完全沉浸。 */
   const immersiveLevel = signal<0 | 1 | 2>(0);
   /** 🔒 强制模式：开启后专注中离开窗口会结束本段（默认关，破坏性动作不默认开）。 */
@@ -677,9 +735,9 @@ const TARGET_BY_NAME = new Map<string, string>();
   const aiMemoriesError = signal<string | null>(null);
   const aiMemoryOpen = signal(false);
   const aiMemoryBusy = signal(false);
-  const aiMemoryNotice = signal<string | null>(null);
-  const aiMemorySettingsNotice = signal<{ ok: boolean; text: string } | null>(null);
-  const aiModelNotice = signal<{ ok: boolean; text: string } | null>(null);
+  const aiMemoryNotice = createTextToastNotice("info");
+  const aiMemorySettingsNotice = createToastNotice<{ ok: boolean; text: string }>();
+  const aiModelNotice = createToastNotice<{ ok: boolean; text: string }>();
   // AI 控制中心分区、每日 Reflect、账号级自动放行。
   const aiSettingsTab = signal<AiSettingsTab>("providers");
   const aiReflectBusy = signal(false);
@@ -688,7 +746,7 @@ const TARGET_BY_NAME = new Map<string, string>();
   const aiStanding = signal<StandingApprovalsResponse | null>(null);
   const aiStandingError = signal<string | null>(null);
   const aiStandingBusy = signal(false);
-  const aiStandingNotice = signal<{ ok: boolean; text: string } | null>(null);
+  const aiStandingNotice = createToastNotice<{ ok: boolean; text: string }>();
   /** 上次查询的序号：用来丢弃"后发先至"的旧响应。 */
   let histQuerySeq = 0;
   // 设置页的真实数据：设备列表与三条流的游标。
@@ -699,16 +757,16 @@ const TARGET_BY_NAME = new Map<string, string>();
   const settingsSync = signal<SettingsSyncFacts | null>(null);
   const settingsSyncError = signal(false);
   const settingsSyncing = signal(false);
-  const settingsDeviceNotice = signal<SettingsNotice | null>(null);
+  const settingsDeviceNotice = createToastNotice<SettingsNotice>();
   const settingsRevokingDeviceId = signal<string | null>(null);
-  const settingsDataNotice = signal<SettingsNotice | null>(null);
+  const settingsDataNotice = createToastNotice<SettingsNotice>();
 
   // 服务器配置列表与实时探测状态（持久化在 Storage，支持热切换本机服或个人自托管服务器）。
   const serverProfiles = signal<ServerProfilesState>(defaultServerProfilesState());
   const serverProbe = signal<ServerProbeResult | null>(null);
   const serverProbing = signal(false);
   const serverSwitching = signal(false);
-  const serverNotice = signal<SettingsNotice | null>(null);
+  const serverNotice = createToastNotice<SettingsNotice>();
 
   const persistServerProfiles = (next: ServerProfilesState) => {
     serverProfiles.set(next);
@@ -1340,6 +1398,11 @@ const TARGET_BY_NAME = new Map<string, string>();
               page === "nutrition" ||
               page === "timer" ||
               page === "timetable" ||
+              // AI 控制中心与 AI 会话一样是整页（分区页签自带内容），没有清单可看：
+              // 落到列表屏只会得到一块「页面「ai-settings」还没有列表投影」的空白。
+              page === "ai-settings" ||
+              // 课表设置同理：它是一整页表单，没有清单屏。
+              page === "timetable-settings" ||
               page.startsWith("plugin:")))
             ? "content"
             : "list",
@@ -1725,6 +1788,10 @@ const TARGET_BY_NAME = new Map<string, string>();
     const page = state().page;
     if (page === "ai-settings") {
       navigate("ai");
+      return;
+    }
+    if (page === "timetable-settings") {
+      navigate("timetable");
       return;
     }
     const previous = router.entries[router.index - 1];
@@ -2132,13 +2199,8 @@ const TARGET_BY_NAME = new Map<string, string>();
   /** 面板里最近一次写入失败的原因；下一次操作开始时清空。 */
   const agendaSheetError = signal<string | null>(null);
   /** 顶部的结果提示（保存 / 删除成功）。 */
-  const agendaNotice = signal<string | null>(null);
-  let agendaNoticeTimer: ReturnType<typeof setTimeout> | null = null;
-
   const showAgendaNotice = (text: string) => {
-    agendaNotice.set(text);
-    if (agendaNoticeTimer !== null) clearTimeout(agendaNoticeTimer);
-    agendaNoticeTimer = setTimeout(() => agendaNotice.set(null), 2400);
+    showToast(text, "info");
   };
 
   /** 某天的某个分钟 → 本地时刻的毫秒时间戳。按日历推算，跨夏令时的那一天也不会偏一小时。 */
@@ -2405,6 +2467,16 @@ const TARGET_BY_NAME = new Map<string, string>();
     }
     try {
       await api.deleteAgendaItem(itemId);
+      // 生命周期：课表投影是幂等的，删掉之后下一次同步会原样写回。用户在日程里
+      // 明确删掉的那一节课要记下来（`hiddenProjections`），否则「删了又回来」
+      // 会一直重复到学期结束。设置页里有「恢复」入口。
+      const entityId = row.entityId ?? "";
+      if (
+        entityId.startsWith("timetable:course:") ||
+        entityId.startsWith("timetable:exam:")
+      ) {
+        await persistTimetableDoc(hideTimetableProjection(timetableDoc(), entityId));
+      }
       setAgendaRows(await fetchAllAgendaRows(api));
       // 删掉一条安排会改变「接下来做什么」，计划条必须跟着重排。
       void refreshFocusPlanQuietly(api);
@@ -3114,12 +3186,70 @@ const TARGET_BY_NAME = new Map<string, string>();
     runPace.set(null);
     runAutoPaused.set(false);
     runPoints.set([]);
+    runCurrentLocation.set(null);
+    runLocating.set(false);
     runSummary.set(null);
     runError.set(null);
     runSaving.set(false);
     runManualKm.set("");
     runDemo.set(false);
     runGpsText.set("定位中");
+  };
+
+  const locateCurrentPosition = async (userTriggered: boolean) => {
+    if (runLocating()) return;
+    runLocating.set(true);
+    if (userTriggered) {
+      showToast("正在获取当前位置…", "info", 2200);
+    }
+    try {
+      const bridge = runBridge();
+      if (bridge?.locate !== undefined) {
+        const res = await bridge.locate();
+        if (!runMounted()) return;
+        if (res.fix !== null) {
+          const next: RunMapLocation = {
+            lat: res.fix.lat,
+            lon: res.fix.lon,
+            accM: res.fix.accM,
+          };
+          runCurrentLocation.set(next);
+          if (runPhase() === "ready") {
+            const acc = res.fix.accM !== null ? ` ±${Math.round(res.fix.accM)}m` : "";
+            runGpsText.set(`已定位${acc}`);
+          }
+          runMapApi?.follow(next.lat, next.lon);
+          if (userTriggered) {
+            showToast("已定位到当前位置", "success", 2000);
+          }
+          return;
+        }
+        // 原生定位失败时尝试 WebView 浏览器定位兜底
+        if (runMapApi !== null) {
+          runMapApi.requestBrowserLocate();
+          if (userTriggered && res.error) {
+            showToast(res.error, "warning", 3600);
+          }
+          return;
+        }
+        if (userTriggered) {
+          showToast(res.error ?? "暂未获取到当前位置，请检查定位权限", "warning", 3600);
+        }
+        return;
+      }
+      // 无原生桥接时直接走 WebView 浏览器定位
+      if (runMapApi !== null) {
+        runMapApi.requestBrowserLocate();
+      } else if (userTriggered) {
+        showToast("当前环境暂不支持自动定位", "warning", 3000);
+      }
+    } catch (error) {
+      if (userTriggered) {
+        showToast(`定位失败：${String(error)}`, "error", 3600);
+      }
+    } finally {
+      runLocating.set(false);
+    }
   };
 
   const openRun = () => {
@@ -3132,6 +3262,8 @@ const TARGET_BY_NAME = new Map<string, string>();
       bridge === null ? "演示轨迹" : "GPS 就绪",
     );
     runMounted.set(true);
+    // 打开跑步页时自动获取一次当前位置，让地图居中到用户所在位置而不是停留在默认城市。
+    void locateCurrentPosition(false);
     // 若上次进程异常退出留下未完成跑步，自动恢复轨迹与状态并续跑。
     if (bridge?.recover !== undefined) {
       void bridge.recover().then(async (recovered) => {
@@ -3785,6 +3917,7 @@ const TARGET_BY_NAME = new Map<string, string>();
     storeCourses(upsertCourse(courses(), course));
     courseDraft.set(null);
     courseLibraryOpen.set(false);
+    showToast(`已保存课程「${course.name}」`, "success");
     // 从记录页存过来就回健身主页看一眼（刚存下的那门课在「训练课程」里）；
     // 本来就在主页时什么也不做——`navigate` 对「同一个页面」的处理是窄屏回退到
     // 列表屏，那样刚存完课程反而会把人踢出主页。
@@ -3794,7 +3927,9 @@ const TARGET_BY_NAME = new Map<string, string>();
   };
 
   const deleteCourse = (id: string) => {
+    const target = courses().find((item) => item.id === id);
     storeCourses(removeCourse(courses(), id));
+    showToast(target ? `已删除课程「${target.name}」` : "已删除课程", "success");
   };
 
   /** 记录 → 课程草稿：先打开编辑页，改名 / 改处方都来得及，再存。 */
@@ -4549,38 +4684,41 @@ const TARGET_BY_NAME = new Map<string, string>();
     />
   );
 
-  /** 结果提示：保存 / 删除成功后出现在顶部，2.4 秒后自己消失。 */
-  const agendaNoticeOverlay = () => {
-    const text = agendaNotice();
-    if (text === null) return null;
-    const c = palette();
+  /** 全局底部胶囊提示层：同步结果、保存删除反馈、专注提醒统一由这里悬浮弹出。 */
+  const appToastOverlay = () => {
+    const current = appToast();
+    if (current === null) return null;
+    const isNarrow = narrow();
+    const s = state();
+    const dockEnabled = demo.demoDock(s, managedPlugins()).enabled;
+    const showList = leftPane() !== "none" && s.page !== "ai";
+    const leftInset =
+      (s.railCollapsed ? METRICS.railCollapsedW : METRICS.railW) + (showList ? METRICS.listW : 0);
+    const hasBottomBar =
+      isNarrow &&
+      s.pane === "content" &&
+      !s.mobileSearchOpen &&
+      !s.moreOpen &&
+      !sessionMounted() &&
+      (s.page === "agenda" || s.page === "fitness-stats");
+    const kb = keyboardLift();
+    const bottomOffset = isNarrow
+      ? kb > 0
+        ? kb + 14
+        : METRICS.tabBarH +
+          homeBarSlot() +
+          (dockEnabled ? 66 : 14) +
+          (hasBottomBar ? METRICS.periodBarH + 8 : 0)
+      : (dockEnabled ? 84 : 28) + homeBarSlot();
+
     return (
-      <View
-        accessibilityLiveRegion="polite"
-        style={{
-          position: "absolute",
-          left: 0,
-          right: 0,
-          top: statusBarSlot() + 10,
-          alignItems: "center",
-          pointerEvents: "none",
-          zIndex: 30,
-        }}
-      >
-        <View
-          style={{
-            height: 36,
-            paddingLeft: 16,
-            paddingRight: 16,
-            justifyContent: "center",
-            borderRadius: 18,
-            backgroundColor: c.label1,
-            boxShadow: c.glassShadow,
-          }}
-        >
-          <Text style={{ color: c.winBg, fontSize: 13, fontWeight: 600 }}>{text}</Text>
-        </View>
-      </View>
+      <ToastOverlay
+        toast={current}
+        narrow={isNarrow}
+        leftInset={leftInset}
+        bottomOffset={bottomOffset}
+        onDismiss={dismissToast}
+      />
     );
   };
 
@@ -4983,6 +5121,7 @@ const TARGET_BY_NAME = new Map<string, string>();
       const warnSuffix =
         result.warnings.length > 0 ? `（提示：${result.warnings.join("；")}）` : "";
       timetableLoginOpen.set(false);
+      timetableLoginInitialKind.set(null);
       timetableNotice.set({
         ok: true,
         text: `同步成功：已自动保存 ${courseCount} 门课程（${result.courses.length} 条课次）与 ${examCount} 场考试${projHint}${warnSuffix}`,
@@ -4995,12 +5134,19 @@ const TARGET_BY_NAME = new Map<string, string>();
     }
   };
 
-  const handleTimetableSyncNow = async () => {
+  /**
+   * 立即同步一次教务。
+   *
+   * `options.silent` 给「启动时自动同步」用：后台跑，失败只在控制台留一行。
+   * 启动时弹一张登录表或一条红条，会把人挡在应用门口——而他并没有要求这次同步。
+   */
+  const handleTimetableSyncNow = async (options?: { readonly silent?: boolean }) => {
+    const silent = options?.silent === true;
     if (timetableSyncing()) return;
     const acc = timetableDoc().account;
     if (!acc) {
-      timetableLoginError.set(null);
-      timetableLoginOpen.set(true);
+      if (silent) return;
+      openTimetableLogin();
       return;
     }
     timetableSyncing.set(true);
@@ -5015,6 +5161,10 @@ const TARGET_BY_NAME = new Map<string, string>();
         onProgress: (_phase, label) => timetableProgress.set(label),
       });
       if (!result.ok) {
+        if (silent) {
+          console.warn("启动自动同步课表失败：", result.message);
+          return;
+        }
         if (result.captchaDataUrl) timetableCaptchaDataUrl.set(result.captchaDataUrl);
         timetableLoginError.set(result.message);
         timetableLoginOpen.set(true);
@@ -5049,14 +5199,25 @@ const TARGET_BY_NAME = new Map<string, string>();
       const courseCount = new Set(result.courses.map((c) => `${c.courseCode ?? ""}:${c.courseName}`)).size;
       const warnSuffix =
         result.warnings.length > 0 ? `（${result.warnings.join("；")}）` : "";
+      if (silent) {
+        // 启动同步成功也不弹通知：用户没点任何东西，弹一条「已刷新」只会让人莫名其妙。
+        if (warnSuffix) console.warn(`启动自动同步课表：${warnSuffix}`);
+        return;
+      }
       timetableNotice.set({
         ok: true,
         text: `已刷新 ${courseCount} 门课程与 ${result.exams.length} 场考试${projHint}${warnSuffix}`,
       });
     } catch (error) {
       if (error instanceof AcademicSessionError && error.code === "SESSION_EXPIRED") {
+        if (silent) {
+          console.warn("启动自动同步课表：会话已过期，需要重新登录");
+          return;
+        }
         timetableLoginError.set(error.message);
         timetableLoginOpen.set(true);
+      } else if (silent) {
+        console.warn("启动自动同步课表失败：", error);
       } else {
         timetableNotice.set({
           ok: false,
@@ -5067,6 +5228,50 @@ const TARGET_BY_NAME = new Map<string, string>();
       timetableSyncing.set(false);
       timetableProgress.set(null);
     }
+  };
+
+  /**
+   * 启动时的课表生命周期（每次打开应用执行一次）。
+   *
+   * 1. 文档里已有课就先重投影一次：状态按时间推进（上过的课自动「已完成」）、
+   *    用户在日程里删掉的课次不再复活。这两件事不该等用户手动点「同步」；
+   * 2. 有账号且开着「启动时自动同步」，再后台拉一次教务并更新日程。
+   *
+   * 顺序不能反：先本地重投影能保证即使网络不通，日程也至少与本地课表一致。
+   */
+  const bootstrapTimetable = async (doc: TimetableDocument) => {
+    if (doc.autoProjectToAgenda && (doc.courses.length > 0 || doc.exams.length > 0)) {
+      await projectTimetableIfNeeded(doc);
+    }
+    if (!doc.account || !doc.settings.autoSyncOnStart) return;
+    await handleTimetableSyncNow({ silent: true });
+  };
+
+  /** 改课表设置（时间校准 / 启动自动同步）。时间校准立刻重投影，日程不能与课表错位。 */
+  const handleUpdateTimetableSettings = async (patch: Partial<TimetableSettings>) => {
+    const next = updateTimetableSettings(timetableDoc(), patch);
+    await persistTimetableDoc(next);
+    if (patch.timeOffsetMin !== undefined && next.autoProjectToAgenda) {
+      await projectTimetableIfNeeded(next);
+      timetableNotice.set({
+        ok: true,
+        text:
+          next.settings.timeOffsetMin === 0
+            ? "已取消时间校准，日程已按教务原时刻重建"
+            : `课表已整体推迟 ${next.settings.timeOffsetMin} 分钟，日程已重建`,
+      });
+    }
+  };
+
+  /** 恢复被用户从日程里删掉的课次投影。 */
+  const handleRestoreHiddenTimetableProjections = async () => {
+    const next = restoreHiddenTimetableProjections(timetableDoc());
+    await persistTimetableDoc(next);
+    const proj = await projectTimetableIfNeeded(next, true);
+    timetableNotice.set({
+      ok: true,
+      text: proj ? `已恢复，日程重新写入 ${proj.total} 条课表条目` : "已恢复，课表条目会随下次同步写回日程",
+    });
   };
 
   const handleSaveManualCourse = async (draft: ManualCourseDraft) => {
@@ -5143,6 +5348,11 @@ const TARGET_BY_NAME = new Map<string, string>();
     await persistTimetableDoc(next);
     const sem = activeSemesterOf(next);
     timetableSelectedWeek.set(sem ? computeCurrentWeek(sem, new Date()).week : 1);
+    // 生命周期：日程上的课表投影跟着**当前学期**走。少了这一句，换学期之后日程里
+    // 还是旧学期的课，直到下一次同步才更新——两三天里它会一直显示错的课。
+    if (next.autoProjectToAgenda) {
+      await projectTimetableIfNeeded(next, true);
+    }
   };
 
   const timetableSheetsOverlay = (
@@ -5159,6 +5369,7 @@ const TARGET_BY_NAME = new Map<string, string>();
       <TimetableLoginSheet
         open={timetableLoginOpen}
         narrow={narrow}
+        initialSystemKind={timetableLoginInitialKind}
         account={() => timetableDoc().account}
         autoProjectToAgenda={() => timetableDoc().autoProjectToAgenda}
         lastSyncSummary={() => timetableDoc().lastSyncSummary}
@@ -5168,6 +5379,7 @@ const TARGET_BY_NAME = new Map<string, string>();
         captchaDataUrl={timetableCaptchaDataUrl}
         onClose={() => {
           timetableLoginOpen.set(false);
+          timetableLoginInitialKind.set(null);
           timetableLoginError.set(null);
         }}
         onSubmitLogin={(payload) => void handleTimetableLoginSubmit(payload)}
@@ -5336,11 +5548,20 @@ const TARGET_BY_NAME = new Map<string, string>();
       } else if (id === "timetable:sync") {
         void handleTimetableSyncNow();
       } else if (id === "timetable:login") {
-        timetableLoginError.set(null);
-        timetableLoginOpen.set(true);
+        openTimetableLogin();
       } else if (id === "timetable:add") {
         timetableEditorMode.set(timetableTab() === "exams" ? "exam" : "course");
         timetableEditorOpen.set(true);
+      } else if (id === "timetable:settings") {
+        navigate("timetable-settings");
+      } else if (id === "fitness:start") {
+        openSession();
+      } else if (id === "fitness:run") {
+        openRun();
+      } else if (id === "fitness:newCourse") {
+        newCourse();
+      } else if (id === "fitness:stats") {
+        navigate("fitness-stats");
       }
     },
     onToolbarSegment: (id) => {
@@ -5550,7 +5771,7 @@ const TARGET_BY_NAME = new Map<string, string>();
         onToggleModelPanel: () => aiModelPanelOpen.set(!aiModelPanelOpen()),
         modelProviders: aiProviders() ?? undefined,
         modelBusy: aiModelBusy(),
-        modelNotice: aiModelNotice(),
+        modelNotice: null,
         onSelectModel: (modelId: string) => {
           const api = createHostApi();
           if (!api) return;
@@ -5569,7 +5790,7 @@ const TARGET_BY_NAME = new Map<string, string>();
         memories: aiMemories() ?? undefined,
         memoryOpen: aiMemoryOpen(),
         memoryBusy: aiMemoryBusy(),
-        memoryNotice: aiMemoryNotice(),
+        memoryNotice: null,
         onToggleMemory: () => {
           aiMemoryOpen.set(!aiMemoryOpen());
           aiMemoryNotice.set(null);
@@ -5660,7 +5881,7 @@ const TARGET_BY_NAME = new Map<string, string>();
         providers: aiProviders() ?? undefined,
         providersError: aiModelError(),
         providerBusy: aiModelBusy(),
-        providerNotice: aiModelNotice(),
+        providerNotice: null,
         onSelectModel: (modelId: string) => {
           const api = createHostApi();
           if (!api) return;
@@ -5696,7 +5917,7 @@ const TARGET_BY_NAME = new Map<string, string>();
         memories: aiMemories() ?? undefined,
         memoriesError: aiMemoriesError(),
         memoryBusy: aiMemoryBusy(),
-        memoryNotice: aiMemorySettingsNotice(),
+        memoryNotice: null,
         onCreateMemory: createAiMemory,
         onDeleteMemory: (memoryId: string) => {
           const api = createHostApi();
@@ -5721,7 +5942,7 @@ const TARGET_BY_NAME = new Map<string, string>();
         standing: aiStanding() ?? undefined,
         standingError: aiStandingError(),
         standingBusy: aiStandingBusy(),
-        standingNotice: aiStandingNotice(),
+        standingNotice: null,
         onRevokeStanding: revokeAiStanding,
         onRefreshStanding: refreshAiStanding,
         narrow: isNarrow,
@@ -5764,7 +5985,8 @@ const TARGET_BY_NAME = new Map<string, string>();
           showNonCurrentWeek: timetableShowNonCurrentWeek(),
           syncing: timetableSyncing(),
           lastSyncedAt: doc.lastSyncSummary?.syncedAt ?? doc.account?.lastSyncedAt ?? null,
-          notice: timetableNotice(),
+          timeOffsetMin: doc.settings.timeOffsetMin,
+          notice: null,
           today: nowDate,
           onTabChange: (tab: TimetableTab) => timetableTab.set(tab),
           onStepWeek: (delta: -1 | 1) =>
@@ -5781,16 +6003,45 @@ const TARGET_BY_NAME = new Map<string, string>();
           },
           onToggleWeekend: () => timetableShowWeekend.update((v) => !v),
           onToggleNonCurrentWeek: () => timetableShowNonCurrentWeek.update((v) => !v),
-          onOpenLogin: () => {
-            timetableLoginError.set(null);
-            timetableLoginOpen.set(true);
-          },
+          onOpenLogin: (preferredSystemKind?: string) => openTimetableLogin(preferredSystemKind),
           onSyncNow: () => void handleTimetableSyncNow(),
+          onOpenSettings: () => navigate("timetable-settings"),
           onOpenEditor: (mode: "course" | "exam") => {
             timetableEditorMode.set(mode);
             timetableEditorOpen.set(true);
           },
-          onDismissNotice: () => timetableNotice.set(null),
+          onDismissNotice: dismissToast,
+        };
+      })(),
+      "timetable-settings": (() => {
+        const doc = timetableDoc();
+        return {
+          narrow: isNarrow,
+          account: doc.account,
+          semesters: doc.semesters,
+          activeSemester: activeSemesterOf(doc),
+          settings: doc.settings,
+          autoProjectToAgenda: doc.autoProjectToAgenda,
+          hiddenProjectionCount: doc.hiddenProjections.length,
+          syncing: timetableSyncing(),
+          lastSyncedAt: doc.lastSyncSummary?.syncedAt ?? doc.account?.lastSyncedAt ?? null,
+          notice: null,
+          today: new Date(),
+          onStepOffset: (delta: number) =>
+            void handleUpdateTimetableSettings({
+              timeOffsetMin: doc.settings.timeOffsetMin + delta,
+            }),
+          onSetOffset: (minutes: number) =>
+            void handleUpdateTimetableSettings({ timeOffsetMin: minutes }),
+          onToggleAutoSync: (enabled: boolean) =>
+            void handleUpdateTimetableSettings({ autoSyncOnStart: enabled }),
+          onToggleAutoProject: (enabled: boolean) => void handleToggleTimetableAutoProject(enabled),
+          onSyncNow: () => void handleTimetableSyncNow(),
+          onOpenLogin: () => openTimetableLogin(),
+          onLogout: (clearSyncedData: boolean) => void handleTimetableLogout(clearSyncedData),
+          onRestoreHidden: () => void handleRestoreHiddenTimetableProjections(),
+          onSelectSemester: (semesterId: string) => void handleSelectTimetableSemester(semesterId),
+          onDismissNotice: dismissToast,
         };
       })(),
       plugins: {
@@ -5805,7 +6056,7 @@ const TARGET_BY_NAME = new Map<string, string>();
         configPath: pluginConfigPath(),
         hostConnected: hostConnected(),
         busy: pluginBusy(),
-        notice: pluginNotice(),
+        notice: null,
         hostApiLog: pluginHostApiLog(),
         installOpen: pluginInstallOpen(),
         narrow: isNarrow,
@@ -5933,7 +6184,7 @@ const TARGET_BY_NAME = new Map<string, string>();
           probe: serverProbe(),
           probing: serverProbing(),
           switching: serverSwitching(),
-          notice: serverNotice(),
+          notice: null,
           onSelectProfile: (id: string) => void selectServerProfile(id),
           onSaveProfile: saveServerProfile,
           onDeleteProfile: deleteServerProfile,
@@ -5959,10 +6210,10 @@ const TARGET_BY_NAME = new Map<string, string>();
             updateWatcher.openPrompt();
           },
         },
-        deviceNotice: settingsDeviceNotice(),
+        deviceNotice: null,
         revokingDeviceId: settingsRevokingDeviceId(),
         onRevokeDevice: hostConnected() ? (deviceId: string) => void revokeDeviceAction(deviceId) : undefined,
-        dataNotice: settingsDataNotice(),
+        dataNotice: null,
         pendingWipe: s.pendingWipe,
         onCancelWipe: () => update((current) => ({ ...current, pendingWipe: false })),
         syncing: settingsSyncing(),
@@ -6117,6 +6368,8 @@ const TARGET_BY_NAME = new Map<string, string>();
     autoPaused: runAutoPaused(),
     gpsText: runGpsText(),
     points: runPoints(),
+    location: runCurrentLocation(),
+    locating: runLocating(),
     goal: runGoal(),
     autoPause: runAutoPause(),
     summary: runSummary(),
@@ -6148,11 +6401,29 @@ const TARGET_BY_NAME = new Map<string, string>();
     onClose: closeRun,
     onOpenHr: () => runHrOpen.set(true),
     onCloseHr: () => runHrOpen.set(false),
+    onLocate: () => void locateCurrentPosition(true),
+    onBrowserLocation: (loc: RunMapLocation | null, err?: string) => {
+      if (loc !== null) {
+        runCurrentLocation.set(loc);
+        if (runPhase() === "ready") {
+          const acc = loc.accM != null ? ` ±${Math.round(loc.accM)}m` : "";
+          runGpsText.set(`已定位${acc}`);
+        }
+      } else if (err && runCurrentLocation() === null) {
+        showToast(`定位失败：${err}`, "warning", 3200);
+      }
+    },
+    onNotice: (text: string) => showToast(text, "info"),
     onMapReady: (api: RunMapApi | null) => {
       runMapApi = api;
       if (api !== null) {
         api.setPoints(runPoints());
-        if (runPhase() === "summary") api.fit();
+        const loc = runCurrentLocation();
+        if (runPhase() === "summary") {
+          api.fit();
+        } else if (runPoints().length === 0 && loc !== null) {
+          api.setLocation(loc.lat, loc.lon, loc.accM ?? null, true);
+        }
       }
     },
   }));
@@ -6222,6 +6493,8 @@ const TARGET_BY_NAME = new Map<string, string>();
       page === "ai-settings" ||
       page === "timer" ||
       page === "timetable" ||
+      // 课表设置也是真页面：漏在这一行会落到演示占位页。
+      page === "timetable-settings" ||
       page === "plugins" ||
       page === "settings"
     ) {
@@ -6595,10 +6868,7 @@ const TARGET_BY_NAME = new Map<string, string>();
                         timetableSelectedWeek.set(week);
                         timetableTab.set("week");
                       }}
-                      onOpenLogin={() => {
-                        timetableLoginError.set(null);
-                        timetableLoginOpen.set(true);
-                      }}
+                      onOpenLogin={() => openTimetableLogin()}
                       onSyncNow={() => void handleTimetableSyncNow()}
                       onSelectCourse={(id) => {
                         timetableSelectedExamId.set(null);
@@ -6622,6 +6892,24 @@ const TARGET_BY_NAME = new Map<string, string>();
         }
         // AI 系列不要左二栏：整列（连同列宽）让给主内容区。
         listPaneHidden={leftPane() === "none"}
+        listHeader={
+          !narrow() && state().page === "fitness" ? (
+            <FitnessSidebarSummary
+              weekSummary={
+                demo.fitnessHomeProps(
+                  agendaItems() ?? state().items,
+                  state().heatmap,
+                  false,
+                ).weekSummary
+              }
+              courseCount={courseEntries().length}
+              onStartWorkout={() => openSession()}
+              onStartRun={() => openRun()}
+              onAllCourses={() => courseListOpen.set(true)}
+              onNewCourse={() => newCourse()}
+            />
+          ) : undefined
+        }
 
         fill={narrow() && state().page === "agenda" && state().agendaView === "browse"}
         tabbar={demo.demoTabBar(state(), managedPlugins())}
@@ -6685,11 +6973,29 @@ const TARGET_BY_NAME = new Map<string, string>();
               />
             );
           }
+          if (state().page === "timetable") {
+            // 课表的周次与视图导航：与日程「浏览」页的底部条同款（玻璃胶囊 + 分段），
+            // 放在底部第四行。放顶部时拇指够不到，而翻周是课表最高频的动作。
+            const tt = pageProps().timetable;
+            return (
+              <TimetableBottomBar
+                tab={tt.tab}
+                week={tt.selectedWeek}
+                totalWeeks={Math.max(1, tt.activeSemester?.totalWeeks ?? 18)}
+                currentWeek={tt.currentWeek}
+                examCount={tt.exams.filter((exam) => exam.status !== "finished").length}
+                onTabChange={tt.onTabChange}
+                onPrevWeek={() => tt.onStepWeek(-1)}
+                onNextWeek={() => tt.onStepWeek(1)}
+                onCurrentWeek={tt.onGoCurrentWeek}
+              />
+            );
+          }
           return undefined;
         })()}
         actions={actions}
-        notice={focusNotice()}
-        onDismissNotice={() => focusNotice.set(null)}
+        notice={null}
+        onDismissNotice={dismissToast}
         overlay={
           // 绝对定位 + `box-none`：这一层不参与排版（否则会把页面挤走），自己也不吃点击
           // （否则底下的导航与页面全被挡住），只有内部的浮层自己接事件。
@@ -6816,7 +7122,7 @@ const TARGET_BY_NAME = new Map<string, string>();
       {courseOverlay()}
       {agendaSheetOverlay}
       {timetableSheetsOverlay}
-      {agendaNoticeOverlay()}
+      {appToastOverlay()}
       <UpdateDialog
         open={updateState().dialogOpen}
         currentVersion={updateState().currentVersion}

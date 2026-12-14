@@ -528,17 +528,20 @@ export function demoList(
       // 所以这里不放搜索输入（放一个点了不改变任何东西的框就是死控件）。
       sections: [
         {
-          title: "",
+          title: "记录与分析",
           rows: [
             {
               id: "__all_records",
               kind: "item" as const,
+              icon: "list",
               title: "查看全部记录",
-              sub: `${count} 条训练`,
+              sub: count > 0 ? `${count} 条训练记录` : "暂无训练记录",
+              badges: count > 0 ? [{ label: `${count}`, tone: "accent" as const }] : undefined,
             },
             {
               id: "__stats",
               kind: "item" as const,
+              icon: "chart",
               title: "历史统计",
               sub: "日 / 周 / 月 / 年 / 总",
             },

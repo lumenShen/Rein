@@ -1,24 +1,27 @@
-// 周课表网格视图：左侧动态节次时间轴 + 周一至周五/周日列阵 + 课程色块 + 本周考试提醒条。
+// 周课表网格视图：左侧动态节次时间轴 + 周一至周五/周日列阵 + 课程色块与考试单元格。
 //
 // 设计要点：
-// - 自动列数：所选教学周若周六/周日无排课且用户未强制展开周末，仅渲染周一至周五 5 列，
-//   让桌面与移动端每节课获得更充裕的阅读宽度；有周末课自动切换 7 列；
-// - 冲突分列：同一天同一节次重叠的课程自动横向并排分列，绝不互相遮盖；
-// - 考试联动：若当前浏览的教学周包含考试，顶部紧贴网格给出简洁「本周考试」提醒行，点击直达详情。
+// - 自动列数：所选教学周若周六/周日无排课与考试且用户未强制展开周末，仅渲染周一至周五 5 列，
+//   让桌面与移动端每节课获得更充裕的阅读宽度；有周末课程或考试自动切换 7 列；
+// - 冲突分列：同一天同一节次重叠的课程/考试自动横向并排分列，绝不互相遮盖；
+// - 考试直达网格：本周考试按考试日期与起止时间直接渲染在对应节次单元格里，点击直达详情，
+//   不再在表头上方堆叠额外横幅。
 
-import { Text, View } from "nsh";
-import { Icon } from "../../components/Icon";
+import { Text, View, colorScheme } from "nsh";
 import {
   buildPeriodAxis,
   buildWeekColumns,
   examCountdown,
-  layoutDayCourseBlocks,
+  examUnitRange,
+  isoWeekdayOfYmd,
+  layoutDayGridItems,
+  type DayGridItem,
   type TimetableCourseSession,
   type TimetableExam,
   type TimetableSemester,
 } from "../../lib/timetable";
 import { METRICS, palette, withAlpha } from "../../theme";
-import { TIMETABLE_MONO_FONT, courseSwatch, formatShortCnDate } from "./palette";
+import { TIMETABLE_MONO_FONT, courseSwatch } from "./palette";
 
 export interface WeekGridProps {
   readonly semester: TimetableSemester | null;
@@ -27,10 +30,13 @@ export interface WeekGridProps {
   readonly courses: readonly TimetableCourseSession[];
   readonly exams: readonly TimetableExam[];
   readonly selectedCourseId: string | null;
+  readonly selectedExamId?: string | null;
   readonly showWeekend: boolean;
   readonly showNonCurrentWeek: boolean;
   readonly narrow: boolean;
   readonly today?: Date;
+  /** 时间校准（分钟）：左侧时间轴与考试条的时间整体后移，见「课表设置」。 */
+  readonly timeOffsetMin?: number;
   readonly onSelectCourse: (courseId: string) => void;
   readonly onSelectExam: (examId: string) => void;
   readonly onToggleWeekend: () => void;
@@ -68,16 +74,9 @@ export function WeekGrid(props: WeekGridProps) {
   const timeColW = () => (props.narrow ? 42 : 58);
 
   const allColumns = () => buildWeekColumns(props.semester, props.week, props.today);
-  const periodAxis = () => buildPeriodAxis(props.courses, props.semester?.periodSlots);
+  const periodAxis = () =>
+    buildPeriodAxis(props.courses, props.semester?.periodSlots, props.timeOffsetMin ?? 0);
   const geometry = () => computeSlotGeometry(periodAxis(), slotH());
-
-  const activeWeekCourses = () => props.courses.filter((item) => item.weeks.includes(props.week));
-  const hasWeekendCourses = () =>
-    (props.showNonCurrentWeek ? props.courses : activeWeekCourses()).some(
-      (item) => item.weekday === 6 || item.weekday === 7,
-    );
-  const visibleColumns = () =>
-    props.showWeekend || hasWeekendCourses() ? allColumns() : allColumns().slice(0, 5);
 
   // 当前浏览周内的考试（按周一..周日公历区间匹配）
   const weekExams = () => {
@@ -89,6 +88,18 @@ export function WeekGrid(props: WeekGridProps) {
       .filter((exam) => exam.date >= fromKey && exam.date <= toKey)
       .sort((a, b) => `${a.date} ${a.startTime}`.localeCompare(`${b.date} ${b.startTime}`));
   };
+
+  const activeWeekCourses = () => props.courses.filter((item) => item.weeks.includes(props.week));
+  const hasWeekendCourses = () =>
+    (props.showNonCurrentWeek ? props.courses : activeWeekCourses()).some(
+      (item) => item.weekday === 6 || item.weekday === 7,
+    ) ||
+    weekExams().some((exam) => {
+      const wd = isoWeekdayOfYmd(exam.date);
+      return wd === 6 || wd === 7;
+    });
+  const visibleColumns = () =>
+    props.showWeekend || hasWeekendCourses() ? allColumns() : allColumns().slice(0, 5);
 
   const monthHeader = () => {
     const first = visibleColumns()[0];
@@ -120,6 +131,22 @@ export function WeekGrid(props: WeekGridProps) {
               }}
             >
               <Text style={{ color: c().accent, fontSize: 10.5, fontWeight: 600 }}>当前教学周</Text>
+            </View>
+          ) : null}
+          {weekExams().length > 0 ? (
+            <View
+              style={{
+                paddingLeft: 7,
+                paddingRight: 7,
+                paddingTop: 1,
+                paddingBottom: 1,
+                borderRadius: 999,
+                backgroundColor: c().warningSoft,
+              }}
+            >
+              <Text style={{ color: c().warning, fontSize: 10.5, fontWeight: 600 }}>
+                {`本周 ${weekExams().length} 场考试`}
+              </Text>
             </View>
           ) : null}
         </View>
@@ -179,76 +206,6 @@ export function WeekGrid(props: WeekGridProps) {
           ) : null}
         </View>
       </View>
-
-      {/* 本周考试提醒条（仅当本周有考试时出现） */}
-      {weekExams().length > 0 ? (
-        <View
-          class="flex-col"
-          style={{
-            gap: 6,
-            padding: 10,
-            borderRadius: METRICS.radiusCard,
-            backgroundColor: c().warningSoft,
-            boxShadow: `0 0 0 0.5px ${withAlpha(c().warning, 0.35)}`,
-          }}
-        >
-          <View class="flex-row items-center" style={{ gap: 6 }}>
-            <Icon name="calendar" size={14} color={c().warning} />
-            <Text style={{ color: c().label1, fontSize: 12, fontWeight: 600 }}>
-              {`本周有 ${weekExams().length} 场考试`}
-            </Text>
-          </View>
-          <View class="flex-row" style={{ gap: 6, flexWrap: "wrap" }}>
-            {weekExams().map((exam) => {
-              const cd = examCountdown(exam, props.today);
-              return (
-                <View
-                  role="button"
-                  accessibilityLabel={`考试 ${exam.courseName} ${exam.date} ${exam.startTime}`}
-                  onPress={() => props.onSelectExam(exam.id)}
-                  class="flex-row items-center"
-                  style={{
-                    gap: 6,
-                    paddingLeft: 9,
-                    paddingRight: 9,
-                    paddingTop: 5,
-                    paddingBottom: 5,
-                    borderRadius: 8,
-                    backgroundColor: c().panelBg,
-                    boxShadow: `0 0 0 0.5px ${c().separator}`,
-                  }}
-                >
-                  <Text style={{ color: c().label1, fontSize: 12, fontWeight: 600 }}>
-                    {exam.courseName}
-                  </Text>
-                  <Text
-                    style={{
-                      color: c().label2,
-                      fontSize: 11,
-                      fontFamily: TIMETABLE_MONO_FONT,
-                      fontVariant: ["tabular-nums"],
-                    }}
-                  >
-                    {`${formatShortCnDate(exam.date)} ${exam.startTime}`}
-                  </Text>
-                  {exam.room ? (
-                    <Text style={{ color: c().label2, fontSize: 11 }}>{exam.room}</Text>
-                  ) : null}
-                  <Text
-                    style={{
-                      color: cd.urgency === "urgent" ? c().danger : cd.urgency === "done" ? c().label3 : c().warning,
-                      fontSize: 10.5,
-                      fontWeight: 600,
-                    }}
-                  >
-                    {cd.label}
-                  </Text>
-                </View>
-              );
-            })}
-          </View>
-        </View>
-      ) : null}
 
       {/* 周课表主面板（不透明纸面，遵循 theme.ts panelBg 规范） */}
       <View
@@ -430,13 +387,35 @@ export function WeekGrid(props: WeekGridProps) {
           {/* 各天列 */}
           {visibleColumns().map((col, colIdx) => {
             const activeDaySessions = activeWeekCourses().filter((s) => s.weekday === col.weekday);
+            const dayExams = weekExams().filter((exam) => exam.date === col.dateKey);
             const ghostDaySessions = props.showNonCurrentWeek
               ? props.courses.filter(
                   (s) => s.weekday === col.weekday && !s.weeks.includes(props.week),
                 )
               : [];
-            const activePositioned = layoutDayCourseBlocks(activeDaySessions);
+            const axis = periodAxis();
+            const gridItems: DayGridItem[] = [
+              ...activeDaySessions.map((session) => ({
+                kind: "course" as const,
+                startUnit: session.startUnit,
+                endUnit: session.endUnit,
+                sortKey: session.courseName,
+                session,
+              })),
+              ...dayExams.map((exam) => {
+                const span = examUnitRange(exam, axis);
+                return {
+                  kind: "exam" as const,
+                  startUnit: span.startUnit,
+                  endUnit: span.endUnit,
+                  sortKey: `${exam.startTime} ${exam.courseName}`,
+                  exam,
+                };
+              }),
+            ];
+            const activePositioned = layoutDayGridItems(gridItems);
             const topMap = geometry().topByUnit;
+            const dark = colorScheme() === "dark";
 
             return (
               <View
@@ -529,15 +508,154 @@ export function WeekGrid(props: WeekGridProps) {
                   );
                 })}
 
-                {/* 本周有效课程色块 */}
-                {activePositioned.map(({ session, col: subCol, cols: subCols, overlap }) => {
-                  const startY = topMap.get(session.startUnit) ?? 0;
-                  const endY = (topMap.get(session.endUnit) ?? startY) + slotH();
+                {/* 本周有效课程色块与考试单元格 */}
+                {activePositioned.map(({ item, col: subCol, cols: subCols, overlap }) => {
+                  const startY = topMap.get(item.startUnit) ?? 0;
+                  const endY = (topMap.get(item.endUnit) ?? startY) + slotH();
                   const height = Math.max(30, endY - startY - 4);
-                  const swatch = courseSwatch(session.colorIndex);
-                  const selected = props.selectedCourseId === session.id;
                   const widthPct = 100 / subCols;
                   const leftPct = subCol * widthPct;
+
+                  if (item.kind === "exam") {
+                    const exam = item.exam;
+                    const cd = examCountdown(exam, props.today);
+                    const selected = props.selectedExamId === exam.id;
+                    const isDone = cd.urgency === "done";
+                    const stripe = isDone
+                      ? c().label3
+                      : cd.urgency === "urgent"
+                        ? c().danger
+                        : c().warning;
+                    const bg = isDone
+                      ? c().fill2
+                      : withAlpha(stripe, selected ? (dark ? 0.30 : 0.20) : dark ? 0.20 : 0.12);
+                    const bgHover = isDone ? c().fill3 : withAlpha(stripe, dark ? 0.27 : 0.18);
+                    const border = isDone ? c().separator : withAlpha(stripe, dark ? 0.44 : 0.36);
+
+                    return (
+                      <View
+                        style={{
+                          position: "absolute",
+                          top: startY + 2,
+                          height,
+                          left: `${leftPct}%`,
+                          width: `${widthPct}%`,
+                          paddingLeft: props.narrow ? 2 : 3,
+                          paddingRight: props.narrow ? 2 : 3,
+                          boxSizing: "border-box",
+                        }}
+                      >
+                        <View
+                          role="button"
+                          testID={`timetable-exam-${exam.id}`}
+                          accessibilityLabel={`考试 ${exam.courseName} ${exam.date} ${exam.startTime}${exam.room ? ` 考场 ${exam.room}` : ""}`}
+                          accessibilityState={{ selected }}
+                          onPress={() => props.onSelectExam(exam.id)}
+                          class="flex-col"
+                          style={{
+                            width: "100%",
+                            height: "100%",
+                            borderRadius: props.narrow ? 6 : 7,
+                            paddingLeft: props.narrow ? 5 : 7,
+                            paddingRight: props.narrow ? 4 : 6,
+                            paddingTop: props.narrow ? 4 : 5,
+                            paddingBottom: props.narrow ? 4 : 5,
+                            gap: 2,
+                            overflow: "hidden",
+                            boxSizing: "border-box",
+                            backgroundColor: bg,
+                            boxShadow: selected
+                              ? `inset 2.5px 0 0 ${stripe}, 0 0 0 1.5px ${stripe}`
+                              : `inset 2.5px 0 0 ${stripe}, inset 0 0 0 0.5px ${border}`,
+                          }}
+                          hoverStyle={selected ? undefined : { backgroundColor: bgHover }}
+                        >
+                          <View class="flex-row items-center" style={{ gap: 4, flexWrap: "nowrap" }}>
+                            <View
+                              style={{
+                                paddingLeft: 4,
+                                paddingRight: 4,
+                                paddingTop: 1,
+                                paddingBottom: 1,
+                                borderRadius: 4,
+                                backgroundColor: isDone ? c().fill4 : stripe,
+                                flexShrink: 0,
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  color: isDone ? c().label2 : "#ffffff",
+                                  fontSize: props.narrow ? 8.5 : 9.5,
+                                  fontWeight: 700,
+                                  lineHeight: props.narrow ? 10 : 11,
+                                }}
+                              >
+                                {exam.examKind || "考试"}
+                              </Text>
+                            </View>
+                            {!props.narrow || subCols === 1 ? (
+                              <Text
+                                class="truncate"
+                                style={{
+                                  color: isDone ? c().label3 : stripe,
+                                  fontSize: props.narrow ? 9 : 10,
+                                  fontWeight: 700,
+                                  numberOfLines: 1,
+                                }}
+                              >
+                                {cd.label}
+                              </Text>
+                            ) : null}
+                          </View>
+
+                          <Text
+                            style={{
+                              color: isDone ? c().label2 : c().label1,
+                              fontSize: props.narrow ? 10.5 : subCols > 1 ? 10.5 : 11.5,
+                              fontWeight: 600,
+                              lineHeight: props.narrow ? 13 : 15,
+                              numberOfLines: height < 68 ? 1 : 2,
+                            }}
+                          >
+                            {exam.courseName}
+                          </Text>
+
+                          {exam.room ? (
+                            <Text
+                              class="truncate"
+                              style={{
+                                color: isDone ? c().label3 : stripe,
+                                fontSize: props.narrow ? 9.5 : 10.5,
+                                fontWeight: 500,
+                                numberOfLines: 1,
+                              }}
+                            >
+                              {`@${exam.room}${exam.seatNo ? ` · ${exam.seatNo}座` : ""}`}
+                            </Text>
+                          ) : null}
+
+                          {height >= 72 ? (
+                            <Text
+                              class="truncate"
+                              style={{
+                                color: c().label2,
+                                fontSize: props.narrow ? 9 : 10,
+                                fontFamily: TIMETABLE_MONO_FONT,
+                                fontVariant: ["tabular-nums"],
+                                numberOfLines: 1,
+                              }}
+                            >
+                              {`${exam.startTime}–${exam.endTime}`}
+                            </Text>
+                          ) : null}
+                        </View>
+                      </View>
+                    );
+                  }
+
+                  const session = item.session;
+                  const swatch = courseSwatch(session.colorIndex);
+                  const selected = props.selectedCourseId === session.id;
                   const showTeacher = height >= 76 && session.teachers.length > 0 && subCols === 1;
 
                   return (

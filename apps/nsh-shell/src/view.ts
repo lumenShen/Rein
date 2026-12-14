@@ -17,6 +17,7 @@ export type ShellPageId =
   | "ai-settings"
   | "timer"
   | "timetable"
+  | "timetable-settings"
   | "plugins"
   | "settings";
 export type ShellPane = "list" | "content";

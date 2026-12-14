@@ -99,6 +99,7 @@ const CORE_PAGE_TO_PLUGIN: Readonly<Record<string, string>> = {
   ai: "rein.ai-chat",
   "ai-settings": "rein.ai-chat",
   timetable: "rein.timetable",
+  "timetable-settings": "rein.timetable",
 };
 
 const KNOWN_ICONS: ReadonlySet<string> = new Set([

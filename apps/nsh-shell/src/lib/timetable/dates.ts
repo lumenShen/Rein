@@ -13,7 +13,7 @@ import type {
   TimetablePeriodSlot,
   TimetableSemester,
 } from "./types";
-import { clockToMinutes, normalizeClock } from "./types";
+import { clockToMinutes, normalizeClock, shiftClock } from "./types";
 
 const DAY_MS = 86_400_000;
 
@@ -192,14 +192,20 @@ export function buildWeekColumns(
   return cols;
 }
 
-/** 某条课程在指定教学周的精确起止本地时间戳（毫秒）。 */
+/**
+ * 某条课程在指定教学周的精确起止本地时间戳（毫秒）。
+ *
+ * `offsetMin` 是课表设置里的时间校准：整张课表后移的那几分钟同时作用在这里，
+ * 所以日程投影与课表时间轴永远对得上。
+ */
 export function courseOccurrenceRangeMs(
   semester: TimetableSemester,
   session: Pick<TimetableCourseSession, "weekday" | "startTime" | "endTime">,
   week: number,
+  offsetMin = 0,
 ): { readonly dateKey: string; readonly startMs: number; readonly endMs: number } | null {
-  const startMin = clockToMinutes(session.startTime);
-  const endMin = clockToMinutes(session.endTime);
+  const startMin = clockToMinutes(session.startTime) + offsetMin;
+  const endMin = clockToMinutes(session.endTime) + offsetMin;
   if (endMin <= startMin) return null;
   const anchor = semesterWeekAnchor(semester);
   const dayOffset = semester.weekStartOnSunday
@@ -217,14 +223,15 @@ export function courseOccurrenceRangeMs(
   };
 }
 
-/** 某场考试的精确起止本地时间戳（毫秒）。 */
+/** 某场考试的精确起止本地时间戳（毫秒）；`offsetMin` 含义同课程。 */
 export function examRangeMs(
   exam: Pick<TimetableExam, "date" | "startTime" | "endTime">,
+  offsetMin = 0,
 ): { readonly startMs: number; readonly endMs: number } | null {
   const midnight = localMidnightMs(exam.date);
   if (midnight === null) return null;
-  const startMin = clockToMinutes(exam.startTime);
-  const endMin = clockToMinutes(exam.endTime);
+  const startMin = clockToMinutes(exam.startTime) + offsetMin;
+  const endMin = clockToMinutes(exam.endTime) + offsetMin;
   const safeEnd = endMin > startMin ? endMin : startMin + 120;
   return {
     startMs: midnight + startMin * 60_000,
@@ -297,6 +304,22 @@ export const DEFAULT_GUET_PERIODS: readonly PeriodSlotView[] = [
  * 让左侧时间标签与实际教务时刻精准一致。
  */
 export function buildPeriodAxis(
+  courses: readonly TimetableCourseSession[],
+  officialSlots?: readonly TimetablePeriodSlot[],
+  offsetMin = 0,
+): readonly PeriodSlotView[] {
+  const axis = buildPeriodAxisRaw(courses, officialSlots);
+  if (offsetMin === 0) return axis;
+  // 时间校准只改**显示**：分节段（上午/下午/晚上）与节次编号仍按教务原时刻推导，
+  // 否则把一个 12:20 的课往后挪 20 分钟就会凭空多出一条「下午」分界线。
+  return axis.map((slot) => ({
+    ...slot,
+    startTime: slot.startTime ? shiftClock(slot.startTime, offsetMin) : slot.startTime,
+    endTime: slot.endTime ? shiftClock(slot.endTime, offsetMin) : slot.endTime,
+  }));
+}
+
+function buildPeriodAxisRaw(
   courses: readonly TimetableCourseSession[],
   officialSlots?: readonly TimetablePeriodSlot[],
 ): readonly PeriodSlotView[] {
@@ -427,6 +450,146 @@ export function layoutDayCourseBlocks(
     for (const entry of assigned) {
       result.push({
         session: entry.session,
+        col: entry.col,
+        cols,
+        overlap: cols > 1,
+      });
+    }
+  }
+  return result;
+}
+
+/**
+ * 将一场考试的起止时间（`HH:MM`）映射到课表左侧节次轴的 `[startUnit, endUnit]`。
+ *
+ * 规则：
+ * 1. 优先匹配所有与考试时间区间 `[examStart, examEnd)` 存在交集的节次；
+ * 2. 若考试落在午休/晚间空档未与任何节次重叠，则吸附到起止时刻最近的节次并跨 2 节，
+ *    确保任何考试都不会在周课表网格中「凭空消失」。
+ */
+export function examUnitRange(
+  exam: Pick<TimetableExam, "startTime" | "endTime">,
+  periodAxis: readonly PeriodSlotView[],
+): { readonly startUnit: number; readonly endUnit: number } {
+  if (periodAxis.length === 0) {
+    return { startUnit: 1, endUnit: 2 };
+  }
+  const firstUnit = periodAxis[0].unit;
+  const lastUnit = periodAxis[periodAxis.length - 1].unit;
+  const normStart = normalizeClock(exam.startTime);
+  if (!normStart) {
+    return { startUnit: firstUnit, endUnit: Math.min(lastUnit, firstUnit + 1) };
+  }
+  const examStart = clockToMinutes(normStart);
+  const normEnd = normalizeClock(exam.endTime);
+  const rawEnd = normEnd ? clockToMinutes(normEnd) : examStart + 120;
+  const examEnd = rawEnd > examStart ? rawEnd : examStart + 120;
+
+  let hitStart: number | null = null;
+  let hitEnd: number | null = null;
+  let nearestUnit = firstUnit;
+  let nearestDist = Number.POSITIVE_INFINITY;
+
+  for (const slot of periodAxis) {
+    const sStartNorm = normalizeClock(slot.startTime);
+    if (!sStartNorm) continue;
+    const sStart = clockToMinutes(sStartNorm);
+    const sEndNorm = normalizeClock(slot.endTime);
+    const sEnd = sEndNorm && clockToMinutes(sEndNorm) > sStart ? clockToMinutes(sEndNorm) : sStart + 45;
+
+    const dist = Math.abs(sStart - examStart);
+    if (dist < nearestDist) {
+      nearestDist = dist;
+      nearestUnit = slot.unit;
+    }
+    if (sEnd > examStart && sStart < examEnd) {
+      if (hitStart === null) hitStart = slot.unit;
+      hitEnd = slot.unit;
+    }
+  }
+
+  if (hitStart !== null && hitEnd !== null) {
+    return { startUnit: hitStart, endUnit: hitEnd };
+  }
+  return {
+    startUnit: nearestUnit,
+    endUnit: Math.min(lastUnit, nearestUnit + 1),
+  };
+}
+
+export type DayGridItem =
+  | {
+      readonly kind: "course";
+      readonly startUnit: number;
+      readonly endUnit: number;
+      readonly sortKey: string;
+      readonly session: TimetableCourseSession;
+    }
+  | {
+      readonly kind: "exam";
+      readonly startUnit: number;
+      readonly endUnit: number;
+      readonly sortKey: string;
+      readonly exam: TimetableExam;
+    };
+
+export interface PositionedDayGridItem {
+  readonly item: DayGridItem;
+  readonly col: number;
+  readonly cols: number;
+  readonly overlap: boolean;
+}
+
+/** 将同一天内的课程块与考试块统一做冲突分列排布，确保课程与考试绝不互相遮盖。 */
+export function layoutDayGridItems(
+  items: readonly DayGridItem[],
+): readonly PositionedDayGridItem[] {
+  if (items.length === 0) return [];
+  const sorted = [...items].sort(
+    (a, b) =>
+      a.startUnit - b.startUnit ||
+      b.endUnit - a.endUnit ||
+      (a.kind === b.kind ? a.sortKey.localeCompare(b.sortKey, "zh") : a.kind === "exam" ? -1 : 1),
+  );
+
+  const clusters: DayGridItem[][] = [];
+  let current: DayGridItem[] = [];
+  let clusterEnd = -1;
+  for (const item of sorted) {
+    if (current.length === 0 || item.startUnit <= clusterEnd) {
+      current.push(item);
+      clusterEnd = Math.max(clusterEnd, item.endUnit);
+    } else {
+      clusters.push(current);
+      current = [item];
+      clusterEnd = item.endUnit;
+    }
+  }
+  if (current.length > 0) clusters.push(current);
+
+  const result: PositionedDayGridItem[] = [];
+  for (const cluster of clusters) {
+    const colEndUnits: number[] = [];
+    const assigned: { item: DayGridItem; col: number }[] = [];
+    for (const item of cluster) {
+      let placed = -1;
+      for (let i = 0; i < colEndUnits.length; i += 1) {
+        if (colEndUnits[i] < item.startUnit) {
+          placed = i;
+          colEndUnits[i] = item.endUnit;
+          break;
+        }
+      }
+      if (placed < 0) {
+        placed = colEndUnits.length;
+        colEndUnits.push(item.endUnit);
+      }
+      assigned.push({ item, col: placed });
+    }
+    const cols = Math.max(1, colEndUnits.length);
+    for (const entry of assigned) {
+      result.push({
+        item: entry.item,
         col: entry.col,
         cols,
         overlap: cols > 1,

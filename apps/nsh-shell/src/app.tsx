@@ -249,26 +249,6 @@ export function AppShell(props: AppShellProps) {
           <Text style={{ color: c().warning, fontSize: 12 }}>{props.offlineBanner}</Text>
         </View>
       ) : null}
-      {props.notice ? (
-        <View
-          role="button"
-          accessibilityLabel="关闭提示"
-          onPress={props.onDismissNotice}
-          style={{
-            marginTop: 10,
-            marginLeft: narrow() ? METRICS.gutterNarrow : METRICS.gutter,
-            marginRight: narrow() ? METRICS.gutterNarrow : METRICS.gutter,
-            paddingLeft: 12,
-            paddingRight: 12,
-            paddingTop: 8,
-            paddingBottom: 8,
-            borderRadius: 8,
-            backgroundColor: c().accentSoft,
-          }}
-        >
-          <Text style={{ color: c().accent, fontSize: 12 }}>{props.notice}</Text>
-        </View>
-      ) : null}
       {props.page === "ai" ? (
         props.children
       ) : props.fill === true ? (

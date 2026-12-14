@@ -207,19 +207,21 @@ test("窄屏：点时间轴上的空白处，在那个时刻新建", async () =>
   const items = [item("a", "晨会", 10, 11)];
   const app = await boot(items, 390, 844);
 
-  // 13:30：时间轴从 06:00 起、每小时 56pt，7.5 小时后就是 13:30（对齐到半小时）。
-  await app.press("id:agenda-timeline-grid", { position: { x: 40, y: 7 * 56 + 28 } });
+  // 11:30：时间轴从 06:00 起、每小时 56pt，5.5 小时后就是 11:30（对齐到半小时）。
+  // 取上半屏而不是 13:30：时间轴在悬浮底栏（日/周/月/四象限/浏览 + 今天）之下还延伸
+  // 一段，压在底栏下面的那几点按下去命中的是底栏的键，不是时间轴。
+  await app.press("id:agenda-timeline-grid", { position: { x: 40, y: 5 * 56 + 28 } });
   await app.waitFor("保存");
-  expect(app.value("label:开始时间")).toBe("13:30");
-  expect(app.value("label:结束时间")).toBe("14:30");
+  expect(app.value("label:开始时间")).toBe("11:30");
+  expect(app.value("label:结束时间")).toBe("12:30");
 
   await app.type("label:标题", "临时会");
   await app.press("保存");
   await app.waitFor("已新建日程");
 
   const created = items.find((candidate) => candidate.title === "临时会");
-  expect(created?.start_at_utc).toBe(at(13, 30));
-  expect(created?.end_at_utc).toBe(at(14, 30));
+  expect(created?.start_at_utc).toBe(at(11, 30));
+  expect(created?.end_at_utc).toBe(at(12, 30));
 });
 
 test("窄屏月历：选中没有安排的一天，可以直接在那天新建", async () => {

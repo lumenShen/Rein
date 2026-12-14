@@ -16,6 +16,7 @@ registerHooks({
 
 const {
   AcademicCookieJar,
+  DEFAULT_GUET_PERIODS,
   GUET_EAMS5_PUBLIC_KEY,
   GUET_SYSTEM_INFO,
   GXUST_SYSTEM_INFO,
@@ -27,10 +28,13 @@ const {
   emptyTimetableDocument,
   encodeZfsoftSemester,
   examCountdown,
+  examUnitRange,
   extractZfsoftCsrf,
   extractZfsoftLoginTip,
   getSchoolSystem,
+  hideTimetableProjection,
   layoutDayCourseBlocks,
+  layoutDayGridItems,
   listSchoolSystems,
   logoutTimetableAccount,
   mergeSyncedTimetable,
@@ -51,6 +55,9 @@ const {
   registerAcademicAdapter,
   removeTimetableCourse,
   removeTimetableExam,
+  restoreHiddenTimetableProjections,
+  shiftClock,
+  updateTimetableSettings,
   rsaEncryptSpkiBase64,
   serializeTimetableDocument,
   syncAcademicSystem,
@@ -592,6 +599,67 @@ test("dates helpers compute teaching weeks, week columns, exam countdown, and ov
   assert.equal(blocks.find((x) => x.session.id === "a")?.cols, 2);
   assert.equal(blocks.find((x) => x.session.id === "b")?.cols, 2);
   assert.equal(blocks.find((x) => x.session.id === "c")?.cols, 1);
+
+  // 考试节次映射：上午 / 下午 / 晚间 / 午休空档回落
+  assert.deepEqual(
+    examUnitRange({ startTime: "14:30", endTime: "16:30" }, DEFAULT_GUET_PERIODS),
+    { startUnit: 5, endUnit: 6 },
+  );
+  assert.deepEqual(
+    examUnitRange({ startTime: "09:00", endTime: "11:00" }, DEFAULT_GUET_PERIODS),
+    { startUnit: 1, endUnit: 3 },
+  );
+  assert.deepEqual(
+    examUnitRange({ startTime: "19:30", endTime: "21:15" }, DEFAULT_GUET_PERIODS),
+    { startUnit: 9, endUnit: 11 },
+  );
+  const noonSpan = examUnitRange({ startTime: "12:30", endTime: "14:00" }, DEFAULT_GUET_PERIODS);
+  assert.ok(noonSpan.startUnit >= 1 && noonSpan.endUnit <= DEFAULT_GUET_PERIODS.length);
+
+  // 同日课程与考试重叠时应分列并排，互不遮盖
+  const combined = layoutDayGridItems([
+    {
+      kind: "course",
+      startUnit: 5,
+      endUnit: 6,
+      sortKey: "程序设计基础",
+      session: {
+        id: "c1",
+        semesterId: "sem1",
+        courseName: "程序设计基础",
+        teachers: [],
+        weekday: 4,
+        startUnit: 5,
+        endUnit: 6,
+        startTime: "14:30",
+        endTime: "16:05",
+        weeks: [14],
+        weeksStr: "14",
+        colorIndex: 0,
+        source: "synced",
+      },
+    },
+    {
+      kind: "exam",
+      startUnit: 5,
+      endUnit: 6,
+      sortKey: "14:30 健康教育",
+      exam: {
+        id: "e1",
+        courseName: "健康教育",
+        examKind: "期末",
+        date: "2026-12-17",
+        startTime: "14:30",
+        endTime: "16:30",
+        status: "upcoming",
+        source: "synced",
+      },
+    },
+  ]);
+  assert.equal(combined.length, 2);
+  assert.equal(combined[0].cols, 2);
+  assert.equal(combined[1].cols, 2);
+  assert.notEqual(combined[0].col, combined[1].col);
 });
 
 test("store merge preserves manual items, survives corrupt JSON fields, and projects idempotently to Agenda", async () => {
@@ -971,3 +1039,176 @@ test("syncAcademicSystem completes GXUST ZFSoft RSA login, semesters, courses, e
   assert.equal(cookieOutcome.courses.length, 1);
   assert.equal(cookieOutcome.exams.length, 1);
 });
+/* ───────────────────── 7. 时间校准与「课表注册的日程」生命周期 ───────────────────── */
+
+test("time offset clamps, shifts the axis label, and moves every projection by the same minutes", () => {
+  // 时钟换算：跨零点回绕，空串原样返回（缺时刻的节次不该被写成 00:10）。
+  assert.equal(shiftClock("08:25", 10), "08:35");
+  assert.equal(shiftClock("8:25", 10), "08:35");
+  assert.equal(shiftClock("23:55", 10), "00:05");
+  assert.equal(shiftClock("08:25", -30), "07:55");
+  assert.equal(shiftClock("", 10), "");
+
+  let doc = emptyTimetableDocument();
+  assert.equal(doc.settings.timeOffsetMin, 0);
+  assert.equal(doc.settings.autoSyncOnStart, true);
+  assert.deepEqual(doc.hiddenProjections, []);
+
+  // 夹进 [-30, +120] 并按分钟取整；非法值退回「不校准」。
+  assert.equal(updateTimetableSettings(doc, { timeOffsetMin: 999 }).settings.timeOffsetMin, 120);
+  assert.equal(updateTimetableSettings(doc, { timeOffsetMin: -999 }).settings.timeOffsetMin, -30);
+  assert.equal(updateTimetableSettings(doc, { timeOffsetMin: 7.6 }).settings.timeOffsetMin, 8);
+  assert.equal(updateTimetableSettings(doc, { timeOffsetMin: Number.NaN }).settings.timeOffsetMin, 0);
+
+  // 设置与被隐藏的投影都要落盘往返。
+  const roundTrip = parseTimetableDocument(
+    serializeTimetableDocument(
+      hideTimetableProjection(updateTimetableSettings(doc, { timeOffsetMin: 10 }), "timetable:course:a:w1"),
+    ),
+  );
+  assert.equal(roundTrip.settings.timeOffsetMin, 10);
+  assert.deepEqual(roundTrip.hiddenProjections, ["timetable:course:a:w1"]);
+  // 老文档（没有 settings / hiddenProjections）解析成默认值，不炸。
+  const legacy = parseTimetableDocument(JSON.stringify({ version: 1, semesters: [], courses: [], exams: [] }));
+  assert.equal(legacy.settings.timeOffsetMin, 0);
+  assert.equal(legacy.settings.autoSyncOnStart, true);
+  assert.deepEqual(legacy.hiddenProjections, []);
+
+  // 左侧时间轴：没有课也走桂电标准作息兜底，偏移只改显示。
+  const axis = buildPeriodAxis([], undefined, 10);
+  assert.equal(axis[0].startTime, "08:35");
+  assert.equal(axis[0].endTime, "09:20");
+  assert.equal(buildPeriodAxis([], undefined)[0].startTime, "08:25");
+
+  // 投影：课程与考试一起后移同样的分钟数。
+  doc = upsertManualCourse(emptyTimetableDocument(), {
+    courseName: "时间校准课",
+    teachers: [],
+    weekday: 1,
+    startUnit: 1,
+    endUnit: 2,
+    startTime: "08:25",
+    endTime: "10:00",
+    weeks: [1, 2],
+  });
+  doc = upsertManualExam(doc, {
+    courseName: "时间校准考试",
+    examKind: "期末",
+    date: "2030-01-05",
+    startTime: "09:00",
+    endTime: "11:00",
+  });
+  const base = buildTimetableAgendaProjections(doc);
+  const shifted = buildTimetableAgendaProjections(updateTimetableSettings(doc, { timeOffsetMin: 10 }));
+  assert.equal(base.length, 3);
+  for (let i = 0; i < base.length; i += 1) {
+    assert.equal(shifted[i].input.start_at_utc - base[i].input.start_at_utc, 10 * 60_000);
+    assert.equal(shifted[i].input.end_at_utc - base[i].input.end_at_utc, 10 * 60_000);
+  }
+});
+
+test("timetable projections follow their lifecycle: past becomes completed, settled stays settled, deleted stays deleted", async () => {
+  let doc = upsertManualCourse(emptyTimetableDocument(), {
+    courseName: "生命周期课",
+    teachers: [],
+    weekday: 1,
+    startUnit: 1,
+    endUnit: 2,
+    startTime: "08:25",
+    endTime: "10:00",
+    weeks: [1, 2],
+  });
+  doc = upsertManualExam(doc, {
+    courseName: "生命周期考试",
+    examKind: "期末",
+    date: "2030-01-05",
+    startTime: "09:00",
+    endTime: "11:00",
+  });
+
+  const targets = buildTimetableAgendaProjections(doc);
+  const courseItems = targets.filter((t) => t.kind === "course");
+  assert.equal(courseItems.length, 2);
+  const firstOccurrence = courseItems[0];
+  const lastOccurrence = courseItems[1];
+
+  // 1. 上过的课自动「已完成」：第 1 周结束之后它就是 completed，第 2 周还是 confirmed。
+  const afterFirst = firstOccurrence.input.end_at_utc + 60_000;
+  const atAfterFirst = buildTimetableAgendaProjections(doc, afterFirst);
+  assert.equal(
+    atAfterFirst.find((t) => t.entityId === firstOccurrence.entityId)?.input.status,
+    "completed",
+  );
+  assert.equal(
+    atAfterFirst.find((t) => t.entityId === lastOccurrence.entityId)?.input.status,
+    "confirmed",
+  );
+  // 考试考完之后同理（不等教务回写状态）。
+  const examTarget = targets.find((t) => t.kind === "exam");
+  const afterExam = buildTimetableAgendaProjections(doc, examTarget.input.end_at_utc + 60_000);
+  assert.equal(afterExam.find((t) => t.entityId === examTarget.entityId)?.input.status, "completed");
+
+  // 2. 用户点了「标记完成」的那一条，下一次投射不能把它改回 confirmed。
+  const mem = new Map();
+  const kv = {
+    async getItem(k) {
+      return mem.get(k) ?? null;
+    },
+    async setItem(k, v) {
+      mem.set(k, v);
+    },
+    async removeItem(k) {
+      mem.delete(k);
+    },
+  };
+  const store = new LocalStore(kv, () => 1_780_000_000_000);
+  const hostApi = new LocalHostApi(store, () => 1_780_000_000_000);
+  const now = () => afterFirst;
+  const opts = { doc, api: hostApi, localStore: store, isLocalBackend: true, now };
+
+  const first = await projectTimetableToAgenda(opts);
+  assert.equal(first.totalTargets, 3);
+
+  const stored = (await hostApi.listAgenda()).items.find(
+    (item) => item.source_entity_id === lastOccurrence.entityId,
+  );
+  assert.ok(stored);
+  await hostApi.saveAgendaItem({
+    item_id: stored.item_id,
+    title: stored.title,
+    start_at_utc: stored.start_at_utc,
+    end_at_utc: stored.end_at_utc,
+    all_day: false,
+    status: "completed",
+    priority: "normal",
+    source_plugin: "rein.timetable",
+    source_entity_id: lastOccurrence.entityId,
+  });
+
+  const second = await projectTimetableToAgenda(opts);
+  assert.equal(second.written, 0, "已完成的投影不该被重新写成 confirmed");
+  const stillCompleted = (await hostApi.listAgenda()).items.find(
+    (item) => item.source_entity_id === lastOccurrence.entityId,
+  );
+  assert.equal(stillCompleted.status, "completed");
+
+  // 3. 用户在日程里删掉的那一条不再复活（记进 hiddenProjections）。
+  const hiddenDoc = hideTimetableProjection(doc, lastOccurrence.entityId);
+  assert.equal(buildTimetableAgendaProjections(hiddenDoc).length, 2);
+  const third = await projectTimetableToAgenda({ ...opts, doc: hiddenDoc });
+  assert.equal(third.removed, 1);
+  assert.equal(
+    (await hostApi.listAgenda()).items.some(
+      (item) => item.source_entity_id === lastOccurrence.entityId,
+    ),
+    false,
+  );
+
+  // 4. 恢复后重新写回；删课与清数据会把对应的抑制记录一起丢掉。
+  const restored = await projectTimetableToAgenda({ ...opts, doc: restoreHiddenTimetableProjections(hiddenDoc) });
+  assert.equal(restored.written, 1);
+  assert.deepEqual(removeTimetableCourse(hiddenDoc, doc.courses[0].id).hiddenProjections, []);
+  const cleared = logoutTimetableAccount(hiddenDoc, { clearSyncedData: true });
+  assert.deepEqual(cleared.hiddenProjections, []);
+});
+

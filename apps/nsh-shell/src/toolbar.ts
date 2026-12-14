@@ -55,6 +55,7 @@ const SEARCH_PLACEHOLDER: Record<ShellPageId, string> = {
   "ai-settings": "搜索 AI 设置",
   timer: "搜索预设",
   timetable: "搜索课表",
+  "timetable-settings": "搜索课表设置",
   plugins: "搜索插件",
   settings: "搜索设置",
 };
@@ -75,6 +76,7 @@ export function buildToolbarView(input: ToolbarInput): ToolbarView {
   const placeholder = SEARCH_PLACEHOLDER[page as ShellPageId] ?? "";
   const known =
     page === "agenda" ||
+    page === "fitness" ||
     page === "home" ||
     page === "ai" ||
     page === "timer" ||
@@ -152,6 +154,32 @@ export function buildToolbarView(input: ToolbarInput): ToolbarView {
       };
       search = { placeholder, value: input.searchQuery };
     }
+  } else if (page === "fitness") {
+    title = input.navLabel;
+    tools = [
+      {
+        id: "fitness:start",
+        icon: "plus",
+        label: "开始训练",
+        ariaLabel: "快速开始训练",
+        variant: "primary",
+        title: "自选动作开始力量训练",
+      },
+      {
+        id: "fitness:run",
+        icon: "activity",
+        label: "去跑步",
+        ariaLabel: "开始户外跑步",
+        title: "开始户外跑步记录",
+      },
+      {
+        id: "fitness:newCourse",
+        icon: "book",
+        label: "新建课程",
+        ariaLabel: "创建课程模板",
+        title: "新建训练课程模板",
+      },
+    ];
   } else if (page === "home") {
     /* 主页（占位）：这一版只占导航位，工具栏只留标题。
        没有搜索、没有动作——给它一份设置页的搜索条会让人以为这里有内容可查。 */
@@ -191,37 +219,45 @@ export function buildToolbarView(input: ToolbarInput): ToolbarView {
         { id: "timetableTab:courses", label: "课程", pressed: ttTab === "courses" },
       ],
     };
-    tools = input.timetableConnected
-      ? [
-          {
-            id: "timetable:sync",
-            icon: "sync",
-            label: input.timetableSyncing ? "同步中" : "同步",
-            disabled: input.timetableSyncing === true,
-            title: "从教务系统刷新课程与考试",
-          },
-          {
-            id: "timetable:add",
-            icon: "plus",
-            ariaLabel: "手动添加课程或考试",
-            title: "手动添加课程或考试",
-          },
-        ]
-      : [
-          {
-            id: "timetable:login",
-            icon: "user",
-            label: "教务登录",
-            variant: "primary",
-            title: "登录学校教务系统自动同步课程与考试",
-          },
-          {
-            id: "timetable:add",
-            icon: "plus",
-            ariaLabel: "手动添加课程或考试",
-            title: "手动添加课程或考试",
-          },
-        ];
+    tools = [
+      {
+        id: "timetable:settings",
+        icon: "gear",
+        ariaLabel: "课表设置",
+        title: "课表设置（时间校准 / 账号 / 自动同步）",
+      },
+      ...(input.timetableConnected
+        ? [
+            {
+              id: "timetable:sync",
+              icon: "sync" as const,
+              label: input.timetableSyncing ? "同步中" : "同步",
+              disabled: input.timetableSyncing === true,
+              title: "从教务系统刷新课程与考试",
+            },
+            {
+              id: "timetable:add",
+              icon: "plus" as const,
+              ariaLabel: "手动添加课程或考试",
+              title: "手动添加课程或考试",
+            },
+          ]
+        : [
+            {
+              id: "timetable:login",
+              icon: "user" as const,
+              label: "教务登录",
+              variant: "primary" as const,
+              title: "登录学校教务系统自动同步课程与考试",
+            },
+            {
+              id: "timetable:add",
+              icon: "plus" as const,
+              ariaLabel: "手动添加课程或考试",
+              title: "手动添加课程或考试",
+            },
+          ]),
+    ];
   } else if (page === "plugins") {
     title = input.pluginTitleLabel;
     leadSegments = {
@@ -268,11 +304,38 @@ export function buildToolbarView(input: ToolbarInput): ToolbarView {
       ];
     } else if (page === "ai") {
       tools = [{ id: "aiHistory", icon: "history", pressed: input.aiHistoryOpen, ariaLabel: "历史记录搜索" }];
+    } else if (page === "fitness") {
+      // 运动主页是一级标签页：顶栏右侧放「历史统计」与「快速开始」两颗圆键，不挂返回胶囊。
+      lead = [];
+      title = input.navLabel;
+      tools = [
+        {
+          id: "fitness:stats",
+          icon: "chart",
+          ariaLabel: "打开训练统计",
+          title: "历史统计",
+        },
+        {
+          id: "fitness:start",
+          icon: "plus",
+          variant: "primary",
+          ariaLabel: "快速开始训练",
+          title: "开始训练",
+        },
+      ];
     } else if (page === "home") {
       // 占位页：顶栏只剩标题，没有动作。
       tools = [];
     } else if (page === "timetable") {
-      lead = [];
+      // 左侧一颗齿轮（课表设置），右侧同步 + 新建。窄屏键统一 38pt（METRICS.narrowKey）。
+      lead = [
+        {
+          id: "timetable:settings",
+          icon: "gear",
+          ariaLabel: "课表设置",
+          title: "课表设置",
+        },
+      ];
       title = "课表";
       tools = input.timetableConnected
         ? [
@@ -323,7 +386,13 @@ export function buildToolbarView(input: ToolbarInput): ToolbarView {
   /* 详情屏返回胶囊：桌面不生成；AI 是会话根，也不需要返回。
      窄屏日程同理：它的根屏就是视角页，清单屏只在搜索时出现，没有可返回的父屏。 */
   const back: ToolbarButtonView[] =
-    listMode || !narrow || page === "ai" || page === "agenda" || page === "home" || page === "timetable"
+    listMode ||
+    !narrow ||
+    page === "ai" ||
+    page === "agenda" ||
+    page === "fitness" ||
+    page === "home" ||
+    page === "timetable"
       ? []
       : [
           {

@@ -4,9 +4,9 @@
 // 删除是**两步**（点一次变「确认删除」，再点才删）：课程是用户手写的处方，
 // 一步点错就没了，没有撤销的地方。
 
-import { Scroll, Text, View } from "nsh";
-import { signal } from "nsh";
-import { palette } from "../../theme";
+import { Scroll, Text, View, signal } from "nsh";
+import { Icon } from "../../components/Icon";
+import { palette, withAlpha } from "../../theme";
 import { homeBarSlot, realTopInset, sideInsets } from "../../lib/systemBars";
 
 export interface CourseListRowView {
@@ -45,9 +45,9 @@ export function CourseListPage(props: { readonly view: () => CourseListView }) {
       class="flex-row items-center"
       style={{
         gap: 10,
-        padding: 12,
-        borderRadius: 14,
-        backgroundColor: c().fill1,
+        padding: 13,
+        borderRadius: view().narrow ? 14 : 10,
+        backgroundColor: c().panelBg,
         boxShadow: `0 0 0 0.5px ${c().separator}`,
       }}
     >
@@ -103,20 +103,23 @@ export function CourseListPage(props: { readonly view: () => CourseListView }) {
         onPress={() => view().onPlay(item.id)}
         class="items-center justify-center"
         style={{
-          width: 38,
-          height: 38,
-          borderRadius: 19,
-          backgroundColor: item.playable ? c().label1 : c().fill3,
+          width: view().narrow ? 42 : 38,
+          height: view().narrow ? 42 : 38,
+          borderRadius: 21,
+          backgroundColor: item.playable ? c().accentSoft : c().fill3,
+          boxShadow: item.playable ? `inset 0 0 0 0.5px ${withAlpha(c().accent, 0.22)}` : undefined,
+          flexShrink: 0,
         }}
+        hoverStyle={item.playable ? { backgroundColor: withAlpha(c().accent, 0.22) } : undefined}
       >
-        <Text
-          style={{
-            color: item.playable ? c().winBg : c().label3,
-            fontSize: 14,
-          }}
-        >
-          ▶
-        </Text>
+        <View style={{ marginLeft: 2 }}>
+          <Icon
+            name="play"
+            size={15}
+            color={item.playable ? c().accent : c().label3}
+            strokeWidth={2}
+          />
+        </View>
       </View>
     </View>
   );

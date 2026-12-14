@@ -294,17 +294,17 @@ function Board(props: {
     <View
       class="flex-col"
       style={{
-        gap: 8,
-        padding: props.narrow ? 10 : 12,
-        borderRadius: 12,
+        gap: 9,
+        padding: props.narrow ? 12 : 12,
+        borderRadius: props.narrow ? 12 : 10,
         backgroundColor: c.fill2,
         boxShadow: `0 0 0 0.5px ${c.separator}`,
       }}
     >
       <View class="flex-row items-baseline" style={{ gap: 6 }}>
-        <Text style={{ color: c.label1, fontSize: 12, fontWeight: "600" }}>{props.title}</Text>
+        <Text style={{ color: c.label1, fontSize: 12.5, fontWeight: 600 }}>{props.title}</Text>
         <View style={{ flex: 1 }} />
-        <Text style={{ color: c.label3, fontSize: 10 }}>{props.hint}</Text>
+        <Text style={{ color: c.label3, fontSize: 10.5 }}>{props.hint}</Text>
       </View>
       <View
         style={{
@@ -326,29 +326,29 @@ export function BodyHeatmap(props: BodyHeatmapProps) {
   const c = palette();
   const narrow = props.narrow === true;
   // 桌面端人体放大了：它现在占的是整页宽卡片的一半，还是 84 宽就成了一枚邮票。
-  const width = narrow ? 84 : 118;
+  const width = narrow ? 92 : 114;
   // 两块板的数据在纯函数里拼（可被 node:test 直接测），这里只负责画。
   const rows = buildMuscleBoards(props.groups);
 
   /** 人体 + 图例：颜色给方向，图例解释颜色。 */
   const body = (
-    <View class="flex-col items-center" style={{ gap: 8 }}>
-      <View class="flex-row" style={{ gap: narrow ? 14 : 18, justifyContent: "center" }}>
+    <View class="flex-col items-center" style={{ gap: 10 }}>
+      <View class="flex-row" style={{ gap: narrow ? 20 : 18, justifyContent: "center" }}>
         <Figure groups={props.groups} side="front" width={width} />
         <Figure groups={props.groups} side="back" width={width} />
       </View>
-      <View class="flex-row" style={{ gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
+      <View class="flex-row" style={{ gap: 10, flexWrap: "wrap", justifyContent: "center" }}>
         {HEAT_STATUS_LABELS.map((label, index) => (
-          <View class="flex-row items-center" style={{ gap: 3 }}>
+          <View class="flex-row items-center" style={{ gap: 4 }}>
             <View
               style={{
-                width: 8,
-                height: 8,
+                width: 7,
+                height: 7,
                 borderRadius: 4,
                 backgroundColor: HEAT_COLORS[index],
               }}
             />
-            <Text style={{ color: c.label3, fontSize: 10 }}>{label}</Text>
+            <Text style={{ color: c.label3, fontSize: 10.5 }}>{label}</Text>
           </View>
         ))}
       </View>
@@ -379,18 +379,43 @@ export function BodyHeatmap(props: BodyHeatmapProps) {
   );
 
   return (
-    <View class="flex-col" style={{ gap: 10 }}>
-      <View class="flex-row items-baseline" style={{ gap: 8, flexWrap: "wrap" }}>
-        <Text style={{ color: c.label1, fontSize: 14, fontWeight: "600" }}>肌肉热力图</Text>
-        <View style={{ flex: 1 }} />
-        <Text style={{ color: c.label1, fontSize: 16, fontWeight: "600" }}>{props.average}</Text>
-        <Text style={{ color: c.label3, fontSize: 11 }}>分 · 10 群平均</Text>
+    <View class="flex-col" style={{ gap: 12 }}>
+      <View class="flex-col" style={{ gap: 3 }}>
+        <View class="flex-row items-center justify-between" style={{ gap: 8, flexWrap: "wrap" }}>
+          <Text style={{ color: c.label1, fontSize: narrow ? 16 : 15, fontWeight: 600 }}>
+            肌肉热力图
+          </Text>
+          <View
+            class="flex-row items-baseline"
+            style={{
+              gap: 3,
+              paddingLeft: 9,
+              paddingRight: 9,
+              paddingTop: 3,
+              paddingBottom: 3,
+              borderRadius: 999,
+              backgroundColor: c.fill2,
+            }}
+          >
+            <Text
+              style={{
+                color: c.label1,
+                fontSize: 14,
+                fontWeight: 700,
+                fontVariant: ["tabular-nums"],
+              }}
+            >
+              {props.average}
+            </Text>
+            <Text style={{ color: c.label3, fontSize: 11 }}>分 · 10 群平均</Text>
+          </View>
+        </View>
+        <Text style={{ color: c.label2, fontSize: 12 }}>{props.summary}</Text>
       </View>
-      <Text style={{ color: c.label2, fontSize: 12 }}>{props.summary}</Text>
 
       {narrow ? (
         // 窄屏：人体在上、状态板在下，各占整行。
-        <View class="flex-col" style={{ gap: 10 }}>
+        <View class="flex-col" style={{ gap: 12 }}>
           {body}
           {boards}
         </View>

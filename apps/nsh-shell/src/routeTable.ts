@@ -13,6 +13,7 @@ export type ShellRouteName =
   | "timer"
   | "timer-preset"
   | "timetable"
+  | "timetable-settings"
   | "plugins"
   | "plugin"
   | "plugin-view"
@@ -38,6 +39,7 @@ const ROOT_PATHS: Readonly<Record<string, string>> = {
   "ai-settings": "/ai/settings",
   timer: "/timer",
   timetable: "/timetable",
+  "timetable-settings": "/timetable/settings",
   plugins: "/plugins",
   settings: "/settings",
   "demo-timetable": "/demo-timetable",
@@ -91,6 +93,9 @@ export function parseRoute(input: string): ShellRouteLocation {
   if (path === "/ai/settings") return route("ai-settings", path);
   if (path === "/ai") return route("ai", path);
   if (path === "/timer") return route("timer", path);
+  // `/timetable/settings` 必须排在 `/timetable` 系列之前：它也是课表的二级页，
+  // 但页面 id 自己的（左二栏与工具栏标题都靠它区分）。
+  if (path === "/timetable/settings") return route("timetable-settings", path);
   if (path === "/timetable") return route("timetable", path);
   if (path === "/timetable/exams") return route("timetable", path, { tab: "exams" });
   if (path === "/timetable/courses") return route("timetable", path, { tab: "courses" });
@@ -167,6 +172,8 @@ export function pageForRoute(location: ShellRouteLocation): string {
       return "timer";
     case "timetable":
       return "timetable";
+    case "timetable-settings":
+      return "timetable-settings";
     case "plugins":
     case "plugin":
       return "plugins";

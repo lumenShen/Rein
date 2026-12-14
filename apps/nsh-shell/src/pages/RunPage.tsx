@@ -9,13 +9,14 @@
 //
 // 不做假数据：没有有效海拔/心率/定位时如实显示「—」，演示模式带「演示」角标。
 
-import { Text, View, computed, effect, safeAreaInsets, signal } from "nsh";
+import { Text, View, computed, effect, signal } from "nsh";
 import { Input } from "nsh/base";
+import { workoutTopInset } from "../lib/systemBars";
 import { Icon } from "../components/Icon";
 import { ElevationChart, PaceTrendChart } from "../components/run/RunCharts";
 import { RunDrawer } from "../components/run/RunDrawer";
 import { RunMapLibre } from "../components/run/RunMapLibre";
-import type { RunMapApi } from "../components/run/RunMapLibre";
+import type { RunMapApi, RunMapLocation } from "../components/run/RunMapLibre";
 import { HeartRateCard, HeartRateSheet } from "./session/HeartRateView";
 import type { HeartRateViewProps } from "./session/HeartRateView";
 import { floating } from "./session/surface";
@@ -49,6 +50,9 @@ export interface RunPageProps {
   readonly autoPaused: boolean;
   readonly gpsText: string;
   readonly points: readonly RunPoint[];
+  /** 开跑前/实时当前位置（用于开跑前居中地图与点击「跟随」）。 */
+  readonly location?: RunMapLocation | null;
+  readonly locating?: boolean;
   readonly goal: RunGoalConfig;
   readonly autoPause: boolean;
   readonly summary: RunSummary | null;
@@ -70,6 +74,12 @@ export interface RunPageProps {
   readonly onClose: () => void;
   readonly onOpenHr: () => void;
   readonly onCloseHr: () => void;
+  /** 点击「跟随」且暂无坐标时主动触发一次当前定位。 */
+  readonly onLocate?: () => void;
+  /** 浏览器定位回调：补齐原生定位不可用时的当前位置。 */
+  readonly onBrowserLocation?: (loc: RunMapLocation | null, error?: string) => void;
+  /** 轻量胶囊提示（如正在定位/暂无轨迹）。 */
+  readonly onNotice?: (text: string) => void;
   /** MapLibre 就绪/失败时把命令面交给 App；失败为 null。 */
   readonly onMapReady?: (api: RunMapApi | null) => void;
 }
@@ -397,6 +407,7 @@ export function RunPage(rawProps: RunPageInput) {
   // 抽屉档位：阶段切换时自动建议，用户随时可拖动覆盖。
   const drawerDetent = signal<SheetDetent>("medium");
   const activeDetent = signal<SheetDetent>("medium");
+  const following = signal(true);
   let localMapApi: RunMapApi | null = null;
 
   let prevPhase: RunPhase = p().phase;
@@ -451,7 +462,12 @@ export function RunPage(rawProps: RunPageInput) {
 
   const gpsDotColor = () => {
     if (p().autoPaused || phase() === "paused") return c().warning;
-    if (p().gpsText.includes("优") || p().gpsText.includes("良") || p().gpsText.includes("实时")) {
+    if (
+      p().gpsText.includes("优") ||
+      p().gpsText.includes("良") ||
+      p().gpsText.includes("实时") ||
+      p().gpsText.includes("已定位")
+    ) {
       return c().success;
     }
     if (p().gpsText.includes("弱") || p().gpsText.includes("失败")) return c().warning;
@@ -671,10 +687,13 @@ export function RunPage(rawProps: RunPageInput) {
       >
         <RunMapLibre
           points={p().points}
+          location={p().location ?? null}
           immersive
           hideControls
           bottomInset={mapBottomInset()}
           mode={phase() === "summary" ? "summary" : "live"}
+          onFollowChange={(next) => following.set(next)}
+          onBrowserLocation={(loc, err) => p().onBrowserLocation?.(loc, err)}
           onReady={(api) => {
             localMapApi = api;
             p().onMapReady?.(api);
@@ -689,7 +708,7 @@ export function RunPage(rawProps: RunPageInput) {
           position: "absolute",
           left: 12,
           right: 12,
-          top: safeAreaInsets()().top + 10,
+          top: workoutTopInset() + 10,
           zIndex: 4,
           gap: 8,
           pointerEvents: "box-none",
@@ -793,54 +812,137 @@ export function RunPage(rawProps: RunPageInput) {
         </View>
       </View>
 
-      {/* 3. 右上角悬浮地图操作键（跟随 / 全览），始终在抽屉之上不被遮挡 */}
+      {/* 3. 右上角悬浮地图操作键（跟随 / 全览 + 缩放 ＋/－），始终在抽屉之上不被遮挡 */}
       <View
-        class="flex-row items-center"
+        class="flex-col items-end"
         style={{
           position: "absolute",
           right: 12,
-          top: safeAreaInsets()().top + 56,
+          top: workoutTopInset() + 56,
           zIndex: 4,
           gap: 6,
+          pointerEvents: "box-none",
         }}
       >
-        <View
-          role="button"
-          accessibilityLabel="跟随当前位置"
-          onPress={() => {
-            const pts = p().points;
-            const last = pts[pts.length - 1];
-            if (last !== undefined) localMapApi?.follow(last.lat, last.lon);
-          }}
-          class="items-center justify-center"
-          style={[
-            floating(),
-            {
-              paddingLeft: 10,
-              paddingRight: 10,
-              height: 30,
-              borderRadius: 15,
-            },
-          ]}
-        >
-          <Text style={{ color: c().label1, fontSize: 11, fontWeight: "500" }}>跟随</Text>
+        <View class="flex-row items-center" style={{ gap: 6 }}>
+          <View
+            role="button"
+            testID="run-map-follow"
+            accessibilityLabel="跟随当前位置"
+            onPress={() => {
+              const pts = p().points;
+              const last = pts[pts.length - 1];
+              if (last !== undefined) {
+                following.set(true);
+                localMapApi?.follow(last.lat, last.lon);
+                return;
+              }
+              const loc = p().location ?? null;
+              if (loc !== null) {
+                following.set(true);
+                localMapApi?.follow(loc.lat, loc.lon);
+                return;
+              }
+              if (p().onLocate) {
+                p().onLocate?.();
+              } else {
+                localMapApi?.requestBrowserLocate();
+                p().onNotice?.("正在获取当前位置…");
+              }
+            }}
+            class="items-center justify-center"
+            style={[
+              floating(),
+              {
+                paddingLeft: 10,
+                paddingRight: 10,
+                height: 30,
+                borderRadius: 15,
+                ...(following() && (p().points.length > 0 || p().location != null)
+                  ? { backgroundColor: c().accentSoft }
+                  : {}),
+              },
+            ]}
+          >
+            <Text
+              style={{
+                color:
+                  following() && (p().points.length > 0 || p().location != null)
+                    ? c().accent
+                    : c().label1,
+                fontSize: 11,
+                fontWeight: "600",
+              }}
+            >
+              {p().locating ? "定位中…" : "跟随"}
+            </Text>
+          </View>
+          <View
+            role="button"
+            testID="run-map-fit"
+            accessibilityLabel="全览轨迹"
+            onPress={() => {
+              if (p().points.length > 0) {
+                following.set(false);
+                localMapApi?.fit();
+                return;
+              }
+              const loc = p().location ?? null;
+              if (loc !== null) {
+                localMapApi?.follow(loc.lat, loc.lon);
+                return;
+              }
+              p().onNotice?.("开始跑步后可查看完整轨迹");
+            }}
+            class="items-center justify-center"
+            style={[
+              floating(),
+              {
+                paddingLeft: 10,
+                paddingRight: 10,
+                height: 30,
+                borderRadius: 15,
+              },
+            ]}
+          >
+            <Text style={{ color: c().label1, fontSize: 11, fontWeight: "500" }}>全览</Text>
+          </View>
         </View>
+
         <View
-          role="button"
-          accessibilityLabel="全览轨迹"
-          onPress={() => localMapApi?.fit()}
-          class="items-center justify-center"
+          class="flex-col items-center"
           style={[
             floating(),
             {
-              paddingLeft: 10,
-              paddingRight: 10,
-              height: 30,
-              borderRadius: 15,
+              width: 34,
+              borderRadius: 17,
+              overflow: "hidden",
             },
           ]}
         >
-          <Text style={{ color: c().label1, fontSize: 11, fontWeight: "500" }}>全览</Text>
+          <View
+            role="button"
+            testID="run-map-zoom-in"
+            accessibilityLabel="放大地图"
+            onPress={() => localMapApi?.zoomIn()}
+            class="items-center justify-center"
+            style={{ width: 34, height: 32 }}
+            hoverStyle={{ backgroundColor: c().fill3 }}
+          >
+            <Text style={{ color: c().label1, fontSize: 16, fontWeight: "600", lineHeight: 18 }}>＋</Text>
+          </View>
+          <View style={{ width: 18, height: 0.5, backgroundColor: c().separator }} />
+          <View
+            role="button"
+            testID="run-map-zoom-out"
+            accessibilityLabel="缩小地图"
+            onPress={() => localMapApi?.zoomOut()}
+            class="items-center justify-center"
+            style={{ width: 34, height: 32 }}
+            hoverStyle={{ backgroundColor: c().fill3 }}
+          >
+            <Text style={{ color: c().label1, fontSize: 16, fontWeight: "600", lineHeight: 18 }}>−</Text>
+          </View>
         </View>
       </View>
 

@@ -180,6 +180,67 @@ export interface TimetableSyncSummary {
   readonly warnings: readonly string[];
 }
 
+/** 课表来源插件 id：日程投影的 `source_plugin`。 */
+export const TIMETABLE_PLUGIN_ID = "rein.timetable";
+/** 课程投影实体的前缀（后接课程 id 与 `:w<教学周>`）。 */
+export const TIMETABLE_COURSE_ENTITY_PREFIX = "timetable:course:";
+/** 考试投影实体的前缀（后接考试 id）。 */
+export const TIMETABLE_EXAM_ENTITY_PREFIX = "timetable:exam:";
+
+/**
+ * 课表设置：与「哪一条课」无关、只影响整张表的全局参数。
+ *
+ * 单独一个对象而不是往文档根上摊三个字段：设置项会继续长（校历偏移、默认视图、
+ * 提醒提前量…），摊平之后每次新增都要动 `TimetableDocument` 的每个构造点。
+ */
+export interface TimetableSettings {
+  /**
+   * 时间校准：整张课表（时间轴与日程投影）整体后移的分钟数。
+   *
+   * 教务处挂钟比标准时间快、教室打铃比时刻表晚，是真实存在的偏差；为负表示提前。
+   * 0 = 完全按教务时刻。
+   */
+  readonly timeOffsetMin: number;
+  /**
+   * 启动应用时自动从教务拉一次（并把结果投影到日程）。
+   *
+   * 默认开：课表的正确性依赖「教务改过课之后本地会跟上」，而用户不会每天点同步。
+   */
+  readonly autoSyncOnStart: boolean;
+}
+
+/** 时间校准的可选范围：往前 30 分钟、往后 120 分钟。再大就不是「校准」而是改课了。 */
+export const TIMETABLE_TIME_OFFSET_MIN = -30;
+export const TIMETABLE_TIME_OFFSET_MAX = 120;
+
+export const DEFAULT_TIMETABLE_SETTINGS: TimetableSettings = {
+  timeOffsetMin: 0,
+  autoSyncOnStart: true,
+};
+
+/** 把任意输入夹进校准范围并按 1 分钟取整；非法值当作 0（不校准）。 */
+export function clampTimeOffsetMin(raw: unknown): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return 0;
+  const rounded = Math.round(raw);
+  if (rounded === 0) return 0;
+  return Math.min(TIMETABLE_TIME_OFFSET_MAX, Math.max(TIMETABLE_TIME_OFFSET_MIN, rounded));
+}
+
+/**
+ * 把 `HH:MM` 往后推 `offsetMin` 分钟，返回新的 `HH:MM`（跨天只回绕时刻本身）。
+ *
+ * 时间轴标签与投影共用它：两处各写一份，偏移一旦改口径（比如跨天要进位到日期）
+ * 就会出现「格子里是 08:30、日程里是 08:20」。
+ */
+export function shiftClock(clock: string, offsetMin: number): string {
+  const normalized = normalizeClock(clock);
+  if (!normalized) return clock;
+  if (offsetMin === 0) return normalized;
+  const total = (clockToMinutes(normalized) + offsetMin) % (24 * 60);
+  const wrapped = total < 0 ? total + 24 * 60 : total;
+  return `${String(Math.floor(wrapped / 60)).padStart(2, "0")}:${String(wrapped % 60).padStart(2, "0")}`;
+}
+
 export interface TimetableDocument {
   readonly version: 1;
   readonly account: TimetableAccount | null;
@@ -190,6 +251,16 @@ export interface TimetableDocument {
   readonly autoProjectToAgenda: boolean;
   readonly lastSyncedAt: number | null;
   readonly lastSyncSummary: TimetableSyncSummary | null;
+  readonly settings: TimetableSettings;
+  /**
+   * 用户从日程里删掉的投影（`source_entity_id`）。
+   *
+   * 投影是幂等的：每次同步都会把「本学期应有的每一条」写回去。少了这张表，
+   * 用户在日程里删掉一节不想看到的课，下一次同步它就原样回来了——删了又回来的条目
+   * 比删不掉更让人以为程序坏了。表里的实体在本轮投影里被当作「不该存在」，
+   * 已有的投影会被清掉；用户在「课表设置」里可以一键恢复。
+   */
+  readonly hiddenProjections: readonly string[];
 }
 
 /** 聚合后的「一门课」（用于全部课程清单页）。 */

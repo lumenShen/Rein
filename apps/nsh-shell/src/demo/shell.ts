@@ -35,6 +35,7 @@ import {
 export function ownerPage(page: string): string {
   if (page === "fitness-all" || page === "fitness-stats") return "fitness";
   if (page === "ai-settings") return "ai";
+  if (page === "timetable-settings") return "timetable";
   return page;
 }
 
@@ -45,6 +46,7 @@ const SUBPAGE_LABEL: Readonly<Record<string, string>> = {
   "fitness-all": "全部记录",
   "fitness-stats": "历史统计",
   "ai-settings": "AI 控制中心",
+  "timetable-settings": "课表设置",
 };
 
 export function navItems(
@@ -190,7 +192,9 @@ export function demoToolbarInput(
         ? "运动"
         : state.page === "ai-settings"
           ? "AI"
-          : undefined,
+          : state.page === "timetable-settings"
+            ? "课表"
+            : undefined,
     dateLabel: narrow
       ? agendaPeriodTitle(state.agendaView, state.dayOffset)
       : agendaPeriodShortTitle(state.agendaView, state.dayOffset),

@@ -15,6 +15,10 @@ import type {
   ToolbarView,
 } from "../view";
 
+const BACK_LABEL_SPACE = 32;
+const NARROW_TITLE_SIZE = 17;
+const KEY_GAP = 8;
+
 export interface ToolbarProps {
   readonly view: ToolbarView;
   /** 主内容列的可用宽度；偏窄时隐藏同步胶囊，把宽度让给标题 */
@@ -28,6 +32,7 @@ export interface ToolbarProps {
 
 function ToolbarButton(props: {
   readonly button: () => ToolbarButtonView;
+  readonly iconOnly?: boolean;
   readonly narrow: boolean;
   readonly onPress: (id: string) => void;
 }) {
@@ -42,21 +47,31 @@ function ToolbarButton(props: {
       // 主体色只用问强调色的圆键「借」一下色相：普通键保持中性玻璃，
       // 否则一串按钮会各带一点颜色，看起来像五种材质（见 glass.ts 的 tint 注释）。
       const accentTint = () => (variant() === "back" || variant() === "primary" ? c().iosAccent : null);
+      // 窄屏顶栏只有一种键尺寸：38pt 圆键（见 METRICS.narrowKey 的注释）。
+      // 图标 17 + 左右各 10 的内边距 = 37 < 38，所以图标恰好落在标准圆的正中；
+      // 带文案的返回胶囊同高（38），整行只有一个高度，标题才不会被高低不齐的键顶歪。
       const surface = {
         ...glass("key", { pressed: pressed(), tint: accentTint() }),
-        height: METRICS.navKey,
-        minWidth: METRICS.navKey,
-        borderRadius: METRICS.navKeyRadius,
-        gap: 6,
-        paddingLeft: 12,
-        paddingRight: 12,
+        height: METRICS.narrowKey,
+        minWidth: METRICS.narrowKey,
+        borderRadius: METRICS.narrowKeyRadius,
+        gap: 3,
+        paddingLeft: 10,
+        paddingRight: 10,
         color: c().label1,
       };
       if (variant() === "back") {
-        return { ...surface, paddingLeft: 10, paddingRight: 16, gap: 3, color: c().iosAccent };
+        if (props.iconOnly) return { ...surface, gap: 0, color: c().iosAccent };
+        return {
+          ...surface,
+          maxWidth: METRICS.narrowKey + BACK_LABEL_SPACE,
+          paddingLeft: 8,
+          paddingRight: 12,
+          color: c().iosAccent,
+        };
       }
       if (variant() === "primary") {
-        return { ...surface, paddingLeft: 14, paddingRight: 14, color: disabled() ? c().label3 : c().iosAccent };
+        return { ...surface, color: disabled() ? c().label3 : c().iosAccent };
       }
       return surface;
     }
@@ -101,6 +116,7 @@ function ToolbarButton(props: {
 
   return (
     <View
+      testID={`tb-${button().id}`}
       role="button"
       accessibilityLabel={button().ariaLabel ?? button().label}
       accessibilityState={{ pressed: pressed(), disabled: disabled() }}
@@ -119,14 +135,17 @@ function ToolbarButton(props: {
       {button().icon ? (
         <Icon
           name={button().icon!}
-          size={props.narrow ? 19 : METRICS.tbIcon}
+          size={props.narrow ? 17 : METRICS.tbIcon}
           color={iconColor()}
           strokeWidth={props.narrow && variant() === "back" ? 2.4 : 1.7}
         />
       ) : null}
-      {button().label && (!props.narrow || variant() === "back") ? (
+      {button().label && (!props.narrow || (variant() === "back" && !props.iconOnly)) ? (
         <Text
+          class={props.narrow ? "truncate" : ""}
           style={{
+            minWidth: 0,
+            flexShrink: props.narrow ? 1 : 0,
             color: iconColor(),
             fontSize: props.narrow ? 15 : METRICS.tbFont,
             fontWeight: props.narrow ? 500 : variant() === "primary" ? 500 : 400,
@@ -152,9 +171,9 @@ function ToolbarSegmented(props: {
       style={
         props.narrow
           ? {
-              height: METRICS.navKey,
-              padding: 4,
-              borderRadius: METRICS.navKeyRadius,
+              height: METRICS.narrowKey,
+              padding: 3,
+              borderRadius: METRICS.narrowKeyRadius,
               gap: 2,
               ...glass("bar"),
             }
@@ -179,10 +198,10 @@ function ToolbarSegmented(props: {
             style={
               props.narrow
                 ? {
-                    height: 40,
-                    paddingLeft: 14,
-                    paddingRight: 14,
-                    borderRadius: 20,
+                    height: 30,
+                    paddingLeft: 12,
+                    paddingRight: 12,
+                    borderRadius: 15,
                     backgroundColor: item().pressed ? c().iosSel : "transparent",
                   }
                 : {
@@ -198,7 +217,7 @@ function ToolbarSegmented(props: {
           >
             <Text
               style={{
-                fontSize: props.narrow ? 14 : METRICS.tbFont,
+                fontSize: props.narrow ? 13 : METRICS.tbFont,
                 fontWeight: item().pressed ? (props.narrow ? 600 : 500) : 400,
                 color: item().disabled
                   ? c().label3
@@ -230,16 +249,16 @@ function ToolbarSearch(props: {
       style={
         props.narrow
           ? {
-              height: METRICS.navKey,
-              minWidth: METRICS.navKey,
-              width: open() ? undefined : METRICS.navKey,
+              height: METRICS.narrowKey,
+              minWidth: METRICS.narrowKey,
+              width: open() ? undefined : METRICS.narrowKey,
               flexGrow: open() ? 1 : 0,
               flexShrink: open() ? 1 : 0,
               justifyContent: open() ? "flex-start" : "center",
-              gap: 8,
-              paddingLeft: open() ? 14 : 0,
-              paddingRight: open() ? 6 : 0,
-              borderRadius: METRICS.navKeyRadius,
+              gap: 6,
+              paddingLeft: open() ? 12 : 0,
+              paddingRight: open() ? 4 : 0,
+              borderRadius: METRICS.narrowKeyRadius,
               ...glass("bar"),
             }
           : {
@@ -256,12 +275,12 @@ function ToolbarSearch(props: {
             }
       }
     >
-      <Icon name="search" size={props.narrow ? 19 : 13} color={props.narrow ? c().label1 : c().label2} />
+      <Icon name="search" size={props.narrow ? 17 : 13} color={props.narrow ? c().label1 : c().label2} />
       {props.narrow && !open() ? null : (
         <Input
           class="flex-1"
           style={{
-            height: props.narrow ? 44 : METRICS.searchH,
+            height: props.narrow ? 30 : METRICS.searchH,
             fontSize: props.narrow ? 15 : METRICS.tbFont,
             color: c().label1,
             backgroundColor: "transparent",
@@ -278,10 +297,10 @@ function ToolbarSearch(props: {
           accessibilityLabel="关闭搜索"
           onPress={props.onClose}
           class="items-center justify-center"
-          style={{ width: 36, height: 36, borderRadius: 18 }}
+          style={{ width: 30, height: 30, borderRadius: 15 }}
           hoverStyle={{ backgroundColor: c().iosSel }}
         >
-          <Icon name="x" size={17} color={c().label1} />
+          <Icon name="x" size={15} color={c().label1} />
         </View>
       ) : null}
     </View>
@@ -323,6 +342,18 @@ export function Toolbar(props: ToolbarProps) {
   const c = () => palette();
   const view = () => props.view;
   const narrow = () => props.narrow;
+  const centered = () => narrow() && !view().search?.open;
+  // 两侧按按钮较多的一边等宽留位。返回胶囊可额外用两个字的宽度，
+  // 但先给中间留出四字标题；空间不足时收起返回文案，保留箭头。
+  const titleGap = () => props.availableWidth <= 340 ? 6 : 10;
+  const keysWidth = (count: number) => count * METRICS.narrowKey + Math.max(0, count - 1) * KEY_GAP;
+  const hideBackLabel = () => centered() &&
+    keysWidth(view().lead.length) + BACK_LABEL_SPACE > (props.availableWidth - 4 * NARROW_TITLE_SIZE) / 2 - METRICS.gutterNarrow - titleGap();
+  const sideWidth = () => {
+    const { lead, tools } = view();
+    const extra = lead.some((button) => button.variant === "back") && !hideBackLabel() ? BACK_LABEL_SPACE : 0;
+    return Math.max(keysWidth(lead.length) + extra, keysWidth(tools.length));
+  };
 
   return (
     <View
@@ -338,7 +369,7 @@ export function Toolbar(props: ToolbarProps) {
               // 这里再加一次状态栏高度，就是状态栏下面空出一整条的那种空白。
               top: 0,
               zIndex: 5,
-              gap: 10,
+              gap: centered() ? titleGap() : 10,
               // 对齐线：悬浮导航键行与页面卡片 / Tab Bar 同一条竖线。
               paddingLeft: METRICS.gutterNarrow,
               paddingRight: METRICS.gutterNarrow,
@@ -357,10 +388,18 @@ export function Toolbar(props: ToolbarProps) {
             }
       }
     >
-      <View class="flex-row items-center" style={{ gap: narrow() ? 8 : 2, pointerEvents: "auto" }}>
+      <View
+        class="flex-row items-center"
+        style={{
+          width: centered() ? sideWidth() : undefined,
+          flexShrink: centered() ? 0 : undefined,
+          gap: narrow() ? KEY_GAP : 2,
+          pointerEvents: "auto",
+        }}
+      >
         <Each of={view().lead}>
           {(button) => (
-            <ToolbarButton button={button} narrow={narrow()} onPress={props.onAction} />
+            <ToolbarButton button={button} narrow={narrow()} iconOnly={hideBackLabel()} onPress={props.onAction} />
           )}
         </Each>
         {view().leadSegments ? (
@@ -369,15 +408,16 @@ export function Toolbar(props: ToolbarProps) {
       </View>
 
       <Text
+        testID="shell-toolbar-title"
         class="truncate"
         style={{
           width: 0,
           flexGrow: 1,
           flexShrink: 1,
-          minWidth: 56,
+          minWidth: centered() ? 0 : 56,
           overflow: "hidden",
           textAlign: narrow() ? "center" : "left",
-          fontSize: narrow() ? 17 : 13,
+          fontSize: narrow() ? NARROW_TITLE_SIZE : 13,
           fontWeight: 600,
           color: c().label1,
         }}
@@ -387,7 +427,14 @@ export function Toolbar(props: ToolbarProps) {
 
       <View
         class="flex-row items-center"
-        style={{ gap: 8, minWidth: 0, flexShrink: 1, pointerEvents: "auto" }}
+        style={{
+          width: centered() ? sideWidth() : undefined,
+          justifyContent: centered() ? "flex-end" : "flex-start",
+          gap: KEY_GAP,
+          minWidth: 0,
+          flexShrink: centered() ? 0 : 1,
+          pointerEvents: "auto",
+        }}
       >
         {!narrow() && props.availableWidth >= 720 && view().sync ? (
           <Pill label={view().sync!.label} state={view().sync!.state} />

@@ -17,6 +17,8 @@ import { TimerPage } from "./pages/TimerPage";
 import type { TimerPageProps } from "./pages/TimerPage";
 import { TimetablePage } from "./pages/TimetablePage";
 import type { TimetablePageProps } from "./pages/TimetablePage";
+import { TimetableSettingsPage } from "./pages/TimetableSettingsPage";
+import type { TimetableSettingsPageProps } from "./pages/TimetableSettingsPage";
 import { PluginsPage } from "./pages/PluginsPage";
 import type { PluginsPageProps } from "./pages/PluginsPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -41,6 +43,8 @@ export interface RoutesViewProps {
   readonly "ai-settings": AiSettingsPageProps;
   readonly timer: TimerPageProps;
   readonly timetable: TimetablePageProps;
+  /** 二级页：课表设置（账号 / 时间校准 / 自动同步）。 */
+  readonly "timetable-settings": TimetableSettingsPageProps;
   readonly plugins: PluginsPageProps;
   readonly settings: SettingsPageProps;
   readonly pluginError: PluginErrorViewProps;
@@ -70,6 +74,8 @@ export function RoutesView(props: RoutesViewProps) {
       return <TimerPage {...props.timer} />;
     case "timetable":
       return <TimetablePage {...props.timetable} />;
+    case "timetable-settings":
+      return <TimetableSettingsPage {...props["timetable-settings"]} />;
     case "plugins":
       return <PluginsPage {...props.plugins} />;
     case "settings":

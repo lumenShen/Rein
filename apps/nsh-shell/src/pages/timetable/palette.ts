@@ -13,10 +13,15 @@ export const TIMETABLE_MONO_FONT =
 
 export type TimetableTab = "week" | "exams" | "courses";
 
-export const TIMETABLE_TAB_ITEMS: readonly { readonly id: TimetableTab; readonly label: string }[] = [
-  { id: "week", label: "周课表" },
-  { id: "exams", label: "考试" },
-  { id: "courses", label: "全部课程" },
+export const TIMETABLE_TAB_ITEMS: readonly {
+  readonly id: TimetableTab;
+  readonly label: string;
+  /** 窄屏分段里的短名（完整名称在无障碍名与桌面工具栏里用）。 */
+  readonly shortLabel: string;
+}[] = [
+  { id: "week", label: "周课表", shortLabel: "周课表" },
+  { id: "exams", label: "考试", shortLabel: "考试" },
+  { id: "courses", label: "全部课程", shortLabel: "课程" },
 ];
 
 export interface CourseSwatch {

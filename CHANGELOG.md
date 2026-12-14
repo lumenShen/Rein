@@ -4,8 +4,24 @@
 
 ## [Unreleased]
 
+### 新增
+
+- **课表设置页与底部悬浮条**（`src/pages/TimetableSettingsPage.tsx`、`src/pages/timetable/TimetableBottomBar.tsx`，路由 `/timetable/settings`，课表顶栏齿轮进入）：集中管理教务账号（立即同步 / 重新登录 / 两步确认退出并可选清除本地同步数据）、时间校准（-30 ~ +120 分钟，±5 微调与快捷档，显示未校准/推迟/提前并同步偏移节次轴与投影）、学期切换、启动自动同步与自动写入日程开关，以及「从日程移除的课程/考试」计数与恢复。窄屏课表页移除原顶部教务摘要与周次步进，改为底部悬浮行：周次步进胶囊（‹ 第 x/N 周 ›，点中间回本周）+ 周课表 / 考试（带待考数）/ 全部课程分段，切清单视图时整颗收起；窄屏顶栏动作键收成 38pt 紧凑圆键。
+- **考试进周课表网格**（`src/pages/timetable/WeekGrid.tsx`、`src/lib/timetable/dates.ts`）：考试按节次轴落在对应日期格内（类型、倒计时、课程名、考场座位/时间），与课程统一冲突分列；周末有考试自动展开 7 列；顶部考试提醒条改为标题旁「本周 N 场考试」徽标。
+- **课表投影生命周期**（`src/lib/timetable/types.ts`、`store.ts`、`projection.ts`）：文档新增 `settings` 与 `hiddenProjections`（老文档容错回默认值）；已结束课程/考试按时间自动标 `completed`，用户已了结的 `completed/cancelled` 不被重投影覆盖；日程中删除课表投影会记入抑制名单不再写回，设置页可恢复；启动先本地重投影再按开关后台静默同步，切换学期立即重投影。
+- **跑步页定位与地图交互**（`ext/rein-run/src/lib.rs`、`src/host/run.ts`、`runNative.ts`、`src/pages/RunPage.tsx`、`src/components/run/RunMapLibre.tsx`）：新增原生单次定位接口 `request_location/poll_location`（Windows WinRT `Geolocator`、Android `LocationManager` 最近已知位置，其他平台不支持），打开跑步页自动定位并居中地图，原生失败回退 WebView 浏览器定位；「跟随」优先最后轨迹点 / 当前位置 / 主动触发定位并带高亮态；右上角新增 `＋ / －` 缩放键；地图新增当前位置蓝点与精度光晕、拖动/滚轮/双击/捏合缩放、拖动或缩放自动退出跟随。
+- **全局底部胶囊提示（Toast）**（`src/components/Toast.tsx`、`App.tsx`）：课表 / 插件 / 专注 / AI / 设置 / 日程 / 课程等 `notice` 统一改走底部悬浮 Toast（info/success/warning/error 语义色点，按时长自动消失、点击收起，避让 Tab Bar、Home Bar、键盘与底部悬浮行），移除各页主内容区堆叠的内联横幅与关闭 ×。
+- **运动主页改版与桌面侧栏摘要**（`src/pages/FitnessHome.tsx`、`BodyHeatmap.tsx`、`App.tsx`）：KPI 从 `weekSummary` 解析（时长/组数/容量/跑步 km）、重做周柱状图与「已练 N 天」徽标、快捷入口改带图标/说明的卡片网格（窄屏 2×2、桌面 4 列）、课程行展示动作数/时长与强调色圆形播放键、桌面 `maxWidth: 1080` 居中；桌面左二栏新增 `FitnessSidebarSummary`（近 7 天摘要、开始训练/去跑步、课程模板管理与新建）；运动页工具栏按宽度提供开始训练/去跑步/新建课程（窄屏：历史统计/快速开始）。
+
+### 修复
+
+- **地图脚本加载被 `</script>` 转义破坏**（`src/components/run/RunMapLibre.tsx`）：去掉 `String.raw` 模板，避免 `</script>` 变成 `<\/script>` 让整段地图脚本失效/一直超时；jsdelivr 失败自动回退 unpkg，仍失败转 Canvas 兜底。
+- **课表登录/详情/编辑 Sheet**（`src/pages/timetable/TimetableSheets.tsx`）：适配器芯片支持预选并直接展开账号密码表单；窄屏底部 Sheet 用 `detents=["large"]`、`closeOnSwipe` 与显式 grabber 样式修复高度塌缩；登录提交、详情「在日程中查看/删除」、编辑「保存课程/考试」改为底部常驻 footer。
+
 ### 变更（界面）
 
+- **窄屏顶栏统一 38pt 圆键**（`src/theme.ts`、`src/components/Toolbar.tsx`、`src/toolbar.ts`）：`METRICS.narrowKey = 38` / `narrowKeyRadius = 19`，`narrowHeadH 60 → 50`，动作键图标 17、左右内边距 10，返回胶囊高 38 可收起文案只留箭头，分段高 38（内部 30），搜索高 30 / 关闭键 30；标题两侧按按钮多的一边等宽留位实现居中，空间不足自动隐藏返回文案。新增验收 `tests/narrow-toolbar-keys.test.tsx`（320/390 宽按钮 38×38 与返回胶囊）及 `tests/shell-align-lines.test.tsx` 的标题居中/不重叠/搜索开关用例。
+- **课程列表卡片**（`src/pages/course/CourseListPage.tsx`）：改用 `panelBg` 与随窄屏变化的圆角，播放键换成强调色圆形 `play` 矢量图标（窄屏 42）。
 - **底栏不再抖**：右侧那颗圆键以前是「按页面显隐」的搜索键——切到 AI / 运动 / 课表它就消失，
   主胶囊于是变宽，底栏每切一次页面就往两边抖一下。现在它常驻为**主页**（占位页入口），
   底栏几何与页面无关；主胶囊固定 5 槽。

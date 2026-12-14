@@ -1,22 +1,22 @@
-// 课表主页面：整合周课表网格、考试安排与全部课程目录，以及首次引导空态与窄屏操控条。
+// 课表主页面：整合周课表网格、考试安排与全部课程目录，以及首次引导空态。
 //
 // 桌面端与左二栏 `TimetableListPane` 及顶部 `Toolbar` 协同构成 macOS 27 三栏工作台；
-// 移动端通过顶部紧凑控制条与底部悬浮切换胶囊构成 iOS 27 单列体验。
+// 移动端是单列体验：顶部只留标题与两颗动作键，视图切换与周次步进放在壳的底部悬浮行
+// （与日程页同款），页面本身不再重复一整套控制条。
 
 import { Text, View } from "nsh";
 import { Icon } from "../components/Icon";
 import {
-  getSchoolSystem,
   listSchoolSystems,
   type TimetableAccount,
   type TimetableCourseSession,
   type TimetableExam,
   type TimetableSemester,
 } from "../lib/timetable";
-import { METRICS, palette } from "../theme";
+import { palette } from "../theme";
 import { CoursesView } from "./timetable/CoursesView";
 import { ExamsView } from "./timetable/ExamsView";
-import { TIMETABLE_TAB_ITEMS, formatSyncTime, type TimetableTab } from "./timetable/palette";
+import type { TimetableTab } from "./timetable/palette";
 import { WeekGrid } from "./timetable/WeekGrid";
 
 export interface TimetableNotice {
@@ -40,6 +40,8 @@ export interface TimetablePageProps {
   readonly showNonCurrentWeek: boolean;
   readonly syncing: boolean;
   readonly lastSyncedAt: number | null;
+  /** 时间校准（分钟）：时间轴整体后移的分钟数，见「课表设置」。 */
+  readonly timeOffsetMin: number;
   readonly notice: TimetableNotice | null;
   readonly today?: Date;
   readonly onTabChange: (tab: TimetableTab) => void;
@@ -49,7 +51,8 @@ export interface TimetablePageProps {
   readonly onSelectExam: (examId: string) => void;
   readonly onToggleWeekend: () => void;
   readonly onToggleNonCurrentWeek: () => void;
-  readonly onOpenLogin: () => void;
+  readonly onOpenLogin: (preferredSystemKind?: string) => void;
+  readonly onOpenSettings: () => void;
   readonly onSyncNow: () => void;
   readonly onOpenEditor: (mode: "course" | "exam") => void;
   readonly onDismissNotice: () => void;
@@ -58,9 +61,6 @@ export interface TimetablePageProps {
 export function TimetablePage(props: TimetablePageProps) {
   const c = () => palette();
   const isEmpty = () => props.courses.length === 0 && props.exams.length === 0;
-  const totalWeeks = () => Math.max(1, props.activeSemester?.totalWeeks ?? 18);
-  const schoolLabel = () =>
-    props.account ? (getSchoolSystem(props.account.systemKind)?.shortName ?? props.account.systemKind) : null;
 
   return (
     <View
@@ -98,177 +98,6 @@ export function TimetablePage(props: TimetablePageProps) {
         </View>
       ) : null}
 
-      {/* 窄屏专属顶部概览与切换（桌面端由左二栏与工具栏承担，不重复堆砌） */}
-      {props.narrow ? (
-        <View class="flex-col" style={{ gap: 8 }}>
-          {/* 窄屏教务摘要条 */}
-          <View
-            class="flex-row items-center justify-between"
-            style={{
-              gap: 8,
-              paddingLeft: 12,
-              paddingRight: 10,
-              paddingTop: 9,
-              paddingBottom: 9,
-              borderRadius: 12,
-              backgroundColor: c().panelBg,
-              boxShadow: `0 0 0 0.5px ${c().separator}`,
-            }}
-          >
-            <View class="flex-col" style={{ flex: 1, minWidth: 0, gap: 1 }}>
-              <Text class="truncate" style={{ color: c().label1, fontSize: 13, fontWeight: 600 }}>
-                {schoolLabel()
-                  ? `${schoolLabel()} · ${props.activeSemester?.name ?? "课表"}`
-                  : "尚未绑定教务系统"}
-              </Text>
-              <Text class="truncate" style={{ color: c().label2, fontSize: 11 }}>
-                {props.account
-                  ? `${props.account.studentName ?? props.account.username} · ${formatSyncTime(props.lastSyncedAt)}`
-                  : "登录教务自动导入本学期课程与考试"}
-              </Text>
-            </View>
-            {props.account ? (
-              <View
-                role="button"
-                accessibilityLabel="立即同步"
-                onPress={props.syncing ? undefined : props.onSyncNow}
-                class="flex-row items-center"
-                style={{
-                  gap: 4,
-                  height: 28,
-                  paddingLeft: 10,
-                  paddingRight: 10,
-                  borderRadius: 14,
-                  backgroundColor: c().accentSoft,
-                }}
-              >
-                <Icon name="sync" size={12} color={c().accent} />
-                <Text style={{ color: c().accent, fontSize: 11.5, fontWeight: 600 }}>
-                  {props.syncing ? "同步中" : "同步"}
-                </Text>
-              </View>
-            ) : (
-              <View
-                role="button"
-                accessibilityLabel="登录教务"
-                onPress={props.onOpenLogin}
-                class="flex-row items-center"
-                style={{
-                  height: 28,
-                  paddingLeft: 12,
-                  paddingRight: 12,
-                  borderRadius: 14,
-                  backgroundColor: c().accent,
-                }}
-              >
-                <Text style={{ color: c().accentContrast, fontSize: 11.5, fontWeight: 600 }}>
-                  教务登录
-                </Text>
-              </View>
-            )}
-          </View>
-
-          {/* 窄屏视图分段 + 周次步进器 */}
-          <View class="flex-row items-center justify-between" style={{ gap: 8 }}>
-            <View
-              class="flex-row items-center"
-              style={{
-                padding: 2,
-                borderRadius: METRICS.segRadius,
-                backgroundColor: c().fill3,
-                gap: 2,
-              }}
-            >
-              {TIMETABLE_TAB_ITEMS.map((item) => {
-                const active = props.tab === item.id;
-                const badge =
-                  item.id === "exams" && props.exams.length > 0 ? ` ${props.exams.length}` : "";
-                return (
-                  <View
-                    role="button"
-                    accessibilityLabel={item.label}
-                    accessibilityState={{ selected: active }}
-                    onPress={() => props.onTabChange(item.id)}
-                    style={{
-                      height: 26,
-                      paddingLeft: 10,
-                      paddingRight: 10,
-                      borderRadius: METRICS.segBtnRadius,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      backgroundColor: active ? c().ctlBg : "transparent",
-                      boxShadow: active ? c().ctlShadow : undefined,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: active ? c().label1 : c().label2,
-                        fontSize: 12,
-                        fontWeight: active ? 600 : 400,
-                      }}
-                    >
-                      {`${item.label}${badge}`}
-                    </Text>
-                  </View>
-                );
-              })}
-            </View>
-
-            {props.tab === "week" ? (
-              <View class="flex-row items-center" style={{ gap: 4 }}>
-                <View
-                  role="button"
-                  accessibilityLabel="上一周"
-                  onPress={() => props.onStepWeek(-1)}
-                  class="items-center justify-center"
-                  style={{
-                    width: 28,
-                    height: 28,
-                    borderRadius: 7,
-                    backgroundColor: c().panelBg,
-                    boxShadow: `0 0 0 0.5px ${c().separator}`,
-                  }}
-                >
-                  <Icon name="chevL" size={13} color={c().label1} />
-                </View>
-                <View
-                  role="button"
-                  accessibilityLabel="回到本周"
-                  onPress={props.onGoCurrentWeek}
-                  class="items-center justify-center"
-                  style={{
-                    height: 28,
-                    paddingLeft: 8,
-                    paddingRight: 8,
-                    borderRadius: 7,
-                    backgroundColor: c().panelBg,
-                    boxShadow: `0 0 0 0.5px ${c().separator}`,
-                  }}
-                >
-                  <Text style={{ color: c().label1, fontSize: 11.5, fontWeight: 600 }}>
-                    {`第${props.selectedWeek}/${totalWeeks()}周`}
-                  </Text>
-                </View>
-                <View
-                  role="button"
-                  accessibilityLabel="下一周"
-                  onPress={() => props.onStepWeek(1)}
-                  class="items-center justify-center"
-                  style={{
-                    width: 28,
-                    height: 28,
-                    borderRadius: 7,
-                    backgroundColor: c().panelBg,
-                    boxShadow: `0 0 0 0.5px ${c().separator}`,
-                  }}
-                >
-                  <Icon name="chevR" size={13} color={c().label1} />
-                </View>
-              </View>
-            ) : null}
-          </View>
-        </View>
-      ) : null}
 
       {/* 首次空态：清晰可执行的引导（不展示空壳网格让用户摸不着头脑） */}
       {isEmpty() && props.tab === "week" ? (
@@ -310,7 +139,7 @@ export function TimetablePage(props: TimetablePageProps) {
               role="button"
               testID="timetable-empty-login"
               accessibilityLabel="登录学校教务系统"
-              onPress={props.onOpenLogin}
+              onPress={() => props.onOpenLogin()}
               class="flex-row items-center justify-center"
               style={{
                 height: 36,
@@ -375,6 +204,18 @@ export function TimetablePage(props: TimetablePageProps) {
               borderTopColor: c().separator,
             }}
           >
+            <View
+              role="button"
+              accessibilityLabel="打开课表设置"
+              onPress={props.onOpenSettings}
+              class="flex-row items-center"
+              style={{ gap: 6 }}
+            >
+              <Icon name="gear" size={13} color={c().label2} />
+              <Text style={{ color: c().label2, fontSize: 12 }}>
+                课表设置：时间校准、启动自动同步、退出登录
+              </Text>
+            </View>
             <Text style={{ color: c().label3, fontSize: 11.5, fontWeight: 600 }}>
               已注册教务适配器
             </Text>
@@ -383,7 +224,7 @@ export function TimetablePage(props: TimetablePageProps) {
                 <View
                   role="button"
                   accessibilityLabel={`使用 ${spec.shortName} 适配器登录`}
-                  onPress={props.onOpenLogin}
+                  onPress={() => props.onOpenLogin(spec.kind)}
                   class="flex-row items-center"
                   style={{
                     gap: 6,
@@ -419,6 +260,7 @@ export function TimetablePage(props: TimetablePageProps) {
           showNonCurrentWeek={props.showNonCurrentWeek}
           narrow={props.narrow}
           today={props.today}
+          timeOffsetMin={props.timeOffsetMin}
           onSelectCourse={props.onSelectCourse}
           onSelectExam={props.onSelectExam}
           onToggleWeekend={props.onToggleWeekend}
@@ -432,7 +274,7 @@ export function TimetablePage(props: TimetablePageProps) {
           today={props.today}
           onSelectExam={props.onSelectExam}
           onAddExam={() => props.onOpenEditor("exam")}
-          onOpenLogin={props.onOpenLogin}
+          onOpenLogin={() => props.onOpenLogin()}
         />
       ) : (
         <CoursesView

@@ -40,6 +40,8 @@ export interface TimetableLoginSubmitPayload {
 export interface TimetableLoginSheetProps {
   readonly open: () => boolean;
   readonly narrow: () => boolean;
+  /** 可选：从课表页点击某个适配器芯片进入时，预先选中该适配器并直接展开登录表单。 */
+  readonly initialSystemKind?: () => string | null;
   readonly account: () => TimetableAccount | null;
   readonly autoProjectToAgenda: () => boolean;
   readonly lastSyncSummary: () => TimetableSyncSummary | null;
@@ -53,6 +55,52 @@ export interface TimetableLoginSheetProps {
   readonly onSyncExisting: () => void;
   readonly onToggleAutoProject: (enabled: boolean) => void;
   readonly onLogout: (clearSyncedData: boolean) => void;
+}
+
+/** 底部 Sheet 顶部把手样式：`nsh/base` 的 `Sheet.grabber` 默认无尺寸无颜色，必须由应用显式给样式。 */
+function sheetGrabberStyle() {
+  const c = palette();
+  return {
+    width: 36,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: c.sheetGrabber,
+    alignSelf: "center" as const,
+    marginTop: 8,
+    marginBottom: 4,
+  };
+}
+
+/** 统一开关控件：`nsh/base` 的 `Switch` 无默认外观，复用日程面板同款 44×26 胶囊样式。 */
+function TimetableSwitch(props: {
+  readonly checked: () => boolean;
+  readonly accessibilityLabel: string;
+  readonly onChange: (checked: boolean) => void;
+}) {
+  const c = () => palette();
+  return (
+    <Switch
+      checked={props.checked()}
+      accessibilityLabel={props.accessibilityLabel}
+      onChange={({ checked }) => props.onChange(checked)}
+      style={{
+        width: 44,
+        height: 26,
+        padding: 2,
+        borderRadius: 13,
+        backgroundColor: c().fill5,
+        flexShrink: 0,
+      }}
+      checkedStyle={{ backgroundColor: c().accent }}
+      thumbStyle={{
+        width: 22,
+        height: 22,
+        borderRadius: 11,
+        backgroundColor: "#ffffff",
+        transform: props.checked() ? "translateX(18px)" : "translateX(0px)",
+      }}
+    />
+  );
 }
 
 function fieldInputStyle(narrow: boolean) {
@@ -85,14 +133,33 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
   const confirmLogout = signal(false);
   const clearDataOnLogout = signal(false);
 
-  // 打开面板时从已保存账号回填学号、学校与服务地址（口令不回填明文，仅在用户主动输入时携带）
+  // 仅在面板由关到开时初始化表单，避免用户输入地址或切换适配器时反复触发重置。
+  let wasOpen = false;
   effect(() => {
-    if (!props.open()) {
+    const isOpen = props.open();
+    if (!isOpen) {
+      wasOpen = false;
       confirmLogout.set(false);
       return;
     }
+    if (wasOpen) return;
+    wasOpen = true;
+
+    const preferredKind = props.initialSystemKind?.() ?? null;
+    const preferredSpec = preferredKind
+      ? systems().find((s) => s.kind === preferredKind)
+      : undefined;
     const acc = props.account();
-    if (acc) {
+
+    if (preferredSpec) {
+      selectedKind.set(preferredSpec.kind);
+      baseUrl.set(preferredSpec.defaultBaseUrl);
+      if (acc && acc.systemKind === preferredSpec.kind) {
+        username.set(acc.username);
+        rememberPassword.set(acc.rememberPassword);
+      }
+      switchingAccount.set(true);
+    } else if (acc) {
       selectedKind.set(acc.systemKind);
       baseUrl.set(acc.baseUrl);
       username.set(acc.username);
@@ -100,8 +167,10 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
       switchingAccount.set(false);
     } else {
       const def = defaultSystem();
-      if (def && !selectedKind()) selectedKind.set(def.kind);
-      if (def && !baseUrl()) baseUrl.set(def.defaultBaseUrl);
+      if (def) {
+        selectedKind.set(def.kind);
+        baseUrl.set(def.defaultBaseUrl);
+      }
       switchingAccount.set(true);
     }
     captcha.set("");
@@ -138,7 +207,12 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
     <Sheet
       open={props.open()}
       side={props.narrow() ? "bottom" : "right"}
+      // 窄屏底部抽屉必须指定 detents：否则 `Scroll(flex:1, minHeight:0)` 在自适应高度下会塌缩为 0，
+      // 抽屉只剩一条标题栏卡在屏幕底部。登录表单需要输入与软键盘，直接展开到 `large`。
+      detents={props.narrow() ? ["large"] : undefined}
+      closeOnSwipe={props.narrow()}
       grabber={props.narrow()}
+      grabberStyle={props.narrow() ? sheetGrabberStyle() : undefined}
       accessibilityLabel={showingLoginForm() ? "教务系统登录" : "教务账号与同步"}
       onOpenChange={({ open }) => {
         if (!open) props.onClose();
@@ -149,7 +223,6 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
           ? {
               borderTopLeftRadius: METRICS.sheetRadius,
               borderTopRightRadius: METRICS.sheetRadius,
-              maxHeight: "88%",
             }
           : { width: 420 }),
       }}
@@ -161,7 +234,6 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
           flex: 1,
           minHeight: 0,
           paddingTop: props.narrow() ? 0 : 52,
-          paddingBottom: props.narrow() ? homeBarSlot() + 12 : 16,
         }}
       >
         {/* 头部 */}
@@ -170,18 +242,21 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
           style={{
             paddingLeft: 18,
             paddingRight: 16,
-            paddingTop: 16,
+            paddingTop: props.narrow() ? 8 : 16,
             paddingBottom: 12,
             borderBottomWidth: 0.5,
             borderBottomColor: c().separator,
+            flexShrink: 0,
           }}
         >
-          <View class="flex-col" style={{ gap: 2 }}>
+          <View class="flex-col" style={{ gap: 2, flex: 1, minWidth: 0 }}>
             <Text style={{ color: c().label1, fontSize: 16, fontWeight: 600 }}>
               {showingLoginForm() ? "教务系统登录" : "教务账号与同步"}
             </Text>
             <Text style={{ color: c().label2, fontSize: 11.5 }}>
-              自动同步本学期课程与考试，并保存至本地与日程
+              {showingLoginForm()
+                ? "先选择教务适配器，再输入账号密码并确认登录"
+                : "自动同步本学期课程与考试，并保存至本地与日程"}
             </Text>
           </View>
           <View
@@ -189,14 +264,22 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
             accessibilityLabel="关闭教务面板"
             onPress={props.onClose}
             class="items-center justify-center"
-            style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: c().fill3 }}
+            style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: c().fill3, flexShrink: 0 }}
           >
             <Icon name="x" size={14} color={c().label2} />
           </View>
         </View>
 
-        <Scroll class="flex-1" style={{ flex: 1, minHeight: 0 }}>
-          <View class="flex-col" style={{ padding: 16, gap: 14 }}>
+        <Scroll
+          class="flex-1"
+          style={{ flex: 1, minHeight: 0 }}
+          contentStyle={{
+            padding: 16,
+            paddingBottom: showingLoginForm() ? 16 : props.narrow() ? homeBarSlot() + 16 : 20,
+            gap: 14,
+          }}
+        >
+          <View class="flex-col" style={{ gap: 14 }}>
             {/* 错误横幅 */}
             <If when={props.error()}>
               {(err) => (
@@ -329,7 +412,7 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
                         boxShadow: `0 0 0 0.5px ${c().separator}`,
                       }}
                     >
-                      <View class="flex-col" style={{ flex: 1, gap: 2 }}>
+                      <View class="flex-col" style={{ flex: 1, minWidth: 0, gap: 2 }}>
                         <Text style={{ color: c().label1, fontSize: 13, fontWeight: 500 }}>
                           同步后自动写入日程
                         </Text>
@@ -337,9 +420,10 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
                           课程按教学周展开，考试标为高优先级提醒
                         </Text>
                       </View>
-                      <Switch
-                        checked={props.autoProjectToAgenda()}
-                        onChange={({ checked }) => props.onToggleAutoProject(checked)}
+                      <TimetableSwitch
+                        checked={props.autoProjectToAgenda}
+                        accessibilityLabel="同步后自动写入日程"
+                        onChange={props.onToggleAutoProject}
                       />
                     </View>
 
@@ -391,12 +475,13 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
                         }}
                       >
                         <View class="flex-row items-center justify-between" style={{ gap: 8 }}>
-                          <Text style={{ color: c().label2, fontSize: 12 }}>
+                          <Text style={{ color: c().label2, fontSize: 12, flex: 1, minWidth: 0 }}>
                             退出时同时清除已同步的课程与考试
                           </Text>
-                          <Switch
-                            checked={clearDataOnLogout()}
-                            onChange={({ checked }) => clearDataOnLogout.set(checked)}
+                          <TimetableSwitch
+                            checked={clearDataOnLogout}
+                            accessibilityLabel="退出时同时清除已同步的课程与考试"
+                            onChange={(checked) => clearDataOnLogout.set(checked)}
                           />
                         </View>
                         <View
@@ -438,151 +523,196 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
             <If when={showingLoginForm()}>
               {() => (
                 <View class="flex-col" style={{ gap: 12 }}>
-                  {/* 学校适配器选择 */}
+                  {/* 步骤 1：学校适配器选择 */}
                   <View class="flex-col" style={{ gap: 6 }}>
                     <Text style={{ color: c().label2, fontSize: 12, fontWeight: 600 }}>
-                      教务系统适配器
+                      1. 选择教务适配器
                     </Text>
                     <View class="flex-col" style={{ gap: 6 }}>
-                      {systems().map((spec) => {
-                        const active = spec.kind === selectedKind();
-                        return (
-                          <View
-                            role="button"
-                            accessibilityLabel={`选择 ${spec.name}`}
-                            accessibilityState={{ selected: active }}
-                            onPress={() => handleSelectSchool(spec)}
-                            class="flex-col"
-                            style={{
-                              gap: 2,
-                              padding: 10,
-                              borderRadius: 10,
-                              backgroundColor: active ? c().accentSoft : c().panelBg,
-                              boxShadow: active
-                                ? `0 0 0 1.5px ${c().accent}`
-                                : `0 0 0 0.5px ${c().separator}`,
-                            }}
-                          >
-                            <View class="flex-row items-center justify-between" style={{ gap: 8 }}>
-                              <Text style={{ color: c().label1, fontSize: 13, fontWeight: 600 }}>
-                                {spec.shortName}
-                              </Text>
-                              <Text style={{ color: active ? c().accent : c().label3, fontSize: 10.5 }}>
-                                {spec.supportsExams ? "课程 + 考试" : "仅课程"}
+                      <Each of={systems()} key={(spec) => spec.kind}>
+                        {(spec) => {
+                          const active = () => spec().kind === selectedKind();
+                          return (
+                            <View
+                              role="button"
+                              accessibilityLabel={`选择 ${spec().name}`}
+                              accessibilityState={{ selected: active() }}
+                              onPress={() => handleSelectSchool(spec())}
+                              class="flex-col"
+                              style={{
+                                gap: 2,
+                                paddingLeft: 11,
+                                paddingRight: 11,
+                                paddingTop: 8,
+                                paddingBottom: 8,
+                                borderRadius: 10,
+                                backgroundColor: active() ? c().accentSoft : c().panelBg,
+                                boxShadow: active()
+                                  ? `0 0 0 1.5px ${c().accent}`
+                                  : `0 0 0 0.5px ${c().separator}`,
+                              }}
+                            >
+                              <View class="flex-row items-center justify-between" style={{ gap: 8 }}>
+                                <View class="flex-row items-center" style={{ gap: 6, flex: 1, minWidth: 0 }}>
+                                  <View
+                                    class="items-center justify-center"
+                                    style={{
+                                      width: 15,
+                                      height: 15,
+                                      borderRadius: 8,
+                                      backgroundColor: active() ? c().accent : "transparent",
+                                      boxShadow: active()
+                                        ? undefined
+                                        : `0 0 0 1px ${c().separator}`,
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    <If when={active()}>
+                                      <Icon name="check" size={9} color={c().accentContrast} />
+                                    </If>
+                                  </View>
+                                  <Text
+                                    class="truncate"
+                                    style={{ color: c().label1, fontSize: 13, fontWeight: 600 }}
+                                  >
+                                    {spec().shortName}
+                                  </Text>
+                                </View>
+                                <Text
+                                  style={{
+                                    color: active() ? c().accent : c().label3,
+                                    fontSize: 10.5,
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  {spec().supportsExams ? "课程 + 考试" : "仅课程"}
+                                </Text>
+                              </View>
+                              <Text
+                                class="truncate"
+                                style={{ color: c().label2, fontSize: 11, paddingLeft: 21 }}
+                              >
+                                {spec().vendor}
                               </Text>
                             </View>
-                            <Text style={{ color: c().label2, fontSize: 11 }}>{spec.vendor}</Text>
-                          </View>
-                        );
-                      })}
+                          );
+                        }}
+                      </Each>
                     </View>
                   </View>
 
-                  {/* 教务地址 */}
-                  <View class="flex-col" style={{ gap: 4 }}>
-                    <Text style={{ color: c().label2, fontSize: 12, fontWeight: 500 }}>
-                      教务地址
+                  {/* 步骤 2：教务账号与密码（紧接在适配器之后，窄屏无需滚动即可直接看到输入框） */}
+                  <View class="flex-col" style={{ gap: 10 }}>
+                    <Text style={{ color: c().label2, fontSize: 12, fontWeight: 600 }}>
+                      2. 输入教务账号与密码
                     </Text>
-                    <Input
-                      value={baseUrl()}
-                      placeholder="https://bkjwtest.guet.edu.cn"
-                      accessibilityLabel="教务系统地址"
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      onChange={({ value }) => baseUrl.set(value)}
-                      style={{ ...fieldInputStyle(props.narrow()), fontFamily: TIMETABLE_MONO_FONT }}
-                    />
-                    {activeSpec()?.baseUrlHint ? (
-                      <Text style={{ color: c().label3, fontSize: 11 }}>
-                        {activeSpec()!.baseUrlHint}
-                      </Text>
-                    ) : null}
-                  </View>
 
-                  {/* 学号 */}
-                  <View class="flex-col" style={{ gap: 4 }}>
-                    <Text style={{ color: c().label2, fontSize: 12, fontWeight: 500 }}>学号</Text>
-                    <Input
-                      testID="timetable-login-username"
-                      value={username()}
-                      placeholder="输入学号"
-                      accessibilityLabel="教务学号"
-                      autoComplete="username"
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      onChange={({ value }) => username.set(value)}
-                      style={{ ...fieldInputStyle(props.narrow()), fontFamily: TIMETABLE_MONO_FONT }}
-                    />
-                  </View>
-
-                  {/* 密码（支持掩码切换，不做 trim） */}
-                  <View class="flex-col" style={{ gap: 4 }}>
-                    <View class="flex-row items-center justify-between">
-                      <Text style={{ color: c().label2, fontSize: 12, fontWeight: 500 }}>密码</Text>
-                      <View
-                        role="button"
-                        accessibilityLabel={showPassword() ? "隐藏密码" : "显示密码"}
-                        onPress={() => showPassword.update((v) => !v)}
-                      >
-                        <Text style={{ color: c().accent, fontSize: 11.5 }}>
-                          {showPassword() ? "隐藏" : "显示"}
-                        </Text>
-                      </View>
+                    {/* 学号 */}
+                    <View class="flex-col" style={{ gap: 4 }}>
+                      <Text style={{ color: c().label2, fontSize: 12, fontWeight: 500 }}>学号</Text>
+                      <Input
+                        testID="timetable-login-username"
+                        value={username()}
+                        placeholder="输入学号"
+                        accessibilityLabel="教务学号"
+                        autoComplete="username"
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        onChange={({ value }) => username.set(value)}
+                        style={{ ...fieldInputStyle(props.narrow()), fontFamily: TIMETABLE_MONO_FONT }}
+                      />
                     </View>
-                    <Input
-                      testID="timetable-login-password"
-                      value={password()}
-                      masked={!showPassword()}
-                      placeholder="输入教务登录密码"
-                      accessibilityLabel="教务密码"
-                      autoComplete="current-password"
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      onChange={({ value }) => password.set(value)}
-                      onSubmit={submit}
-                      style={fieldInputStyle(props.narrow())}
-                    />
-                  </View>
 
-                  {/* 图形验证码（仅当教务要求时渐进展现） */}
-                  <If when={props.captchaDataUrl()}>
-                    {(src) => (
-                      <View class="flex-col" style={{ gap: 6 }}>
-                        <Text style={{ color: c().label2, fontSize: 12, fontWeight: 500 }}>
-                          图形验证码
-                        </Text>
-                        <View class="flex-row items-center" style={{ gap: 8 }}>
-                          <View style={{ flex: 1 }}>
-                            <Input
-                              value={captcha()}
-                              placeholder="输入右侧字符"
-                              accessibilityLabel="图形验证码"
-                              autoCapitalize="none"
-                              autoCorrect={false}
-                              onChange={({ value }) => captcha.set(value)}
-                              onSubmit={submit}
-                              style={{ ...fieldInputStyle(props.narrow()), fontFamily: TIMETABLE_MONO_FONT }}
-                            />
-                          </View>
-                          <View
-                            role="button"
-                            accessibilityLabel="刷新验证码"
-                            onPress={() => props.onRefreshCaptcha(selectedKind(), baseUrl())}
-                            style={{
-                              width: 96,
-                              height: props.narrow() ? 40 : 34,
-                              borderRadius: 8,
-                              overflow: "hidden",
-                              backgroundColor: c().panelBg,
-                              boxShadow: `0 0 0 0.5px ${c().separator}`,
-                            }}
-                          >
-                            <Image src={src()} style={{ width: 96, height: props.narrow() ? 40 : 34 }} />
-                          </View>
+                    {/* 密码（支持掩码切换，不做 trim） */}
+                    <View class="flex-col" style={{ gap: 4 }}>
+                      <View class="flex-row items-center justify-between">
+                        <Text style={{ color: c().label2, fontSize: 12, fontWeight: 500 }}>密码</Text>
+                        <View
+                          role="button"
+                          accessibilityLabel={showPassword() ? "隐藏密码" : "显示密码"}
+                          onPress={() => showPassword.update((v) => !v)}
+                        >
+                          <Text style={{ color: c().accent, fontSize: 11.5 }}>
+                            {showPassword() ? "隐藏" : "显示"}
+                          </Text>
                         </View>
                       </View>
-                    )}
-                  </If>
+                      <Input
+                        testID="timetable-login-password"
+                        value={password()}
+                        masked={!showPassword()}
+                        placeholder="输入教务登录密码"
+                        accessibilityLabel="教务密码"
+                        autoComplete="current-password"
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        onChange={({ value }) => password.set(value)}
+                        onSubmit={submit}
+                        style={fieldInputStyle(props.narrow())}
+                      />
+                    </View>
+
+                    {/* 图形验证码（仅当教务要求时渐进展现） */}
+                    <If when={props.captchaDataUrl()}>
+                      {(src) => (
+                        <View class="flex-col" style={{ gap: 6 }}>
+                          <Text style={{ color: c().label2, fontSize: 12, fontWeight: 500 }}>
+                            图形验证码
+                          </Text>
+                          <View class="flex-row items-center" style={{ gap: 8 }}>
+                            <View style={{ flex: 1 }}>
+                              <Input
+                                value={captcha()}
+                                placeholder="输入右侧字符"
+                                accessibilityLabel="图形验证码"
+                                autoCapitalize="none"
+                                autoCorrect={false}
+                                onChange={({ value }) => captcha.set(value)}
+                                onSubmit={submit}
+                                style={{ ...fieldInputStyle(props.narrow()), fontFamily: TIMETABLE_MONO_FONT }}
+                              />
+                            </View>
+                            <View
+                              role="button"
+                              accessibilityLabel="刷新验证码"
+                              onPress={() => props.onRefreshCaptcha(selectedKind(), baseUrl())}
+                              style={{
+                                width: 96,
+                                height: props.narrow() ? 40 : 34,
+                                borderRadius: 8,
+                                overflow: "hidden",
+                                backgroundColor: c().panelBg,
+                                boxShadow: `0 0 0 0.5px ${c().separator}`,
+                              }}
+                            >
+                              <Image src={src()} style={{ width: 96, height: props.narrow() ? 40 : 34 }} />
+                            </View>
+                          </View>
+                        </View>
+                      )}
+                    </If>
+
+                    {/* 教务地址 */}
+                    <View class="flex-col" style={{ gap: 4 }}>
+                      <Text style={{ color: c().label2, fontSize: 12, fontWeight: 500 }}>
+                        教务地址
+                      </Text>
+                      <Input
+                        value={baseUrl()}
+                        placeholder="https://bkjwtest.guet.edu.cn"
+                        accessibilityLabel="教务系统地址"
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        onChange={({ value }) => baseUrl.set(value)}
+                        style={{ ...fieldInputStyle(props.narrow()), fontFamily: TIMETABLE_MONO_FONT }}
+                      />
+                      {activeSpec()?.baseUrlHint ? (
+                        <Text style={{ color: c().label3, fontSize: 11 }}>
+                          {activeSpec()!.baseUrlHint}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </View>
 
                   {/* 选项：自动投影 + 记住密码 */}
                   <View
@@ -596,7 +726,7 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
                     }}
                   >
                     <View class="flex-row items-center justify-between" style={{ gap: 10 }}>
-                      <View class="flex-col" style={{ flex: 1, gap: 1 }}>
+                      <View class="flex-col" style={{ flex: 1, minWidth: 0, gap: 1 }}>
                         <Text style={{ color: c().label1, fontSize: 12.5, fontWeight: 500 }}>
                           自动保存并投影到日程
                         </Text>
@@ -604,16 +734,17 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
                           同步成功后自动保存课程与考试并写入日程
                         </Text>
                       </View>
-                      <Switch
-                        checked={props.autoProjectToAgenda()}
-                        onChange={({ checked }) => props.onToggleAutoProject(checked)}
+                      <TimetableSwitch
+                        checked={props.autoProjectToAgenda}
+                        accessibilityLabel="自动保存并投影到日程"
+                        onChange={props.onToggleAutoProject}
                       />
                     </View>
 
                     <View style={{ height: 0.5, backgroundColor: c().separator }} />
 
                     <View class="flex-row items-center justify-between" style={{ gap: 10 }}>
-                      <View class="flex-col" style={{ flex: 1, gap: 1 }}>
+                      <View class="flex-col" style={{ flex: 1, minWidth: 0, gap: 1 }}>
                         <Text style={{ color: c().label1, fontSize: 12.5, fontWeight: 500 }}>
                           本机记住密码
                         </Text>
@@ -621,53 +752,72 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
                           仅存本机用于会话过期自动续登，密码直连学校教务
                         </Text>
                       </View>
-                      <Switch
-                        checked={rememberPassword()}
-                        onChange={({ checked }) => rememberPassword.set(checked)}
+                      <TimetableSwitch
+                        checked={rememberPassword}
+                        accessibilityLabel="本机记住密码"
+                        onChange={(checked) => rememberPassword.set(checked)}
                       />
                     </View>
                   </View>
-
-                  <View
-                    role="button"
-                    testID="timetable-login-submit"
-                    accessibilityLabel="登录并同步课表与考试"
-                    accessibilityState={{ disabled: !canSubmit() }}
-                    onPress={submit}
-                    class="flex-row items-center justify-center"
-                    style={{
-                      height: 40,
-                      borderRadius: 10,
-                      backgroundColor: canSubmit() ? c().accent : c().fill4,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: canSubmit() ? c().accentContrast : c().label3,
-                        fontSize: 14,
-                        fontWeight: 600,
-                      }}
-                    >
-                      {props.syncing() ? "正在登录并同步…" : "登录并同步课表与考试"}
-                    </Text>
-                  </View>
-
-                  {props.account() !== null ? (
-                    <View
-                      role="button"
-                      accessibilityLabel="返回已绑定账号视图"
-                      onPress={() => switchingAccount.set(false)}
-                      class="items-center justify-center"
-                      style={{ height: 30 }}
-                    >
-                      <Text style={{ color: c().label2, fontSize: 12.5 }}>返回当前账号</Text>
-                    </View>
-                  ) : null}
                 </View>
               )}
             </If>
           </View>
         </Scroll>
+
+        {/* 底部常驻确认区：无论内容滚到哪里，「登录并同步课表与考试」始终在可见底栏 */}
+        <If when={showingLoginForm()}>
+          <View
+            class="flex-col"
+            style={{
+              gap: 8,
+              paddingLeft: 16,
+              paddingRight: 16,
+              paddingTop: 10,
+              paddingBottom: props.narrow() ? homeBarSlot() + 12 : 16,
+              borderTopWidth: 0.5,
+              borderTopColor: c().separator,
+              backgroundColor: c().panelBg,
+              flexShrink: 0,
+            }}
+          >
+            <View
+              role="button"
+              testID="timetable-login-submit"
+              accessibilityLabel="登录并同步课表与考试"
+              accessibilityState={{ disabled: !canSubmit() }}
+              onPress={submit}
+              class="flex-row items-center justify-center"
+              style={{
+                height: 42,
+                borderRadius: 10,
+                backgroundColor: canSubmit() ? c().accent : c().fill4,
+              }}
+            >
+              <Text
+                style={{
+                  color: canSubmit() ? c().accentContrast : c().label3,
+                  fontSize: 14,
+                  fontWeight: 600,
+                }}
+              >
+                {props.syncing() ? "正在登录并同步…" : "登录并同步课表与考试"}
+              </Text>
+            </View>
+
+            <If when={props.account() !== null}>
+              <View
+                role="button"
+                accessibilityLabel="返回已绑定账号视图"
+                onPress={() => switchingAccount.set(false)}
+                class="items-center justify-center"
+                style={{ height: 28 }}
+              >
+                <Text style={{ color: c().label2, fontSize: 12.5 }}>返回当前账号</Text>
+              </View>
+            </If>
+          </View>
+        </If>
       </View>
     </Sheet>
   );
@@ -729,7 +879,87 @@ export function TimetableDetailSheet(props: TimetableDetailSheetProps) {
     <Sheet
       open={isOpen()}
       side={props.narrow() ? "bottom" : "right"}
+      detents={props.narrow() ? [{ fraction: 0.72 }, "large"] : undefined}
+      closeOnSwipe={props.narrow()}
       grabber={props.narrow()}
+      grabberStyle={props.narrow() ? sheetGrabberStyle() : undefined}
+      footer={
+        isOpen() ? (
+          <View
+            class="flex-row items-center"
+            style={{
+              gap: 8,
+              paddingLeft: 16,
+              paddingRight: 16,
+              paddingTop: 10,
+              paddingBottom: props.narrow() ? homeBarSlot() + 12 : 16,
+              borderTopWidth: 0.5,
+              borderTopColor: c().separator,
+              backgroundColor: c().panelBg,
+            }}
+          >
+            <View
+              role="button"
+              accessibilityLabel={props.course() ? "在日程页查看课程" : "在日程页查看考试"}
+              onPress={props.onOpenAgenda}
+              class="flex-row items-center justify-center"
+              style={{
+                flex: 1,
+                height: 38,
+                borderRadius: 9,
+                backgroundColor: c().accentSoft,
+              }}
+            >
+              <Text style={{ color: c().accent, fontSize: 13, fontWeight: 600 }}>
+                在日程中查看 ↗
+              </Text>
+            </View>
+            <If when={props.course()?.source === "manual" || props.exam()?.source === "manual"}>
+              <View
+                role="button"
+                accessibilityLabel={
+                  props.course()
+                    ? confirmDel()
+                      ? "确认删除课程"
+                      : "删除课程"
+                    : confirmDel()
+                      ? "确认删除考试"
+                      : "删除考试"
+                }
+                onPress={() => {
+                  if (confirmDel()) {
+                    confirmDel.set(false);
+                    const course = props.course();
+                    const exam = props.exam();
+                    if (course) props.onDeleteCourse(course.id);
+                    else if (exam) props.onDeleteExam(exam.id);
+                  } else {
+                    confirmDel.set(true);
+                  }
+                }}
+                class="flex-row items-center justify-center"
+                style={{
+                  height: 38,
+                  paddingLeft: 14,
+                  paddingRight: 14,
+                  borderRadius: 9,
+                  backgroundColor: confirmDel() ? c().danger : c().dangerSoft,
+                }}
+              >
+                <Text
+                  style={{
+                    color: confirmDel() ? "#ffffff" : c().danger,
+                    fontSize: 13,
+                    fontWeight: 600,
+                  }}
+                >
+                  {confirmDel() ? "确认删除" : "删除"}
+                </Text>
+              </View>
+            </If>
+          </View>
+        ) : undefined
+      }
       accessibilityLabel={props.course() ? "课程详情" : "考试详情"}
       onOpenChange={({ open }) => {
         if (!open) props.onClose();
@@ -740,7 +970,6 @@ export function TimetableDetailSheet(props: TimetableDetailSheetProps) {
           ? {
               borderTopLeftRadius: METRICS.sheetRadius,
               borderTopRightRadius: METRICS.sheetRadius,
-              maxHeight: "82%",
             }
           : { width: 400 }),
       }}
@@ -752,7 +981,6 @@ export function TimetableDetailSheet(props: TimetableDetailSheetProps) {
           flex: 1,
           minHeight: 0,
           paddingTop: props.narrow() ? 0 : 52,
-          paddingBottom: props.narrow() ? homeBarSlot() + 12 : 16,
         }}
       >
         <If when={props.course()}>
@@ -767,11 +995,12 @@ export function TimetableDetailSheet(props: TimetableDetailSheetProps) {
                   style={{
                     paddingLeft: 18,
                     paddingRight: 16,
-                    paddingTop: 16,
+                    paddingTop: props.narrow() ? 8 : 16,
                     paddingBottom: 12,
                     gap: 10,
                     borderBottomWidth: 0.5,
                     borderBottomColor: c().separator,
+                    flexShrink: 0,
                   }}
                 >
                   <View class="flex-col" style={{ flex: 1, minWidth: 0, gap: 4 }}>
@@ -864,57 +1093,6 @@ export function TimetableDetailSheet(props: TimetableDetailSheetProps) {
                       {course().remark ? <DetailRow label="备注" value={course().remark!} /> : null}
                       <DetailRow label="来源" value={course().source === "synced" ? "教务同步" : "手动添加"} />
                     </View>
-
-                    <View class="flex-row items-center" style={{ gap: 8 }}>
-                      <View
-                        role="button"
-                        accessibilityLabel="在日程页查看课程"
-                        onPress={props.onOpenAgenda}
-                        class="flex-row items-center justify-center"
-                        style={{
-                          flex: 1,
-                          height: 36,
-                          borderRadius: 9,
-                          backgroundColor: c().accentSoft,
-                        }}
-                      >
-                        <Text style={{ color: c().accent, fontSize: 13, fontWeight: 600 }}>
-                          在日程中查看 ↗
-                        </Text>
-                      </View>
-                      {course().source === "manual" ? (
-                        <View
-                          role="button"
-                          accessibilityLabel={confirmDel() ? "确认删除课程" : "删除课程"}
-                          onPress={() => {
-                            if (confirmDel()) {
-                              confirmDel.set(false);
-                              props.onDeleteCourse(course().id);
-                            } else {
-                              confirmDel.set(true);
-                            }
-                          }}
-                          class="flex-row items-center justify-center"
-                          style={{
-                            height: 36,
-                            paddingLeft: 14,
-                            paddingRight: 14,
-                            borderRadius: 9,
-                            backgroundColor: confirmDel() ? c().danger : c().dangerSoft,
-                          }}
-                        >
-                          <Text
-                            style={{
-                              color: confirmDel() ? "#ffffff" : c().danger,
-                              fontSize: 13,
-                              fontWeight: 600,
-                            }}
-                          >
-                            {confirmDel() ? "确认删除" : "删除"}
-                          </Text>
-                        </View>
-                      ) : null}
-                    </View>
                   </View>
                 </Scroll>
               </View>
@@ -940,11 +1118,12 @@ export function TimetableDetailSheet(props: TimetableDetailSheetProps) {
                   style={{
                     paddingLeft: 18,
                     paddingRight: 16,
-                    paddingTop: 16,
+                    paddingTop: props.narrow() ? 8 : 16,
                     paddingBottom: 12,
                     gap: 10,
                     borderBottomWidth: 0.5,
                     borderBottomColor: c().separator,
+                    flexShrink: 0,
                   }}
                 >
                   <View class="flex-col" style={{ flex: 1, minWidth: 0, gap: 4 }}>
@@ -1002,57 +1181,6 @@ export function TimetableDetailSheet(props: TimetableDetailSheetProps) {
                       {exam().seatNo ? <DetailRow label="座位号" value={exam().seatNo!} mono /> : null}
                       <DetailRow label="状态" value={exam().status === "finished" ? "已结束" : "待考"} />
                       <DetailRow label="来源" value={exam().source === "synced" ? "教务同步" : "手动添加"} />
-                    </View>
-
-                    <View class="flex-row items-center" style={{ gap: 8 }}>
-                      <View
-                        role="button"
-                        accessibilityLabel="在日程页查看考试"
-                        onPress={props.onOpenAgenda}
-                        class="flex-row items-center justify-center"
-                        style={{
-                          flex: 1,
-                          height: 36,
-                          borderRadius: 9,
-                          backgroundColor: c().accentSoft,
-                        }}
-                      >
-                        <Text style={{ color: c().accent, fontSize: 13, fontWeight: 600 }}>
-                          在日程中查看 ↗
-                        </Text>
-                      </View>
-                      {exam().source === "manual" ? (
-                        <View
-                          role="button"
-                          accessibilityLabel={confirmDel() ? "确认删除考试" : "删除考试"}
-                          onPress={() => {
-                            if (confirmDel()) {
-                              confirmDel.set(false);
-                              props.onDeleteExam(exam().id);
-                            } else {
-                              confirmDel.set(true);
-                            }
-                          }}
-                          class="flex-row items-center justify-center"
-                          style={{
-                            height: 36,
-                            paddingLeft: 14,
-                            paddingRight: 14,
-                            borderRadius: 9,
-                            backgroundColor: confirmDel() ? c().danger : c().dangerSoft,
-                          }}
-                        >
-                          <Text
-                            style={{
-                              color: confirmDel() ? "#ffffff" : c().danger,
-                              fontSize: 13,
-                              fontWeight: 600,
-                            }}
-                          >
-                            {confirmDel() ? "确认删除" : "删除"}
-                          </Text>
-                        </View>
-                      ) : null}
                     </View>
                   </View>
                 </Scroll>
@@ -1170,7 +1298,10 @@ export function TimetableEditorSheet(props: TimetableEditorSheetProps) {
     <Sheet
       open={props.open()}
       side={props.narrow() ? "bottom" : "right"}
+      detents={props.narrow() ? ["large"] : undefined}
+      closeOnSwipe={props.narrow()}
       grabber={props.narrow()}
+      grabberStyle={props.narrow() ? sheetGrabberStyle() : undefined}
       accessibilityLabel={mode() === "course" ? "添加课程" : "添加考试"}
       onOpenChange={({ open }) => {
         if (!open) props.onClose();
@@ -1181,7 +1312,6 @@ export function TimetableEditorSheet(props: TimetableEditorSheetProps) {
           ? {
               borderTopLeftRadius: METRICS.sheetRadius,
               borderTopRightRadius: METRICS.sheetRadius,
-              maxHeight: "86%",
             }
           : { width: 400 }),
       }}
@@ -1193,7 +1323,6 @@ export function TimetableEditorSheet(props: TimetableEditorSheetProps) {
           flex: 1,
           minHeight: 0,
           paddingTop: props.narrow() ? 0 : 52,
-          paddingBottom: props.narrow() ? homeBarSlot() + 12 : 16,
         }}
       >
         <View
@@ -1201,10 +1330,11 @@ export function TimetableEditorSheet(props: TimetableEditorSheetProps) {
           style={{
             paddingLeft: 18,
             paddingRight: 16,
-            paddingTop: 16,
+            paddingTop: props.narrow() ? 8 : 16,
             paddingBottom: 12,
             borderBottomWidth: 0.5,
             borderBottomColor: c().separator,
+            flexShrink: 0,
           }}
         >
           <Text style={{ color: c().label1, fontSize: 16, fontWeight: 600 }}>
@@ -1471,25 +1601,37 @@ export function TimetableEditorSheet(props: TimetableEditorSheetProps) {
                 </View>
               )}
             </If>
-
-            <View
-              role="button"
-              accessibilityLabel={mode() === "course" ? "保存课程" : "保存考试"}
-              onPress={handleSave}
-              class="flex-row items-center justify-center"
-              style={{
-                height: 38,
-                marginTop: 6,
-                borderRadius: 9,
-                backgroundColor: c().accent,
-              }}
-            >
-              <Text style={{ color: c().accentContrast, fontSize: 13.5, fontWeight: 600 }}>
-                {mode() === "course" ? "保存课程并同步日程" : "保存考试并同步日程"}
-              </Text>
-            </View>
           </View>
         </Scroll>
+
+        <View
+          style={{
+            paddingLeft: 16,
+            paddingRight: 16,
+            paddingTop: 10,
+            paddingBottom: props.narrow() ? homeBarSlot() + 12 : 16,
+            borderTopWidth: 0.5,
+            borderTopColor: c().separator,
+            backgroundColor: c().panelBg,
+            flexShrink: 0,
+          }}
+        >
+          <View
+            role="button"
+            accessibilityLabel={mode() === "course" ? "保存课程" : "保存考试"}
+            onPress={handleSave}
+            class="flex-row items-center justify-center"
+            style={{
+              height: 40,
+              borderRadius: 10,
+              backgroundColor: c().accent,
+            }}
+          >
+            <Text style={{ color: c().accentContrast, fontSize: 13.5, fontWeight: 600 }}>
+              {mode() === "course" ? "保存课程并同步日程" : "保存考试并同步日程"}
+            </Text>
+          </View>
+        </View>
       </View>
     </Sheet>
   );

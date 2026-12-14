@@ -233,9 +233,10 @@ test("桌面端：桂电账号密码登录同步后，自动保存课程与考�
   await app.type("id:timetable-login-password", "DemoPass123.");
   await app.press("id:timetable-login-submit");
 
-  // 3. 等待同步完成并校验课程出现在周课表网格
+  // 3. 等待同步完成、登录面板收起并校验课程出现在周课表网格
   await app.waitFor("数据结构与算法", { timeout: 8000 });
-  await app.wait(400);
+  await app.waitFor("教务系统登录", { state: "gone", timeout: 5000 });
+  await app.wait(200);
   const weekTexts = app.texts();
   expect(weekTexts).toContain("数据结构与算法");
   expect(weekTexts).toContain("操作系统原理");
@@ -308,9 +309,14 @@ test("移动端窄屏：底栏前四槽位保持不变，可经由更多面板�
   await app.press("课表");
   await app.waitFor("导入学期课表与考试安排");
 
-  // 手动添加一场考试并确认自动保存
+  // 手动添加一场考试并确认自动保存（同时校验编辑抽屉在窄屏下完整展开、不被裁切）
   await app.press("手动添加考试");
   await app.waitFor("添加考试");
+  const examNameBox = app.layout("label:考试科目");
+  const saveExamBox = app.layout("label:保存考试");
+  expect(examNameBox !== null && !examNameBox.clipped).toBe(true);
+  expect(saveExamBox !== null && !saveExamBox.clipped).toBe(true);
+  expect((saveExamBox?.y ?? 999) + (saveExamBox?.height ?? 0)).toBeLessThanOrEqual(844);
   await app.type("label:考试科目", "编译原理");
   await app.press("label:保存考试");
   await app.waitFor("编译原理");
@@ -321,7 +327,7 @@ test("移动端窄屏：底栏前四槽位保持不变，可经由更多面板�
   expect(savedDoc.exams?.[0]?.courseName).toBe("编译原理");
 });
 
-test("桌面端：切换学校适配器为广西科技大学（正方 zftal），登录同步后自动保存课程与考试并按 13 节作息展示", async () => {
+function buildMockGxustNetwork(): Record<string, (req: StubRequest) => StubResponse> {
   const now = new Date();
   const jsDow = now.getDay();
   const isoDow = jsDow === 0 ? 7 : jsDow;
@@ -337,7 +343,7 @@ test("桌面端：切换学校适配器为广西科技大学（正方 zftal）�
     "AJhY5N+9UX+0BF+xz1svFguI4CIDvmQTfINkOZ1HOO3ltBNHGQTUirUPQTyEph/+q/l8b16YYw3I2fyTH6y15s3tHf5jMei+R/20jFRGo5udwVJUwq/RozKQIRzCtPYkXG4YWBnHKhXalZ5K2fhd5i/QtB016nVugH/7eiBDWbKV";
   const mockExponent = "AQAB";
 
-  const gxustNet: Record<string, (req: StubRequest) => StubResponse> = {
+  return {
     "GET https://jwxt.gxust.edu.cn/xtgl/login_slogin.html*": () => ({
       status: 200,
       headers: {
@@ -427,6 +433,10 @@ test("桌面端：切换学校适配器为广西科技大学（正方 zftal）�
       },
     }),
   };
+}
+
+test("桌面端：切换学校适配器为广西科技大学（正方 zftal），登录同步后自动保存课程与考试并按 13 节作息展示", async () => {
+  const gxustNet = buildMockGxustNetwork();
 
   const app = await open("../App.tsx", {
     platform: "windows",
@@ -471,4 +481,94 @@ test("桌面端：切换学校适配器为广西科技大学（正方 zftal）�
   );
   // 4 周课程 occurrence + 1 场考试 = 5 条日程投影
   expect(projected.length).toBe(5);
+});
+
+test("移动端 Android：点登录教务系统同步，完整展开适配器与账号密码抽屉并完成同步", async () => {
+  const app = await open("../App.tsx", {
+    platform: "android",
+    width: 390,
+    height: 844,
+    safeArea: { top: 44, bottom: 24 },
+    network: buildMockGuetNetwork(),
+  });
+  await app.wait(400);
+
+  await app.press("更多");
+  await app.waitFor("课表");
+  await app.press("课表");
+  await app.waitFor("导入学期课表与考试安排");
+
+  await app.press("id:timetable-empty-login");
+  await app.waitFor("教务系统登录");
+  await app.wait(300);
+
+  // 回归断言：底部 Sheet 必须完整展开，适配器、账号密码输入、可见开关与确认登录按钮均不得塌缩/裁切。
+  const step1 = app.layout("text:1. 选择教务适配器");
+  const adapterCard = app.layout("label:选择 桂林电子科技大学 · 本科生教学信息平台");
+  const usernameBox = app.layout("id:timetable-login-username");
+  const passwordBox = app.layout("id:timetable-login-password");
+  const switchBox = app.layout("label:自动保存并投影到日程");
+  const submitBox = app.layout("id:timetable-login-submit");
+
+  expect(step1 !== null && !step1.clipped && step1.y < 200).toBe(true);
+  expect(adapterCard !== null && !adapterCard.clipped).toBe(true);
+  expect(usernameBox !== null && !usernameBox.clipped && usernameBox.y < 600).toBe(true);
+  expect(passwordBox !== null && !passwordBox.clipped && passwordBox.y < 680).toBe(true);
+  expect(switchBox !== null && switchBox.width >= 40 && switchBox.height >= 24).toBe(true);
+  expect(submitBox !== null && !submitBox.clipped).toBe(true);
+  expect((submitBox?.y ?? 999) + (submitBox?.height ?? 0)).toBeLessThanOrEqual(844);
+
+  // 完成账号密码登录与同步
+  await app.type("id:timetable-login-username", "2600009999");
+  await app.type("id:timetable-login-password", "DemoPass123.");
+  await app.press("id:timetable-login-submit");
+
+  await app.waitFor("数据结构与算法", { timeout: 8000 });
+  await app.waitFor("教务系统登录", { state: "gone", timeout: 5000 });
+  await app.wait(200);
+
+  // 点开课程详情抽屉，确认底部动作条可见未裁切
+  await app.press("text:操作系统原理");
+  await app.waitFor("在日程中查看 ↗");
+  const agendaBtn = app.layout("label:在日程页查看课程");
+  expect(agendaBtn !== null && !agendaBtn.clipped).toBe(true);
+  expect((agendaBtn?.y ?? 999) + (agendaBtn?.height ?? 0)).toBeLessThanOrEqual(844);
+});
+
+test("移动端 iOS：直接点击课表页上的适配器芯片，抽屉完整展开并预选该适配器完成同步", async () => {
+  const app = await open("../App.tsx", {
+    platform: "ios",
+    width: 390,
+    height: 844,
+    safeArea: { top: 44, bottom: 34 },
+    network: buildMockGxustNetwork(),
+  });
+  await app.wait(400);
+
+  await app.press("更多");
+  await app.waitFor("课表");
+  await app.press("课表");
+  await app.waitFor("导入学期课表与考试安排");
+
+  // 直接点击「广西科技大学」适配器芯片
+  await app.press("label:使用 广西科技大学 适配器登录");
+  await app.waitFor("教务系统登录");
+  await app.wait(300);
+
+  // 应自动选中广西科技大学适配器并回填对应教务地址，且完整组件可见
+  expect(app.accessibility("label:选择 广西科技大学 · 教学管理信息平台")?.selected).toBe(true);
+  expect(app.value("label:教务系统地址")).toBe("https://jwxt.gxust.edu.cn");
+  const usernameBox = app.layout("id:timetable-login-username");
+  const submitBox = app.layout("id:timetable-login-submit");
+  expect(usernameBox !== null && !usernameBox.clipped).toBe(true);
+  expect(submitBox !== null && !submitBox.clipped).toBe(true);
+
+  await app.type("id:timetable-login-username", "2026000088");
+  await app.type("id:timetable-login-password", "DemoZfPass@");
+  await app.press("id:timetable-login-submit");
+
+  await app.waitFor("系统解剖学", { timeout: 8000 });
+  const savedDoc = JSON.parse(app.storage()["rein.timetable.v1"] ?? "{}");
+  expect(savedDoc.account?.systemKind).toBe("gxust-zfsoft-zftal");
+  expect(savedDoc.courses?.length).toBe(1);
 });

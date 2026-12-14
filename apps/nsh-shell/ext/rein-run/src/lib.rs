@@ -40,6 +40,19 @@ pub struct RawFix {
 /// 平台定位线程把 fix 推进这个队列；`poll()` 在 UI 线程消费。
 pub type FixQueue = Arc<Mutex<Vec<RawFix>>>;
 
+/// 开跑前的单次定位结果缓存（用于地图「跟随」与打开跑步页时自动居中当前位置）。
+#[derive(Debug, Clone, Default)]
+struct PreviewLocationState {
+    lat: Option<f64>,
+    lon: Option<f64>,
+    acc_m: Option<f64>,
+    t_ms: i64,
+    pending: bool,
+    error: Option<String>,
+}
+
+type PreviewLocationSlot = Arc<Mutex<PreviewLocationState>>;
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct ActiveRunMeta {
     run_id: String,
@@ -87,6 +100,7 @@ pub struct RunTracker {
     location_error: Option<String>,
     last_platform_fix: i64,
     location_stop: Option<Arc<AtomicBool>>,
+    preview_location: PreviewLocationSlot,
 }
 
 impl Default for RunTracker {
@@ -114,6 +128,7 @@ impl Default for RunTracker {
             location_error: None,
             last_platform_fix: 0,
             location_stop: None,
+            preview_location: Arc::new(Mutex::new(PreviewLocationState::default())),
         }
     }
 }
@@ -912,6 +927,145 @@ pub fn start_location(_queue: FixQueue, _stop: Arc<AtomicBool>) -> Result<(), St
     Err("平台定位尚未接入；请先用 inject_fix/回放".into())
 }
 
+/// 开跑前单次定位（Windows WinRT Geolocator）：后台线程异步读取一次位置，不阻塞 UI。
+#[cfg(all(feature = "windows-location", target_os = "windows"))]
+fn trigger_preview_location(slot: PreviewLocationSlot) {
+    use windows::Devices::Geolocation::{
+        GeolocationAccessStatus, Geolocator, PositionAccuracy,
+    };
+    use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+
+    if let Ok(mut guard) = slot.lock() {
+        if guard.pending {
+            return;
+        }
+        guard.pending = true;
+        guard.error = None;
+    }
+    let _ = std::thread::Builder::new()
+        .name("rein-run-locate".into())
+        .spawn(move || {
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            }
+            let finish_err = |msg: &str| {
+                if let Ok(mut guard) = slot.lock() {
+                    guard.pending = false;
+                    guard.error = Some(msg.to_string());
+                }
+            };
+            let access = match Geolocator::RequestAccessAsync().and_then(wait_op) {
+                Ok(status) => status,
+                Err(_) => {
+                    finish_err("无法请求 Windows 定位权限");
+                    return;
+                }
+            };
+            if access != GeolocationAccessStatus::Allowed {
+                finish_err("系统定位未开启或未授权，请在 Windows 设置 → 隐私和安全性 → 位置 中开启");
+                return;
+            }
+            let Ok(geolocator) = Geolocator::new() else {
+                finish_err("无法初始化系统定位器");
+                return;
+            };
+            let _ = geolocator.SetDesiredAccuracy(PositionAccuracy::Default);
+            match geolocator.GetGeopositionAsync().and_then(wait_op) {
+                Ok(position) => {
+                    if let Ok(coordinate) = position.Coordinate()
+                        && let Ok(point) = coordinate.Point()
+                        && let Ok(basic) = point.Position()
+                    {
+                        let acc = coordinate.Accuracy().ok();
+                        if let Ok(mut guard) = slot.lock() {
+                            guard.lat = Some(basic.Latitude);
+                            guard.lon = Some(basic.Longitude);
+                            guard.acc_m = acc;
+                            guard.t_ms = now_ms();
+                            guard.pending = false;
+                            guard.error = None;
+                        }
+                        return;
+                    }
+                    finish_err("定位结果无效");
+                }
+                Err(_) => finish_err("暂未获取到当前位置，请确认设备定位已开启"),
+            }
+        });
+}
+
+/// 开跑前单次定位（Android `LocationManager.getLastKnownLocation`）。
+#[cfg(target_os = "android")]
+fn trigger_preview_location(slot: PreviewLocationSlot) {
+    let result = nsh::with_env(|env| -> nsh::jni::errors::Result<Option<(f64, f64, f64, i64)>> {
+        let android = ndk_context::android_context();
+        let app_context = unsafe {
+            nsh::jni::objects::JObject::from_raw(android.context().cast())
+        };
+        let service = env.new_string("location")?;
+        let manager = env
+            .call_method(
+                &app_context,
+                "getSystemService",
+                "(Ljava/lang/String;)Ljava/lang/Object;",
+                &[nsh::jni::objects::JValue::Object(&service)],
+            )?
+            .l()?;
+        let mut best: Option<(f64, f64, f64, i64)> = None;
+        for name in ["gps", "fused", "network", "passive"] {
+            let provider = env.new_string(name)?;
+            let Ok(val) = env.call_method(
+                &manager,
+                "getLastKnownLocation",
+                "(Ljava/lang/String;)Landroid/location/Location;",
+                &[nsh::jni::objects::JValue::Object(&provider)],
+            ) else {
+                continue;
+            };
+            let Ok(location) = val.l() else {
+                continue;
+            };
+            if location.is_null() {
+                continue;
+            }
+            let time = env.call_method(&location, "getTime", "()J", &[])?.j()?;
+            let lat = env.call_method(&location, "getLatitude", "()D", &[])?.d()?;
+            let lon = env.call_method(&location, "getLongitude", "()D", &[])?.d()?;
+            let acc = env.call_method(&location, "getAccuracy", "()F", &[])?.f()?;
+            if best.is_none_or(|b| time > b.3) {
+                best = Some((lat, lon, f64::from(acc), time));
+            }
+        }
+        Ok(best)
+    });
+    if let Ok(mut guard) = slot.lock() {
+        guard.pending = false;
+        match result {
+            Ok(Some((lat, lon, acc, t))) => {
+                guard.lat = Some(lat);
+                guard.lon = Some(lon);
+                guard.acc_m = Some(acc);
+                guard.t_ms = t;
+                guard.error = None;
+            }
+            Ok(None) => {
+                guard.error = Some("暂未获取到定位，请检查定位权限或移至室外".into());
+            }
+            Err(_) => {
+                guard.error = Some("需要定位权限；授权后即可定位当前位置".into());
+            }
+        }
+    }
+}
+
+#[cfg(not(any(all(feature = "windows-location", target_os = "windows"), target_os = "android")))]
+fn trigger_preview_location(slot: PreviewLocationSlot) {
+    if let Ok(mut guard) = slot.lock() {
+        guard.pending = false;
+        guard.error = Some("当前平台暂不支持系统定位".into());
+    }
+}
+
 /// 没有任何入账点时的「手动距离」结算骨架：距离/配速留 0/None，
 /// 由壳在结算页让用户填公里后再保存。`source=manual`，轨迹点 0 是合法的。
 fn manual_summary(
@@ -1093,6 +1247,29 @@ impl RunTracker {
     /// 状态。
     pub fn state(&self) -> String {
         self.status()
+    }
+
+    /// 触发一次开跑前当前位置获取（非阻塞；通过 `poll_location()` 读取结果）。
+    pub fn request_location(&mut self) -> String {
+        trigger_preview_location(self.preview_location.clone());
+        self.poll_location()
+    }
+
+    /// 读取最近一次开跑前定位状态与坐标。
+    pub fn poll_location(&self) -> String {
+        let state = self
+            .preview_location
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default();
+        json_string(&serde_json::json!({
+            "pending": state.pending,
+            "lat": state.lat,
+            "lon": state.lon,
+            "acc_m": state.acc_m,
+            "t_ms": state.t_ms,
+            "error": state.error,
+        }))
     }
 
     /// 注入 fix（桌面回放/测试）。

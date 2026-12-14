@@ -17,6 +17,32 @@ import { seedStorage, todayAt } from "./local-seed";
 const GUTTER = 16;
 const TAB_GAP = 8;
 
+for (const width of [320, 390]) {
+  test(`窄屏 ${width}：顶栏标题不随左右按钮数量偏移`, async () => {
+    const app = await open("./toolbar-entry.tsx", { platform: "windows", width, height: 844 });
+    for (const tab of ["日程", "主页", "切到运动", "打开训练统计"]) {
+      if (tab !== "日程") {
+        await app.press(`label:${tab}`);
+        await app.wait(300);
+      }
+      const title = app.layout("id:shell-toolbar-title");
+      expect(title === null).toBe(false);
+      expect(Math.abs(title!.x + title!.width / 2 - width / 2)).toBeLessThan(1);
+      expect(title!.width >= 68).toBe(true);
+      if (tab === "切到运动") {
+        const stats = app.layout("label:打开训练统计");
+        expect(title!.x + title!.width <= stats!.x).toBe(true);
+      }
+      if (tab === "打开训练统计") {
+        const search = app.layout("label:搜索");
+        expect(search!.x + search!.width <= title!.x).toBe(true);
+      }
+    }
+    await app.press("label:搜索");
+    expect(app.shows("label:关闭搜索")).toBe(true);
+  });
+}
+
 test("窄屏：底栏、顶栏与内容卡片共用同一条对齐线", async () => {
   const app = await open("../App.tsx", { platform: "windows", width: 390, height: 844 });
   await app.wait(200);

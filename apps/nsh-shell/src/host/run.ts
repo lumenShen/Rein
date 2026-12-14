@@ -69,6 +69,14 @@ export interface RunRecoveryDto {
   readonly elapsed_ms: number;
 }
 
+/** 开跑前单次定位结果（用于地图蓝点与「跟随」）。 */
+export interface RunLocationFix {
+  readonly lat: number;
+  readonly lon: number;
+  readonly accM: number | null;
+  readonly tMs: number;
+}
+
 /** nshm 注入的接口。 */
 export interface RunBridge {
   start(options: RunStartOptions): Promise<void>;
@@ -84,6 +92,8 @@ export interface RunBridge {
   points(since_t_ms: number): Promise<readonly RunPoint[]>;
   /** 权限/服务状态。 */
   status(): RunStatusDto;
+  /** 获取一次当前坐标（开跑前居中地图与点击「跟随」时调用）；可选。 */
+  locate?(): Promise<{ readonly fix: RunLocationFix | null; readonly error: string | null }>;
   /** 进程重启后恢复未完成的跑步；可选。 */
   recover?(): Promise<RunRecoveryDto | null>;
   /** 打开系统设置（定位/通知）；可选。 */

@@ -1,19 +1,12 @@
 // 跑步地图：MapLibre GL JS + OpenFreeMap（主路径），失败自动回 Canvas 兜底。
 //
-// 为什么是 WebView：NSH 没有原生地图组件；MapLibre Native 只有 Android/iOS，
-// Windows 没有对应实现。WebView + MapLibre GL JS 是唯一一套代码覆盖 Windows + Android
-// 的形态。瓦片来自 OpenFreeMap 的公共矢量瓦片：免费、无 key、允许商用、无 SLA；
-// 它不经过我们的服务器，所以 2C2G 不承担瓦片流量。
+// 交互能力：
+// - 桌面端：鼠标左键拖动平移、鼠标滚轮缩放、双击放大、右上角 ＋/－ 缩放键；
+// - 移动端：单指拖动平移、双指捏合缩放（禁用意外旋转）、双击放大、跟随/全览一键定位；
+// - 开跑前支持显示当前定位蓝点与精度光晕，点击「跟随」即平滑居中当前位置。
 //
-// 失败策略：脚本/样式/瓦片都可能在离线或区域网络下失败。`onError` 或 8 秒内没有
-// `ready` 就切 Canvas（网格 + 轨迹），跑步记录本身不受影响。
-//
-// 桥：
-//   NSH → 页面：postMessage({type:"points"|"fit"|"follow", ...})
-//   页面 → NSH：window.nsh.postMessage({type:"ready"|"error"})
-//
-// 性能：只发增量点；页面内用一个 GeoJSON MultiLineString 更新；相机只在
-// 「跟随」时 easeTo，其它时候不动，避免和用户手势打架。
+// 失败策略：主 CDN（jsdelivr）失败时自动回退 unpkg；脚本/样式/瓦片整体不可用或
+// 10 秒内未 ready 时切到 Canvas（网格 + 轨迹），跑步记录本身不受影响。
 
 import { Text, View, WebView, effect, signal } from "nsh";
 import type { WebViewRef } from "nsh";
@@ -22,15 +15,27 @@ import type { RunPoint } from "../../lib/run";
 import { palette } from "../../theme";
 import { RunMap } from "./RunMap";
 
-/** 地图命令面：父组件每次 tick 只调 `setPoints`。 */
+export interface RunMapLocation {
+  readonly lat: number;
+  readonly lon: number;
+  readonly accM?: number | null;
+}
+
+/** 地图命令面：父组件每次 tick 只调 `setPoints`，手势/按钮走命令透传。 */
 export interface RunMapApi {
   setPoints(points: readonly RunPoint[]): void;
+  setLocation(lat: number, lon: number, accM?: number | null, center?: boolean): void;
   fit(): void;
   follow(lat: number, lon: number): void;
+  zoomIn(): void;
+  zoomOut(): void;
+  requestBrowserLocate(): void;
 }
 
 export interface RunMapLibreProps {
   readonly points: readonly RunPoint[];
+  /** 开跑前或实时当前位置（用于在地图上绘制定位蓝点与点击「跟随」定位）。 */
+  readonly location?: RunMapLocation | null;
   readonly height?: number;
   /** 沉浸背景模式：铺满父容器、无圆角，由外层浮层控制地图按钮与底部留白。 */
   readonly immersive?: boolean;
@@ -40,6 +45,10 @@ export interface RunMapLibreProps {
   readonly bottomInset?: number;
   readonly mode?: "live" | "summary";
   readonly onReady?: (api: RunMapApi | null) => void;
+  /** 跟随态变化（用户拖动/缩放地图自动退出跟随，点「跟随」重新进入）。 */
+  readonly onFollowChange?: (following: boolean) => void;
+  /** 兜底浏览器定位结果回调（当原生定位不可用时由 WebView 补齐）。 */
+  readonly onBrowserLocation?: (loc: RunMapLocation | null, error?: string) => void;
 }
 
 /** 地图的跨渲染状态：NSH 组件会因信号变化重跑，失败/就绪/Timer 必须活在组件外。 */
@@ -61,14 +70,26 @@ export function resetRunMap(): void {
   mapBuilt = false;
 }
 
-const MAP_HTML = String.raw`<!doctype html>
+// 注意：禁止用 `String.raw` 包装包含 `</script>` 的 HTML 模板字面量！
+// 打包器会把模板里的 `</script>` 转义成 `<\/script>`；`String.raw` 会把反斜杠原样留进 HTML，
+// 导致浏览器无法闭合外链 `<script src="...">`，把整段 `</head><body>...` 吞掉，地图永远超时兜底。
+const MAP_HTML = `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <style>
-  html,body,#map{margin:0;padding:0;height:100%;width:100%;background:#eef1f4}
+  html,body,#map{
+    margin:0;padding:0;height:100%;width:100%;
+    overflow:hidden;
+    background:#eef1f4;
+    touch-action:none;
+    -ms-touch-action:none;
+    overscroll-behavior:none;
+    user-select:none;
+    -webkit-user-select:none;
+  }
   .maplibregl-ctrl-attrib{font-size:9px}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
@@ -79,23 +100,49 @@ const MAP_HTML = String.raw`<!doctype html>
 (function () {
   var points = [];
   var lastT = -1;
+  var currentLoc = null;
   var follow = true;
   var map = null;
   var bottomPad = 28;
+  var pendingFollow = null;
 
   function send(obj) {
     try { window.nsh.postMessage(JSON.stringify(obj)); } catch (e) {}
+  }
+
+  function setFollowState(next) {
+    if (follow === next) return;
+    follow = next;
+    send({ type: 'followState', following: follow });
   }
 
   window.onerror = function (msg, src, line) {
     send({ type: 'error', message: 'js:' + msg + '@' + line });
   };
 
-  send({ type: 'diag', message: 'boot maplibregl=' + (typeof maplibregl) });
+  function boot() {
+    send({ type: 'diag', message: 'boot maplibregl=' + (typeof maplibregl) });
+    if (typeof maplibregl === 'undefined') {
+      send({ type: 'error', message: 'maplibregl script failed to load' });
+      return;
+    }
+    initMap();
+  }
 
   if (typeof maplibregl === 'undefined') {
-    send({ type: 'error', message: 'maplibregl script failed to load' });
-    return;
+    var fallbackCss = document.createElement('link');
+    fallbackCss.rel = 'stylesheet';
+    fallbackCss.href = 'https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css';
+    document.head.appendChild(fallbackCss);
+    var fallbackScript = document.createElement('script');
+    fallbackScript.src = 'https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js';
+    fallbackScript.onload = boot;
+    fallbackScript.onerror = function () {
+      send({ type: 'error', message: 'maplibregl script failed on both CDNs' });
+    };
+    document.head.appendChild(fallbackScript);
+  } else {
+    boot();
   }
 
   function coordinates() {
@@ -131,30 +178,70 @@ const MAP_HTML = String.raw`<!doctype html>
     return { type:'FeatureCollection', features: features };
   }
 
+  function userLocCollection() {
+    if (points.length > 0) {
+      var last = points[points.length - 1];
+      return {
+        type: 'FeatureCollection',
+        features: [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [last.lon, last.lat] } }]
+      };
+    }
+    if (currentLoc && typeof currentLoc.lat === 'number' && typeof currentLoc.lon === 'number') {
+      return {
+        type: 'FeatureCollection',
+        features: [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [currentLoc.lon, currentLoc.lat] } }]
+      };
+    }
+    return { type: 'FeatureCollection', features: [] };
+  }
+
+  function syncSources() {
+    if (!map) return;
+    if (map.getSource('track')) map.getSource('track').setData(featureCollection());
+    if (map.getSource('ends')) map.getSource('ends').setData(endpoints());
+    if (map.getSource('user-loc')) map.getSource('user-loc').setData(userLocCollection());
+  }
+
+  function easeToLocation(lat, lon, ensureZoom) {
+    if (!map) {
+      pendingFollow = { lat: lat, lon: lon, ensureZoom: ensureZoom };
+      return;
+    }
+    var opts = {
+      center: [lon, lat],
+      padding: { top: 72, bottom: Math.max(28, bottomPad), left: 24, right: 24 },
+      duration: 550,
+      essential: true
+    };
+    if (ensureZoom && map.getZoom() < 15.5) {
+      opts.zoom = 16;
+    }
+    map.easeTo(opts);
+  }
+
   function apply(next, fit) {
     if (!next || !next.length) return;
     var fresh = next.filter(function (point) { return point.t > lastT; });
     if (!fresh.length && !fit) return;
     points = points.concat(fresh);
     lastT = points[points.length - 1].t;
-    if (!map || !map.getSource('track')) return;
-    map.getSource('track').setData(featureCollection());
-    map.getSource('ends').setData(endpoints());
+    syncSources();
     if (fit) {
       fitAll();
     } else if (follow && fresh.length) {
       var last = points[points.length - 1];
-      map.easeTo({
-        center: [last.lon, last.lat],
-        padding: { top: 72, bottom: bottomPad, left: 24, right: 24 },
-        duration: 700,
-        essential: true
-      });
+      easeToLocation(last.lat, last.lon, false);
     }
   }
 
   function fitAll() {
-    if (!map || points.length === 0) return;
+    if (!map) return;
+    if (points.length === 0) {
+      if (currentLoc) {
+        easeToLocation(currentLoc.lat, currentLoc.lon, true);
+      }
+      return;
+    }
     var bounds = new maplibregl.LngLatBounds();
     for (var i = 0; i < points.length; i += 1) bounds.extend([points[i].lon, points[i].lat]);
     map.fitBounds(bounds, {
@@ -164,83 +251,163 @@ const MAP_HTML = String.raw`<!doctype html>
     });
   }
 
-  try {
-    map = new maplibregl.Map({
-      container: 'map',
-      style: 'https://tiles.openfreemap.org/styles/liberty',
-      center: [121.4737, 31.2304],
-      zoom: 15,
-      attributionControl: true,
-      dragRotate: false,
-      pitchWithRotate: false,
-      touchPitch: false
-    });
-  } catch (e) {
-    send({ type: 'error', message: String(e) });
-    return;
-  }
-
-  var readySent = false;
-  function ensureLayersAndReady() {
-    if (readySent || !map) return;
+  function initMap() {
     try {
-      if (!map.getSource('track')) {
-        map.addSource('track', { type: 'geojson', data: featureCollection() });
-        map.addLayer({
-          id: 'track-line',
-          type: 'line',
-          source: 'track',
-          layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: { 'line-color': '#0078f0', 'line-width': 4, 'line-opacity': 0.92 }
-        });
+      map = new maplibregl.Map({
+        container: 'map',
+        style: 'https://tiles.openfreemap.org/styles/liberty',
+        center: currentLoc ? [currentLoc.lon, currentLoc.lat] : [121.4737, 31.2304],
+        zoom: 15,
+        minZoom: 3,
+        maxZoom: 19,
+        interactive: true,
+        dragPan: true,
+        scrollZoom: true,
+        doubleClickZoom: true,
+        touchZoomRotate: true,
+        attributionControl: true,
+        dragRotate: false,
+        pitchWithRotate: false,
+        touchPitch: false
+      });
+      if (map.touchZoomRotate && typeof map.touchZoomRotate.disableRotation === 'function') {
+        map.touchZoomRotate.disableRotation();
       }
-      if (!map.getSource('ends')) {
-        map.addSource('ends', { type: 'geojson', data: endpoints() });
-        map.addLayer({
-          id: 'ends-dot', type: 'circle', source: 'ends',
-          paint: {
-            'circle-radius': ['case', ['==', ['get', 'role'], 'start'], 6, 5],
-            'circle-color': ['case', ['==', ['get', 'role'], 'start'], '#ffffff', '#0078f0'],
-            'circle-stroke-color': '#0078f0',
-            'circle-stroke-width': 2
-          }
-        });
-      }
-      readySent = true;
-      send({ type: 'ready' });
     } catch (e) {
-      send({ type: 'diag', message: 'layer_err:' + String(e) });
+      send({ type: 'error', message: String(e) });
+      return;
     }
+
+    var readySent = false;
+    function ensureLayersAndReady() {
+      if (readySent || !map) return;
+      try {
+        if (!map.getSource('track')) {
+          map.addSource('track', { type: 'geojson', data: featureCollection() });
+          map.addLayer({
+            id: 'track-line',
+            type: 'line',
+            source: 'track',
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: { 'line-color': '#0078f0', 'line-width': 4, 'line-opacity': 0.92 }
+          });
+        }
+        if (!map.getSource('ends')) {
+          map.addSource('ends', { type: 'geojson', data: endpoints() });
+          map.addLayer({
+            id: 'ends-dot', type: 'circle', source: 'ends',
+            paint: {
+              'circle-radius': ['case', ['==', ['get', 'role'], 'start'], 6, 5],
+              'circle-color': ['case', ['==', ['get', 'role'], 'start'], '#ffffff', '#0078f0'],
+              'circle-stroke-color': '#0078f0',
+              'circle-stroke-width': 2
+            }
+          });
+        }
+        if (!map.getSource('user-loc')) {
+          map.addSource('user-loc', { type: 'geojson', data: userLocCollection() });
+          map.addLayer({
+            id: 'user-loc-halo',
+            type: 'circle',
+            source: 'user-loc',
+            paint: {
+              'circle-radius': 18,
+              'circle-color': '#0078f0',
+              'circle-opacity': 0.18
+            }
+          });
+          map.addLayer({
+            id: 'user-loc-dot',
+            type: 'circle',
+            source: 'user-loc',
+            paint: {
+              'circle-radius': 6.5,
+              'circle-color': '#0078f0',
+              'circle-stroke-color': '#ffffff',
+              'circle-stroke-width': 2.5
+            }
+          });
+        }
+        readySent = true;
+        syncSources();
+        if (pendingFollow) {
+          var target = pendingFollow;
+          pendingFollow = null;
+          easeToLocation(target.lat, target.lon, target.ensureZoom);
+        }
+        send({ type: 'ready' });
+      } catch (e) {
+        send({ type: 'diag', message: 'layer_err:' + String(e) });
+      }
+    }
+
+    map.on('style.load', ensureLayersAndReady);
+    map.on('load', ensureLayersAndReady);
+
+    map.on('error', function (event) {
+      var msg = (event && event.error && event.error.message) || 'map error';
+      send({ type: 'diag', message: 'map_error:' + msg });
+      if (!readySent) {
+        send({ type: 'error', message: msg });
+      }
+    });
+
+    map.on('dragstart', function () { setFollowState(false); });
+    map.on('zoomstart', function (event) {
+      if (event && event.originalEvent) setFollowState(false);
+    });
   }
 
-  map.on('style.load', ensureLayersAndReady);
-  map.on('load', ensureLayersAndReady);
-
-  map.on('error', function (event) {
-    var msg = (event && event.error && event.error.message) || 'map error';
-    send({ type: 'diag', message: 'map_error:' + msg });
-    if (!readySent) {
-      send({ type: 'error', message: msg });
+  function browserLocate() {
+    if (!navigator || !navigator.geolocation) {
+      send({ type: 'browserLoc', ok: false, error: '当前环境不支持浏览器定位' });
+      return;
     }
-  });
-
-  map.on('dragstart', function () { follow = false; });
+    navigator.geolocation.getCurrentPosition(
+      function (pos) {
+        var lat = pos.coords.latitude;
+        var lon = pos.coords.longitude;
+        var accM = typeof pos.coords.accuracy === 'number' ? pos.coords.accuracy : null;
+        currentLoc = { lat: lat, lon: lon, accM: accM };
+        syncSources();
+        setFollowState(true);
+        easeToLocation(lat, lon, true);
+        send({ type: 'browserLoc', ok: true, lat: lat, lon: lon, accM: accM });
+      },
+      function (err) {
+        send({ type: 'browserLoc', ok: false, error: (err && err.message) || '定位失败' });
+      },
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 30000 }
+    );
+  }
 
   window.addEventListener('message', function (event) {
     var message;
     try { message = JSON.parse(event.data); } catch (e) { return; }
     if (message.type === 'points') {
       apply(message.points || [], message.fit === true);
+    } else if (message.type === 'location' && typeof message.lat === 'number' && typeof message.lon === 'number') {
+      currentLoc = { lat: message.lat, lon: message.lon, accM: message.accM || null };
+      syncSources();
+      if (message.center === true) {
+        setFollowState(true);
+        easeToLocation(message.lat, message.lon, true);
+      }
     } else if (message.type === 'fit') {
-      follow = false;
+      setFollowState(false);
       fitAll();
-    } else if (message.type === 'follow' && message.lat && message.lon) {
-      follow = true;
-      if (map) map.easeTo({
-        center: [message.lon, message.lat],
-        padding: { top: 72, bottom: bottomPad, left: 24, right: 24 },
-        duration: 500
-      });
+    } else if (message.type === 'follow' && typeof message.lat === 'number' && typeof message.lon === 'number') {
+      currentLoc = { lat: message.lat, lon: message.lon, accM: currentLoc ? currentLoc.accM : null };
+      syncSources();
+      setFollowState(true);
+      easeToLocation(message.lat, message.lon, true);
+    } else if (message.type === 'zoom' && typeof message.delta === 'number') {
+      if (map) {
+        var nextZoom = Math.max(3, Math.min(19, map.getZoom() + message.delta));
+        map.easeTo({ zoom: nextZoom, duration: 240, essential: true });
+      }
+    } else if (message.type === 'locate') {
+      browserLocate();
     } else if (message.type === 'padding' && typeof message.bottom === 'number') {
       bottomPad = Math.max(28, message.bottom);
     } else if (message.type === 'ready') {
@@ -269,7 +436,7 @@ export function RunMapLibre(props: RunMapLibreProps) {
     }, 10_000);
   }
 
-  // 响应式同步轨迹点：NSH 组件只执行一次，必须用 effect 监听 props.points / mapReady。
+  // 响应式同步轨迹点与当前定位蓝点。
   effect(() => {
     const ready = mapReady();
     const pts = props.points;
@@ -278,13 +445,30 @@ export function RunMapLibre(props: RunMapLibreProps) {
     }
   });
 
+  let centeredInitialLoc = false;
+  effect(() => {
+    const ready = mapReady();
+    const loc = props.location ?? null;
+    if (ready && loc !== null) {
+      const shouldCenter = !centeredInitialLoc && props.points.length === 0;
+      centeredInitialLoc = true;
+      mapApi()?.setLocation(loc.lat, loc.lon, loc.accM ?? null, shouldCenter);
+    }
+  });
+
   const buildApi = (node: WebViewRef): RunMapApi => {
     let sent = -1;
+    const syncPadding = () => {
+      if (typeof props.bottomInset === "number") {
+        node.postMessage(JSON.stringify({ type: "padding", bottom: props.bottomInset }));
+      }
+    };
     return {
       setPoints: (points) => {
         const fresh = points.filter((point) => point.tMs > sent);
         if (fresh.length === 0) return;
         sent = fresh[fresh.length - 1].tMs;
+        syncPadding();
         node.postMessage(
           JSON.stringify({
             type: "points",
@@ -297,17 +481,27 @@ export function RunMapLibre(props: RunMapLibreProps) {
           }),
         );
       },
+      setLocation: (lat, lon, accM = null, center = false) => {
+        syncPadding();
+        node.postMessage(JSON.stringify({ type: "location", lat, lon, accM, center }));
+      },
       fit: () => {
-        if (typeof props.bottomInset === "number") {
-          node.postMessage(JSON.stringify({ type: "padding", bottom: props.bottomInset }));
-        }
+        syncPadding();
         node.postMessage(JSON.stringify({ type: "fit" }));
       },
       follow: (lat, lon) => {
-        if (typeof props.bottomInset === "number") {
-          node.postMessage(JSON.stringify({ type: "padding", bottom: props.bottomInset }));
-        }
+        syncPadding();
         node.postMessage(JSON.stringify({ type: "follow", lat, lon }));
+      },
+      zoomIn: () => {
+        node.postMessage(JSON.stringify({ type: "zoom", delta: 1 }));
+      },
+      zoomOut: () => {
+        node.postMessage(JSON.stringify({ type: "zoom", delta: -1 }));
+      },
+      requestBrowserLocate: () => {
+        syncPadding();
+        node.postMessage(JSON.stringify({ type: "locate" }));
       },
     };
   };
@@ -348,9 +542,18 @@ export function RunMapLibre(props: RunMapLibreProps) {
           onLoadStart={(e) => console.warn("RunMapLibre onLoadStart:", e.url)}
           onLoad={(e) => console.warn("RunMapLibre onLoad:", e.url)}
           onMessage={(event) => {
-            let message: { type?: string; message?: string } = {};
+            let message: {
+              type?: string;
+              message?: string;
+              following?: boolean;
+              ok?: boolean;
+              lat?: number;
+              lon?: number;
+              accM?: number | null;
+              error?: string;
+            } = {};
             try {
-              message = JSON.parse(event.data) as { type?: string; message?: string };
+              message = JSON.parse(event.data) as typeof message;
             } catch {
               return;
             }
@@ -362,9 +565,31 @@ export function RunMapLibre(props: RunMapLibreProps) {
                 clearTimeout(mapTimer);
                 mapTimer = null;
               }
-              // 页面就绪后补发当前轨迹并全览一次。
-              mapApi()?.setPoints(props.points);
-              mapApi()?.fit();
+              // 页面就绪后同步当前位置或已有轨迹。
+              if (props.points.length > 0) {
+                mapApi()?.setPoints(props.points);
+                mapApi()?.fit();
+              } else if (props.location) {
+                centeredInitialLoc = true;
+                mapApi()?.setLocation(
+                  props.location.lat,
+                  props.location.lon,
+                  props.location.accM ?? null,
+                  true,
+                );
+              }
+            } else if (message.type === "followState" && typeof message.following === "boolean") {
+              props.onFollowChange?.(message.following);
+            } else if (message.type === "browserLoc") {
+              if (message.ok === true && typeof message.lat === "number" && typeof message.lon === "number") {
+                props.onBrowserLocation?.({
+                  lat: message.lat,
+                  lon: message.lon,
+                  accM: message.accM ?? null,
+                });
+              } else {
+                props.onBrowserLocation?.(null, message.error);
+              }
             } else if (message.type === "error") {
               console.warn("RunMapLibre page error:", message.message ?? "unknown");
               mapFailed.set(true);
@@ -388,7 +613,13 @@ export function RunMapLibre(props: RunMapLibreProps) {
             accessibilityLabel="跟随"
             onPress={() => {
               const last = props.points[props.points.length - 1];
-              if (last !== undefined) mapApi()?.follow(last.lat, last.lon);
+              if (last !== undefined) {
+                mapApi()?.follow(last.lat, last.lon);
+              } else if (props.location) {
+                mapApi()?.follow(props.location.lat, props.location.lon);
+              } else {
+                mapApi()?.requestBrowserLocate();
+              }
             }}
             style={{
               paddingLeft: 8,

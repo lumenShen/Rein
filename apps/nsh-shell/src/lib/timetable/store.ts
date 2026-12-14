@@ -8,6 +8,10 @@
 import type { SyncAcademicOutcome } from "./adapter";
 import { computeTotalWeeks, ymdOfDate } from "./dates";
 import {
+  DEFAULT_TIMETABLE_SETTINGS,
+  TIMETABLE_COURSE_ENTITY_PREFIX,
+  TIMETABLE_EXAM_ENTITY_PREFIX,
+  clampTimeOffsetMin,
   courseColorIndex,
   formatWeeksList,
   groupCoursesByCourse,
@@ -18,6 +22,7 @@ import {
   type TimetableDocument,
   type TimetableExam,
   type TimetableSemester,
+  type TimetableSettings,
   type TimetableSyncSummary,
 } from "./types";
 
@@ -34,6 +39,8 @@ export function emptyTimetableDocument(): TimetableDocument {
     autoProjectToAgenda: true,
     lastSyncedAt: null,
     lastSyncSummary: null,
+    settings: DEFAULT_TIMETABLE_SETTINGS,
+    hiddenProjections: [],
   };
 }
 
@@ -237,6 +244,31 @@ function parseSyncSummary(raw: unknown): TimetableSyncSummary | null {
   };
 }
 
+/** 设置项容错解析：缺字段回默认值，脏值（负数之外的非数字）不污染整份文档。 */
+function parseSettings(raw: unknown): TimetableSettings {
+  if (!raw || typeof raw !== "object") return DEFAULT_TIMETABLE_SETTINGS;
+  const obj = raw as Record<string, unknown>;
+  return {
+    timeOffsetMin: clampTimeOffsetMin(obj.timeOffsetMin),
+    autoSyncOnStart: obj.autoSyncOnStart !== false,
+  };
+}
+
+/** 用户删除过的投影实体：只留非空字符串并去重（顺序无意义）。 */
+function parseHiddenProjections(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (typeof entry !== "string") continue;
+    const value = entry.trim();
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    out.push(value);
+  }
+  return out;
+}
+
 export function parseTimetableDocument(raw: string | null): TimetableDocument {
   if (!raw || raw.trim().length === 0) return emptyTimetableDocument();
   let parsed: unknown;
@@ -272,6 +304,8 @@ export function parseTimetableDocument(raw: string | null): TimetableDocument {
     autoProjectToAgenda: obj.autoProjectToAgenda !== false,
     lastSyncedAt: asNumber(obj.lastSyncedAt) ?? null,
     lastSyncSummary: parseSyncSummary(obj.lastSyncSummary),
+    settings: parseSettings(obj.settings),
+    hiddenProjections: parseHiddenProjections(obj.hiddenProjections),
   };
 }
 
@@ -469,9 +503,14 @@ export function upsertManualCourse(
 }
 
 export function removeTimetableCourse(doc: TimetableDocument, courseId: string): TimetableDocument {
+  // 删课也要把「用户从日程里删过的这一门」的抑制记录一起清掉：课程都没了，
+  // 这些实体再也不会被投影，留着只会在设置页显示一串无法恢复的条目。
+  const entityPrefix = `${TIMETABLE_COURSE_ENTITY_PREFIX}${courseId}:`;
+  const hidden = doc.hiddenProjections.filter((entityId) => !entityId.startsWith(entityPrefix));
   return {
     ...doc,
     courses: doc.courses.filter((c) => c.id !== courseId),
+    hiddenProjections: hidden,
   };
 }
 
@@ -523,10 +562,47 @@ export function upsertManualExam(
 }
 
 export function removeTimetableExam(doc: TimetableDocument, examId: string): TimetableDocument {
+  const entityId = `${TIMETABLE_EXAM_ENTITY_PREFIX}${examId}`;
   return {
     ...doc,
     exams: doc.exams.filter((e) => e.id !== examId),
+    hiddenProjections: doc.hiddenProjections.filter((id) => id !== entityId),
   };
+}
+
+/* ── 设置与「从日程移除」的投影抑制（生命周期） ── */
+
+/** 改设置：只覆盖给到的字段，其余保持原样。 */
+export function updateTimetableSettings(
+  doc: TimetableDocument,
+  patch: Partial<TimetableSettings>,
+): TimetableDocument {
+  const next: TimetableSettings = {
+    timeOffsetMin:
+      patch.timeOffsetMin === undefined
+        ? doc.settings.timeOffsetMin
+        : clampTimeOffsetMin(patch.timeOffsetMin),
+    autoSyncOnStart:
+      patch.autoSyncOnStart === undefined ? doc.settings.autoSyncOnStart : patch.autoSyncOnStart,
+  };
+  return { ...doc, settings: next };
+}
+
+/**
+ * 记住「用户把这条投影从日程里删掉了」。
+ *
+ * 投影是幂等的：不记下来的话，下一次同步（含启动自动同步）会把它重新写回去。
+ */
+export function hideTimetableProjection(doc: TimetableDocument, entityId: string): TimetableDocument {
+  const value = entityId.trim();
+  if (!value || doc.hiddenProjections.includes(value)) return doc;
+  return { ...doc, hiddenProjections: [...doc.hiddenProjections, value] };
+}
+
+/** 恢复全部被隐藏的投影（下一次投影会把它们重新写回日程）。 */
+export function restoreHiddenTimetableProjections(doc: TimetableDocument): TimetableDocument {
+  if (doc.hiddenProjections.length === 0) return doc;
+  return { ...doc, hiddenProjections: [] };
 }
 
 /** 退出教务账号：清除会话 Cookie 与本地口令；默认保留已同步到本地的课程与考试数据。 */
@@ -541,6 +617,8 @@ export function logoutTimetableAccount(
       courses: doc.courses.filter((c) => c.source === "manual"),
       exams: doc.exams.filter((e) => e.source === "manual"),
       lastSyncSummary: null,
+      // 同步的课次都清掉了，针对它们的「已从日程移除」记录也就没有意义了。
+      hiddenProjections: [],
     };
   }
   return {

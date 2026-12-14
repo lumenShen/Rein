@@ -19,16 +19,18 @@ import {
 import { applyAgendaDelete, applyAgendaInput, uuid } from "../../host/local/model";
 import type { LocalStore } from "../../host/local/store";
 import { ISO_WEEKDAY_SHORT, courseOccurrenceRangeMs, examRangeMs } from "./dates";
-import type {
-  TimetableCourseSession,
-  TimetableDocument,
-  TimetableExam,
-  TimetableSemester,
+import {
+  TIMETABLE_COURSE_ENTITY_PREFIX,
+  TIMETABLE_EXAM_ENTITY_PREFIX,
+  TIMETABLE_PLUGIN_ID,
+  type TimetableCourseSession,
+  type TimetableDocument,
+  type TimetableExam,
+  type TimetableSemester,
 } from "./types";
 
-export const TIMETABLE_PLUGIN_ID = "rein.timetable";
-export const TIMETABLE_COURSE_ENTITY_PREFIX = "timetable:course:";
-export const TIMETABLE_EXAM_ENTITY_PREFIX = "timetable:exam:";
+/** 已「了结」的投影状态：用户的完成 / 取消不被下一次投影覆盖。 */
+const SETTLED_AGENDA_STATUSES: readonly string[] = ["completed", "cancelled"];
 
 export interface ProjectedTimetableItem {
   readonly kind: "course" | "exam";
@@ -89,8 +91,11 @@ function buildExamDetailFields(exam: TimetableExam): AgendaDetailFieldDto[] {
 /** 将文档中的活跃学期课程与全部考试生成确定性日程投影输入列表（考试优先排在前面）。 */
 export function buildTimetableAgendaProjections(
   doc: TimetableDocument,
+  now: number = Date.now(),
 ): readonly ProjectedTimetableItem[] {
   const out: ProjectedTimetableItem[] = [];
+  const offsetMin = doc.settings.timeOffsetMin;
+  const hidden = new Set(doc.hiddenProjections);
   const semesterById = new Map<string, TimetableSemester>(doc.semesters.map((s) => [s.id, s]));
   const activeSemester =
     (doc.activeSemesterId ? semesterById.get(doc.activeSemesterId) : undefined) ??
@@ -99,20 +104,24 @@ export function buildTimetableAgendaProjections(
 
   // 1. 考试优先（数量少且最关键，保证第一时间写入日程）
   for (const exam of doc.exams) {
-    const range = examRangeMs(exam);
+    const range = examRangeMs(exam, offsetMin);
     if (!range) continue;
     const entityId = `${TIMETABLE_EXAM_ENTITY_PREFIX}${exam.id}`;
+    if (hidden.has(entityId)) continue;
     const locationParts = [
       exam.room ?? exam.building ?? exam.campus,
       exam.seatNo ? `座位 ${exam.seatNo}` : undefined,
     ].filter(Boolean);
+    // 生命周期：考完了就不该再是「待确认」。状态按**时间**推算，而不是只看教务给的那一栏
+    // （多数学校考完不会回写状态，条目于是永远停留在「待考」）。
+    const finished = exam.status === "finished" || range.endMs <= now;
     const input: AgendaItemInput = {
       title: `考试 · ${exam.courseName}（${exam.examKind}）`,
       start_at_utc: range.startMs,
       end_at_utc: range.endMs,
       all_day: false,
-      status: exam.status === "finished" ? "completed" : "confirmed",
-      priority: exam.status === "finished" ? "normal" : "high",
+      status: finished ? "completed" : "confirmed",
+      priority: finished ? "normal" : "high",
       source_plugin: TIMETABLE_PLUGIN_ID,
       source_entity_id: entityId,
       action_route: "/timetable/exams",
@@ -135,15 +144,18 @@ export function buildTimetableAgendaProjections(
       const route = `/timetable/course/${encodeURIComponent(session.id)}`;
       for (const week of session.weeks) {
         if (activeSemester.totalWeeks > 0 && week > activeSemester.totalWeeks) continue;
-        const range = courseOccurrenceRangeMs(activeSemester, session, week);
+        const range = courseOccurrenceRangeMs(activeSemester, session, week, offsetMin);
         if (!range) continue;
         const entityId = `${seriesId}:w${week}`;
+        if (hidden.has(entityId)) continue;
         const input: AgendaItemInput = {
           title: session.courseName,
           start_at_utc: range.startMs,
           end_at_utc: range.endMs,
           all_day: false,
-          status: "confirmed",
+          // 生命周期：上过的课自动「已完成」。课表投影是按教学周一次性铺满整学期的，
+          // 全都停在 confirmed 会让日程里每一天都挂着「还没做」的旧课，也污染「今天还要做什么」。
+          status: range.endMs <= now ? "completed" : "confirmed",
           priority: "normal",
           source_plugin: TIMETABLE_PLUGIN_ID,
           source_entity_id: entityId,
@@ -175,6 +187,18 @@ function sameProjectionContent(existing: AgendaItemDto, next: AgendaItemInput): 
     (existing.priority ?? "normal") === (next.priority ?? "normal") &&
     (existing.action_route ?? null) === (next.action_route ?? null)
   );
+}
+
+/**
+ * 生命周期：用户已经「了结」的那条投影（完成 / 取消）不被下一次投影改回 `confirmed`。
+ *
+ * 课表拥有标题与时间，但**不拥有「这节课我做完了没有」**。`shared` 模式下用户可以在
+ * 日程里标记完成，重新投影时若照抄 `confirmed`，用户点过的完成状态就无声回滚了——
+ * 这正是「同步一下，昨天标记好的记录全变回未完成」的来源。
+ */
+function settledStatus(existing: string | null | undefined): string | null {
+  if (!existing) return null;
+  return SETTLED_AGENDA_STATUSES.includes(existing) ? existing : null;
 }
 
 function isManagedTimetableEntity(entityId: string | null | undefined): boolean {
@@ -212,7 +236,7 @@ export async function projectTimetableToAgenda(options: {
 }): Promise<ProjectTimetableResult> {
   const { doc, api, localStore, isLocalBackend } = options;
   const nowFn = options.now ?? Date.now;
-  const targets = buildTimetableAgendaProjections(doc);
+  const targets = buildTimetableAgendaProjections(doc, nowFn());
   const desiredEntities = new Set(targets.map((t) => t.entityId));
 
   // 快速原子本机路径：单次 Storage 写入，避免 300+ 次串行 JSON 序列化
@@ -249,13 +273,15 @@ export async function projectTimetableToAgenda(options: {
       // 2. 幂等写入/更新所有课程与考试投影（保留用户的备注/打卡/附件）
       for (const target of targets) {
         const existing = existingByEntity.get(target.entityId);
+        // 用户已了结（完成 / 取消）的状态不回退，见 `settledStatus`。
+        const status = settledStatus(existing?.status) ?? target.input.status ?? "confirmed";
         if (
           existing &&
           existing.title === target.input.title &&
           existing.start_at_utc === target.input.start_at_utc &&
           existing.end_at_utc === target.input.end_at_utc &&
           (existing.location ?? null) === (target.input.location ?? null) &&
-          existing.status === (target.input.status ?? "confirmed") &&
+          existing.status === status &&
           existing.priority === (target.input.priority ?? "normal")
         ) {
           skippedUnchanged += 1;
@@ -264,6 +290,7 @@ export async function projectTimetableToAgenda(options: {
         const mergedInput: AgendaItemInput = {
           ...target.input,
           item_id: existing?.item_id,
+          status,
           // 保留用户已填写的个人注解（shared 模式契约）
           note: existing?.note ?? target.input.note ?? null,
           check_in: existing?.check_in ?? target.input.check_in ?? null,
@@ -340,12 +367,14 @@ export async function projectTimetableToAgenda(options: {
 
   for (const target of targets) {
     const existing = existingByEntity.get(target.entityId);
-    if (existing && sameProjectionContent(existing, target.input)) {
+    const status = settledStatus(existing?.status) ?? target.input.status ?? "confirmed";
+    const desired: AgendaItemInput = { ...target.input, status };
+    if (existing && sameProjectionContent(existing, desired)) {
       skippedUnchanged += 1;
       continue;
     }
     const payload: AgendaItemInput = {
-      ...target.input,
+      ...desired,
       item_id: existing?.item_id,
       note: existing?.note ?? null,
       check_in: existing?.check_in ?? null,

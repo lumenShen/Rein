@@ -15,6 +15,7 @@ import {
   toRunPoint,
   type RunBridge,
   type RunLiveDto,
+  type RunLocationFix,
   type RunRecoveryDto,
   type RunStartOptions,
   type RunStatusDto,
@@ -129,6 +130,48 @@ class NativeRunBridge implements RunBridge {
       foreground: false,
       message: state.supported === false ? "当前平台没有定位" : null,
     };
+  }
+
+  async locate(): Promise<{ readonly fix: RunLocationFix | null; readonly error: string | null }> {
+    const trackerAny = this.tracker as unknown as {
+      requestLocation?: () => string;
+      pollLocation?: () => string;
+    };
+    if (typeof trackerAny.requestLocation !== "function" || typeof trackerAny.pollLocation !== "function") {
+      return { fix: null, error: "当前构建未包含单次定位接口" };
+    }
+    type PollLocDto = {
+      pending?: boolean;
+      lat?: number | null;
+      lon?: number | null;
+      acc_m?: number | null;
+      t_ms?: number;
+      error?: string | null;
+    };
+    const toResult = (dto: PollLocDto) => {
+      if (typeof dto.lat === "number" && Number.isFinite(dto.lat) && typeof dto.lon === "number" && Number.isFinite(dto.lon)) {
+        return {
+          fix: {
+            lat: dto.lat,
+            lon: dto.lon,
+            accM: typeof dto.acc_m === "number" && Number.isFinite(dto.acc_m) ? dto.acc_m : null,
+            tMs: typeof dto.t_ms === "number" ? dto.t_ms : Date.now(),
+          },
+          error: null,
+        };
+      }
+      return { fix: null, error: typeof dto.error === "string" ? dto.error : null };
+    };
+    let dto = parse<PollLocDto>(trackerAny.requestLocation());
+    const deadline = Date.now() + 8_000;
+    while (dto.pending === true && Date.now() < deadline) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 150));
+      dto = parse<PollLocDto>(trackerAny.pollLocation());
+    }
+    if (dto.pending === true) {
+      return { fix: null, error: "定位超时，请确认系统定位已开启" };
+    }
+    return toResult(dto);
   }
 
   /** 回放/测试用：直接灌一个 fix。 */

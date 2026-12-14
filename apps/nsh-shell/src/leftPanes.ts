@@ -47,6 +47,8 @@ export const LEFT_PANE_REGISTRY: Readonly<Record<string, ShellLeftPaneKind>> = {
   timer: "plan",
   // 课表：学期 / 周 / 课程 / 考试列。
   timetable: "timetable",
+  // 课表设置是二级页：不占左二栏，整列让给表单（与 AI 控制中心同一种处理）。
+  "timetable-settings": "none",
   // 插件：插件清单（全部 / 活跃 / 未激活 + 搜索 + 选中态）。
   plugins: "list",
   // 设置：设置项清单，主内容区是选中项的详情。
