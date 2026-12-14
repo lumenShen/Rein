@@ -4,6 +4,30 @@
 
 ## [Unreleased]
 
+### 修复（心率）
+
+- **训练页的心率卡与抽屉接上数据与回调**（`src/pages/session/StatusPane.tsx`、`src/pages/SessionPage.tsx`）：
+  此前只传了 `narrow/open/onOpen/onClose`，于是不管蓝牙桥接层在不在，状态板都显示「未接入」、
+  抽屉底部按钮都写着「这个构建未接入蓝牙心率」。0.2.0 的 GitHub 构建上看起来就是「没接入蓝牙心率」，
+  实际是属性在传递时全丢了。现在 `samples / liveBpm / state / deviceName / message / summary /
+  maxHrBpm / onConnect / onDisconnect` 逐个传入（属性是 getter，保持响应式）。
+- **Android 首次扫描会拉起「附近设备」授权**（`ext/rein-ble/src/ble_android.rs`）：清单里声明不等于
+  已授权，以前只会返回「需要蓝牙权限」；现在原生侧用 `permissions::request` 弹系统框（后台线程等，
+  不堵界面），壳等 1.5 秒自动重试一次，被永久拒绝时提示到系统设置里打开。
+- **Windows 的「已连接」按真实链路判断**（`ext/rein-ble/src/ble.rs`）：`connected()` 之前只看自己
+  记着的设备，心率带走出范围后会一直显示「实时」；现在问一次 `is_connected()`。
+- 桥接层缺失时把原生侧的失败原因带进状态文案（`App.tsx`），不再只剩一句「未接入」。
+
+### 变更（界面）
+
+- **心率视图不再用占位符与空状态**（`src/pages/session/HeartRateView.tsx`）：读数、曲线、区间时长
+  各自用 `If` 包起来，没有数据就整块不出现（旧版没读数也摆「— 次/分」「还没有样本」和全 0 的区间表）。
+- **连接状态说清楚**：搜索中 / **没找到**（新增 `not-found` 状态）/ 连接中 / 连接失败 各有各的标题、
+  说明与按钮文案；「连接最近的心率设备」按钮在搜索与连接时带原生 `spin` 转圈——扫描是同步原生调用，
+  JS 会堵住几秒，所以先把状态交给界面再调用。
+- 新增验收：`tests/heart-rate-ui.test.tsx`（两种状态入口，钉住「没连上不摆占位符」与五种文案）、
+  `tests/session-heart-rate.test.tsx`（从 App 走到训练页打开心率抽屉，钉住状态一路传到底）。
+
 ## [0.2.0] - 2026-12-14
 
 ### 新增

@@ -605,6 +605,8 @@ export function SessionPage(props: SessionPageProps) {
   // 里面的 GIF 每秒重新挂载一次——画面永远停在第一帧，看起来像「没动」。
   // `insetRight` 让分栏里的抽屉只盖住左栏信息区，右边的操控区仍然按得到。
   const sheetInsetRight = () => (wide() ? controlWidth() : 0);
+  // 心率抽屉的数据全部走 `view().heartRate`：只传开关的话，抽屉里永远是
+  // 「未接入 / 这个构建未接入蓝牙心率」，与桥接层在不在无关。
   const heartSheetTree = (
     <HeartRateSheet
       narrow={narrow()}
@@ -612,6 +614,15 @@ export function SessionPage(props: SessionPageProps) {
       onOpen={() => sheet.set("heart")}
       onClose={closeSheet}
       insetRight={sheetInsetRight()}
+      samples={view().heartRate.samples}
+      liveBpm={view().heartRate.liveBpm}
+      state={view().heartRate.state}
+      deviceName={view().heartRate.deviceName}
+      message={view().heartRate.message}
+      summary={view().heartRate.summary}
+      maxHrBpm={view().heartRate.maxHrBpm}
+      onConnect={view().heartRate.onConnect}
+      onDisconnect={view().heartRate.onDisconnect}
     />
   );
   const detailView = () => sheetDetail();

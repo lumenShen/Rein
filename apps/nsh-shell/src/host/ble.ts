@@ -1,11 +1,11 @@
 // 蓝牙心率桥接层的**形状**，不是实现。
 //
-// 现状（NSH 0.8.1 + 仓库固定的 rustc 1.96）：运行时没有蓝牙模块，也没有
-// `navigator.bluetooth`；唯一能同时覆盖 Windows 桌面与 Android 装包的路径是
-// 应用自带的 Rust nshm（`apps/nsh-shell/ext/rein-ble`），它通过
-// `globalThis.__REIN_HR__` 把自己的类实例交给 TSX。
+// 运行时没有 `navigator.bluetooth`；唯一能同时覆盖 Windows 桌面与 Android 装包的
+// 路径是应用自带的 Rust nshm（`apps/nsh-shell/ext/rein-ble`，在 `nsh.json` 的
+// dependencies 里以 `features = ["nsh", "ble"]` 声明），它通过
+// `globalThis.__REIN_HR__` 把自己的类实例交给 TSX（注入点见 `host/bleNative.ts`）。
 //
-// 因此这里**不做静态 import**：`nsh check` / `nsh run` 在没有 nshm 时也要能过，
+// 这里**不做静态 import**：`nsh check` / `nsh run` 在没有 nshm 时也要能过，
 // 桥接层缺失时壳显示「未接入」，而不是白屏。启用步骤见
 // `docs/design/heart-rate.md` §3。
 //
@@ -38,6 +38,8 @@ export type BleHeartRateState =
   | "unsupported"
   | "idle"
   | "scanning"
+  /** 扫描结束，附近没有标准心率设备。与 `error`（连上了但失败）分开说。 */
+  | "not-found"
   | "connecting"
   | "connected"
   | "error";
@@ -74,6 +76,7 @@ const STATES: readonly BleHeartRateState[] = [
   "unsupported",
   "idle",
   "scanning",
+  "not-found",
   "connecting",
   "connected",
   "error",

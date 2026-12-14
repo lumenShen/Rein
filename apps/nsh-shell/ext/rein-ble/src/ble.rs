@@ -269,7 +269,11 @@ impl Transport for BleTransport {
     }
 
     fn connected(&self) -> Option<&Device> {
-        self.device.as_ref()
+        // 只看 `self.device` 是不够的：心率带走出范围、自己关机、换电池，链路断了
+        // 这里也不知道，界面会一直显示「实时」却不再有读数。
+        let peripheral = self.peripheral.as_ref()?;
+        let linked = futures::executor::block_on(peripheral.is_connected()).unwrap_or(false);
+        if linked { self.device.as_ref() } else { None }
     }
 
     fn battery(&self) -> Option<u8> {

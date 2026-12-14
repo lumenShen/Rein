@@ -89,8 +89,8 @@ import { closeGuard } from "./src/lib/closeGuard";
 import type { CloseLock, StopResult } from "./src/lib/closeGuard";
 import { SESSION_HEARTBEAT_MS, syncCustodialLocks } from "./src/lib/remoteSessions";
 import { CloseGuardDialog } from "./src/components/CloseGuardDialog";
-import { heartRateBridge } from "./src/host/ble";
-import { installNativeBleBridge } from "./src/host/bleNative";
+import { heartRateBridge, type BleHeartRateBridge } from "./src/host/ble";
+import { installNativeBleBridge, nativeBleError } from "./src/host/bleNative";
 import { RunPage } from "./src/pages/RunPage";
 import type { RunPhase } from "./src/pages/RunPage";
 import { RunDetail } from "./src/pages/RunDetail";
@@ -323,6 +323,12 @@ async function readConversationCursor(
  * 形状必须合法——服务端对 `idempotency-key` 做格式校验，`session-123` 会被直接拒绝，
  * 而那个失败在界面上是**看不出来的**（只有一条 console.warn）。
  */
+/** 让出一帧再继续：给界面机会把「搜索中 / 连接中」和转圈画出来。 */
+const nextTick = (ms: number): Promise<void> =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
 function sessionOpId(startedAt: number): string {
   const hex4 = () => Math.floor(Math.random() * 0x10000).toString(16).padStart(4, "0");
   const stamp = startedAt.toString(16).padStart(12, "0");
@@ -388,6 +394,23 @@ const TARGET_BY_NAME = new Map<string, string>();
   const heartBpm = signal<number | null>(null);
   const heartStatus = signal(heartRecorder.status());
   const heartSummary = signal<HeartRateSummary | null>(null);
+  // 一次只跑一条「扫描 → 连接」，免得连点两下起两条扫描。
+  let heartBusy = false;
+  // Android 的「附近设备」授权只会问一次：记下来，失败后不再重复等。
+  let heartPermissionAsked = false;
+
+  // 桥接层缺失时把原生侧的失败原因带出来：只写「未接入」的话，用户分不清是
+  // 这个构建没打包 nshm，还是这台设备不支持蓝牙。
+  if (nativeBleError !== null) {
+    const unsupported = heartStatus();
+    heartStatus.set({
+      ...unsupported,
+      bridge: {
+        ...unsupported.bridge,
+        message: `蓝牙心率桥接层没有装上：${nativeBleError}`,
+      },
+    });
+  }
 
   // ---- 跑步 ----
   //
@@ -2844,56 +2867,87 @@ const TARGET_BY_NAME = new Map<string, string>();
       });
   };
 
-  /** 用户点击「连接心率带」：先扫描 4 秒标准心率服务（0x180D），连接信号最强的设备并开始记录。 */
-  const connectHeartRate = () => {
-    const bridge = heartRateBridge();
-    if (bridge === null || heartRecorder.recording) {
-      heartStatus.set(heartRecorder.status());
-      return;
-    }
-    const existing = bridge.status().device ?? null;
-    if (existing !== null) {
-      beginHeartRate();
+  /**
+   * 扫描 → 连接信号最强的一台，并把每一步写进 `heartStatus`。
+   *
+   * 界面上的「搜索中 / 没找到 / 连接中 / 连接失败」全部来自这里的状态。
+   * 扫描与连接都是同步的原生调用，会在 JS 里堵住几秒，所以每次调用前先让一帧
+   * 给界面（`nextTick(60)`），文案与转圈才来得及显示。
+   */
+  const scanAndConnectHeartRate = async (bridge: BleHeartRateBridge) => {
+    heartStatus.set({
+      ...heartRecorder.status(),
+      bridge: { state: "scanning", device: null, message: null },
+    });
+    await nextTick(60);
+    const devices = await bridge.scan(4_000);
+    const picked = devices[0] ?? null;
+    if (picked === null) {
+      heartStatus.set({
+        ...heartRecorder.status(),
+        bridge: { state: "not-found", device: null, message: null },
+      });
       return;
     }
     heartStatus.set({
       ...heartRecorder.status(),
-      bridge: { state: "scanning", device: null, message: "正在搜索附近的心率带…" },
+      bridge: { state: "connecting", device: picked, message: null },
     });
-    void bridge
-      .scan(4_000)
-      .then(async (devices) => {
-        const picked = devices[0] ?? null;
-        if (picked === null) {
-          heartStatus.set({
-            ...heartRecorder.status(),
-            bridge: {
-              state: "error",
-              device: null,
-              message: "附近未发现标准蓝牙心率带（0x180D），请确认已佩戴并开启蓝牙",
-            },
-          });
+    await nextTick(60);
+    await heartRecorder.start(picked);
+    syncHeartState([]);
+  };
+
+  /**
+   * 用户点「连接最近的心率设备」。
+   *
+   * 已经连着就直接开记；否则扫描 4 秒、连上信号最强的那台。Android 第一次会弹
+   * 「附近设备」授权（原生侧发起），等一会儿再试一次，用户点了允许就直接接上，
+   * 不用再按一遍按钮。
+   */
+  const connectHeartRate = () => {
+    const bridge = heartRateBridge();
+    if (bridge === null || heartRecorder.recording || heartBusy) {
+      heartStatus.set(heartRecorder.status());
+      return;
+    }
+    if ((bridge.status().device ?? null) !== null) {
+      beginHeartRate();
+      return;
+    }
+    heartBusy = true;
+    void (async () => {
+      let message = "";
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          await scanAndConnectHeartRate(bridge);
+          heartBusy = false;
           return;
+        } catch (error) {
+          message = error instanceof Error ? error.message : String(error);
+          if (attempt === 0 && !heartPermissionAsked && message.includes("权限")) {
+            heartPermissionAsked = true;
+            heartStatus.set({
+              ...heartRecorder.status(),
+              bridge: {
+                state: "connecting",
+                device: null,
+                message: "已弹出蓝牙授权，允许后会自动重试…",
+              },
+            });
+            await nextTick(1_500);
+            continue;
+          }
+          break;
         }
-        heartStatus.set({
-          ...heartRecorder.status(),
-          bridge: {
-            state: "connecting",
-            device: picked,
-            message: `正在连接 ${picked.name ?? picked.id}…`,
-          },
-        });
-        await heartRecorder.start(picked);
-        syncHeartState([]);
-      })
-      .catch((error: unknown) => {
-        const msg = error instanceof Error ? error.message : String(error);
-        console.log(`心率扫描/连接失败：${msg}`);
-        heartStatus.set({
-          ...heartRecorder.status(),
-          bridge: { state: "error", device: null, message: msg },
-        });
+      }
+      heartBusy = false;
+      console.log(`心率扫描/连接失败：${message}`);
+      heartStatus.set({
+        ...heartRecorder.status(),
+        bridge: { state: "error", device: null, message },
       });
+    })();
   };
 
   /**

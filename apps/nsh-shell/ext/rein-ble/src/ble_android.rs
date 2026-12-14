@@ -1,9 +1,13 @@
 //! Android 原生 BLE 传输：通过 JNI 调用 `dev.rein.ble.BleHeartRateHelper`，
 //! 并将 `0x2A37` 通知字节直接送入 `crate::core::hrm::parse_measurement`。
 //!
+//! 运行时权限在**这里**申请：清单里声明不等于已授权（Android 12 起「附近设备」
+//! 是运行时权限）。首次扫描时把系统弹窗拉起来，并把「点了允许会自动重试」告诉界面。
+//!
 //! 暴露与 `ble.rs` 完全相同的 `Device`、`Transport`、`BleTransport` 接口，
 //! 因此 `nshm.rs` 在 Windows 与 Android 上完全共用同一份导出面。
 
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -98,6 +102,75 @@ fn load_ble_helper_class<'a>(
     Ok(JClass::from(cls))
 }
 
+/// 这台设备上扫描/连接需要的运行时权限名。
+///
+/// Android 12（API 31）起是 `BLUETOOTH_SCAN` / `BLUETOOTH_CONNECT`；更早的版本只能
+/// 用定位权限（系统就是这么规定的）。
+fn ble_permissions(sdk_int: i32) -> &'static [&'static str] {
+    if sdk_int >= 31 {
+        &[
+            "android.permission.BLUETOOTH_SCAN",
+            "android.permission.BLUETOOTH_CONNECT",
+        ]
+    } else {
+        &["android.permission.ACCESS_FINE_LOCATION"]
+    }
+}
+
+/// 正在等用户在系统弹窗里点选：同一时间只挂一个请求。
+static PERMISSION_REQUEST_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+/// 上一次授权的答案：0 没问过 / 1 允许 / 2 拒绝。
+static LAST_PERMISSION_ANSWER: AtomicU8 = AtomicU8::new(0);
+
+/// 最小 `block_on`：只为在后台线程里等 `permissions::request` 的 Future。
+///
+/// 不能在引擎线程里等：`scan` / `connect` 是同步方法，必须立刻给出结果，而系统
+/// 弹窗要等用户点。等下去界面就卡死在「连接中」。
+fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    struct ThreadWaker(std::thread::Thread);
+    impl std::task::Wake for ThreadWaker {
+        fn wake(self: std::sync::Arc<Self>) {
+            self.0.unpark();
+        }
+        fn wake_by_ref(self: &std::sync::Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+    let waker = std::task::Waker::from(std::sync::Arc::new(ThreadWaker(
+        std::thread::current(),
+    )));
+    let mut context = std::task::Context::from_waker(&waker);
+    let mut future = std::pin::pin!(future);
+    loop {
+        match future.as_mut().poll(&mut context) {
+            std::task::Poll::Ready(value) => return value,
+            std::task::Poll::Pending => std::thread::park(),
+        }
+    }
+}
+
+/// 没授权时把系统授权弹窗拉起来，并返回一句给界面看的话。
+fn request_ble_permissions(required: &'static [&'static str]) -> String {
+    use nsh::permissions::Permission;
+
+    if LAST_PERMISSION_ANSWER.load(Ordering::SeqCst) == 2 {
+        return "需要蓝牙权限：系统里已经拒绝了「附近设备」，请到 设置 → 应用 → 权限 里打开后再试"
+            .to_owned();
+    }
+    if !PERMISSION_REQUEST_IN_FLIGHT.swap(true, Ordering::SeqCst) {
+        let names: Vec<&'static str> = required.to_vec();
+        std::thread::spawn(move || {
+            let granted = match block_on(nsh::permissions::request(&names)) {
+                Ok(answers) => answers.iter().all(|answer| *answer == Permission::Granted),
+                Err(_) => false,
+            };
+            LAST_PERMISSION_ANSWER.store(if granted { 1 } else { 2 }, Ordering::SeqCst);
+            PERMISSION_REQUEST_IN_FLIGHT.store(false, Ordering::SeqCst);
+        });
+    }
+    "需要蓝牙权限：已在系统弹窗里请求「附近设备」，允许后会自动重试".to_owned()
+}
+
 fn check_ble_permissions(
     env: &mut nsh::jni::JNIEnv<'_>,
     app_context: &nsh::jni::objects::JObject<'_>,
@@ -106,22 +179,14 @@ fn check_ble_permissions(
 
     let sdk_int = env
         .get_static_field("android/os/Build$VERSION", "SDK_INT", "I")
-        .and_then(|v| v.i())
+        .and_then(|value| value.i())
         .unwrap_or(31);
 
-    let required: &[&str] = if sdk_int >= 31 {
-        &[
-            "android.permission.BLUETOOTH_SCAN",
-            "android.permission.BLUETOOTH_CONNECT",
-        ]
-    } else {
-        &["android.permission.ACCESS_FINE_LOCATION"]
-    };
-
-    for perm in required {
+    let required = ble_permissions(sdk_int);
+    for permission in required {
         let jperm = env
-            .new_string(*perm)
-            .map_err(|e| format!("权限字符串创建失败：{e}"))?;
+            .new_string(*permission)
+            .map_err(|error| format!("权限字符串创建失败：{error}"))?;
         let granted = env
             .call_method(
                 app_context,
@@ -129,11 +194,13 @@ fn check_ble_permissions(
                 "(Ljava/lang/String;)I",
                 &[JValue::Object(&jperm)],
             )
-            .and_then(|v| v.i())
+            .and_then(|value| value.i())
             .map(|code| code == 0)
             .unwrap_or(false);
         if !granted {
-            return Err("需要蓝牙权限，请在系统设置中授予附近设备/蓝牙权限".to_owned());
+            // 没有权限：把弹窗拉起来再报错，界面据此显示「需要蓝牙权限」，
+            // 上层拿到权限后会自动重试一次。
+            return Err(request_ble_permissions(required));
         }
     }
     Ok(())

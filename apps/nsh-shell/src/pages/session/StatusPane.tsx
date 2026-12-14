@@ -531,11 +531,25 @@ function SideCards(props: {
 }) {
   return (
     <View class="flex-row" style={{ gap: 10, alignItems: "stretch" }}>
+      {/*
+        逐个传 getter：展开 `{...props.heartRate}` 会把 `open` 冻在创建那一刻，
+        抽屉就永远打不开了；只传四个开关则等于把数据全丢掉——心率卡会一直显示
+        「未接入」，跟有没有蓝牙桥接层无关。
+      */}
       <HeartRateCard
         narrow={props.heartRate.narrow}
         open={props.heartRate.open}
         onOpen={props.heartRate.onOpen}
         onClose={props.heartRate.onClose}
+        samples={props.heartRate.samples}
+        liveBpm={props.heartRate.liveBpm}
+        state={props.heartRate.state}
+        deviceName={props.heartRate.deviceName}
+        message={props.heartRate.message}
+        summary={props.heartRate.summary}
+        maxHrBpm={props.heartRate.maxHrBpm}
+        onConnect={props.heartRate.onConnect}
+        onDisconnect={props.heartRate.onDisconnect}
       />
       <ExerciseDetailCard
         narrow={props.detail().narrow}

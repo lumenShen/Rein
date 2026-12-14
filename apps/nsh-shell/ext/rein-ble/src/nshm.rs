@@ -1,3 +1,7 @@
+// 历史副本：导出面已经搬进 `lib.rs`（`#[native_module]` + `#[class]`），
+// 这个文件**不参与编译**，只留作对照。下面「无法编译 / 默认 feature 不含 nsh」的
+// 说明是当时 rustc 1.96 的情形，现在已经不成立（nsh.json 里就是 features nsh + ble）。
+//
 // 暴露给 TSX 的 nshm 导出面（只在 `--features nsh` 时编译）。
 //
 // ⚠️ 这份文件**当前无法在本仓库编译**：nsh 0.8.1 的 `nsh-core` / `nsh-base`
