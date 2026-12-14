@@ -1,0 +1,35 @@
+[Unit]
+Description=Rein Server (HTTP + WebSocket gateway)
+Documentation=https://github.com/lumenShen/Rein
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rein
+Group=rein
+WorkingDirectory=/var/lib/rein
+
+# 私有部署：仅监听回环，通过 SSH 隧道访问；不要改成 0.0.0.0。
+Environment=REIN_ENV=dev
+Environment=REIN_BIND=127.0.0.1:8080
+Environment=REIN_SERVER_STORE=sqlite:/var/lib/rein/server.db
+Environment=REIN_DEVICES_FILE=/var/lib/rein/devices.json
+Environment=REIN_LOG_FORMAT=json
+
+ExecStart=/opt/rein/rein-server
+Restart=always
+RestartSec=2
+
+# 2C2G 小机器：给 JVM 式的内存尖峰留余量，避免 OOM 影响同机 OpenClaw/QQ。
+MemoryMax=512M
+LimitNOFILE=65536
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/rein
+
+[Install]
+WantedBy=multi-user.target
