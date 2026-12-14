@@ -1,7 +1,7 @@
 // Rein 壳的 NSH 入口：声明窗口、持有演示状态、把交互接到壳的视图模型上。
 // 真实实现里状态来自宿主（Rust 领域层 + Host API）；这里用 src/demo 的演示投影让壳跑起来。
 
-import { Notifications, Storage, Text, View, computed, effect, keymap, mount, openUrl, setColorScheme, signal, windowSize } from "nsh";
+import { ErrorBoundary, Notifications, Storage, Text, View, computed, effect, keymap, mount, openUrl, setColorScheme, signal, windowSize } from "nsh";
 import { Window } from "nsh/desktop";
 import { AlertDialog } from "nsh/base";
 import { AppShell } from "./src/app";
@@ -13,7 +13,9 @@ import { FocusPlanSheet } from "./src/components/FocusPlanSheet";
 import type { FocusPlanMode } from "./src/components/FocusPlanSheet";
 import { UpdateDialog } from "./src/components/UpdateDialog";
 import { ToastOverlay, toastDurationMs, type ToastMessage, type ToastTone } from "./src/components/Toast";
+import { AppCrashView } from "./src/components/AppErrorBoundary";
 import { createUpdateWatcher, type UpdateWatcherSnapshot } from "./src/lib/appUpdate";
+import { reconnectDelayMs } from "./src/lib/reconnect";
 import {
   ensureNotificationPermission,
   notifyPhaseDone,
@@ -32,6 +34,8 @@ import {
   defaultManagedPlugins,
   filterAgendaItemsByPlugins,
   pageIdForPluginRoute,
+  sanitizeManagedPlugin,
+  sanitizeManagedPlugins,
   type ManagedPlugin,
 } from "./src/lib/plugins";
 import { createRouter } from "./src/router";
@@ -263,6 +267,23 @@ import {
 
 function pad(value: number): string {
   return String(value).padStart(2, "0");
+}
+
+/** 把任意异常整理成一行可放进横幅/提示框的短文案（不让错误对象撑爆界面或日志）。 */
+function shortError(error: unknown, max = 160): string {
+  let text: string;
+  if (error instanceof Error) {
+    text = error.message.length > 0 ? `${error.name}: ${error.message}` : error.name;
+  } else if (typeof error === "string") {
+    text = error;
+  } else {
+    try {
+      text = JSON.stringify(error) ?? String(error);
+    } catch {
+      text = String(error);
+    }
+  }
+  return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 /**
  * 桌面端没有把「浏览」放进主内容区：它常驻左二栏。
@@ -576,6 +597,13 @@ const TARGET_BY_NAME = new Map<string, string>();
       showToast(value, tone);
     },
   });
+  /** 启动一个用户触发的异步动作：失败落到 Toast，而不是变成未处理的 Promise 拒绝。 */
+  const runGuarded = (label: string, task: () => Promise<unknown>): void => {
+    void task().catch((error: unknown) => {
+      console.warn(`${label}失败：`, error);
+      showToast(`${label}失败：${shortError(error)}`, "error");
+    });
+  };
 
   // ---- 高校课表与考试（抽象教务适配器 + 桂电 EAMS5 + 自动日程投影） ----
   const timetableDoc = signal<TimetableDocument>(emptyTimetableDocument());
@@ -612,7 +640,9 @@ const TARGET_BY_NAME = new Map<string, string>();
       timetableSelectedWeek.set(sem ? computeCurrentWeek(sem, new Date()).week : 1);
       // 启动生命周期：先按本地文档重投影（状态按时间推进、被删的课次不复活），
       // 需要的话再后台同步一次教务。见 `bootstrapTimetable`。
-      void bootstrapTimetable(parsed);
+      void bootstrapTimetable(parsed).catch((error: unknown) => {
+        console.warn("启动课表生命周期失败：", error);
+      });
     })
     .catch((error: unknown) => {
       console.warn("课表读取失败：", error);
@@ -967,6 +997,10 @@ const TARGET_BY_NAME = new Map<string, string>();
   const localMode = signal(true);
   /** 本机待同步条数的摘要（横幅用；`null` = 都同步过了）。 */
   const localPending = signal<string | null>(null);
+  /** 启动链未完成的原因（横幅常驻显示；`null` = 正常）。 */
+  const bootError = signal<string | null>(null);
+  /** 最近一次日程刷新失败的原因（`null` = 正常；保留上一次已显示的数据）。 */
+  const agendaLoadError = signal<string | null>(null);
 
   const refreshLocalPending = async (): Promise<void> => {
     try {
@@ -1023,9 +1057,17 @@ const TARGET_BY_NAME = new Map<string, string>();
     api: HostApi,
     options: { readonly replaceEmpty: boolean },
   ): Promise<void> => {
-    const rows = await fetchAllAgendaRows(api);
-    if (rows.length > 0 || options.replaceEmpty) {
-      setAgendaRows(rows);
+    // 日程是启动链的主数据，但它的失败不能阻断计时、专注记录、计划、热力图与插件的刷新：
+    // 每一域独立降级，读不到就保留已显示的数据并记录可见的错误。
+    try {
+      const rows = await fetchAllAgendaRows(api);
+      agendaLoadError.set(null);
+      if (rows.length > 0 || options.replaceEmpty) {
+        setAgendaRows(rows);
+      }
+    } catch (error) {
+      agendaLoadError.set(`日程读取失败：${shortError(error)}`);
+      console.warn(`刷新日程失败（保留当前已显示的数据）：${String(error)}`);
     }
     try {
       timerSnapshot.set(toDemoTimer(await api.getTimer()));
@@ -1073,6 +1115,17 @@ const TARGET_BY_NAME = new Map<string, string>();
     return parts.length > 0 ? `同步：${parts.join("、")}` : "本机与服务器已一致";
   };
 
+  // 断网降级后的自动重连状态（只在「之前在线的服务器连接中途断了」时使用）。
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let reconnectAttempt = 0;
+  let reconnectRunning = false;
+  const clearReconnectTimer = (): void => {
+    if (reconnectTimer !== null) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+  };
+
   const connectWithCurrentHost = async (options: {
     readonly retries: number;
     readonly isSwitch: boolean;
@@ -1088,6 +1141,8 @@ const TARGET_BY_NAME = new Map<string, string>();
       return false;
     }
     if (options.isSwitch) {
+      clearReconnectTimer();
+      reconnectAttempt = 0;
       serverSwitching.set(true);
       serverNotice.set(null);
       aiConversation = null;
@@ -1117,15 +1172,22 @@ const TARGET_BY_NAME = new Map<string, string>();
       // 再把本机未推送的改动推上去、把服务器快照拉回来。
       const resilient = new ResilientHostApi(api, localHostApi(), localStoreInstance(), {
         onNetworkFallback: () => {
+          const wasConnected = hostConnected();
           activateServerHost(null);
           hostConnected.set(false);
           localMode.set(true);
           void refreshLocalPending();
+          if (wasConnected) {
+            showToast("与服务器的连接已中断，已切回本机模式；正在后台尝试重连", "warning");
+          }
+          scheduleReconnect();
         },
       });
       activateServerHost(resilient);
       hostConnected.set(true);
       localMode.set(false);
+      clearReconnectTimer();
+      reconnectAttempt = 0;
 
       let syncNote = "";
       try {
@@ -1151,6 +1213,10 @@ const TARGET_BY_NAME = new Map<string, string>();
       await refreshFromBackend(resilient, { replaceEmpty: true });
       void refreshSettings();
       await refreshAiState(resilient);
+      if (!isServerBackend()) {
+        // 初始化刷新期间又掉线并自动退回本机：不要报告「连接成功」。
+        return false;
+      }
       if (options.isSwitch) {
         const active = activeServerProfile(serverProfiles());
         serverNotice.set({
@@ -1194,8 +1260,49 @@ const TARGET_BY_NAME = new Map<string, string>();
     }
   };
 
+  /** 安排下一次后台自动重连：仅在未选择「仅本机使用」且尚未连上时生效。 */
+  const scheduleReconnect = (): void => {
+    if (reconnectTimer !== null || reconnectRunning || isServerBackend()) return;
+    if (serverProfiles().offlineOnly === true && !hasInjectedHostConfig()) return;
+    const delay = reconnectDelayMs(reconnectAttempt);
+    if (delay === null) return;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      void attemptReconnect();
+    }, delay);
+  };
+
+  /** 执行一次自动重连；失败就按退避表安排下一次，达到上限后停止并提示手动重试。 */
+  const attemptReconnect = async (): Promise<void> => {
+    if (reconnectRunning || isServerBackend()) return;
+    if (serverProfiles().offlineOnly === true && !hasInjectedHostConfig()) return;
+    reconnectRunning = true;
+    let connected = false;
+    try {
+      connected = await connectWithCurrentHost({ retries: 1, isSwitch: false });
+    } catch (error) {
+      console.warn(`自动重连异常：${String(error)}`);
+      connected = false;
+    } finally {
+      reconnectRunning = false;
+    }
+    if (connected) {
+      reconnectAttempt = 0;
+      showToast("已重新连接服务器并完成同步", "success");
+      return;
+    }
+    reconnectAttempt += 1;
+    if (reconnectDelayMs(reconnectAttempt) === null) {
+      showToast("自动重连未成功，已保持本机模式；可在「设置 → 服务器连接」手动重试", "warning");
+      return;
+    }
+    scheduleReconnect();
+  };
+
   /** 用户主动选择「断开服务器并仅本机使用」：持久化偏好，启动不再自动探测服务器。 */
   const disconnectToLocal = async (): Promise<void> => {
+    clearReconnectTimer();
+    reconnectAttempt = 0;
     const current = serverProfiles();
     persistServerProfiles({ ...current, offlineOnly: true });
     aiConversation = null;
@@ -1242,6 +1349,7 @@ const TARGET_BY_NAME = new Map<string, string>();
         ok: false,
         text: `同步失败，已切回本机模式（数据已保存在本机）：${String(error)}`,
       });
+      scheduleReconnect();
     } finally {
       serverSwitching.set(false);
     }
@@ -1292,15 +1400,21 @@ const TARGET_BY_NAME = new Map<string, string>();
       // 直接调用会撞上 TDZ（实测：`fetchAllAgendaRows is not initialized`），
       // 整个启动链就此中断，界面停在空数据上。
       await Promise.resolve();
-      // 0) 先把画面档位读出来。它只影响本机怎么画，但晚一步就会先用默认材质闪一帧；
+      try {
+        bootError.set(null);
+        // 0) 先把画面档位读出来。它只影响本机怎么画，但晚一步就会先用默认材质闪一帧；
       //    读失败保持平台默认（`loadGlassPreferences` 内部已经处理）。
-      void loadGlassPreferences().then(() => {
-        state.update((current) => ({
-          ...current,
-          glassQuality: glassQuality(),
-          glassDivisor: glassDivisor(),
-        }));
-      });
+      void loadGlassPreferences()
+        .then(() => {
+          state.update((current) => ({
+            ...current,
+            glassQuality: glassQuality(),
+            glassDivisor: glassDivisor(),
+          }));
+        })
+        .catch((error: unknown) => {
+          console.warn(`读取画面档位失败（保持默认）：${String(error)}`);
+        });
       // 1) 先把本机全部数据读进来（日程、计时、热力图、插件、本机 AI 历史与服务商）。
       //    无论有没有服务器，用户第一帧就能完整使用全部功能。
       const localApi = localHostApi();
@@ -1323,6 +1437,11 @@ const TARGET_BY_NAME = new Map<string, string>();
       }
       // 3) 若配置了服务器且未启用仅本机模式，则在后台尝试连接并同步（失败自动保持本机模式）。
       await connectWithCurrentHost({ retries: 2, isSwitch: false });
+      } catch (error) {
+        // 任何一步意外抛错都不能让启动链静默中断（界面会停在空数据上且没有解释）。
+        bootError.set(shortError(error));
+        console.error("启动初始化失败：", error);
+      }
     })();
   };
 
@@ -3137,10 +3256,16 @@ const TARGET_BY_NAME = new Map<string, string>();
    * 用户打开心率抽屉才看得到。
    */
   const pollHeartRate = async () => {
-    const result = await heartRecorder.poll();
-    if (result.added > 0 || result.dropped > 0) {
-      syncHeartState(heartRecorder.currentSamples.slice());
-    } else {
+    try {
+      const result = await heartRecorder.poll();
+      if (result.added > 0 || result.dropped > 0) {
+        syncHeartState(heartRecorder.currentSamples.slice());
+      } else {
+        heartStatus.set(heartRecorder.status());
+      }
+    } catch (error) {
+      // 采样/落盘失败不能打断训练计时：只记录日志，状态留在 heartStatus 上。
+      console.warn(`心率采样失败：${String(error)}`);
       heartStatus.set(heartRecorder.status());
     }
   };
@@ -3162,7 +3287,13 @@ const TARGET_BY_NAME = new Map<string, string>();
   };
 
   // 启动时把上次进程被回收时留下的半场记录并入历史：只保存，不续记。
-  void heartRecorder.recover().then(() => heartStatus.set(heartRecorder.status()));
+  void heartRecorder
+    .recover()
+    .then(() => heartStatus.set(heartRecorder.status()))
+    .catch((error: unknown) => {
+      console.warn(`恢复上次心率记录失败：${String(error)}`);
+      heartStatus.set(heartRecorder.status());
+    });
 
   /** 跑步摘要 → 服务端 workout.run（契约与测试在 lib/run.ts）。 */
   const toRunPayload = (run: RunSummary) => runPayloadFromSummary(run);
@@ -4817,8 +4948,15 @@ const TARGET_BY_NAME = new Map<string, string>();
     if (!api) return;
     try {
       const res = await api.listPlugins("windows");
-      if (JSON.stringify(res.plugins) !== JSON.stringify(managedPlugins())) {
-        managedPlugins.set(res.plugins);
+      const next = sanitizeManagedPlugins(res.plugins);
+      // 服务端返回了非空列表却没有任何合法插件：多半是协议不兼容，保留当前可用视图，
+      // 不要让导航栏与插件页突然清空。
+      if (res.plugins.length > 0 && next.length === 0) {
+        console.warn("插件列表格式异常：已忽略本次结果并保留当前视图");
+        return;
+      }
+      if (JSON.stringify(next) !== JSON.stringify(managedPlugins())) {
+        managedPlugins.set(next);
       }
       if (res.config_path !== pluginConfigPath()) {
         pluginConfigPath.set(res.config_path);
@@ -4828,11 +4966,13 @@ const TARGET_BY_NAME = new Map<string, string>();
     }
   };
 
-  /** 将服务端返回的单个插件快照合并进列表。 */
+  /** 将服务端返回的单个插件快照合并进列表（畸形对象直接忽略，不污染当前列表）。 */
   const upsertManagedPlugin = (updated: ManagedPlugin) => {
+    const safe = sanitizeManagedPlugin(updated);
+    if (safe === null) return;
     managedPlugins.update((list) => {
-      const exists = list.some((p) => p.id === updated.id);
-      return exists ? list.map((p) => (p.id === updated.id ? updated : p)) : [...list, updated];
+      const exists = list.some((p) => p.id === safe.id);
+      return exists ? list.map((p) => (p.id === safe.id ? safe : p)) : [...list, safe];
     });
   };
 
@@ -5385,8 +5525,10 @@ const TARGET_BY_NAME = new Map<string, string>();
         onSubmitLogin={(payload) => void handleTimetableLoginSubmit(payload)}
         onRefreshCaptcha={(kind, url) => void handleTimetableRefreshCaptcha(kind, url)}
         onSyncExisting={() => void handleTimetableSyncNow()}
-        onToggleAutoProject={(enabled) => void handleToggleTimetableAutoProject(enabled)}
-        onLogout={(clearData) => void handleTimetableLogout(clearData)}
+        onToggleAutoProject={(enabled) =>
+          runGuarded("切换自动投影", () => handleToggleTimetableAutoProject(enabled))
+        }
+        onLogout={(clearData) => runGuarded("退出教务账号", () => handleTimetableLogout(clearData))}
       />
       <TimetableDetailSheet
         course={() => {
@@ -5407,16 +5549,16 @@ const TARGET_BY_NAME = new Map<string, string>();
           timetableSelectedExamId.set(null);
           navigate("agenda");
         }}
-        onDeleteCourse={(id) => void handleDeleteTimetableCourse(id)}
-        onDeleteExam={(id) => void handleDeleteTimetableExam(id)}
+        onDeleteCourse={(id) => runGuarded("删除课程", () => handleDeleteTimetableCourse(id))}
+        onDeleteExam={(id) => runGuarded("删除考试", () => handleDeleteTimetableExam(id))}
       />
       <TimetableEditorSheet
         open={timetableEditorOpen}
         initialMode={timetableEditorMode}
         narrow={narrow}
         onClose={() => timetableEditorOpen.set(false)}
-        onSaveCourse={(draft) => void handleSaveManualCourse(draft)}
-        onSaveExam={(draft) => void handleSaveManualExam(draft)}
+        onSaveCourse={(draft) => runGuarded("保存课程", () => handleSaveManualCourse(draft))}
+        onSaveExam={(draft) => runGuarded("保存考试", () => handleSaveManualExam(draft))}
       />
     </View>
   );
@@ -6028,19 +6170,29 @@ const TARGET_BY_NAME = new Map<string, string>();
           notice: null,
           today: new Date(),
           onStepOffset: (delta: number) =>
-            void handleUpdateTimetableSettings({
-              timeOffsetMin: doc.settings.timeOffsetMin + delta,
-            }),
+            runGuarded("调整时间校准", () =>
+              handleUpdateTimetableSettings({
+                timeOffsetMin: doc.settings.timeOffsetMin + delta,
+              }),
+            ),
           onSetOffset: (minutes: number) =>
-            void handleUpdateTimetableSettings({ timeOffsetMin: minutes }),
+            runGuarded("调整时间校准", () =>
+              handleUpdateTimetableSettings({ timeOffsetMin: minutes }),
+            ),
           onToggleAutoSync: (enabled: boolean) =>
-            void handleUpdateTimetableSettings({ autoSyncOnStart: enabled }),
-          onToggleAutoProject: (enabled: boolean) => void handleToggleTimetableAutoProject(enabled),
+            runGuarded("切换启动自动同步", () =>
+              handleUpdateTimetableSettings({ autoSyncOnStart: enabled }),
+            ),
+          onToggleAutoProject: (enabled: boolean) =>
+            runGuarded("切换自动投影", () => handleToggleTimetableAutoProject(enabled)),
           onSyncNow: () => void handleTimetableSyncNow(),
           onOpenLogin: () => openTimetableLogin(),
-          onLogout: (clearSyncedData: boolean) => void handleTimetableLogout(clearSyncedData),
-          onRestoreHidden: () => void handleRestoreHiddenTimetableProjections(),
-          onSelectSemester: (semesterId: string) => void handleSelectTimetableSemester(semesterId),
+          onLogout: (clearSyncedData: boolean) =>
+            runGuarded("退出教务账号", () => handleTimetableLogout(clearSyncedData)),
+          onRestoreHidden: () =>
+            runGuarded("恢复课表投影", () => handleRestoreHiddenTimetableProjections()),
+          onSelectSemester: (semesterId: string) =>
+            runGuarded("切换学期", () => handleSelectTimetableSemester(semesterId)),
           onDismissNotice: dismissToast,
         };
       })(),
@@ -6724,6 +6876,19 @@ const TARGET_BY_NAME = new Map<string, string>();
       // 🔒 强制模式只在用户开了它之后才把「离开窗口」当作结束本段（见 handleWindowFocus）。
       onFocusChange={handleWindowFocus}
     >
+      <ErrorBoundary
+        fallback={(error, reset) => (
+          <AppCrashView
+            error={error}
+            narrow={narrow()}
+            onRetry={reset}
+            onHome={() => {
+              navigate("agenda");
+              reset();
+            }}
+          />
+        )}
+      >
       <View class="flex-1 flex-col">
       {/* 沉浸浮层是不透明整屏：底下的壳看不见，却照样会被布局与绘制一遍。
           `display: "none"` 让它不参与布局也不绘制（比 `visibility: hidden` 干净：
@@ -6755,9 +6920,13 @@ const TARGET_BY_NAME = new Map<string, string>();
         })}
         sync={demo.demoSync(hostConnected(), localMode(), localPending())}
         offlineBanner={
-          state().offline
-            ? `离线：显示本地缓存，待同步 ${state().pending} 条`
-            : localStoreInstance().lastPersistError ?? undefined
+          bootError() !== null
+            ? `启动未完成：${bootError()}（部分数据可能没有加载，可重启应用重试）`
+            : agendaLoadError() !== null
+              ? agendaLoadError() as string
+              : state().offline
+                ? `离线：显示本地缓存，待同步 ${state().pending} 条`
+                : localStoreInstance().lastPersistError ?? undefined
         }
         searchQuery={state().query}
         mobileSearchOpen={state().mobileSearchOpen}
@@ -6863,7 +7032,9 @@ const TARGET_BY_NAME = new Map<string, string>();
                       syncing={timetableSyncing()}
                       lastSyncedAt={doc.lastSyncSummary?.syncedAt ?? doc.account?.lastSyncedAt ?? null}
                       today={nowDate}
-                      onSelectSemester={(id) => void handleSelectTimetableSemester(id)}
+                      onSelectSemester={(id) =>
+                        runGuarded("切换学期", () => handleSelectTimetableSemester(id))
+                      }
                       onSelectWeek={(week) => {
                         timetableSelectedWeek.set(week);
                         timetableTab.set("week");
@@ -7074,7 +7245,23 @@ const TARGET_BY_NAME = new Map<string, string>();
           </View>
         }
       >
-        {children()}
+        <ErrorBoundary
+          fallback={(error, reset) => (
+            <AppCrashView
+              error={error}
+              narrow={narrow()}
+              onRetry={reset}
+              onHome={() => {
+                navigate("agenda");
+                reset();
+              }}
+            />
+          )}
+        >
+          <View class="flex-col" style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+            {children()}
+          </View>
+        </ErrorBoundary>
       </AppShell>
       </View>
       {sessionOverlay()}
@@ -7138,6 +7325,7 @@ const TARGET_BY_NAME = new Map<string, string>();
         onRecheck={() => void updateWatcher.check({ force: true })}
       />
       </View>
+      </ErrorBoundary>
     </Window>
   );
 }

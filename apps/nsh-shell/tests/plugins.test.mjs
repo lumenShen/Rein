@@ -22,6 +22,8 @@ const {
   isAiDockVisible,
   isCoreNavItemVisible,
   pageIdForPluginRoute,
+  sanitizeManagedPlugin,
+  sanitizeManagedPlugins,
 } = await import("../src/lib/plugins.ts");
 const { pageForRoute, parseRoute, rootPath } = await import("../src/routeTable.ts");
 
@@ -92,4 +94,68 @@ test("安装自定义扩展插件后自动挂载导航与路由往返", () => {
   const parsed = parseRoute(path);
   assert.equal(parsed.name, "plugin-view");
   assert.equal(pageForRoute(parsed), "plugin:rein.habits");
+});
+
+test("畸形插件数据被清洗，导航/日程投影/插件页不会因此抛错", () => {
+  assert.deepEqual(sanitizeManagedPlugins(null), []);
+  assert.deepEqual(sanitizeManagedPlugins("not-an-array"), []);
+  assert.equal(sanitizeManagedPlugin(null), null);
+  assert.equal(sanitizeManagedPlugin({ states: {} }), null);
+
+  const plugins = sanitizeManagedPlugins([
+    null,
+    42,
+    "junk",
+    { id: "rein.broken" },
+    {
+      id: "rein.bad",
+      name: 123,
+      states: "nope",
+      capabilities: "x",
+      slots: [null, { kind: "nav_entry" }, { id: "s1", kind: "unknown_kind" }, { id: "s2", kind: "nav_entry" }],
+      config_schema: [null, { key: 3 }, { key: "show_in_nav", kind: "weird" }],
+      config: 7,
+      routes: "x",
+      platforms: [1, "windows"],
+      icon: "not-an-icon",
+    },
+    { id: "rein.dup", states: { installed: true, enabled: true, entitled: true, supported: true } },
+    { id: "rein.dup", states: { installed: true, enabled: true, entitled: true, supported: true } },
+  ]);
+
+  assert.equal(plugins.length, 3);
+  assert.deepEqual(
+    plugins.map((plugin) => plugin.id),
+    ["rein.broken", "rein.bad", "rein.dup"],
+  );
+
+  const broken = plugins[0];
+  assert.equal(broken.name, "rein.broken");
+  assert.equal(broken.active, false);
+  assert.deepEqual(broken.capabilities, []);
+  assert.deepEqual(broken.slots, []);
+  assert.deepEqual(broken.routes, []);
+  assert.deepEqual(broken.config, {});
+
+  const bad = plugins[1];
+  assert.equal(bad.name, "rein.bad");
+  assert.equal(bad.icon, "plugin");
+  assert.deepEqual(bad.platforms, ["windows"]);
+  assert.deepEqual(bad.slots.map((slot) => slot.id), ["s2"]);
+  assert.equal(bad.slots[0].kind, "nav_entry");
+  assert.equal(bad.config_schema.length, 1);
+  assert.equal(bad.config_schema[0].kind, "string");
+
+  // 下游视图投影在清洗后的数据上照常工作，不会因缺数组/缺对象抛错。
+  const items = [
+    { id: "1", source: "rein.broken" },
+    { id: "2", source: "rein.bad" },
+  ];
+  assert.deepEqual(
+    filterAgendaItemsByPlugins(items, plugins).map((item) => item.id),
+    ["1", "2"],
+  );
+  assert.deepEqual(extraPluginNavItems(plugins), []);
+  assert.equal(isCoreNavItemVisible("fitness", plugins), true);
+  assert.equal(isAiDockVisible(plugins), true);
 });

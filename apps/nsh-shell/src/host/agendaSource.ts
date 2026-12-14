@@ -54,6 +54,19 @@ function nonEmpty(raw: string | null | undefined): string | undefined {
   return value !== undefined && value.length > 0 ? value : undefined;
 }
 
+/**
+ * 服务端嵌套数组的容错读取：字段缺失、不是数组、或混入 null/标量时按空/跳过处理。
+ * 一条坏数据不应让整页日程白屏。
+ */
+function entriesOf<T>(value: readonly T[] | null | undefined): readonly T[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((entry): entry is T => typeof entry === "object" && entry !== null);
+}
+
+function recordOf<T>(value: T | null | undefined): T | null {
+  return typeof value === "object" && value !== null ? value : null;
+}
+
 export function toAgendaRows(items: readonly AgendaItemDto[], now: Date): AgendaRow[] {
   const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const rows: AgendaRow[] = [];
@@ -83,7 +96,27 @@ export function toAgendaRows(items: readonly AgendaItemDto[], now: Date): Agenda
       endMinute = MINUTES_PER_DAY;
     }
 
-    const run = item.workout?.run ? runSummaryFromWire(item.workout.run) : null;
+    const workout = recordOf(item.workout);
+    type AgendaWorkoutExercise = NonNullable<
+      NonNullable<AgendaItemDto["workout"]>["exercises"]
+    >[number];
+    const workoutExercises: readonly AgendaWorkoutExercise[] =
+      workout !== null && Array.isArray(workout.exercises)
+        ? (workout.exercises as readonly AgendaWorkoutExercise[])
+        : [];
+    const workoutRun = workout ? recordOf(workout.run) : null;
+    let run: ReturnType<typeof runSummaryFromWire> | null = null;
+    if (workoutRun) {
+      try {
+        run = runSummaryFromWire(workoutRun);
+      } catch {
+        run = null;
+      }
+    }
+    const detail = recordOf(item.detail);
+    const score = recordOf(item.score);
+    const checkIn = recordOf(item.check_in);
+    const recurrence = recordOf(item.recurrence);
     rows.push({
       id: item.item_id,
       day,
@@ -117,22 +150,22 @@ export function toAgendaRows(items: readonly AgendaItemDto[], now: Date): Agenda
       // 壳却只画标题/时间，于是「位置、附件、打卡、插件字段」在界面上根本不存在。
       location: nonEmpty(item.location),
       recurrence:
-        item.recurrence === null || item.recurrence === undefined
+        recurrence === null
           ? undefined
           : {
-              interval_weeks: item.recurrence.interval_weeks,
-              weekdays: item.recurrence.weekdays,
-              until: item.recurrence.until ?? null,
+              interval_weeks: recurrence.interval_weeks,
+              weekdays: recurrence.weekdays,
+              until: recurrence.until ?? null,
             },
       checkIn:
-        item.check_in === null || item.check_in === undefined
+        checkIn === null
           ? undefined
           : {
-              done: item.check_in.count,
-              need: item.check_in.need,
-              lastAtMs: item.check_in.last_completed_at ?? undefined,
+              done: checkIn.count,
+              need: checkIn.need,
+              lastAtMs: checkIn.last_completed_at ?? undefined,
             },
-      attachments: (item.attachments ?? []).map((attachment) => ({
+      attachments: entriesOf(item.attachments).map((attachment) => ({
         id: attachment.id,
         name: attachment.name,
         uri: attachment.uri,
@@ -140,17 +173,17 @@ export function toAgendaRows(items: readonly AgendaItemDto[], now: Date): Agenda
         sizeBytes: attachment.size_bytes ?? undefined,
       })),
       detail:
-        item.detail === null || item.detail === undefined
+        detail === null
           ? undefined
           : {
-              summary: nonEmpty(item.detail.summary),
-              fields: (item.detail.fields ?? []).map((field) => ({
+              summary: nonEmpty(detail.summary),
+              fields: entriesOf(detail.fields).map((field) => ({
                 key: field.key,
                 label: field.label,
                 value: field.value,
                 tone: nonEmpty(field.tone),
               })),
-              links: (item.detail.links ?? []).map((link) => ({
+              links: entriesOf(detail.links).map((link) => ({
                 label: link.label,
                 route: link.route,
               })),
@@ -160,36 +193,38 @@ export function toAgendaRows(items: readonly AgendaItemDto[], now: Date): Agenda
       seriesId: nonEmpty(item.series_id),
       timeZone: nonEmpty(item.time_zone),
       revision: item.revision,
-      ...(item.score === null || item.score === undefined
+      ...(score === null
         ? {}
         : {
             score: {
-              groups: (item.score.groups ?? []).map((group) => ({
+              groups: entriesOf(score.groups).map((group) => ({
                 label: group.label ?? "",
                 sets: group.sets ?? 0,
               })),
-              total: item.score.total ?? 0,
-              weakest: item.score.weakest ?? null,
-              muscle: item.score.muscle ?? 0,
-              exercise: item.score.exercise ?? 0,
-              equipment: item.score.equipment ?? 0,
+              total: score.total ?? 0,
+              weakest: score.weakest ?? null,
+              muscle: score.muscle ?? 0,
+              exercise: score.exercise ?? 0,
+              equipment: score.equipment ?? 0,
             },
           }),
       // 有动作明细才能「照着再练一遍」；没有就不给可点的播放键。
-      hasWorkout: (item.workout?.exercises?.length ?? 0) > 0,
+      hasWorkout: workoutExercises.length > 0,
       hasRun: run !== null,
       ...(run === null ? {} : { run }),
-      ...(item.workout?.exercises === undefined
+      ...(workoutExercises.length === 0
         ? {}
         : {
-            workoutExercises: item.workout.exercises.map((ex) => ({
-              name: ex.name ?? "",
-              sets: (ex.sets ?? []).map((set) => ({
-                weight_kg: set.weight_kg ?? null,
-                reps: set.reps ?? null,
-                warmup: set.warmup === true,
+            workoutExercises: workoutExercises
+              .filter((ex) => typeof ex === "object" && ex !== null)
+              .map((ex) => ({
+                name: ex.name ?? "",
+                sets: entriesOf(ex.sets).map((set) => ({
+                  weight_kg: set.weight_kg ?? null,
+                  reps: set.reps ?? null,
+                  warmup: set.warmup === true,
+                })),
               })),
-            })),
           }),
     });
   }

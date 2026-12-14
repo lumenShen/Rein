@@ -27,6 +27,13 @@ export interface HostApiConfig {
   ticket?: string;
   /** 轮询间隔，默认 1000ms。低于 250ms 会被夹到 250ms，避免把服务端限流打满。 */
   pollIntervalMs?: number;
+  /**
+   * 单次 HTTP 请求的超时上限（毫秒），默认 15000。
+   *
+   * 设为 `0` 表示不设超时（仅测试或特殊嵌入场景使用）。超时按 `NETWORK` 错误上报，
+   * 这样断网容错层（`ResilientHostApi`）会照常退回本机，而不是让界面永远转圈。
+   */
+  requestTimeoutMs?: number;
 }
 
 /**
@@ -773,6 +780,67 @@ export class HostApiError extends Error {
 
 const MIN_POLL_INTERVAL_MS = 250;
 const DEFAULT_POLL_INTERVAL_MS = 1000;
+/** 默认请求超时：半开连接/不可达主机上不能让界面无限等。 */
+export const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+/** 探活超时：探测界面需要快速给出结论。 */
+export const PROBE_TIMEOUT_MS = 8_000;
+
+/** 响应形状守卫：线上数据只按 TS 类型信任是不够的，畸形响应必须报 BAD_RESPONSE 而不是让页面崩。 */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function badResponse(path: string, detail: string): HostApiError {
+  return new HostApiError("BAD_RESPONSE", 200, `服务端响应格式异常（${path}）：${detail}`);
+}
+
+function expectArray(value: unknown, field: string, path: string): unknown[] {
+  if (!isRecord(value)) {
+    throw badResponse(path, "响应不是对象");
+  }
+  const raw = value[field];
+  if (!Array.isArray(raw)) {
+    throw badResponse(path, `缺少数组字段 ${field}`);
+  }
+  return raw;
+}
+
+function finiteNumber(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+interface TimedSignal {
+  readonly signal: AbortSignal | undefined;
+  readonly timedOut: () => boolean;
+  readonly clear: () => void;
+}
+
+/**
+ * 给一次请求装一个「到点就 abort」的信号。
+ *
+ * 计时器覆盖整次请求（包括读响应体），读完必须在 `finally` 里 `clear()`。
+ * 没有 AbortController 的旧运行时退化为不设超时，而不是抛错启动不了。
+ */
+function createTimedSignal(timeoutMs: number): TimedSignal {
+  if (!(timeoutMs > 0) || typeof AbortController !== "function") {
+    return { signal: undefined, timedOut: () => false, clear: () => undefined };
+  }
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer: ReturnType<typeof setTimeout> = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, Math.max(1, Math.floor(timeoutMs)));
+  return {
+    signal: controller.signal,
+    timedOut: () => timedOut,
+    clear: () => clearTimeout(timer),
+  };
+}
+
+function timeoutLabel(timeoutMs: number): string {
+  return timeoutMs >= 1000 ? `${Math.round(timeoutMs / 100) / 10} 秒` : `${Math.max(1, Math.round(timeoutMs))} ms`;
+}
 
 /**
  * 与作业宿主通信的薄传输层。
@@ -789,6 +857,7 @@ export class HttpHostApi {
   private readonly accountId: string | null;
   private readonly deviceId: string | null;
   private readonly mode: "ticket" | "insecure-dev";
+  private readonly requestTimeoutMs: number;
 
   constructor(config: HostApiConfig) {
     const base = config.baseUrl.replace(/\/+$/, "");
@@ -814,6 +883,11 @@ export class HttpHostApi {
     }
     const raw = config.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
     this.pollIntervalMs = Math.max(MIN_POLL_INTERVAL_MS, Math.floor(raw));
+    const rawTimeout = config.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+    this.requestTimeoutMs =
+      typeof rawTimeout === "number" && Number.isFinite(rawTimeout) && rawTimeout >= 0
+        ? Math.floor(rawTimeout)
+        : DEFAULT_REQUEST_TIMEOUT_MS;
   }
 
   /** 当前连接绑定的服务器根地址。 */
@@ -848,7 +922,7 @@ export class HttpHostApi {
    * 用于在「服务器连接」界面测试本机服或个人自托管服务器是否可达、认证模式是什么、
    * 存储是否持久化，以及给出真实往返延迟。
    */
-  static async probeServer(rawBaseUrl: string): Promise<ServerProbeResult> {
+  static async probeServer(rawBaseUrl: string, timeoutMs = PROBE_TIMEOUT_MS): Promise<ServerProbeResult> {
     const base = rawBaseUrl.trim().replace(/\/+$/, "");
     const started = Date.now();
     if (!/^https?:\/\//.test(base)) {
@@ -861,10 +935,11 @@ export class HttpHostApi {
         error: "服务器地址必须以 http:// 或 https:// 开头",
       };
     }
+    const timed = createTimedSignal(timeoutMs);
     try {
       const [healthRes, protoRes] = await Promise.all([
-        fetch(`${base}/healthz`, { method: "GET" }),
-        fetch(`${base}/v1/protocol`, { method: "GET" }).catch(() => null),
+        fetch(`${base}/healthz`, { method: "GET", signal: timed.signal }),
+        fetch(`${base}/v1/protocol`, { method: "GET", signal: timed.signal }).catch(() => null),
       ]);
       const latencyMs = Math.max(1, Date.now() - started);
       if (!healthRes.ok) {
@@ -878,10 +953,33 @@ export class HttpHostApi {
           error: `服务端健康检查返回 HTTP ${healthRes.status}${body ? `：${body.slice(0, 120)}` : ""}`,
         };
       }
-      const health = (await healthRes.json()) as ServerHealthDto;
+      let health: ServerHealthDto;
+      try {
+        health = (await healthRes.json()) as ServerHealthDto;
+      } catch {
+        return {
+          ok: false,
+          baseUrl: base,
+          latencyMs,
+          health: null,
+          protocol: null,
+          error: "服务端健康检查返回了非 JSON 响应",
+        };
+      }
+      if (!isRecord(health) || typeof health.status !== "string") {
+        return {
+          ok: false,
+          baseUrl: base,
+          latencyMs,
+          health: null,
+          protocol: null,
+          error: "服务端健康检查响应格式异常",
+        };
+      }
       let protocol: ServerProtocolDto | null = null;
       if (protoRes && protoRes.ok) {
-        protocol = (await protoRes.json().catch(() => null)) as ServerProtocolDto | null;
+        const parsed = await protoRes.json().catch(() => null);
+        protocol = isRecord(parsed) ? (parsed as unknown as ServerProtocolDto) : null;
       }
       return {
         ok: true,
@@ -892,7 +990,9 @@ export class HttpHostApi {
       };
     } catch (cause) {
       const latencyMs = Math.max(0, Date.now() - started);
-      const rawMsg = String(cause);
+      const rawMsg = timed.timedOut()
+        ? `请求超时（${timeoutLabel(timeoutMs)}）`
+        : String(cause);
       const blockedHint = /capability|whitelist|allow|denied|forbidden/i.test(rawMsg)
         ? "（当前宿主网络白名单未放行该主机，请在 nsh.json 的 capabilities.network.http 中添加该主机）"
         : "";
@@ -904,6 +1004,8 @@ export class HttpHostApi {
         protocol: null,
         error: `无法连接 ${base}：${rawMsg}${blockedHint}`,
       };
+    } finally {
+      timed.clear();
     }
   }
 
@@ -950,7 +1052,25 @@ export class HttpHostApi {
     const path =
       `/v1/conversations/${encodeURIComponent(conversationId)}/messages` +
       `?after_seq=${Math.max(0, Math.floor(afterSeq))}&limit=${Math.max(1, Math.floor(limit))}`;
-    return this.request<MessagePage>("GET", path);
+    const raw: unknown = await this.request<MessagePage>("GET", path);
+    const body = isRecord(raw) ? raw : {};
+    const messages: MessageDto[] = expectArray(raw, "messages", path)
+      .filter(isRecord)
+      .filter((message) => typeof message.message_id === "string")
+      .map((message) => ({
+        ...(message as unknown as MessageDto),
+        text: typeof message.text === "string" ? message.text : "",
+        role:
+          message.role === "assistant" || message.role === "system"
+            ? message.role
+            : "user",
+      }));
+    return {
+      ...(body as unknown as MessagePage),
+      messages,
+      cursor: finiteNumber(body.cursor, 0),
+      has_more: body.has_more === true,
+    };
   }
 
   /**
@@ -1011,20 +1131,39 @@ export class HttpHostApi {
       }[];
     };
   }> {
-    let response: Response;
+    const timed = createTimedSignal(this.requestTimeoutMs);
     try {
-      response = await fetch(`${this.baseUrl}/v1/training/advice`, {
-        method: "POST",
-        headers: { ...this.headers, "content-type": "application/json" },
-        body: JSON.stringify(input),
-      });
-    } catch (cause) {
-      throw new HostApiError("NETWORK", 0, `无法连接 ${this.baseUrl}：${String(cause)}`);
+      let response: Response;
+      let text: string;
+      try {
+        response = await fetch(`${this.baseUrl}/v1/training/advice`, {
+          method: "POST",
+          headers: { ...this.headers, "content-type": "application/json" },
+          body: JSON.stringify(input),
+          signal: timed.signal,
+        });
+        text = await response.text();
+      } catch (cause) {
+        if (timed.timedOut()) {
+          throw new HostApiError(
+            "NETWORK",
+            0,
+            `请求超时（${timeoutLabel(this.requestTimeoutMs)}）：POST /v1/training/advice`,
+          );
+        }
+        throw new HostApiError("NETWORK", 0, `无法连接 ${this.baseUrl}：${String(cause)}`);
+      }
+      if (!response.ok) {
+        throw new HostApiError("ADVICE_FAILED", response.status, text);
+      }
+      try {
+        return JSON.parse(text) as never;
+      } catch {
+        throw badResponse("/v1/training/advice", "返回了非 JSON 响应");
+      }
+    } finally {
+      timed.clear();
     }
-    if (!response.ok) {
-      throw new HostApiError("ADVICE_FAILED", response.status, await response.text());
-    }
-    return (await response.json()) as never;
   }
 
   /**
@@ -1135,15 +1274,19 @@ export class HttpHostApi {
     model_count?: number;
     message: string;
   }> {
-    return this.request("POST", "/v1/providers/test", { id });
+    // 连通性测试要等上游模型服务响应，允许比普通请求更久。
+    return this.request("POST", "/v1/providers/test", { id }, undefined, Math.max(this.requestTimeoutMs, 45_000));
   }
   /** 这次 Run 当前等着用户点头的步骤。 */
   async listApprovals(runId: string): Promise<ApprovalRequestView[]> {
-    const result = await this.request<{ approvals: ApprovalRequestView[] }>(
-      "GET",
-      `/v1/runs/${encodeURIComponent(runId)}/approvals`,
+    const path = `/v1/runs/${encodeURIComponent(runId)}/approvals`;
+    const result: unknown = await this.request<{ approvals: ApprovalRequestView[] }>("GET", path);
+    return expectArray(result, "approvals", path).filter(
+      (entry): entry is ApprovalRequestView =>
+        isRecord(entry) &&
+        typeof entry.request_id === "string" &&
+        typeof entry.tool === "string",
     );
-    return result.approvals;
   }
 
   /**
@@ -1164,7 +1307,18 @@ export class HttpHostApi {
   }
   /** 读本账号的记忆。 */
   async listMemories(): Promise<MemoriesResponse> {
-    return this.request<MemoriesResponse>("GET", "/v1/memories");
+    const raw: unknown = await this.request<MemoriesResponse>("GET", "/v1/memories");
+    const body = isRecord(raw) ? raw : {};
+    const memories = expectArray(raw, "memories", "/v1/memories").filter(
+      (entry): entry is MemoryEntryView =>
+        isRecord(entry) && typeof entry.memory_id === "string" && typeof entry.content === "string",
+    );
+    return {
+      ...(body as unknown as MemoriesResponse),
+      memories,
+      config_path: typeof body.config_path === "string" ? body.config_path : "",
+      corrupt_lines: finiteNumber(body.corrupt_lines, 0),
+    };
   }
 
   /** 手动记一条。 */
@@ -1182,16 +1336,30 @@ export class HttpHostApi {
 
   /** 手动触发一次每日 reflect；`force=true` 可在当天已运行过时强制重跑。 */
   async runReflect(force = false): Promise<ReflectResponse> {
+    // reflect 可能要调用模型，给足时间；超时仍然会落到 NETWORK 而不是无限等待。
     return this.request<ReflectResponse>(
       "POST",
       force ? "/v1/reflect?force=true" : "/v1/reflect",
       {},
+      undefined,
+      Math.max(this.requestTimeoutMs, 60_000),
     );
   }
 
   /** 列出当前账号的自动放行规则与已注册工具清单。 */
   async listStandingApprovals(): Promise<StandingApprovalsResponse> {
-    return this.request<StandingApprovalsResponse>("GET", "/v1/approvals/standing");
+    const path = "/v1/approvals/standing";
+    const raw: unknown = await this.request<StandingApprovalsResponse>("GET", path);
+    const body = isRecord(raw) ? raw : {};
+    return {
+      ...(body as unknown as StandingApprovalsResponse),
+      standing: expectArray(raw, "standing", path).filter(
+        (entry): entry is StandingApprovalView => isRecord(entry) && typeof entry.tool === "string",
+      ),
+      tools: expectArray(raw, "tools", path).filter(
+        (entry): entry is RegisteredToolView => isRecord(entry) && typeof entry.name === "string",
+      ),
+    };
   }
 
   /** 撤销指定工具的账号级自动放行（幂等）。 */
@@ -1202,7 +1370,60 @@ export class HttpHostApi {
     );
   }
   async getProviders(): Promise<ProvidersResponse> {
-    return this.request<ProvidersResponse>("GET", "/v1/providers");
+    const path = "/v1/providers";
+    const raw: unknown = await this.request<ProvidersResponse>("GET", path);
+    const body = isRecord(raw) ? raw : {};
+    const providers: ProviderView[] = expectArray(raw, "providers", path)
+      .filter(isRecord)
+      .filter((provider) => typeof provider.id === "string" && provider.id.length > 0)
+      .map((provider) => {
+        const id = String(provider.id);
+        const models: ProviderModelView[] = (Array.isArray(provider.models) ? provider.models : [])
+          .filter(isRecord)
+          .filter((model) => typeof model.id === "string" && model.id.length > 0)
+          .map((model) => ({
+            ...(model as unknown as ProviderModelView),
+            id: String(model.id),
+            display_name: typeof model.display_name === "string" ? model.display_name : String(model.id),
+            deployment: typeof model.deployment === "string" ? model.deployment : null,
+            max_tokens: typeof model.max_tokens === "number" && Number.isFinite(model.max_tokens) ? model.max_tokens : null,
+            supports_tools: model.supports_tools === true,
+            capabilities: Array.isArray(model.capabilities)
+              ? model.capabilities.filter((item): item is string => typeof item === "string")
+              : [],
+          }));
+        return {
+          ...(provider as unknown as ProviderView),
+          id,
+          name: typeof provider.name === "string" ? provider.name : id,
+          base_url: typeof provider.base_url === "string" ? provider.base_url : "",
+          enabled: provider.enabled === true,
+          has_key: provider.has_key === true,
+          api_key: typeof provider.api_key === "string" ? provider.api_key : "",
+          models,
+        };
+      });
+    const activeRaw = isRecord(body.active) ? body.active : null;
+    const active =
+      activeRaw !== null &&
+      typeof activeRaw.provider === "string" &&
+      typeof activeRaw.model === "string"
+        ? {
+            provider: activeRaw.provider,
+            model: activeRaw.model,
+            requested_missing:
+              typeof activeRaw.requested_missing === "string" ? activeRaw.requested_missing : null,
+          }
+        : null;
+    return {
+      configured: body.configured === true,
+      providers,
+      active,
+      warnings: Array.isArray(body.warnings)
+        ? body.warnings.filter((entry): entry is string => typeof entry === "string")
+        : [],
+      config_path: typeof body.config_path === "string" ? body.config_path : "",
+    };
   }
 
   async searchMessages(
@@ -1212,10 +1433,20 @@ export class HttpHostApi {
     const params = new URLSearchParams({ q: query });
     if (options.conversationId) params.set("conversation_id", options.conversationId);
     if (options.limit) params.set("limit", String(options.limit));
-    return this.request<MessageSearchResult>(
-      "GET",
-      `/v1/messages/search?${params.toString()}`,
-    );
+    const path = `/v1/messages/search?${params.toString()}`;
+    const raw: unknown = await this.request<MessageSearchResult>("GET", path);
+    const body = isRecord(raw) ? raw : {};
+    return {
+      ...(body as unknown as MessageSearchResult),
+      hits: expectArray(raw, "hits", path).filter(
+        (entry): entry is MessageSearchHit =>
+          isRecord(entry) &&
+          typeof entry.message_id === "string" &&
+          typeof entry.snippet === "string",
+      ),
+      scanned_conversations: finiteNumber(body.scanned_conversations, 0),
+      truncated: body.truncated === true,
+    };
   }
 
   async cancelRun(runId: string): Promise<void> {
@@ -1238,10 +1469,17 @@ export class HttpHostApi {
    * 不需要客户端本地保存一份（NSH 壳也没有可靠的本地存储）。
    */
   async listConversations(limit = 200): Promise<ConversationList> {
-    return this.request<ConversationList>(
-      "GET",
-      `/v1/conversations?limit=${Math.max(1, Math.floor(limit))}`,
-    );
+    const path = `/v1/conversations?limit=${Math.max(1, Math.floor(limit))}`;
+    const raw: unknown = await this.request<ConversationList>("GET", path);
+    const body = isRecord(raw) ? raw : {};
+    return {
+      ...(body as unknown as ConversationList),
+      conversations: expectArray(raw, "conversations", path).filter(
+        (row): row is ConversationRow =>
+          isRecord(row) && typeof row.conversation_id === "string",
+      ),
+      has_more: body.has_more === true,
+    };
   }
 
   /**
@@ -1254,7 +1492,13 @@ export class HttpHostApi {
    * 不能退回演示数据；读取失败则抛 `HostApiError`，由界面显示错误与重试。
    */
   async listDevices(): Promise<DeviceList> {
-    return this.request<DeviceList>("GET", "/v1/devices");
+    const path = "/v1/devices";
+    const raw: unknown = await this.request<DeviceList>("GET", path);
+    return {
+      devices: expectArray(raw, "devices", path).filter(
+        (entry): entry is DeviceDto => isRecord(entry) && typeof entry.device_id === "string",
+      ),
+    };
   }
 
   /**
@@ -1270,7 +1514,41 @@ export class HttpHostApi {
   }
 
   async getTimer(): Promise<TimerSnapshot> {
-    return this.request<TimerSnapshot>("GET", "/v1/timer");
+    const path = "/v1/timer";
+    const raw: unknown = await this.request<TimerSnapshot>("GET", path);
+    if (!isRecord(raw) || !isRecord(raw.config)) {
+      throw badResponse(path, "缺少 config 对象");
+    }
+    const config = raw.config;
+    for (const key of ["focus_ms", "short_break_ms", "long_break_ms", "cycles_before_long_break"] as const) {
+      if (typeof config[key] !== "number" || !Number.isFinite(config[key])) {
+        throw badResponse(path, `config.${key} 不是合法数字`);
+      }
+    }
+    if (typeof raw.status !== "string" || typeof raw.mode !== "string") {
+      throw badResponse(path, "status / mode 缺失");
+    }
+    let plan: TimerSnapshot["plan"] = null;
+    if (raw.plan !== null && raw.plan !== undefined) {
+      if (!isRecord(raw.plan) || !Array.isArray(raw.plan.rounds)) {
+        throw badResponse(path, "plan.rounds 不是数组");
+      }
+      plan = {
+        index: finiteNumber(raw.plan.index, 0),
+        rounds: raw.plan.rounds
+          .filter(isRecord)
+          .filter((round) => typeof round.focus_ms === "number" && Number.isFinite(round.focus_ms))
+          .map((round) => ({
+            focus_ms: round.focus_ms as number,
+            break_after_ms:
+              typeof round.break_after_ms === "number" && Number.isFinite(round.break_after_ms)
+                ? round.break_after_ms
+                : null,
+            long_break: round.long_break === true,
+          })),
+      };
+    }
+    return { ...(raw as unknown as TimerSnapshot), plan };
   }
 
   /**
@@ -1281,7 +1559,36 @@ export class HttpHostApi {
    */
   async getTimerPlan(query: string): Promise<TimerPlanDto> {
     const suffix = query.length === 0 ? "" : `?${query}`;
-    return this.request<TimerPlanDto>("GET", `/v1/timer/plan${suffix}`);
+    const path = `/v1/timer/plan${suffix}`;
+    const raw: unknown = await this.request<TimerPlanDto>("GET", path);
+    if (!isRecord(raw)) {
+      throw badResponse(path, "响应不是对象");
+    }
+    let plan: TimerPlanDto["plan"] = null;
+    if (raw.plan !== null && raw.plan !== undefined) {
+      if (!isRecord(raw.plan) || !Array.isArray(raw.plan.rounds)) {
+        throw badResponse(path, "plan.rounds 不是数组");
+      }
+      plan = {
+        ...(raw.plan as unknown as NonNullable<TimerPlanDto["plan"]>),
+        rounds: raw.plan.rounds
+          .filter(isRecord)
+          .filter((round) => typeof round.focus_ms === "number" && Number.isFinite(round.focus_ms))
+          .map((round) => ({
+            focus_ms: round.focus_ms as number,
+            break_after_ms:
+              typeof round.break_after_ms === "number" && Number.isFinite(round.break_after_ms)
+                ? round.break_after_ms
+                : null,
+            long_break: round.long_break === true,
+          })),
+      };
+    }
+    return {
+      ...(raw as unknown as TimerPlanDto),
+      plan,
+      covered: Array.isArray(raw.covered) ? (raw.covered as TimerPlanDto["covered"]) : [],
+    };
   }
 
   /**
@@ -1310,17 +1617,30 @@ export class HttpHostApi {
   async exportAccount(): Promise<string> {
     const separator = this.query.length === 0 ? "" : `?${this.query.slice(1)}`;
     const url = `${this.baseUrl}/v1/export${separator}`;
-    let response: Response;
+    const timed = createTimedSignal(this.requestTimeoutMs);
     try {
-      response = await fetch(url, { method: "GET", headers: this.headers });
-    } catch (cause) {
-      throw new HostApiError("NETWORK", 0, `无法连接 ${this.baseUrl}：${String(cause)}`);
+      let response: Response;
+      let text: string;
+      try {
+        response = await fetch(url, { method: "GET", headers: this.headers, signal: timed.signal });
+        text = await response.text();
+      } catch (cause) {
+        if (timed.timedOut()) {
+          throw new HostApiError(
+            "NETWORK",
+            0,
+            `请求超时（${timeoutLabel(this.requestTimeoutMs)}）：GET /v1/export`,
+          );
+        }
+        throw new HostApiError("NETWORK", 0, `无法连接 ${this.baseUrl}：${String(cause)}`);
+      }
+      if (!response.ok) {
+        throw toError(response.status, text);
+      }
+      return text;
+    } finally {
+      timed.clear();
     }
-    const text = await response.text();
-    if (!response.ok) {
-      throw toError(response.status, text);
-    }
-    return text;
   }
 
   /** 发送番茄钟命令；`config` 只在 `update_config` 时可带。 */
@@ -1443,7 +1763,22 @@ export class HttpHostApi {
       params.push(`offset=${Math.floor(offset)}`);
     }
     const query = params.length > 0 ? `?${params.join("&")}` : "";
-    return this.request<AgendaSnapshot>("GET", `/v1/agenda${query}`);
+    const path = `/v1/agenda${query}`;
+    const raw: unknown = await this.request<AgendaSnapshot>("GET", path);
+    const body = isRecord(raw) ? raw : {};
+    const items: AgendaItemDto[] = expectArray(raw, "items", path)
+      .filter(isRecord)
+      .filter((item) => typeof item.item_id === "string")
+      .map((item) => ({
+        ...(item as unknown as AgendaItemDto),
+        title: typeof item.title === "string" ? item.title : "",
+      }));
+    return {
+      ...(body as unknown as AgendaSnapshot),
+      items,
+      cursor: finiteNumber(body.cursor, 0),
+      has_more: body.has_more === true,
+    };
   }
   /**
    * 轮询新消息，返回取消函数。
@@ -1501,7 +1836,18 @@ export class HttpHostApi {
   /** 列出当前账号的全部插件（内置 + 已安装扩展）、四态、能力、配置与插槽。 */
   async listPlugins(platform?: "web" | "windows" | "android"): Promise<PluginListResponseDto> {
     const query = platform ? `?platform=${encodeURIComponent(platform)}` : "";
-    return this.request<PluginListResponseDto>("GET", `/v1/plugins${query}`);
+    const path = `/v1/plugins${query}`;
+    const raw: unknown = await this.request<PluginListResponseDto>("GET", path);
+    const body = isRecord(raw) ? raw : {};
+    return {
+      ...(body as unknown as PluginListResponseDto),
+      // 单个插件的字段清洗由 `lib/plugins.ts` 的 sanitize 负责（避免 host 层依赖 UI 模型）。
+      plugins: expectArray(raw, "plugins", path).filter(isRecord) as unknown as PluginViewDto[],
+      config_path: typeof body.config_path === "string" ? body.config_path : "",
+      host_api_version: finiteNumber(body.host_api_version, 1),
+      app_version: typeof body.app_version === "string" ? body.app_version : "",
+      platform: typeof body.platform === "string" ? body.platform : platform ?? "windows",
+    };
   }
 
   /** 更新插件的启用/授权开关、能力授权或配置项。 */
@@ -1553,6 +1899,7 @@ export class HttpHostApi {
     path: string,
     body?: unknown,
     extraHeaders?: Record<string, string>,
+    timeoutMs?: number,
   ): Promise<T> {
     // 把 ticket 查询串拼到 path 上：path 自身可能已带 `?`（例如 listMessages）。
     const separator = path.includes("?") ? "&" : "?";
@@ -1569,25 +1916,40 @@ export class HttpHostApi {
       init.body = JSON.stringify(body);
     }
 
-    let response: Response;
+    const effectiveTimeout = timeoutMs ?? this.requestTimeoutMs;
+    const timed = createTimedSignal(effectiveTimeout);
     try {
-      response = await fetch(url, init);
-    } catch (cause) {
-      // 网络层失败与「服务端拒绝」必须区分：前者可重试，后者重试也没用。
-      throw new HostApiError("NETWORK", 0, `无法连接 ${this.baseUrl}：${String(cause)}`);
-    }
+      let response: Response;
+      let text: string;
+      try {
+        // 超时信号覆盖连接与读取响应体的全过程：半开连接上不会永远挂起。
+        response = await fetch(url, { ...init, signal: timed.signal });
+        text = await response.text();
+      } catch (cause) {
+        if (timed.timedOut()) {
+          throw new HostApiError(
+            "NETWORK",
+            0,
+            `请求超时（${timeoutLabel(effectiveTimeout)}）：${method} ${path}`,
+          );
+        }
+        // 网络层失败与「服务端拒绝」必须区分：前者可重试，后者重试也没用。
+        throw new HostApiError("NETWORK", 0, `无法连接 ${this.baseUrl}：${String(cause)}`);
+      }
 
-    const text = await response.text();
-    if (!response.ok) {
-      throw toError(response.status, text);
-    }
-    if (text.length === 0) {
-      return undefined as T;
-    }
-    try {
-      return JSON.parse(text) as T;
-    } catch {
-      throw new HostApiError("BAD_RESPONSE", response.status, "服务端返回了非 JSON 响应");
+      if (!response.ok) {
+        throw toError(response.status, text);
+      }
+      if (text.length === 0) {
+        return undefined as T;
+      }
+      try {
+        return JSON.parse(text) as T;
+      } catch {
+        throw new HostApiError("BAD_RESPONSE", response.status, "服务端返回了非 JSON 响应");
+      }
+    } finally {
+      timed.clear();
     }
   }
 }

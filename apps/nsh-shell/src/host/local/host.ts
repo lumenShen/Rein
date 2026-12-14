@@ -39,6 +39,7 @@ import {
   applyLocalPluginPatch,
   defaultManagedPlugins,
   installLocalPlugin,
+  sanitizeManagedPlugin,
 } from "../../lib/plugins";
 import { LocalAiEngine, maskApiKey } from "./ai";
 import {
@@ -83,8 +84,12 @@ function resolveLocalPlugins(snapshot: LocalSnapshot): PluginViewDto[] {
     return [...defaults];
   }
   const byId = new Map<string, PluginViewDto>();
-  for (const plugin of snapshot.plugins) {
-    byId.set(plugin.id, plugin);
+  for (const raw of snapshot.plugins) {
+    // 本机快照可能来自旧版本或被手改过：先清洗再合并，缺字段的坏条目不能进入视图层。
+    const plugin = sanitizeManagedPlugin(raw);
+    if (plugin !== null) {
+      byId.set(plugin.id, plugin);
+    }
   }
   const merged: PluginViewDto[] = [];
   for (const builtin of defaults) {
