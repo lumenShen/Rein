@@ -14,6 +14,7 @@ import { pageForRoute, parseRoute, rootPath } from "../src/routeTable.ts";
 
 /** 根级页面（`/名字`）。与 `routeTable.ROOT_PATHS` 对齐。 */
 const ROOT_PAGES = [
+  "home",
   "agenda",
   "fitness",
   "fitness-all",

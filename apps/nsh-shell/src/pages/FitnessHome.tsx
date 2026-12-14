@@ -89,13 +89,13 @@ function card(narrow: boolean): ViewStyle {
   const c = palette();
   return narrow
     ? {
-        padding: 16,
+        padding: METRICS.cardPadNarrow,
         borderRadius: 18,
         ...glass("panel"),
         boxShadow: c.hairlineShadow,
       }
     : {
-        padding: 16,
+        padding: METRICS.cardPad,
         borderRadius: METRICS.radiusCard,
         backgroundColor: c.fill1,
         boxShadow: `0 0 0 0.5px ${c.separator}`,
@@ -138,10 +138,9 @@ export function FitnessHome(props: FitnessHomeProps) {
 
   return (
     // 顶部让位由壳统一负责（窄屏悬停工具栏那一行），页面自己再加一条就会空出一截。
-    <View
-      class="flex-col"
-      style={{ gap: 14, padding: 16, width: "100%" }}
-    >
+    // 左右边距同理：对齐线在壳的内容列里（METRICS.gutterNarrow / gutter）。
+    // 这里再写一份 `padding: 16`，卡片就会比工具栏与底栏各窄 16px —— 整页看起来是歪的。
+    <View testID="fitness-home" class="flex-col" style={{ gap: 14, width: "100%" }}>
       {/* 收起后的恢复入口：沉浸浮层藏起来了，但训练还在走。 */}
       {props.resume === null || props.resume === undefined ? null : (
         <View
@@ -167,7 +166,7 @@ export function FitnessHome(props: FitnessHomeProps) {
         <View class="flex-row items-baseline" style={{ gap: 8 }}>
           <Text style={{ color: c.label1, fontSize: 15, fontWeight: "600" }}>本周运动</Text>
           {/* 历史统计的入口放在「本周运动」上：这一块讲的正是「多少」，往深处看就是统计。 */}
-          <View role="button" accessibilityLabel="历史统计" onPress={() => props.onStats?.()} style={{ paddingLeft: 2 }}>
+          <View role="button" accessibilityLabel="历史统计" onPress={() => props.onStats?.()}>
             <Text style={{ color: accent, fontSize: 12 }}>统计 ›</Text>
           </View>
           <View style={{ flex: 1 }} />

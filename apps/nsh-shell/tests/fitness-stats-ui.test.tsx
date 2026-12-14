@@ -71,7 +71,8 @@ test("窄屏：统计页的搜索键进历史清单，关掉搜索回到统计",
   await app.waitFor("text:训练场次");
 
   // 搜索只对清单屏生效：开搜索先落到清单，否则搜索条是个死控件。
-  await app.press("label:搜索");
+  // 搜索键在顶栏左侧（与日程页同一条对齐线），底栏那颗键已经是「主页」。
+  await app.press("label:搜索统计");
   await app.wait(200);
   expect(app.shows("label:搜索统计")).toBe(true);
   expect(app.shows("id:agenda-pager")).toBe(false);

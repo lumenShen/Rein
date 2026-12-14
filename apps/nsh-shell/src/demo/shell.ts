@@ -40,6 +40,8 @@ export function ownerPage(page: string): string {
 
 /** 二级页自己的标题：它们不在导航项里，`navLabel` 需要单独给名字。 */
 const SUBPAGE_LABEL: Readonly<Record<string, string>> = {
+  // 主页不在 NAV_GROUPS 里（底栏那颗常驻圆键才是入口），标题得单独给。
+  home: "主页",
   "fitness-all": "全部记录",
   "fitness-stats": "历史统计",
   "ai-settings": "AI 控制中心",
@@ -217,8 +219,8 @@ export function demoTabBar(
   return {
     items: navItems(state, managedPlugins),
     activeId: ownerPage(state.page),
-    searchKeyPressed: state.mobileSearchOpen,
-    searchKeyLabel: "搜索",
+    homeLabel: "主页",
+    homeActive: ownerPage(state.page) === "home",
   };
 }
 

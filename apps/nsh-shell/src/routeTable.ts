@@ -1,6 +1,7 @@
 // 壳级路由表：路径与页面参数的纯映射，不依赖 NSH，也不持有业务状态。
 
 export type ShellRouteName =
+  | "home"
   | "agenda"
   | "fitness"
   | "fitness-all"
@@ -27,6 +28,7 @@ export interface ShellRouteLocation {
 }
 
 const ROOT_PATHS: Readonly<Record<string, string>> = {
+  home: "/home",
   agenda: "/agenda",
   fitness: "/fitness",
   "fitness-all": "/fitness/all",
@@ -79,6 +81,7 @@ export function parseRoute(input: string): ShellRouteLocation {
   const rawPath = routePathFromUrl(input);
   const path = rawPath.length > 1 ? rawPath.replace(/\/+$/, "") : rawPath;
   if (path === "/") return route("agenda", "/agenda");
+  if (path === "/home") return route("home", path);
   if (path === "/agenda") return route("agenda", "/agenda");
   // `/fitness/stats`、`/fitness/all` 必须在 `/fitness` 之前匹配，否则二级页永远进不去。
   if (path === "/fitness/stats") return route("fitness-stats", path);
@@ -142,6 +145,8 @@ export function detailPath(page: string, id: string): string {
 
 export function pageForRoute(location: ShellRouteLocation): string {
   switch (location.name) {
+    case "home":
+      return "home";
     case "agenda":
     case "agenda-item":
       return "agenda";

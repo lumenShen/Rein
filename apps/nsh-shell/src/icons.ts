@@ -11,6 +11,8 @@ export const ICONS = {
   sidebar: "M4 5h16v14H4zM9 5v14",
   chevL: "M15 5l-7 7 7 7",
   chevR: "M9 5l7 7-7 7",
+  // 主页：屋顶 + 门。底栏右侧常驻圆键与导航占位页用它。
+  home: "M4 10.6 12 4l8 6.6V20H4zM9.5 20v-5.6h5V20",
   plus: "M12 5v14M5 12h14",
   search: "M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-4-4",
   history: "M12 8v4.5l3 1.8M3 12a9 9 0 1 0 2.6-6.4M3 4v5h5",

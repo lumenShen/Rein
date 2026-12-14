@@ -1,4 +1,4 @@
-// 底部标签栏：iOS 27 悬浮式（主胶囊 + 独立搜索圆键），只在窄窗口出现。
+// 底部标签栏：iOS 27 悬浮式（主胶囊 + 独立的常驻圆键），只在窄窗口出现。
 // 容量规则由 ../nav 的 splitTabs 决定：主胶囊固定 5 槽，溢出项收进「更多」键。
 
 import { Scroll, Text, View } from "nsh";
@@ -13,11 +13,8 @@ import type { TabBarView } from "../view";
 export interface TabBarProps {
   readonly view: TabBarView;
   readonly moreOpen: boolean;
-  /** AI 页自带历史搜索，壳隐藏通用搜索键 */
-  readonly showSearchKey: boolean;
   readonly onNavigate: (id: string) => void;
   readonly onToggleMore: () => void;
-  readonly onToggleSearch: () => void;
 }
 
 export interface MorePanelProps {
@@ -78,6 +75,7 @@ export function TabBar(props: TabBarProps) {
 
   return (
     <View
+      testID="tabbar"
       class="flex-row items-center"
       style={{
         position: "absolute",
@@ -95,6 +93,7 @@ export function TabBar(props: TabBarProps) {
       }}
     >
       <View
+        testID="tabbar-main"
         class="flex-row items-center"
         style={{
           flexGrow: 1,
@@ -136,25 +135,33 @@ export function TabBar(props: TabBarProps) {
         ) : null}
       </View>
 
-      {props.showSearchKey ? (
-        <View
-          role="button"
-          accessibilityLabel={props.view.searchKeyLabel}
-          accessibilityState={{ pressed: props.view.searchKeyPressed === true }}
-          onPress={props.onToggleSearch}
-          class="items-center justify-center"
-          style={{
-            width: METRICS.tabKey,
-            height: METRICS.tabKey,
-            borderRadius: METRICS.tabKey / 2,
-            ...glass("key", { pressed: props.view.searchKeyPressed === true }),
-            pointerEvents: "auto",
-          }}
-          hoverStyle={{ backgroundColor: c().iosSel }}
-        >
-          <Icon name="search" size={22} color={c().label1} />
-        </View>
-      ) : null}
+      {/*
+        常驻圆键：主页（占位）。
+        与主胶囊并排、宽度恒定——它是底栏几何的一部分，不随页面显隐，
+        否则每次切页主胶囊都会变宽，底栏看起来一直在动。
+      */}
+      <View
+        testID="tabbar-home"
+        role="button"
+        accessibilityLabel={props.view.homeLabel}
+        accessibilityState={{ selected: props.view.homeActive === true }}
+        onPress={() => props.onNavigate("home")}
+        class="items-center justify-center"
+        style={{
+          width: METRICS.tabKey,
+          height: METRICS.tabKey,
+          borderRadius: METRICS.tabKey / 2,
+          ...glass("key", { pressed: props.view.homeActive === true }),
+          pointerEvents: "auto",
+        }}
+        hoverStyle={{ backgroundColor: c().iosSel }}
+      >
+        <Icon
+          name="home"
+          size={22}
+          color={props.view.homeActive === true ? c().iosAccent : c().label1}
+        />
+      </View>
     </View>
   );
 }

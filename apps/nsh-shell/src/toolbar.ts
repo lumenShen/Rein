@@ -75,6 +75,7 @@ export function buildToolbarView(input: ToolbarInput): ToolbarView {
   const placeholder = SEARCH_PLACEHOLDER[page as ShellPageId] ?? "";
   const known =
     page === "agenda" ||
+    page === "home" ||
     page === "ai" ||
     page === "timer" ||
     page === "timetable" ||
@@ -84,7 +85,7 @@ export function buildToolbarView(input: ToolbarInput): ToolbarView {
   if (!known) {
     /* 二级页（全部记录 / 历史统计）与演示占位页：只有标题（窄窗口详情屏带返回胶囊） */
     if (narrow && input.mobileSearchOpen) {
-      /* 这些页的清单屏自己过滤 query；搜索条由 Tab Bar 的搜索键展开。
+      /* 这些页的清单屏自己过滤 query；搜索条由顶栏左侧的搜索键展开。
          不先返回搜索条的话，搜索键会打开一个「点了没反应」的空搜索。 */
       return {
         lead: [],
@@ -97,7 +98,13 @@ export function buildToolbarView(input: ToolbarInput): ToolbarView {
       narrow && !listMode
         ? [{ id: "backToList", icon: "chevL", label: input.backLabel ?? input.navLabel, variant: "back" }]
         : [];
-    return { lead: back, title: input.navLabel, tools: [] };
+    /* 二级清单页（全部记录 / 历史统计）自己吃 query，顶栏左侧必须留一颗搜索键：
+       底栏那颗键已经换成「主页」，这两页否则在手机上就再也搜不到东西了。 */
+    const searchKey: ToolbarButtonView[] =
+      narrow && !listMode && (page === "fitness-all" || page === "fitness-stats")
+        ? [{ id: "toggleMobileSearch", icon: "search", ariaLabel: placeholder, title: placeholder }]
+        : [];
+    return { lead: [...back, ...searchKey], title: input.navLabel, tools: [] };
   }
 
   let lead: ToolbarButtonView[] = [];
@@ -145,6 +152,10 @@ export function buildToolbarView(input: ToolbarInput): ToolbarView {
       };
       search = { placeholder, value: input.searchQuery };
     }
+  } else if (page === "home") {
+    /* 主页（占位）：这一版只占导航位，工具栏只留标题。
+       没有搜索、没有动作——给它一份设置页的搜索条会让人以为这里有内容可查。 */
+    title = input.navLabel;
   } else if (page === "ai") {
     /* 顶部只有两个入口：左设置、右历史记录搜索。没有会话切换。 */
     title = "AI";
@@ -229,13 +240,22 @@ export function buildToolbarView(input: ToolbarInput): ToolbarView {
   }
 
   if (narrow) {
-    /* 手机端：搜索统一收进 Tab Bar 右侧的独立圆键；导航键只留返回 + 每视图 1–2 个动作 */
+    /* 手机端：搜索是日程页顶栏**左侧**的一颗键（最常用的入口放在拇指最容易按到的角）；
+       其余页面的搜索收在各页自己的清单/历史里。 */
     search = undefined;
     toolSegments = undefined;
     pills = undefined;
     if (listMode) tools = [];
     else if (page === "agenda") {
-      lead = [];
+      // 搜索在左，新建在右：两颗粒键分列标题两侧，中间留给日期。
+      lead = [
+        {
+          id: "toggleMobileSearch",
+          icon: "search",
+          ariaLabel: placeholder,
+          title: "搜索日程",
+        },
+      ];
       // 窄屏只画图标，所以必须给无障碍名：否则读屏与自动化都认不出这颗加号。
       tools = [
         {
@@ -248,6 +268,9 @@ export function buildToolbarView(input: ToolbarInput): ToolbarView {
       ];
     } else if (page === "ai") {
       tools = [{ id: "aiHistory", icon: "history", pressed: input.aiHistoryOpen, ariaLabel: "历史记录搜索" }];
+    } else if (page === "home") {
+      // 占位页：顶栏只剩标题，没有动作。
+      tools = [];
     } else if (page === "timetable") {
       lead = [];
       title = "课表";
@@ -300,7 +323,7 @@ export function buildToolbarView(input: ToolbarInput): ToolbarView {
   /* 详情屏返回胶囊：桌面不生成；AI 是会话根，也不需要返回。
      窄屏日程同理：它的根屏就是视角页，清单屏只在搜索时出现，没有可返回的父屏。 */
   const back: ToolbarButtonView[] =
-    listMode || !narrow || page === "ai" || page === "agenda" || page === "timetable"
+    listMode || !narrow || page === "ai" || page === "agenda" || page === "home" || page === "timetable"
       ? []
       : [
           {

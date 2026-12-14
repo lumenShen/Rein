@@ -130,9 +130,15 @@ export interface ListView {
 export interface TabBarView {
   readonly items: readonly ShellNavItem[];
   readonly activeId: string;
-  /** 手机端独立搜索圆键的按下态；AI 页由壳隐藏该键 */
-  readonly searchKeyPressed?: boolean;
-  readonly searchKeyLabel: string;
+  /**
+   * 手机端右侧常驻圆键（主页占位）。
+   *
+   * 以前这个位置是「按页面显隐」的搜索键：切到 AI / 运动 / 课表它就消失，
+   * 主胶囊于是变宽，底栏每切一次页面就往两边抖一下。现在它常驻，
+   * 底栏的几何与页面无关；搜索挪到了日程页顶栏左侧。
+   */
+  readonly homeLabel: string;
+  readonly homeActive?: boolean;
 }
 
 export interface MorePanelView {

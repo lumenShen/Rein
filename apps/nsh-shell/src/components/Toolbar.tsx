@@ -326,6 +326,7 @@ export function Toolbar(props: ToolbarProps) {
 
   return (
     <View
+      testID="shell-toolbar"
       class="flex-row items-center"
       style={
         narrow()
@@ -338,8 +339,9 @@ export function Toolbar(props: ToolbarProps) {
               top: 0,
               zIndex: 5,
               gap: 10,
-              paddingLeft: 16,
-              paddingRight: 16,
+              // 对齐线：悬浮导航键行与页面卡片 / Tab Bar 同一条竖线。
+              paddingLeft: METRICS.gutterNarrow,
+              paddingRight: METRICS.gutterNarrow,
               paddingTop: 8,
               pointerEvents: "none",
             }

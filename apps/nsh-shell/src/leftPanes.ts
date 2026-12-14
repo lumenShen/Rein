@@ -28,6 +28,8 @@ export type ShellLeftPaneKind =
  * 带参数的形式走前缀规则，不在这里逐条列。
  */
 export const LEFT_PANE_REGISTRY: Readonly<Record<string, ShellLeftPaneKind>> = {
+  // 主页（占位）：还没有自己的内容，先不占左二栏——占一列空白比不占更像故障。
+  home: "none",
   // 日程：浏览列常驻左二栏（日期轴 + 当天条目）。窄屏那条路走内容区的 `fill`，
   // 由 App 直接判 `agendaView === "browse"`，不经过这里。
   agenda: "browse",

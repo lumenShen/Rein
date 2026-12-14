@@ -43,8 +43,9 @@ export function AiDock(props: AiDockProps) {
                 bottom: keyboardLift() > 0 ? keyboardLift() : METRICS.tabBarH + homeBarSlot(),
                 zIndex: 6,
                 gap: 6,
-                paddingLeft: 12,
-                paddingRight: 12,
+                // 对齐线：输入框与 Tab Bar、页面卡片同一条竖线起步。
+                paddingLeft: METRICS.gutterNarrow,
+                paddingRight: METRICS.gutterNarrow,
                 pointerEvents: "none",
               }
             : {
@@ -55,8 +56,8 @@ export function AiDock(props: AiDockProps) {
                 bottom: Math.max(keyboardLift(), homeBarSlot()),
                 zIndex: 6,
                 gap: 8,
-                paddingLeft: 20,
-                paddingRight: 20,
+                paddingLeft: METRICS.gutter,
+                paddingRight: METRICS.gutter,
                 paddingTop: 26,
                 paddingBottom: 16,
                 pointerEvents: "none",

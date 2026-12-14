@@ -23,6 +23,7 @@ import { RoutesView } from "./src/routes";
 import { PeriodSwitch } from "./src/pages/agenda/PeriodSwitch";
 import { FITNESS_STATS_SCALES } from "./src/pages/FitnessStats";
 import { DemoPlaceholderPage } from "./src/pages/DemoPlaceholder";
+import { HomePlaceholder } from "./src/pages/HomePlaceholder";
 import { PluginSurfacePage } from "./src/pages/PluginSurfacePage";
 import type { PluginNotice } from "./src/pages/PluginsPage";
 import {
@@ -1332,6 +1333,8 @@ const TARGET_BY_NAME = new Map<string, string>();
           // 选一个预设又回到计时页。
           (narrow() &&
             (page === "agenda" ||
+              // 主页是占位页：没有清单可看，窄屏直接落到内容页。
+              page === "home" ||
               page === "fitness" ||
               page === "fitness-stats" ||
               page === "nutrition" ||
@@ -5244,6 +5247,24 @@ const TARGET_BY_NAME = new Map<string, string>();
     }
   };
 
+  /**
+   * 手机端搜索开关。
+   *
+   * 入口有两个：日程页顶栏左侧那颗搜索键，以及壳的动作接口（`onToggleMobileSearch`
+   * 仍留给还没搬完的调用方）。两处必须是同一份逻辑，否则一颗键进清单屏、
+   * 另一颗只翻 `mobileSearchOpen`，会出现「搜索条打开了但列表还是视角页」的死控件。
+   */
+  const toggleMobileSearch = () =>
+    update((s) => {
+      const next = !s.mobileSearchOpen;
+      // 窄屏日程 / 统计：搜索只对清单屏生效（视角页的周期投影不吃 query），所以开搜索要落到
+      // 清单屏、关搜索回到视角页——否则搜索条是个点了没反应的死控件。
+      if (narrow() && (s.page === "agenda" || s.page === "fitness-stats")) {
+        return { ...s, mobileSearchOpen: next, pane: next ? "list" : "content", moreOpen: false };
+      }
+      return { ...s, mobileSearchOpen: next, moreOpen: false };
+    });
+
   const actions: ShellActions = {
     onNavigate: navigate,
     onOpenAccount: () => {
@@ -5295,6 +5316,8 @@ const TARGET_BY_NAME = new Map<string, string>();
           // 窄屏日程 / 统计的清单屏只因搜索而存在：关掉搜索就回到视角页。
           pane: narrow() && (s.page === "agenda" || s.page === "fitness-stats") ? "content" : s.pane,
         }));
+      } else if (id === "toggleMobileSearch") {
+        toggleMobileSearch();
       } else if (id === "backToList") {
         backToList();
       } else if (id === "installPlugin") {
@@ -5384,16 +5407,7 @@ const TARGET_BY_NAME = new Map<string, string>();
       }
     },
     onToggleMore: () => update((s) => ({ ...s, moreOpen: !s.moreOpen })),
-    onToggleMobileSearch: () =>
-      update((s) => {
-        const next = !s.mobileSearchOpen;
-        // 窄屏日程 / 统计：搜索只对清单屏生效（视角页的周期投影不吃 query），所以开搜索要落到
-        // 清单屏、关搜索回到视角页——否则搜索条是个点了没反应的死控件。
-        if (narrow() && (s.page === "agenda" || s.page === "fitness-stats")) {
-          return { ...s, mobileSearchOpen: next, pane: next ? "list" : "content", moreOpen: false };
-        }
-        return { ...s, mobileSearchOpen: next };
-      }),
+    onToggleMobileSearch: toggleMobileSearch,
     onComposerChange: (value) => update((s) => ({ ...s, composer: value })),
     onComposerSubmit: send,
     onComposerFocus: () =>
@@ -6195,6 +6209,7 @@ const TARGET_BY_NAME = new Map<string, string>();
   const children = () => {
     const page = state().page;
     const props = pageProps();
+    if (page === "home") return <HomePlaceholder narrow={narrow()} />;
     if (
       page === "agenda" ||
       page === "fitness" ||

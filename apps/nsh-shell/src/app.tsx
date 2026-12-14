@@ -236,8 +236,8 @@ export function AppShell(props: AppShellProps) {
         <View
           style={{
             marginTop: 10,
-            marginLeft: narrow() ? 16 : 20,
-            marginRight: narrow() ? 16 : 20,
+            marginLeft: narrow() ? METRICS.gutterNarrow : METRICS.gutter,
+            marginRight: narrow() ? METRICS.gutterNarrow : METRICS.gutter,
             paddingLeft: 12,
             paddingRight: 12,
             paddingTop: 8,
@@ -256,8 +256,8 @@ export function AppShell(props: AppShellProps) {
           onPress={props.onDismissNotice}
           style={{
             marginTop: 10,
-            marginLeft: narrow() ? 16 : 20,
-            marginRight: narrow() ? 16 : 20,
+            marginLeft: narrow() ? METRICS.gutterNarrow : METRICS.gutter,
+            marginRight: narrow() ? METRICS.gutterNarrow : METRICS.gutter,
             paddingLeft: 12,
             paddingRight: 12,
             paddingTop: 8,
@@ -283,16 +283,16 @@ export function AppShell(props: AppShellProps) {
               ? {
                   width: contentWidth(),
                   boxSizing: "border-box",
-                  paddingLeft: 16,
-                  paddingRight: 16,
+                  paddingLeft: METRICS.gutterNarrow,
+                  paddingRight: METRICS.gutterNarrow,
                   paddingTop: METRICS.narrowHeadH,
                   paddingBottom: contentBottomInset(),
                 }
                 : {
                     width: contentWidth(),
                     boxSizing: "border-box",
-                    paddingLeft: 20,
-                    paddingRight: 20,
+                    paddingLeft: METRICS.gutter,
+                    paddingRight: METRICS.gutter,
                     paddingTop: 16,
                     paddingBottom: 20,
                   }
@@ -476,12 +476,10 @@ export function AppShell(props: AppShellProps) {
         <TabBar
           view={props.tabbar}
           moreOpen={props.moreOpen}
-          // 健身主页的左栏只有热力图与两个二级入口，搜索无处可查；
-          // 二级页（全部记录 / 历史统计）与其余页面的清单都吃 query。
-          showSearchKey={props.page !== "ai" && props.page !== "fitness" && props.page !== "timetable"}
+          // 底栏几何恒定：主胶囊 + 常驻「主页」圆键。以前那颗搜索键按页面显隐，
+          // 于是每切一次页面主胶囊就变宽、底栏跟着抖——搜索因此搬到日程页顶栏左侧。
           onNavigate={props.actions.onNavigate}
           onToggleMore={props.actions.onToggleMore}
-          onToggleSearch={props.actions.onToggleMobileSearch}
         />
       ) : null}
       {narrow() ? (
@@ -490,9 +488,7 @@ export function AppShell(props: AppShellProps) {
           activeId={props.navPage ?? props.page}
           open={props.moreOpen}
           dockHeight={dockHeight()}
-          rightInset={
-            METRICS.tabMarginX + (props.page === "ai" ? 0 : METRICS.tabGap + METRICS.tabKey) + 6
-          }
+          rightInset={METRICS.tabMarginX + METRICS.tabGap + METRICS.tabKey + 6}
           onNavigate={props.actions.onNavigate}
           onClose={props.actions.onToggleMore}
         />

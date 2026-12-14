@@ -70,8 +70,10 @@ function BrowseRow(props: {
         gap: 8,
         paddingTop: props.narrow ? 7 : 5,
         paddingBottom: props.narrow ? 7 : 5,
-        paddingLeft: 4,
-        paddingRight: 4,
+        // 行首不再内缩：一天卡片里的日期头、时间、标题都从卡片自己的内边线（10）起排，
+        // 否则同一张卡里「12月14日」与下面的时间会差 4px。
+        paddingLeft: 0,
+        paddingRight: 0,
         borderRadius: 8,
         minWidth: 0,
       }}

@@ -107,7 +107,8 @@ test("窄屏日程：搜索键进清单屏，关掉搜索回到视角页", async
     ]),
   });
 
-  await app.press("label:搜索");
+  // 搜索键已经搬到日程页顶栏**左侧**（底栏那颗键换成「主页」），不再藏在底栏。
+  await app.press("label:搜索日程");
   await app.wait(200);
   // 清单屏：没有翻页器，但有搜索框。
   expect(app.shows("id:agenda-pager")).toBe(false);

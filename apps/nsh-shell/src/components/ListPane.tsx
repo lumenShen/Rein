@@ -40,6 +40,13 @@ function badgeTone(row: ListRowView, label: string, fallback: string): string {
 function ListRow(props: {
   readonly row: () => ListRowView;
   readonly narrow: boolean;
+  /**
+   * 整份清单里至少有一行带行首标记：那么**每一行**都要空出那个定宽盒子。
+   *
+   * 只给「本来就有标记」的行留盒子是不够的：同一份清单里有的标题在 46、有的在 14，
+   * 左右参差比整体缩进更难看。按清单统一决定，行与行才落在同一条竖线上。
+   */
+  readonly reserveLeading: boolean;
   readonly onPress: (row: ListRowView) => void;
 }) {
   const c = () => palette();
@@ -50,6 +57,9 @@ function ListRow(props: {
 
   const fg = () => (selected() && !narrow() ? c().accentContrast : c().label1);
   const muted = () => (selected() && !narrow() ? c().onAccentMuted : c().label2);
+
+  /** 行首有没有标记：图标 / 连通点 / 来源色点任一即可。 */
+  const hasLeading = () => (row().icon || row().dotOn !== undefined || row().swatchSource ? true : null);
 
   const meta = () =>
     row().meta ? (
@@ -96,38 +106,51 @@ function ListRow(props: {
       }
       hoverStyle={{ backgroundColor: selected() ? (narrow() ? c().iosSel : c().accent) : narrow() ? c().iosSel : c().fill3 }}
     >
-      {row().icon ? (
-        <View style={{ marginTop: narrow() ? 0 : 2 }}>
-          <Icon
-            name={row().icon!}
-            size={narrow() ? 20 : 16}
-            color={selected() && !narrow() ? "#ffffff" : c().accent}
-          />
+      {hasLeading() !== null || (narrow() && props.reserveLeading) ? (
+        /* 行首标记（图标 / 连通点 / 来源色点）装进一个**定宽**的盒子：
+           以前它们各自的宽度就是自己的宽度（20 / 8 / 8），于是「有图标」的行和
+           「只有色点」的行标题差出 12px，长列表扫下去像两列参差的文字。
+           定宽之后每一行的标题、副标题都从同一条竖线起排。 */
+        <View
+          /* 左对齐而不是居中：图标 / 色点各自的左边缘也落在卡片内边线的同一条竖线上，
+             只有「标记 → 标题」这段距离是常数，整份清单才是两列整齐的网格。 */
+          class={narrow() ? "flex-row items-center justify-start" : "flex-row items-start"}
+          style={
+            narrow()
+              ? { width: METRICS.cardIconBox, flexShrink: 0, gap: 4 }
+              : { gap: 6, marginTop: 2 }
+          }
+        >
+          {row().icon ? (
+            <Icon
+              name={row().icon!}
+              size={narrow() ? 20 : 16}
+              color={selected() && !narrow() ? "#ffffff" : c().accent}
+            />
+          ) : null}
+          {row().dotOn === undefined ? null : (
+            <View
+              style={{
+                width: narrow() ? 8 : 7,
+                height: narrow() ? 8 : 7,
+                borderRadius: 4,
+                backgroundColor:
+                  selected() && !narrow() ? "#ffffff" : row().dotOn ? c().success : c().label3,
+              }}
+            />
+          )}
+          {row().swatchSource ? (
+            <View
+              style={{
+                width: narrow() ? 8 : 6,
+                height: narrow() ? 8 : 6,
+                borderRadius: 4,
+                backgroundColor:
+                  selected() && !narrow() ? "#ffffff" : sourceColor(row().swatchSource!, c()),
+              }}
+            />
+          ) : null}
         </View>
-      ) : null}
-      {row().dotOn === undefined ? null : (
-        <View
-          style={{
-            width: narrow() ? 8 : 7,
-            height: narrow() ? 8 : 7,
-            borderRadius: 4,
-            marginTop: narrow() ? 0 : 6,
-            backgroundColor:
-              selected() && !narrow() ? "#ffffff" : row().dotOn ? c().success : c().label3,
-          }}
-        />
-      )}
-      {row().swatchSource ? (
-        <View
-          style={{
-            width: narrow() ? 8 : 6,
-            height: narrow() ? 8 : 6,
-            borderRadius: 4,
-            marginTop: narrow() ? 0 : 6,
-            backgroundColor:
-              selected() && !narrow() ? "#ffffff" : sourceColor(row().swatchSource!, c()),
-          }}
-        />
       ) : null}
       {row().metaLast ? null : meta()}
 
@@ -189,6 +212,13 @@ export function ListPane(props: ListPaneProps) {
   const c = () => palette();
   const narrow = () => props.narrow;
   const hasRows = () => props.view.sections.some((section) => section.rows.length > 0);
+  /** 清单里有没有行首标记：有就每行都留出同一个定宽盒子（见 `ListRow.reserveLeading`）。 */
+  const reserveLeading = () =>
+    props.view.sections.some((section) =>
+      section.rows.some(
+        (row) => row.icon !== undefined || row.dotOn !== undefined || row.swatchSource !== undefined,
+      ),
+    );
 
   return (
     <View
@@ -298,7 +328,14 @@ export function ListPane(props: ListPaneProps) {
                     </Text>
                   ) : null}
                   <Each of={section().rows}>
-                    {(row) => <ListRow row={row} narrow={narrow()} onPress={props.onRow} />}
+                    {(row) => (
+                      <ListRow
+                        row={row}
+                        narrow={narrow()}
+                        reserveLeading={reserveLeading()}
+                        onPress={props.onRow}
+                      />
+                    )}
                   </Each>
                 </View>
               )}

@@ -232,6 +232,16 @@ export function palette(): Palette {
 /** 窗口窄于该宽度切到手机悬浮式布局（原型的 @container shell 断点）。 */
 export const NARROW_BREAK = 820;
 
+/**
+ * 对齐线：贴窗口左右边的一次性外边距。
+ *
+ * 以前这些值散在各处（Tab Bar 12、页面内容 16、常驻输入区 12、桌面内容 20），
+ * 于是卡片左边缘、按钮左边缘和导航左边缘互相差 2–4px——单个看都居中，
+ * 摆在一起就是「整块 UI 歪了」。这里收成两个值，谁贴边谁用它。
+ */
+const GUTTER_NARROW = 16;
+const GUTTER_WIDE = 20;
+
 export const METRICS = {
   railW: 216,
   railCollapsedW: 64,
@@ -256,6 +266,20 @@ export const METRICS = {
   segBtnH: 24,
   segBtnRadius: 6,
   statusBarH: 44,
+  /**
+   * 对齐线（窄屏）：页面内容、悬浮工具栏、Tab Bar、常驻输入区、底部悬浮行共用。
+   * 底部导航的左右边必须落在卡片竖线上，否则底栏看起来像浮在别处。
+   */
+  gutterNarrow: GUTTER_NARROW,
+  /** 对齐线（桌面三栏的内容列）。 */
+  gutter: GUTTER_WIDE,
+  /**
+   * 卡片内边距：卡片里的图标与文字都从这条线起排。
+   * 图标框宽 = cardIconBox，右邻文本因此落在同一条竖线上。
+   */
+  cardPadNarrow: 16,
+  cardPad: 16,
+  cardIconBox: 20,
   navKey: 48,
   navKeyRadius: 24,
   /**
@@ -274,7 +298,8 @@ export const METRICS = {
   tabFont: 10,
   tabKey: 62,
   tabGap: 8,
-  tabMarginX: 12,
+  /** Tab Bar 的左右边距：就是对齐线，和卡片左边缘同一条竖线。 */
+  tabMarginX: GUTTER_NARROW,
   /** Tab Bar 占用的总高度：上内边距 8 + 主胶囊 62 + 下内边距 10 */
   tabBarH: 80,
   rowMinHNarrow: 52,
