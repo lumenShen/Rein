@@ -17,6 +17,7 @@ import {
   safePluginIcon,
   type ManagedPlugin,
 } from "../lib/plugins";
+import { glass } from "../lib/glassRuntime";
 import { METRICS, palette } from "../theme";
 
 export type PluginStateKey = "installed" | "enabled" | "entitled" | "supported";
@@ -59,7 +60,6 @@ export interface PluginsPageProps {
   readonly narrow?: boolean;
 }
 
-const GLASS_BLUR = "saturate(180%) blur(24px)";
 const MONO_FONT = '"SF Mono", ui-monospace, "Cascadia Mono", "Noto Sans Mono", monospace';
 
 function cardStyle(narrow: boolean): ViewStyle {
@@ -68,9 +68,9 @@ function cardStyle(narrow: boolean): ViewStyle {
     ? {
         padding: 14,
         borderRadius: 16,
-        backgroundColor: c.glassBg,
+        ...glass("panel"),
         boxShadow: c.hairlineShadow,
-        backdropFilter: GLASS_BLUR,
+
       }
     : {
         padding: 14,

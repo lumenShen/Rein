@@ -5,7 +5,10 @@
 // - 定义本地持久化文档形状 `TimetableDocument`；
 // - 任何具体教务厂商（树维 EAMS5 / 正方 / 强智等）的原始字段都不泄漏到 UI 或日程投影层。
 
-export type AcademicLoginStrategy = "supwisdom-portal-rsa" | "custom-password";
+export type AcademicLoginStrategy =
+  | "supwisdom-portal-rsa"
+  | "zfsoft-login-rsa"
+  | "custom-password";
 
 export interface SchoolSystemInfo {
   /** 稳定键，落库在 `account.systemKind`。 */
@@ -61,6 +64,13 @@ export interface TimetableAccount extends AcademicStudentProfile {
   readonly lastSyncedAt?: number;
 }
 
+export interface TimetablePeriodSlot {
+  readonly unit: number;
+  readonly startTime: string;
+  readonly endTime: string;
+  readonly bandLabel?: "上午" | "下午" | "晚上";
+}
+
 export interface TimetableSemester {
   /** 内部稳定标识，如 `guet:321` 或 `manual:2026-fall`。 */
   readonly id: string;
@@ -77,6 +87,8 @@ export interface TimetableSemester {
   readonly totalWeeks: number;
   readonly weekStartOnSunday: boolean;
   readonly isCurrent: boolean;
+  /** 该校该学期的官方逐节作息表（例如正方 13 节作息表）。 */
+  readonly periodSlots?: readonly TimetablePeriodSlot[];
 }
 
 export type IsoWeekday = 1 | 2 | 3 | 4 | 5 | 6 | 7;

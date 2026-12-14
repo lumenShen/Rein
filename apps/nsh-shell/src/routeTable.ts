@@ -11,6 +11,7 @@ export type ShellRouteName =
   | "ai-settings"
   | "timer"
   | "timer-preset"
+  | "timetable"
   | "plugins"
   | "plugin"
   | "plugin-view"
@@ -34,6 +35,7 @@ const ROOT_PATHS: Readonly<Record<string, string>> = {
   ai: "/ai",
   "ai-settings": "/ai/settings",
   timer: "/timer",
+  timetable: "/timetable",
   plugins: "/plugins",
   settings: "/settings",
   "demo-timetable": "/demo-timetable",
@@ -86,6 +88,9 @@ export function parseRoute(input: string): ShellRouteLocation {
   if (path === "/ai/settings") return route("ai-settings", path);
   if (path === "/ai") return route("ai", path);
   if (path === "/timer") return route("timer", path);
+  if (path === "/timetable") return route("timetable", path);
+  if (path === "/timetable/exams") return route("timetable", path, { tab: "exams" });
+  if (path === "/timetable/courses") return route("timetable", path, { tab: "courses" });
   if (path === "/plugins") return route("plugins", path);
   if (path === "/settings") return route("settings", path);
   if (path === "/demo-timetable" || path === "/demo-nutrition") {
@@ -103,6 +108,10 @@ export function parseRoute(input: string): ShellRouteLocation {
       const value = decodeSegment(segments[2]);
       if (value) return route(name, path, { [key]: value });
     }
+  }
+  if (segments.length === 3 && segments[0] === "timetable" && segments[1] === "course") {
+    const courseId = decodeSegment(segments[2]);
+    if (courseId) return route("timetable", path, { courseId });
   }
   if (segments.length === 2 && segments[0] === "plugins") {
     const pluginId = decodeSegment(segments[1]);
@@ -151,6 +160,8 @@ export function pageForRoute(location: ShellRouteLocation): string {
     case "timer":
     case "timer-preset":
       return "timer";
+    case "timetable":
+      return "timetable";
     case "plugins":
     case "plugin":
       return "plugins";

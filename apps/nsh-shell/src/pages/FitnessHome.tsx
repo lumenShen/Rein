@@ -15,6 +15,7 @@
 
 import { Text, View } from "nsh";
 import type { ViewStyle } from "nsh";
+import { glass } from "../lib/glassRuntime";
 import { METRICS, palette, sourceColor } from "../theme";
 import { BodyHeatmap } from "../components/BodyHeatmap";
 import { measureOrigin } from "./session/origin";
@@ -84,17 +85,14 @@ export interface FitnessHomeProps {
   readonly onStats?: () => void;
 }
 
-const GLASS_BLUR = "saturate(180%) blur(24px)";
-
 function card(narrow: boolean): ViewStyle {
   const c = palette();
   return narrow
     ? {
         padding: 16,
         borderRadius: 18,
-        backgroundColor: c.glassBg,
+        ...glass("panel"),
         boxShadow: c.hairlineShadow,
-        backdropFilter: GLASS_BLUR,
       }
     : {
         padding: 16,

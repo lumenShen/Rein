@@ -160,11 +160,20 @@ export function demoSync(
     : { state: "offline", label: "未连接宿主" };
 }
 
+export interface TimetableToolbarSummary {
+  readonly title: string;
+  readonly tab: "week" | "exams" | "courses";
+  readonly examCount: number;
+  readonly connected: boolean;
+  readonly syncing: boolean;
+}
+
 export function demoToolbarInput(
   state: DemoState,
   narrow: boolean,
   agendaCompact = false,
   managedPlugins?: readonly ManagedPlugin[],
+  timetable?: TimetableToolbarSummary,
 ): ToolbarInput {
   const managed = managedPlugins?.find((item) => item.id === state.selPlugin);
   const plugin = managed ?? state.plugins.find((item) => item.id === state.selPlugin);
@@ -193,6 +202,11 @@ export function demoToolbarInput(
     pluginTitleLabel: plugin ? `${plugin.name} · v${plugin.version}` : "插件",
     pluginFilter: state.pluginFilter,
     settingTitleLabel: setting ? setting.label : "设置",
+    timetableTitle: timetable?.title,
+    timetableTab: timetable?.tab,
+    timetableExamCount: timetable?.examCount,
+    timetableConnected: timetable?.connected,
+    timetableSyncing: timetable?.syncing,
   };
 }
 

@@ -187,14 +187,6 @@ function detailForLibraryId(id: string): DetailContent {
   return detailFromLibrary(libraryEntry(id), "");
 }
 
-function chunk<T>(items: readonly T[], size: number): T[][] {
-  const rows: T[][] = [];
-  for (let index = 0; index < items.length; index += size) {
-    rows.push(items.slice(index, index + size));
-  }
-  return rows;
-}
-
 function libraryCard(
   entry: LibraryExercise,
   chosen: boolean,
@@ -240,7 +232,9 @@ export function buildLibraryProps(lib: SessionLibraryInput): ExerciseLibraryView
   const sections: LibrarySectionView[] = groupByEquipment(items).map((section) => ({
     id: section.id,
     title: section.title,
-    rows: chunk(cards(section.items), 2),
+    // 一行放几张由视图按可用宽度算（卡片有 max-width，宽窗口自动 3/4/5 张）：
+    // 数据层只管「这个器械下有哪些卡」，不替界面决定分栏。
+    items: cards(section.items),
   }));
   const countLabel = searching
     ? `搜索「${lib.query.trim()}」· ${items.length} 个动作`

@@ -4,7 +4,8 @@
 import { Scroll, Text, View } from "nsh";
 import { titleBar } from "nsh/desktop";
 import { Icon } from "./Icon";
-import { METRICS, glassBlur, palette } from "../theme";
+import { glassBackdrop } from "../lib/glassRuntime";
+import { METRICS, palette } from "../theme";
 import type { RailAccountView, RailGroupView } from "../view";
 
 export interface RailProps {
@@ -29,7 +30,8 @@ export function Rail(props: RailProps) {
         backgroundColor: c().sidebarBg,
         borderRightWidth: 1,
         borderRightColor: c().separator,
-        backdropFilter: glassBlur(20),
+        // 左一栏的底色是布局的一部分（三栏关系），只让滤镜跟着档位走。
+        backdropFilter: glassBackdrop(20),
       }}
     >
       <View

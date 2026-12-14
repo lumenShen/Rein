@@ -1493,7 +1493,7 @@ fn builtin_specs() -> Vec<BuiltinPluginSpec> {
             )
             .expect("内置 rein.timetable 清单应合法"),
             name: "课表",
-            description: "学期课表导入、单双周课程投影与教室/教师详情插槽。默认隐藏导航入口，可按需开启挂载。",
+            description: "高校教务适配同步（内置桂林电子科技大学、广西科技大学）、周课表、考试倒计时与课程/考试自动日程投影。",
             icon: "grid",
             default_enabled: true,
             default_entitled: true,
@@ -1501,9 +1501,9 @@ fn builtin_specs() -> Vec<BuiltinPluginSpec> {
                 PluginConfigFieldView {
                     key: "show_in_nav".to_owned(),
                     label: "在导航栏显示「课表」入口".to_owned(),
-                    description: "开启后将立即在侧栏与移动端底栏挂载独立的课表页面".to_owned(),
+                    description: "控制侧栏与移动端底栏是否挂载独立的课表页面".to_owned(),
                     kind: "boolean".to_owned(),
-                    default_value: json!(false),
+                    default_value: json!(true),
                     options: Vec::new(),
                     min: None,
                     max: None,
@@ -1511,8 +1511,8 @@ fn builtin_specs() -> Vec<BuiltinPluginSpec> {
                 },
                 PluginConfigFieldView {
                     key: "show_in_agenda".to_owned(),
-                    label: "在日程时间轴显示课程".to_owned(),
-                    description: "控制课表课程是否投影到日程页日/周/月视图".to_owned(),
+                    label: "在日程时间轴显示课程与考试".to_owned(),
+                    description: "控制课表课程与考试是否投影到日程页日/周/月视图".to_owned(),
                     kind: "boolean".to_owned(),
                     default_value: json!(true),
                     options: Vec::new(),

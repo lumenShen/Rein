@@ -87,6 +87,7 @@ const CORE_PLUGIN_TO_PAGE: Readonly<Record<string, string>> = {
   "rein.nutrition": "nutrition",
   "rein.focus": "timer",
   "rein.ai-chat": "ai",
+  "rein.timetable": "timetable",
 };
 
 const CORE_PAGE_TO_PLUGIN: Readonly<Record<string, string>> = {
@@ -97,6 +98,7 @@ const CORE_PAGE_TO_PLUGIN: Readonly<Record<string, string>> = {
   timer: "rein.focus",
   ai: "rein.ai-chat",
   "ai-settings": "rein.ai-chat",
+  timetable: "rein.timetable",
 };
 
 const KNOWN_ICONS: ReadonlySet<string> = new Set([
@@ -230,6 +232,7 @@ export function pageIdForPluginRoute(
   if (route === "/nutrition") return "nutrition";
   if (route === "/timer") return "timer";
   if (route === "/ai") return "ai";
+  if (route === "/timetable" || route.startsWith("/timetable/")) return "timetable";
   const matched = plugins.find((p) => p.routes.includes(route));
   return matched ? pluginNavPageId(matched) : null;
 }
@@ -801,7 +804,7 @@ export function defaultManagedPlugins(): readonly ManagedPlugin[] {
     {
       id: "rein.timetable",
       name: "课表",
-      description: "学期课表导入、单双周课程投影与教室/教师详情插槽。默认隐藏导航入口，可按需开启挂载。",
+      description: "高校教务适配同步（内置桂林电子科技大学、广西科技大学）、周课表、考试倒计时与课程/考试自动日程投影。",
       icon: "grid",
       version: "2.0.0",
       builtin: true,
@@ -826,8 +829,8 @@ export function defaultManagedPlugins(): readonly ManagedPlugin[] {
           label: "导航入口槽位",
           target: "侧栏 / Tab Bar · /timetable",
           description: "在桌面端侧栏与移动端底部胶囊栏注册主视图入口",
-          mounted: false,
-          status_reason: "已在插件配置中关闭导航入口显示",
+          mounted: true,
+          status_reason: "已挂载到侧栏与底部导航（/timetable）",
           config_key: "show_in_nav",
           route: "/timetable",
         },
@@ -866,11 +869,11 @@ export function defaultManagedPlugins(): readonly ManagedPlugin[] {
         },
       ],
       config_schema: [
-        { key: "show_in_nav", label: "在导航栏显示「课表」入口", description: "开启后将立即在侧栏与移动端底栏挂载独立的课表页面", kind: "boolean", default_value: false },
-        { key: "show_in_agenda", label: "在日程时间轴显示课程", description: "控制课表课程是否投影到日程页日/周/月视图", kind: "boolean", default_value: true },
+        { key: "show_in_nav", label: "在导航栏显示「课表」入口", description: "控制侧栏与移动端底栏是否挂载独立的课表页面", kind: "boolean", default_value: true },
+        { key: "show_in_agenda", label: "在日程时间轴显示课程与考试", description: "控制课表课程与考试是否投影到日程页日/周/月视图", kind: "boolean", default_value: true },
         { key: "week_mode", label: "单双周显示策略", description: "控制课表视图与投影中的单双周课程筛选方式", kind: "select", default_value: "all", options: [{ value: "all", label: "全部周次" }, { value: "odd", label: "仅单周" }, { value: "even", label: "仅双周" }] },
       ],
-      config: { show_in_nav: false, show_in_agenda: true, week_mode: "all" },
+      config: { show_in_nav: true, show_in_agenda: true, week_mode: "all" },
       host_apis: [],
     },
   ];

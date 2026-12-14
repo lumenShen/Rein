@@ -29,8 +29,9 @@ test("插件开关与配置实时控制导航入口、AiDock 与日程投影", (
   const initial = defaultManagedPlugins();
   assert.equal(initial.length, 5);
   assert.equal(isCoreNavItemVisible("fitness", initial), true);
+  assert.equal(isCoreNavItemVisible("timetable", initial), true);
   assert.equal(isAiDockVisible(initial), true);
-  // 课表默认关闭 show_in_nav，不占导航槽位
+  // 课表已升级为一级核心工作区入口，不占用动态扩展槽位
   assert.equal(extraPluginNavItems(initial).length, 0);
 
   // 停用运动插件：导航入口消失，且日程中 rein.fitness 条目被过滤
@@ -54,14 +55,13 @@ test("插件开关与配置实时控制导航入口、AiDock 与日程投影", (
   });
   assert.equal(isAiDockVisible(hideDock), false);
 
-  // 开启课表导航入口：extraPluginNavItems 立即挂载「课表」
-  const showTimetable = applyLocalPluginPatch(initial, "rein.timetable", {
-    config: { show_in_nav: true },
+  // 关闭课表导航入口：核心导航项隐藏；路由解析仍稳定指向一级页 timetable
+  const hideTimetable = applyLocalPluginPatch(initial, "rein.timetable", {
+    config: { show_in_nav: false },
   });
-  const extras = extraPluginNavItems(showTimetable);
-  assert.equal(extras.length, 1);
-  assert.equal(extras[0].id, "plugin:rein.timetable");
-  assert.equal(pageIdForPluginRoute("/timetable", showTimetable), "plugin:rein.timetable");
+  assert.equal(isCoreNavItemVisible("timetable", hideTimetable), false);
+  assert.equal(pageIdForPluginRoute("/timetable", initial), "timetable");
+  assert.equal(pageIdForPluginRoute("/timetable/exams", initial), "timetable");
 });
 
 test("安装自定义扩展插件后自动挂载导航与路由往返", () => {

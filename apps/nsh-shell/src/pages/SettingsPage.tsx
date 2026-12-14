@@ -23,7 +23,8 @@ import {
   type ServerProfile,
   type ServerProfileDraft,
 } from "../host/serverProfiles";
-import { METRICS, glassBlur, palette } from "../theme";
+import { glass } from "../lib/glassRuntime";
+import { METRICS, palette } from "../theme";
 
 export interface SettingsDeviceView {
   readonly id: string;
@@ -197,9 +198,8 @@ function cardStyle(narrow: boolean): ViewStyle {
     ? {
         padding: 14,
         borderRadius: 16,
-        backgroundColor: c.glassBg,
+        ...glass("panel"),
         boxShadow: c.hairlineShadow,
-        backdropFilter: glassBlur(24),
       }
     : {
         padding: 14,
@@ -1777,9 +1777,7 @@ function ChoiceCard(props: {
                   padding: 4,
                   borderRadius: METRICS.navKeyRadius,
                   gap: 2,
-                  backgroundColor: c().glassBg,
-                  boxShadow: c().glassShadow,
-                  backdropFilter: glassBlur(24),
+                  ...glass("bar"),
                 }
               : {
                   padding: METRICS.segPad,

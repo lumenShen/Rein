@@ -5,7 +5,8 @@ import { Scroll, Text, View } from "nsh";
 import { Icon } from "./Icon";
 import { splitTabs, overflowCurrent } from "../nav";
 import type { ShellNavItem } from "../nav";
-import { METRICS, glassBlur, palette } from "../theme";
+import { glass } from "../lib/glassRuntime";
+import { METRICS, palette } from "../theme";
 import { homeBarSlot } from "../lib/systemBars";
 import type { TabBarView } from "../view";
 
@@ -30,8 +31,6 @@ export interface MorePanelProps {
   readonly onNavigate: (id: string) => void;
   readonly onClose: () => void;
 }
-
-const GLASS_BLUR = glassBlur(24);
 
 function TabKey(props: {
   readonly item: () => ShellNavItem;
@@ -107,9 +106,7 @@ export function TabBar(props: TabBarProps) {
           paddingTop: 4,
           paddingBottom: 4,
           borderRadius: METRICS.tabMainRadius,
-          backgroundColor: c().glassBg,
-          boxShadow: c().glassShadow,
-          backdropFilter: GLASS_BLUR,
+          ...glass("bar"),
           pointerEvents: "auto",
         }}
       >
@@ -150,9 +147,7 @@ export function TabBar(props: TabBarProps) {
             width: METRICS.tabKey,
             height: METRICS.tabKey,
             borderRadius: METRICS.tabKey / 2,
-            backgroundColor: props.view.searchKeyPressed ? c().iosSel : c().glassBg,
-            boxShadow: c().glassKeyShadow,
-            backdropFilter: GLASS_BLUR,
+            ...glass("key", { pressed: props.view.searchKeyPressed === true }),
             pointerEvents: "auto",
           }}
           hoverStyle={{ backgroundColor: c().iosSel }}
@@ -194,9 +189,7 @@ export function MorePanel(props: MorePanelProps) {
           padding: METRICS.morePad,
           boxSizing: "border-box",
           borderRadius: METRICS.moreRadius,
-          backgroundColor: c().glassBg,
-          boxShadow: c().glassKeyShadow,
-          backdropFilter: glassBlur(30),
+          ...glass("sheet"),
         }}
       >
         <Scroll>

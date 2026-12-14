@@ -21,14 +21,14 @@ import { Text, View } from "nsh";
 import type { TimerPlanView, TimerStatus } from "../pages/TimerPage";
 import { TimeWheel } from "./TimeWheel";
 import type { UntilValue } from "./TimeWheel";
-import { METRICS, glassBlur, palette } from "../theme";
+import { glass } from "../lib/glassRuntime";
+import { METRICS, palette } from "../theme";
 
 /** 四种排法。`count_up` 不是「排」，是「不排，一直记」。 */
 export type FocusPlanMode = "smart" | "until" | "count" | "count_up";
 
 /** 窄屏抽屉的圆角（与详情浮层一致）。 */
 const METRICS_SHEET = METRICS.sheetRadius;
-const GLASS_BLUR = glassBlur(30);
 
 /** 专注时长的可调范围（旧版同为 5..120，步进 5）。 */
 export const FOCUS_MIN_RANGE = { min: 5, max: 120, step: 5 } as const;
@@ -253,9 +253,7 @@ export function FocusPlanSheet(props: FocusPlanSheetProps) {
           paddingTop: 8,
           paddingBottom: 16,
           borderRadius: METRICS_SHEET,
-          backgroundColor: c().glassBg,
-          boxShadow: c().glassKeyShadow,
-          backdropFilter: GLASS_BLUR,
+          ...glass("sheet"),
         }
       : {
           position: "absolute" as const,

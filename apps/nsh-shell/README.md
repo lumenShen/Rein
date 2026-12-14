@@ -69,6 +69,7 @@ apps/nsh-shell/
     ├── routes.tsx        # 路由出口：5 个视图 + 插件错误兜底
     ├── view.ts           # 壳的视图模型类型（不含业务规则）
     ├── toolbar.ts        # 每视图工具栏的纯布局规则
+    ├── leftPanes.ts      # 左二栏注册表：每一页用哪一种左二栏（列表 / 浏览 / 安排 / 课表 / 无）
     ├── nav.ts            # Tab Bar 容量与收纳规则（主胶囊固定 5 槽）
     ├── timeline.ts       # 时间轴像素换算
     ├── highlight.ts      # 历史搜索关键词分段
@@ -98,7 +99,7 @@ apps/nsh-shell/
         └── DemoPlaceholder.tsx  # 演示标签占位页（验证 Tab Bar 收纳）
 ```
 
-`src` 里的纯逻辑模块（`nav` / `toolbar` / `timeline` / `highlight` / `view` / `icons` / `agenda/model` / `data/exerciseLibrary`）不 import 任何 NSH 模块，可以直接用 Node 断言；`theme.ts` 只依赖 `colorScheme()`。
+`src` 里的纯逻辑模块（`nav` / `toolbar` / `timeline` / `highlight` / `view` / `icons` / `leftPanes` / `agenda/model` / `data/exerciseLibrary`）不 import 任何 NSH 模块，可以直接用 Node 断言；`theme.ts` 只依赖 `colorScheme()`。
 
 ## 动作库演示媒体（不进 git）
 

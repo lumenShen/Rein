@@ -10,6 +10,7 @@
 
 import { Text, View } from "nsh";
 import type { ViewStyle } from "nsh";
+import { glass } from "../lib/glassRuntime";
 import { METRICS, palette, sourceColor } from "../theme";
 import { measureOrigin } from "./session/origin";
 import type { SessionOrigin } from "./session/origin";
@@ -106,17 +107,14 @@ export interface FitnessPageProps {
   readonly onResume?: () => void;
 }
 
-const GLASS_BLUR = "saturate(180%) blur(24px)";
-
 function cardStyle(narrow: boolean): ViewStyle {
   const c = palette();
   return narrow
     ? {
         padding: 14,
         borderRadius: 16,
-        backgroundColor: c.glassBg,
+        ...glass("panel"),
         boxShadow: c.hairlineShadow,
-        backdropFilter: GLASS_BLUR,
       }
     : {
         padding: 12,

@@ -6,7 +6,8 @@ import { Input } from "nsh/base";
 import { Icon } from "./Icon";
 import { DrawerGrabber, createDrawerDrag, sheetSurface } from "./Drawer";
 import { splitHighlight } from "../highlight";
-import { METRICS, glassBlur, palette } from "../theme";
+import { glassBackdrop } from "../lib/glassRuntime";
+import { METRICS, palette } from "../theme";
 import type { HistPanelView, InspectorView } from "../view";
 
 export interface HistPanelProps {
@@ -16,8 +17,6 @@ export interface HistPanelProps {
   readonly onJump: (id: string) => void;
   readonly onClose: () => void;
 }
-
-const GLASS_BLUR = glassBlur(18);
 
 /** 历史记录搜索：覆盖会话区，输入即时过滤，点结果跳回原文。 */
 export function HistPanel(props: HistPanelProps) {
@@ -43,7 +42,8 @@ export function HistPanel(props: HistPanelProps) {
           paddingBottom: narrow() ? 170 : 90,
           backgroundColor: c().winBg,
           opacity: 0.96,
-          backdropFilter: GLASS_BLUR,
+          // 整屏覆盖层：底色跟窗口绑定（96% 不透明），只让滤镜跟着档位走。
+          backdropFilter: glassBackdrop(18),
         }}
       >
         <View

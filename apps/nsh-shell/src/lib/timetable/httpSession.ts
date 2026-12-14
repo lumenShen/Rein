@@ -209,18 +209,19 @@ export class AcademicHttpSession {
       const buf = new Uint8Array(await response.arrayBuffer());
       const decoder = new TextDecoder("utf-8");
       let cachedText: string | null = null;
+      const decodeText = (): string => {
+        if (cachedText === null) cachedText = decoder.decode(buf);
+        return cachedText;
+      };
       return {
         status: response.status,
         location: response.headers.get("location"),
         contentType: response.headers.get("content-type"),
         bytes: buf,
-        text() {
-          if (cachedText === null) cachedText = decoder.decode(buf);
-          return cachedText;
-        },
+        text: decodeText,
         json<T = unknown>(): T {
           try {
-            return JSON.parse(this.text()) as T;
+            return JSON.parse(decodeText()) as T;
           } catch (error) {
             throw new AcademicSessionError(
               "PARSE",

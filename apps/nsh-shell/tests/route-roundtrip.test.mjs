@@ -17,6 +17,7 @@ const ROOT_PAGES = [
   "nutrition",
   "ai",
   "timer",
+  "timetable",
   "plugins",
   "settings",
 ];
@@ -43,6 +44,11 @@ test("二级路径不会被子路径前缀吞掉", () => {
   // 尾斜杠要被视作同一个路由。
   assert.equal(parseRoute("/fitness/all/").name, "fitness-all");
   assert.equal(parseRoute("/fitness/").name, "fitness");
+  assert.equal(parseRoute("/timetable/exams").name, "timetable");
+  assert.equal(parseRoute("/timetable/exams").params.tab, "exams");
+  assert.equal(parseRoute("/timetable/courses").params.tab, "courses");
+  assert.equal(parseRoute("/timetable/course/42").name, "timetable");
+  assert.equal(parseRoute("/timetable/course/42").params.courseId, "42");
 });
 
 test("详情路由解析出参数并回到所属页面", () => {

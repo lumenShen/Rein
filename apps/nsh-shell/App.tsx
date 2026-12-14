@@ -40,7 +40,16 @@ import {
   routeHasDetail,
 } from "./src/routeTable";
 import type { ShellRouteLocation } from "./src/routeTable";
+import { leftPaneFor } from "./src/leftPanes";
+import type { ShellLeftPaneKind } from "./src/leftPanes";
 import { NARROW_BREAK, METRICS, palette } from "./src/theme";
+import { divisorFromChoiceId, qualityFromChoiceId } from "./src/lib/glass";
+import {
+  applyGlassPreferences,
+  glassDivisor,
+  glassQuality,
+  loadGlassPreferences,
+} from "./src/lib/glassRuntime";
 import * as demo from "./src/demo";
 import { SOURCE_LABEL } from "./src/theme";
 import { parseDateKey } from "./src/agenda/model";
@@ -212,6 +221,37 @@ import { CourseEditorPage } from "./src/pages/course/CourseEditorPage";
 import type { CourseEditorView } from "./src/pages/course/CourseEditorPage";
 import { CourseListPage } from "./src/pages/course/CourseListPage";
 import type { CourseListView } from "./src/pages/course/CourseListPage";
+import {
+  AcademicSessionError,
+  TIMETABLE_STORE_KEY,
+  activeSemesterOf,
+  computeCurrentWeek,
+  createAcademicAdapter,
+  emptyTimetableDocument,
+  examCountdown,
+  logoutTimetableAccount,
+  mergeSyncedTimetable,
+  parseTimetableDocument,
+  projectTimetableToAgenda,
+  removeTimetableCourse,
+  removeTimetableExam,
+  serializeTimetableDocument,
+  syncAcademicSystem,
+  upsertManualCourse,
+  upsertManualExam,
+  type ManualCourseDraft,
+  type ManualExamDraft,
+  type TimetableDocument,
+} from "./src/lib/timetable";
+import type { TimetableNotice } from "./src/pages/TimetablePage";
+import type { TimetableTab } from "./src/pages/timetable/palette";
+import { TimetableListPane } from "./src/pages/timetable/TimetableListPane";
+import {
+  TimetableDetailSheet,
+  TimetableEditorSheet,
+  TimetableLoginSheet,
+  type TimetableLoginSubmitPayload,
+} from "./src/pages/timetable/TimetableSheets";
 
 function pad(value: number): string {
   return String(value).padStart(2, "0");
@@ -369,7 +409,13 @@ function App() {
 
 /** 动作名/英文名 → 动作库英文 target，懒建一次（1324 条，别每次重扫）。 */
 const TARGET_BY_NAME = new Map<string, string>();
-  const state = signal<DemoState>(demo.initialDemoState());
+  // 画面档位 / 分辨率除数是客户端偏好：先取 `glassRuntime` 的平台默认值，
+  // 落盘的旧值由 `loadGlassPreferences()` 在启动链里补上（它会同时更新这里的副本）。
+  const state = signal<DemoState>({
+    ...demo.initialDemoState(),
+    glassQuality: glassQuality(),
+    glassDivisor: glassDivisor(),
+  });
 
   // 沉浸模式的状态机单独放一个 signal：它每秒 tick 一次，放进 DemoState 会让整份
   // 演示状态每秒钟被复制一遍。浮层的显隐、放大起点与当前页留在 DemoState 里。
@@ -483,6 +529,34 @@ const TARGET_BY_NAME = new Map<string, string>();
     .then((raw) => courses.set(parseCourses(raw)))
     .catch((error: unknown) => {
       console.warn("课程读取失败：", error);
+    });
+
+  // ---- 高校课表与考试（抽象教务适配器 + 桂电 EAMS5 + 自动日程投影） ----
+  const timetableDoc = signal<TimetableDocument>(emptyTimetableDocument());
+  const timetableTab = signal<TimetableTab>("week");
+  const timetableSelectedWeek = signal<number>(1);
+  const timetableShowWeekend = signal<boolean>(false);
+  const timetableShowNonCurrentWeek = signal<boolean>(false);
+  const timetableSyncing = signal<boolean>(false);
+  const timetableProgress = signal<string | null>(null);
+  const timetableNotice = signal<TimetableNotice | null>(null);
+  const timetableLoginOpen = signal<boolean>(false);
+  const timetableLoginError = signal<string | null>(null);
+  const timetableCaptchaDataUrl = signal<string | null>(null);
+  const timetableSelectedCourseId = signal<string | null>(null);
+  const timetableSelectedExamId = signal<string | null>(null);
+  const timetableEditorOpen = signal<boolean>(false);
+  const timetableEditorMode = signal<"course" | "exam">("course");
+
+  void Storage.getItem(TIMETABLE_STORE_KEY)
+    .then((raw) => {
+      const parsed = parseTimetableDocument(raw);
+      timetableDoc.set(parsed);
+      const sem = activeSemesterOf(parsed);
+      timetableSelectedWeek.set(sem ? computeCurrentWeek(sem, new Date()).week : 1);
+    })
+    .catch((error: unknown) => {
+      console.warn("课表读取失败：", error);
     });
   // 媒体来源：先读 embedding 的覆盖（`__REIN_HOST__.mediaBaseUrl`），再探一次可用性。
   configureExerciseMedia();
@@ -1159,6 +1233,15 @@ const TARGET_BY_NAME = new Map<string, string>();
       // 直接调用会撞上 TDZ（实测：`fetchAllAgendaRows is not initialized`），
       // 整个启动链就此中断，界面停在空数据上。
       await Promise.resolve();
+      // 0) 先把画面档位读出来。它只影响本机怎么画，但晚一步就会先用默认材质闪一帧；
+      //    读失败保持平台默认（`loadGlassPreferences` 内部已经处理）。
+      void loadGlassPreferences().then(() => {
+        state.update((current) => ({
+          ...current,
+          glassQuality: glassQuality(),
+          glassDivisor: glassDivisor(),
+        }));
+      });
       // 1) 先把本机全部数据读进来（日程、计时、热力图、插件、本机 AI 历史与服务商）。
       //    无论有没有服务器，用户第一帧就能完整使用全部功能。
       const localApi = localHostApi();
@@ -1253,6 +1336,7 @@ const TARGET_BY_NAME = new Map<string, string>();
               page === "fitness-stats" ||
               page === "nutrition" ||
               page === "timer" ||
+              page === "timetable" ||
               page.startsWith("plugin:")))
             ? "content"
             : "list",
@@ -1328,6 +1412,27 @@ const TARGET_BY_NAME = new Map<string, string>();
     // 深链 `/agenda/items/:itemId` 直接把详情面板打开。
     if (location.name === "agenda-item") {
       openAgendaItem(location.params.itemId, demo.dateKeyForOffset(state().dayOffset));
+    }
+    // 深链 `/timetable/exams`、`/timetable/courses`、`/timetable/course/:courseId`
+    if (location.name === "timetable") {
+      if (location.params.tab === "exams") {
+        timetableTab.set("exams");
+      } else if (location.params.tab === "courses") {
+        timetableTab.set("courses");
+      } else if (location.params.courseId) {
+        const key = location.params.courseId;
+        const hit = timetableDoc().courses.find(
+          (item) => item.id === key || item.courseCode === key || item.id.endsWith(`:${key}`),
+        );
+        timetableTab.set("week");
+        if (hit) {
+          timetableSelectedCourseId.set(hit.id);
+          timetableSelectedExamId.set(null);
+          if (hit.weeks.length > 0 && !hit.weeks.includes(timetableSelectedWeek())) {
+            timetableSelectedWeek.set(hit.weeks[0]);
+          }
+        }
+      }
     }
     // 设置页每次打开都重读一次设备与游标：这些值只在设置页被看见，没必要轮询；
     // 但复用上一次的数字会让用户以为设备/游标没变过。
@@ -1590,7 +1695,7 @@ const TARGET_BY_NAME = new Map<string, string>();
     if (state().page === id) {
       if (id === "ai") {
         update((s) => ({ ...s, pane: "content", moreOpen: false }));
-      } else if (narrow() && id === "agenda") {
+      } else if (narrow() && (id === "agenda" || id === "timetable")) {
         // 窄屏日程的根屏是视角页：再点一次标签只收起浮层与搜索，
         // 不能像其它页那样退回列表屏（那正是「没有周 / 月」的那个状态）。
         if (routeHasDetail(router.current)) router.replace(rootPath(id));
@@ -4384,6 +4489,10 @@ const TARGET_BY_NAME = new Map<string, string>();
       showAgendaNotice(`「${label}」的页面暂不可用：${target}`);
       return;
     }
+    if (location.name === "timetable") {
+      router.push(location.path);
+      return;
+    }
     navigate(pageForRoute(location));
   };
 
@@ -4747,6 +4856,356 @@ const TARGET_BY_NAME = new Map<string, string>();
     return toAgendaRows(all, new Date());
   };
 
+  /* ── 课表持久化、教务同步与自动日程投影 ── */
+
+  const timetableActiveSemester = () => activeSemesterOf(timetableDoc());
+  const timetableActiveCourses = () => {
+    const doc = timetableDoc();
+    const semId = doc.activeSemesterId;
+    return semId ? doc.courses.filter((c) => c.semesterId === semId) : doc.courses;
+  };
+  const timetableActiveExams = () => {
+    const doc = timetableDoc();
+    const semId = doc.activeSemesterId;
+    return semId ? doc.exams.filter((e) => e.semesterId === semId) : doc.exams;
+  };
+
+  const persistTimetableDoc = async (next: TimetableDocument): Promise<void> => {
+    timetableDoc.set(next);
+    try {
+      await Storage.setItem(TIMETABLE_STORE_KEY, serializeTimetableDocument(next));
+    } catch (error) {
+      console.warn("课表保存失败：", error);
+    }
+  };
+
+  const projectTimetableIfNeeded = async (
+    doc: TimetableDocument,
+    force = false,
+  ): Promise<{ written: number; removed: number; total: number } | null> => {
+    if (!force && !doc.autoProjectToAgenda) return null;
+    try {
+      const api = createHostApi();
+      const report = await projectTimetableToAgenda({
+        doc,
+        api,
+        localStore: isServerBackend() ? undefined : localStoreInstance(),
+        isLocalBackend: !isServerBackend(),
+      });
+      setAgendaRows(await fetchAllAgendaRows(api));
+      void refreshFocusPlanQuietly(api);
+      return {
+        written: report.written,
+        removed: report.removed,
+        total: report.totalTargets,
+      };
+    } catch (error) {
+      console.warn("课表投影到日程失败：", error);
+      return null;
+    }
+  };
+
+  const handleTimetableRefreshCaptcha = async (systemKind: string, baseUrl: string) => {
+    try {
+      const adapter = createAcademicAdapter({ systemKind, baseUrl });
+      const dataUrl = await adapter.fetchCaptcha();
+      timetableCaptchaDataUrl.set(dataUrl || null);
+    } catch (error) {
+      timetableLoginError.set(`获取验证码失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
+  const handleTimetableLoginSubmit = async (payload: TimetableLoginSubmitPayload) => {
+    if (timetableSyncing()) return;
+    timetableSyncing.set(true);
+    timetableLoginError.set(null);
+    timetableProgress.set("正在连接教务系统…");
+    try {
+      const result = await syncAcademicSystem({
+        systemKind: payload.systemKind,
+        baseUrl: payload.baseUrl,
+        username: payload.username,
+        password: payload.password,
+        captcha: payload.captcha || undefined,
+        forcePasswordLogin: true,
+        onProgress: (_phase, label) => timetableProgress.set(label),
+      });
+      if (!result.ok) {
+        if (result.captchaDataUrl) {
+          timetableCaptchaDataUrl.set(result.captchaDataUrl);
+        } else if (result.needCaptcha) {
+          void handleTimetableRefreshCaptcha(payload.systemKind, payload.baseUrl);
+        }
+        timetableLoginError.set(result.message);
+        return;
+      }
+
+      const now = Date.now();
+      let merged: TimetableDocument = {
+        ...mergeSyncedTimetable(timetableDoc(), result, {
+          username: payload.username,
+          password: payload.password,
+          rememberPassword: payload.rememberPassword,
+          now,
+        }),
+        autoProjectToAgenda: payload.autoProjectToAgenda,
+      };
+      await persistTimetableDoc(merged);
+      const activeSem = activeSemesterOf(merged);
+      timetableSelectedWeek.set(activeSem ? computeCurrentWeek(activeSem, new Date()).week : 1);
+      timetableCaptchaDataUrl.set(null);
+      timetableLoginError.set(null);
+
+      let projHint = "";
+      if (merged.autoProjectToAgenda) {
+        timetableProgress.set("正在自动保存课程与考试到日程…");
+        const proj = await projectTimetableIfNeeded(merged);
+        if (proj) {
+          projHint = `，并已投影 ${proj.total} 条日程`;
+          if (merged.lastSyncSummary) {
+            merged = {
+              ...merged,
+              lastSyncSummary: {
+                ...merged.lastSyncSummary,
+                agendaProjectedCount: proj.total,
+              },
+            };
+            await persistTimetableDoc(merged);
+          }
+        }
+      }
+
+      const courseCount = new Set(result.courses.map((c) => `${c.courseCode ?? ""}:${c.courseName}`)).size;
+      const examCount = result.exams.length;
+      const warnSuffix =
+        result.warnings.length > 0 ? `（提示：${result.warnings.join("；")}）` : "";
+      timetableLoginOpen.set(false);
+      timetableNotice.set({
+        ok: true,
+        text: `同步成功：已自动保存 ${courseCount} 门课程（${result.courses.length} 条课次）与 ${examCount} 场考试${projHint}${warnSuffix}`,
+      });
+    } catch (error) {
+      timetableLoginError.set(error instanceof Error ? error.message : String(error));
+    } finally {
+      timetableSyncing.set(false);
+      timetableProgress.set(null);
+    }
+  };
+
+  const handleTimetableSyncNow = async () => {
+    if (timetableSyncing()) return;
+    const acc = timetableDoc().account;
+    if (!acc) {
+      timetableLoginError.set(null);
+      timetableLoginOpen.set(true);
+      return;
+    }
+    timetableSyncing.set(true);
+    timetableProgress.set("正在同步课程与考试…");
+    try {
+      const result = await syncAcademicSystem({
+        systemKind: acc.systemKind,
+        baseUrl: acc.baseUrl,
+        username: acc.username,
+        password: acc.savedPassword,
+        existingCookies: acc.cookies,
+        onProgress: (_phase, label) => timetableProgress.set(label),
+      });
+      if (!result.ok) {
+        if (result.captchaDataUrl) timetableCaptchaDataUrl.set(result.captchaDataUrl);
+        timetableLoginError.set(result.message);
+        timetableLoginOpen.set(true);
+        return;
+      }
+
+      let merged = mergeSyncedTimetable(timetableDoc(), result, {
+        username: acc.username,
+        password: acc.savedPassword,
+        rememberPassword: acc.rememberPassword,
+        now: Date.now(),
+      });
+      await persistTimetableDoc(merged);
+      let projHint = "";
+      if (merged.autoProjectToAgenda) {
+        timetableProgress.set("正在更新日程投影…");
+        const proj = await projectTimetableIfNeeded(merged);
+        if (proj) {
+          projHint = "，日程已同步";
+          if (merged.lastSyncSummary) {
+            merged = {
+              ...merged,
+              lastSyncSummary: {
+                ...merged.lastSyncSummary,
+                agendaProjectedCount: proj.total,
+              },
+            };
+            await persistTimetableDoc(merged);
+          }
+        }
+      }
+      const courseCount = new Set(result.courses.map((c) => `${c.courseCode ?? ""}:${c.courseName}`)).size;
+      const warnSuffix =
+        result.warnings.length > 0 ? `（${result.warnings.join("；")}）` : "";
+      timetableNotice.set({
+        ok: true,
+        text: `已刷新 ${courseCount} 门课程与 ${result.exams.length} 场考试${projHint}${warnSuffix}`,
+      });
+    } catch (error) {
+      if (error instanceof AcademicSessionError && error.code === "SESSION_EXPIRED") {
+        timetableLoginError.set(error.message);
+        timetableLoginOpen.set(true);
+      } else {
+        timetableNotice.set({
+          ok: false,
+          text: `教务同步失败：${error instanceof Error ? error.message : String(error)}`,
+        });
+      }
+    } finally {
+      timetableSyncing.set(false);
+      timetableProgress.set(null);
+    }
+  };
+
+  const handleSaveManualCourse = async (draft: ManualCourseDraft) => {
+    const next = upsertManualCourse(timetableDoc(), draft);
+    await persistTimetableDoc(next);
+    await projectTimetableIfNeeded(next);
+    timetableNotice.set({
+      ok: true,
+      text: `已保存课程「${draft.courseName}」${next.autoProjectToAgenda ? "并同步到日程" : ""}`,
+    });
+  };
+
+  const handleSaveManualExam = async (draft: ManualExamDraft) => {
+    const next = upsertManualExam(timetableDoc(), draft);
+    await persistTimetableDoc(next);
+    await projectTimetableIfNeeded(next);
+    timetableNotice.set({
+      ok: true,
+      text: `已保存考试「${draft.courseName}」${next.autoProjectToAgenda ? "并同步到日程" : ""}`,
+    });
+  };
+
+  const handleDeleteTimetableCourse = async (courseId: string) => {
+    const next = removeTimetableCourse(timetableDoc(), courseId);
+    timetableSelectedCourseId.set(null);
+    await persistTimetableDoc(next);
+    await projectTimetableIfNeeded(next);
+    timetableNotice.set({ ok: true, text: "已删除该条课程记录" });
+  };
+
+  const handleDeleteTimetableExam = async (examId: string) => {
+    const next = removeTimetableExam(timetableDoc(), examId);
+    timetableSelectedExamId.set(null);
+    await persistTimetableDoc(next);
+    await projectTimetableIfNeeded(next);
+    timetableNotice.set({ ok: true, text: "已删除该场考试记录" });
+  };
+
+  const handleToggleTimetableAutoProject = async (enabled: boolean) => {
+    const next: TimetableDocument = { ...timetableDoc(), autoProjectToAgenda: enabled };
+    await persistTimetableDoc(next);
+    if (enabled) {
+      const proj = await projectTimetableIfNeeded(next, true);
+      if (proj) {
+        timetableNotice.set({
+          ok: true,
+          text: `已开启自动投影，当前日程已同步 ${proj.total} 条课表与考试条目`,
+        });
+      }
+    }
+  };
+
+  const handleTimetableLogout = async (clearSyncedData: boolean) => {
+    const next = logoutTimetableAccount(timetableDoc(), { clearSyncedData });
+    timetableSelectedCourseId.set(null);
+    timetableSelectedExamId.set(null);
+    timetableCaptchaDataUrl.set(null);
+    timetableLoginError.set(null);
+    await persistTimetableDoc(next);
+    if (clearSyncedData) {
+      await projectTimetableIfNeeded(next, true);
+    }
+    timetableLoginOpen.set(false);
+    timetableNotice.set({
+      ok: true,
+      text: clearSyncedData ? "已退出教务账号并清除同步的课程与考试" : "已退出教务账号，本地课表数据已保留",
+    });
+  };
+
+  const handleSelectTimetableSemester = async (semesterId: string) => {
+    const doc = timetableDoc();
+    if (doc.activeSemesterId === semesterId) return;
+    const next: TimetableDocument = { ...doc, activeSemesterId: semesterId };
+    await persistTimetableDoc(next);
+    const sem = activeSemesterOf(next);
+    timetableSelectedWeek.set(sem ? computeCurrentWeek(sem, new Date()).week : 1);
+  };
+
+  const timetableSheetsOverlay = (
+    <View
+      style={{
+        position: "absolute",
+        left: 0,
+        right: 0,
+        top: 0,
+        bottom: 0,
+        pointerEvents: "box-none",
+      }}
+    >
+      <TimetableLoginSheet
+        open={timetableLoginOpen}
+        narrow={narrow}
+        account={() => timetableDoc().account}
+        autoProjectToAgenda={() => timetableDoc().autoProjectToAgenda}
+        lastSyncSummary={() => timetableDoc().lastSyncSummary}
+        syncing={timetableSyncing}
+        progressLabel={timetableProgress}
+        error={timetableLoginError}
+        captchaDataUrl={timetableCaptchaDataUrl}
+        onClose={() => {
+          timetableLoginOpen.set(false);
+          timetableLoginError.set(null);
+        }}
+        onSubmitLogin={(payload) => void handleTimetableLoginSubmit(payload)}
+        onRefreshCaptcha={(kind, url) => void handleTimetableRefreshCaptcha(kind, url)}
+        onSyncExisting={() => void handleTimetableSyncNow()}
+        onToggleAutoProject={(enabled) => void handleToggleTimetableAutoProject(enabled)}
+        onLogout={(clearData) => void handleTimetableLogout(clearData)}
+      />
+      <TimetableDetailSheet
+        course={() => {
+          const id = timetableSelectedCourseId();
+          return id ? timetableDoc().courses.find((c) => c.id === id) ?? null : null;
+        }}
+        exam={() => {
+          const id = timetableSelectedExamId();
+          return id ? timetableDoc().exams.find((e) => e.id === id) ?? null : null;
+        }}
+        narrow={narrow}
+        onClose={() => {
+          timetableSelectedCourseId.set(null);
+          timetableSelectedExamId.set(null);
+        }}
+        onOpenAgenda={() => {
+          timetableSelectedCourseId.set(null);
+          timetableSelectedExamId.set(null);
+          navigate("agenda");
+        }}
+        onDeleteCourse={(id) => void handleDeleteTimetableCourse(id)}
+        onDeleteExam={(id) => void handleDeleteTimetableExam(id)}
+      />
+      <TimetableEditorSheet
+        open={timetableEditorOpen}
+        initialMode={timetableEditorMode}
+        narrow={narrow}
+        onClose={() => timetableEditorOpen.set(false)}
+        onSaveCourse={(draft) => void handleSaveManualCourse(draft)}
+        onSaveExam={(draft) => void handleSaveManualExam(draft)}
+      />
+    </View>
+  );
+
   /**
    * 新建一条日程：写下一条一小时的「新日程」，然后把选中切过去。
    *
@@ -4843,6 +5302,22 @@ const TARGET_BY_NAME = new Map<string, string>();
         update((s) => ({ ...s, pane: "content" }));
       } else if (id.startsWith("timer:")) {
         void runTimerCommand(id.slice("timer:".length) as TimerCommand);
+      } else if (id === "timetable:prevWeek") {
+        timetableSelectedWeek.update((w) => Math.max(1, w - 1));
+      } else if (id === "timetable:nextWeek") {
+        const total = Math.max(1, timetableActiveSemester()?.totalWeeks ?? 20);
+        timetableSelectedWeek.update((w) => Math.min(total, w + 1));
+      } else if (id === "timetable:currentWeek") {
+        const sem = timetableActiveSemester();
+        timetableSelectedWeek.set(sem ? computeCurrentWeek(sem, new Date()).week : 1);
+      } else if (id === "timetable:sync") {
+        void handleTimetableSyncNow();
+      } else if (id === "timetable:login") {
+        timetableLoginError.set(null);
+        timetableLoginOpen.set(true);
+      } else if (id === "timetable:add") {
+        timetableEditorMode.set(timetableTab() === "exams" ? "exam" : "course");
+        timetableEditorOpen.set(true);
       }
     },
     onToolbarSegment: (id) => {
@@ -4857,6 +5332,11 @@ const TARGET_BY_NAME = new Map<string, string>();
       } else if (id.startsWith("pluginFilter:")) {
         const filter = id.slice("pluginFilter:".length) as DemoState["pluginFilter"];
         update((s) => ({ ...s, pluginFilter: filter }));
+      } else if (id.startsWith("timetableTab:")) {
+        const nextTab = id.slice("timetableTab:".length) as TimetableTab;
+        if (nextTab === "week" || nextTab === "exams" || nextTab === "courses") {
+          timetableTab.set(nextTab);
+        }
       }
     },
     onSearchChange: (value) => update((s) => ({ ...s, query: value })),
@@ -5248,6 +5728,57 @@ const TARGET_BY_NAME = new Map<string, string>();
         hint: demo.timerHint(timerSnapshot() ?? s.timer, pauseElapsedMs()),
         onCommand: (command: TimerCommand) => void runTimerCommand(command),
       },
+      timetable: (() => {
+        const doc = timetableDoc();
+        const activeSem = activeSemesterOf(doc);
+        const nowDate = new Date();
+        const total = Math.max(1, activeSem?.totalWeeks ?? 20);
+        const weekStatus = activeSem ? computeCurrentWeek(activeSem, nowDate) : null;
+        return {
+          tab: timetableTab(),
+          narrow: isNarrow,
+          account: doc.account,
+          semesters: doc.semesters,
+          activeSemester: activeSem,
+          selectedWeek: timetableSelectedWeek(),
+          currentWeek: weekStatus?.inTerm ? weekStatus.week : null,
+          courses: timetableActiveCourses(),
+          exams: timetableActiveExams(),
+          selectedCourseId: timetableSelectedCourseId(),
+          selectedExamId: timetableSelectedExamId(),
+          showWeekend: timetableShowWeekend(),
+          showNonCurrentWeek: timetableShowNonCurrentWeek(),
+          syncing: timetableSyncing(),
+          lastSyncedAt: doc.lastSyncSummary?.syncedAt ?? doc.account?.lastSyncedAt ?? null,
+          notice: timetableNotice(),
+          today: nowDate,
+          onTabChange: (tab: TimetableTab) => timetableTab.set(tab),
+          onStepWeek: (delta: -1 | 1) =>
+            timetableSelectedWeek.update((w) => Math.max(1, Math.min(total, w + delta))),
+          onGoCurrentWeek: () =>
+            timetableSelectedWeek.set(activeSem ? computeCurrentWeek(activeSem, new Date()).week : 1),
+          onSelectCourse: (courseId: string) => {
+            timetableSelectedExamId.set(null);
+            timetableSelectedCourseId.set(courseId);
+          },
+          onSelectExam: (examId: string) => {
+            timetableSelectedCourseId.set(null);
+            timetableSelectedExamId.set(examId);
+          },
+          onToggleWeekend: () => timetableShowWeekend.update((v) => !v),
+          onToggleNonCurrentWeek: () => timetableShowNonCurrentWeek.update((v) => !v),
+          onOpenLogin: () => {
+            timetableLoginError.set(null);
+            timetableLoginOpen.set(true);
+          },
+          onSyncNow: () => void handleTimetableSyncNow(),
+          onOpenEditor: (mode: "course" | "exam") => {
+            timetableEditorMode.set(mode);
+            timetableEditorOpen.set(true);
+          },
+          onDismissNotice: () => timetableNotice.set(null),
+        };
+      })(),
       plugins: {
         ...demo.demoPluginsProps(
           {
@@ -5438,11 +5969,26 @@ const TARGET_BY_NAME = new Map<string, string>();
             void deleteAccountData();
           }
         },
-        onChoice: (_sectionTitle: string, id: string) =>
+        // 三个 choice 分区共用一个回调：按 id 分派，而不是按分区标题——
+        // 标题是给人看的文案，改一个字就会让「切主题」变成「切档位」。
+        onChoice: (_sectionTitle: string, id: string) => {
+          const quality = qualityFromChoiceId(id);
+          if (quality !== null) {
+            applyGlassPreferences({ quality, divisor: glassDivisor() });
+            update((current) => ({ ...current, glassQuality: quality }));
+            return;
+          }
+          const divisor = divisorFromChoiceId(id);
+          if (divisor !== null) {
+            applyGlassPreferences({ quality: glassQuality(), divisor });
+            update((current) => ({ ...current, glassDivisor: divisor }));
+            return;
+          }
           update((current) => ({
             ...current,
             theme: id === "light" || id === "dark" ? id : "system",
-          })),
+          }));
+        },
       },
       pluginError: {
         pluginLabel: "未知路由",
@@ -5636,6 +6182,16 @@ const TARGET_BY_NAME = new Map<string, string>();
    */
   const agendaBrowsePane = <BrowsePane source={agendaBrowseSource} />;
 
+  /**
+   * 桌面左二栏用哪一种：由 `src/leftPanes.ts` 的注册表按**页面**决定，不再在这里
+   * 按页面名写三元式——上一条「其它一律浏览列」的兜底正是插件 / 设置 / 运动 / 营养
+   * 的左二栏被日程日历顶掉的原因。
+   *
+   * 窄屏不走这里：手机端的左二栏是「列表屏」，由壳直接用 `list` 投影渲染；
+   * 这里回 `"list"` 等于不传 `listPane` 替身。
+   */
+  const leftPane = (): ShellLeftPaneKind => (narrow() ? "list" : leftPaneFor(state().page));
+
   const children = () => {
     const page = state().page;
     const props = pageProps();
@@ -5650,6 +6206,7 @@ const TARGET_BY_NAME = new Map<string, string>();
       page === "ai" ||
       page === "ai-settings" ||
       page === "timer" ||
+      page === "timetable" ||
       page === "plugins" ||
       page === "settings"
     ) {
@@ -5922,6 +6479,27 @@ const TARGET_BY_NAME = new Map<string, string>();
           narrow(),
           agendaCompact(),
           managedPlugins(),
+          (() => {
+            const doc = timetableDoc();
+            const sem = activeSemesterOf(doc);
+            const tab = timetableTab();
+            const upcomingCount = timetableActiveExams().filter(
+              (e) => examCountdown(e, new Date()).urgency !== "done",
+            ).length;
+            const title =
+              tab === "exams"
+                ? `考试安排${sem ? ` · ${sem.name}` : ""}`
+                : tab === "courses"
+                  ? `全部课程${sem ? ` · ${sem.name}` : ""}`
+                  : `第 ${timetableSelectedWeek()} 周${sem ? ` · ${sem.name}` : ""}`;
+            return {
+              title,
+              tab,
+              examCount: upcomingCount,
+              connected: doc.account !== null,
+              syncing: timetableSyncing(),
+            };
+          })(),
         )}
         list={demo.demoList(
           {
@@ -5935,8 +6513,10 @@ const TARGET_BY_NAME = new Map<string, string>();
           focusRecords(),
           managedPlugins(),
         )}
+        // 左二栏由 `leftPane()` 决定（注册表在 `src/leftPanes.ts`）：
+        // 番茄钟 → 安排面板、课表 → 课表列、日程 → 浏览列、其余页面 → **自己的**列表。
         listPane={
-          state().page === "timer" && !narrow()
+          leftPane() === "plan"
             ? // 桌面：安排就是左二栏本身（用户要求「直接放到左二栏」），
               // 主内容区只留当前状态与操控控件，不再重复一张计划卡。
               <FocusPlanSheet
@@ -5977,8 +6557,56 @@ const TARGET_BY_NAME = new Map<string, string>();
                 onStartCountUp={() => void startCountUpFocus()}
                 onClose={() => undefined}
               />
-            : agendaBrowsePane
+            : leftPane() === "timetable"
+              ? (() => {
+                  const doc = timetableDoc();
+                  const activeSem = activeSemesterOf(doc);
+                  const nowDate = new Date();
+                  const weekStatus = activeSem ? computeCurrentWeek(activeSem, nowDate) : null;
+                  return (
+                    <TimetableListPane
+                      account={doc.account}
+                      semesters={doc.semesters}
+                      activeSemester={activeSem}
+                      selectedWeek={timetableSelectedWeek()}
+                      currentWeek={weekStatus?.inTerm ? weekStatus.week : null}
+                      courses={timetableActiveCourses()}
+                      exams={timetableActiveExams()}
+                      syncing={timetableSyncing()}
+                      lastSyncedAt={doc.lastSyncSummary?.syncedAt ?? doc.account?.lastSyncedAt ?? null}
+                      today={nowDate}
+                      onSelectSemester={(id) => void handleSelectTimetableSemester(id)}
+                      onSelectWeek={(week) => {
+                        timetableSelectedWeek.set(week);
+                        timetableTab.set("week");
+                      }}
+                      onOpenLogin={() => {
+                        timetableLoginError.set(null);
+                        timetableLoginOpen.set(true);
+                      }}
+                      onSyncNow={() => void handleTimetableSyncNow()}
+                      onSelectCourse={(id) => {
+                        timetableSelectedExamId.set(null);
+                        timetableSelectedCourseId.set(id);
+                      }}
+                      onSelectExam={(id) => {
+                        timetableSelectedCourseId.set(null);
+                        timetableSelectedExamId.set(id);
+                      }}
+                      onOpenExamsTab={() => timetableTab.set("exams")}
+                    />
+                  );
+                })()
+            : leftPane() === "browse"
+              ? // 日程：日期轴 + 当天条目的浏览列。
+                agendaBrowsePane
+              : // `"list"`：不给替身，壳用 `ListPane` 渲染这一页在 `demoList` 里的投影
+                // （插件清单、设置项、运动 / 营养记录都在那儿）。
+                // `"none"`：这一页不占左二栏，整列让给主内容区（AI / AI 控制中心）。
+                undefined
         }
+        // AI 系列不要左二栏：整列（连同列宽）让给主内容区。
+        listPaneHidden={leftPane() === "none"}
 
         fill={narrow() && state().page === "agenda" && state().agendaView === "browse"}
         tabbar={demo.demoTabBar(state(), managedPlugins())}
@@ -6172,6 +6800,7 @@ const TARGET_BY_NAME = new Map<string, string>();
       )}
       {courseOverlay()}
       {agendaSheetOverlay}
+      {timetableSheetsOverlay}
       {agendaNoticeOverlay()}
       <UpdateDialog
         open={updateState().dialogOpen}

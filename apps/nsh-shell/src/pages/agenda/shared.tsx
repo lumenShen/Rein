@@ -3,9 +3,8 @@
 import { Text, View } from "nsh";
 import type { JSX } from "nsh";
 import type { AgendaChipView } from "./types";
+import { glass } from "../../lib/glassRuntime";
 import { METRICS, palette, sourceColor } from "../../theme";
-
-export const GLASS_BLUR = "saturate(180%) blur(24px)";
 
 export const MONO_FONT = "SF Mono, Cascadia Mono, Consolas, monospace";
 
@@ -25,9 +24,8 @@ export function cardStyle(narrow: boolean) {
     ? {
         padding: 14,
         borderRadius: 16,
-        backgroundColor: c.glassBg,
+        ...glass("panel"),
         boxShadow: c.hairlineShadow,
-        backdropFilter: GLASS_BLUR,
       }
     : {
         padding: 12,

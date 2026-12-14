@@ -12,7 +12,8 @@ import type { ListRef, ViewToken } from "nsh";
 import { addDays, startOfWeek } from "../../agenda/model";
 import { Icon } from "../../components/Icon";
 import { METRICS, palette, sourceColor, withAlpha } from "../../theme";
-import { GLASS_BLUR, MONO_FONT } from "./shared";
+import { glass } from "../../lib/glassRuntime";
+import { MONO_FONT } from "./shared";
 import type {
   AgendaBrowseDayView,
   AgendaBrowsePeriod,
@@ -126,9 +127,9 @@ function DayCard(props: {
       testID={`agenda-browse-day-${day().dateKey}`}
       style={{
         borderRadius: props.narrow ? 16 : 14,
-        backgroundColor: props.narrow ? c().glassBg : c().panelBg,
+        // 窄屏是玻璃卡（跟着档位走），宽屏是内容层的「纸」：不透明、无滤镜。
+        ...(props.narrow ? glass("panel") : { backgroundColor: c().panelBg }),
         boxShadow: props.narrow ? c().hairlineShadow : `0 0 0 0.5px ${c().separator}`,
-        backdropFilter: props.narrow ? GLASS_BLUR : undefined,
         overflow: "hidden",
       }}
     >
@@ -268,9 +269,7 @@ function JumperBody(props: {
           paddingLeft: props.narrow ? 0 : 1,
           paddingRight: props.narrow ? 0 : 1,
           borderRadius: height() / 2,
-          backgroundColor: c().glassBg,
-          boxShadow: c().glassShadow,
-          backdropFilter: GLASS_BLUR,
+          ...glass("bar"),
         }}
       >
         <JumpKey icon="chevL" label="上一周" onPress={props.onPrev} size={height()} />
@@ -300,9 +299,7 @@ function JumperBody(props: {
           paddingLeft: props.narrow ? 16 : 8,
           paddingRight: props.narrow ? 16 : 8,
           borderRadius: height() / 2,
-          backgroundColor: c().glassBg,
-          boxShadow: c().glassShadow,
-          backdropFilter: GLASS_BLUR,
+          ...glass("bar"),
         }}
         hoverStyle={{ backgroundColor: c().iosSel }}
       >

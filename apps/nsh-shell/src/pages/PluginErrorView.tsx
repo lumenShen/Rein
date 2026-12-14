@@ -2,6 +2,7 @@
 
 import { Text, View } from "nsh";
 import type { ViewStyle } from "nsh";
+import { glass } from "../lib/glassRuntime";
 import { METRICS, palette } from "../theme";
 
 export interface PluginErrorViewProps {
@@ -14,7 +15,7 @@ export interface PluginErrorViewProps {
   readonly narrow?: boolean;
 }
 
-const GLASS_BLUR = "saturate(180%) blur(24px)";
+
 /** 原型 --font-mono；Windows 上会落到 Cascadia Mono / monospace。 */
 const MONO_FONT = '"SF Mono", ui-monospace, "Cascadia Mono", "Noto Sans Mono", monospace';
 
@@ -25,9 +26,9 @@ function cardStyle(narrow: boolean): ViewStyle {
     ? {
         padding: 14,
         borderRadius: 16,
-        backgroundColor: c.glassBg,
+        ...glass("panel"),
         boxShadow: c.hairlineShadow,
-        backdropFilter: GLASS_BLUR,
+
       }
     : {
         padding: 12,

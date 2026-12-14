@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-14
+
+### 新增
+
+- 课表支持同步桂林电子科技大学和广西科技大学的教务数据，可查看周课表、课程详情和考试倒计时，并在日程中显示课程与考试。
+
 ### 修复（心率）
 
 - **训练页的心率卡与抽屉接上数据与回调**（`src/pages/session/StatusPane.tsx`、`src/pages/SessionPage.tsx`）：
@@ -27,6 +33,18 @@
   JS 会堵住几秒，所以先把状态交给界面再调用。
 - 新增验收：`tests/heart-rate-ui.test.tsx`（两种状态入口，钉住「没连上不摆占位符」与五种文案）、
   `tests/session-heart-rate.test.tsx`（从 App 走到训练页打开心率抽屉，钉住状态一路传到底）。
+
+- **玻璃材质改成三档「画面档位」+ 分辨率除数**（`src/lib/glass.ts`、`src/lib/glassRuntime.ts`、
+  设置 → 外观）：低 = **不透明底**（`glassSolid`，没有模糊就不能留半透明）、中 = 背景模糊、
+  高 = **液态玻璃**（顶部镜面渐变 + 上缘白描边 + 下缘倒角，底色透明度压到 ~0.4）。
+  手机默认「低」（保住 `docs/performance.md` §13 的 8 ms 单帧），桌面默认「高」。
+  「分辨率除数」1 / 2 / 4 把模糊半径按 1/N 缩小（NSH 只暴露滤镜串，除数作用在模糊核上）。
+  光泽按主体色调整（饱和主体掺色相、近白主体换深倒角、近黑主体提亮上缘），
+  所有透明度夹在 `[0.06, 0.82]`，由新增的 `tests/glass-material.test.mjs`（22 条）守住。
+  画不出背景滤镜时**自动降级为不透明底**，设置页显示降级原因。
+  壳里 21 处硬编码的 `glassBg + glassShadow + backdropFilter`（含 7 处写死 `saturate(180%) blur(24px)`、
+  绕过了 Android 判定的页面）全部改走统一材质；`theme.glassBlur()` 删除。
+- **动作库卡片区按窗口宽度分栏**（`apps/nsh-shell/src/pages/session/ExerciseLibraryView.tsx`）：卡片加 `max-width: 340`，一行几张 = 按「卡片不超过 340」算最少要几列再夹到 2..5——手机宽度仍是两张，900 宽三张、1200 宽四张、1900 宽五张；再宽也不超过 5 张，整块内容按 `maxWidth` 居中。之前固定两列，桌面窗口拉到 1920 时两张卡各 830 宽、中间大片空白。列数由列表块的 `onLayout` 量出来（不读 `windowSize()`，避免整棵子树每帧重建）；`LibrarySectionView.rows` 因此改成 `items`，切行交给视图。新增 `tests/library-grid-ui.test.tsx` + `tests/library-grid-entry.tsx` 验收 2/3/4/5 张与 340 封顶。
 
 ## [0.2.0] - 2026-12-14
 

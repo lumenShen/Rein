@@ -17,7 +17,8 @@ import type {
   StandingApprovalsResponse,
 } from "../host/http";
 import { keyboardLift } from "../lib/systemBars";
-import { METRICS, glassBlur, palette } from "../theme";
+import { glass } from "../lib/glassRuntime";
+import { METRICS, palette } from "../theme";
 
 export type AiSettingsTab = "providers" | "memory" | "approvals";
 
@@ -70,7 +71,6 @@ export interface AiSettingsPageProps {
 }
 
 const MONO_FONT = '"SF Mono", ui-monospace, "Cascadia Mono", "Noto Sans Mono", monospace';
-const GLASS_BLUR = glassBlur(24);
 
 const TABS: readonly { readonly id: AiSettingsTab; readonly label: string }[] = [
   { id: "providers", label: "模型与服务商" },
@@ -114,9 +114,8 @@ function cardStyle(narrow: boolean): ViewStyle {
     ? {
         padding: 14,
         borderRadius: 16,
-        backgroundColor: c.glassBg,
+        ...glass("panel"),
         boxShadow: c.hairlineShadow,
-        backdropFilter: GLASS_BLUR,
       }
     : {
         padding: 14,

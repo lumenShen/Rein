@@ -5,7 +5,8 @@ import { Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { Icon } from "./Icon";
-import { METRICS, glassBlur, palette } from "../theme";
+import { glass } from "../lib/glassRuntime";
+import { METRICS, palette } from "../theme";
 import type { Palette } from "../theme";
 import type {
   ToolbarButtonView,
@@ -25,8 +26,6 @@ export interface ToolbarProps {
   readonly onSearchChange: (value: string) => void;
 }
 
-const GLASS_BLUR = glassBlur(24);
-
 function ToolbarButton(props: {
   readonly button: () => ToolbarButtonView;
   readonly narrow: boolean;
@@ -40,10 +39,11 @@ function ToolbarButton(props: {
 
   const style = () => {
     if (props.narrow) {
-      const glass = {
-        backgroundColor: pressed() ? c().iosSel : c().glassBg,
-        boxShadow: c().glassShadow,
-        backdropFilter: GLASS_BLUR,
+      // 主体色只用问强调色的圆键「借」一下色相：普通键保持中性玻璃，
+      // 否则一串按钮会各带一点颜色，看起来像五种材质（见 glass.ts 的 tint 注释）。
+      const accentTint = () => (variant() === "back" || variant() === "primary" ? c().iosAccent : null);
+      const surface = {
+        ...glass("key", { pressed: pressed(), tint: accentTint() }),
         height: METRICS.navKey,
         minWidth: METRICS.navKey,
         borderRadius: METRICS.navKeyRadius,
@@ -53,12 +53,12 @@ function ToolbarButton(props: {
         color: c().label1,
       };
       if (variant() === "back") {
-        return { ...glass, paddingLeft: 10, paddingRight: 16, gap: 3, color: c().iosAccent };
+        return { ...surface, paddingLeft: 10, paddingRight: 16, gap: 3, color: c().iosAccent };
       }
       if (variant() === "primary") {
-        return { ...glass, paddingLeft: 14, paddingRight: 14, color: disabled() ? c().label3 : c().iosAccent };
+        return { ...surface, paddingLeft: 14, paddingRight: 14, color: disabled() ? c().label3 : c().iosAccent };
       }
-      return glass;
+      return surface;
     }
     const base = {
       height: METRICS.tbBtnH,
@@ -156,9 +156,7 @@ function ToolbarSegmented(props: {
               padding: 4,
               borderRadius: METRICS.navKeyRadius,
               gap: 2,
-              backgroundColor: c().glassBg,
-              boxShadow: c().glassShadow,
-              backdropFilter: GLASS_BLUR,
+              ...glass("bar"),
             }
           : {
               padding: METRICS.segPad,
@@ -242,9 +240,7 @@ function ToolbarSearch(props: {
               paddingLeft: open() ? 14 : 0,
               paddingRight: open() ? 6 : 0,
               borderRadius: METRICS.navKeyRadius,
-              backgroundColor: c().glassBg,
-              boxShadow: c().glassShadow,
-              backdropFilter: GLASS_BLUR,
+              ...glass("bar"),
             }
           : {
               height: METRICS.searchH,

@@ -4,7 +4,8 @@
 import { Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "./Icon";
-import { METRICS, glassBlur, palette } from "../theme";
+import { glass } from "../lib/glassRuntime";
+import { METRICS, palette } from "../theme";
 import { homeBarSlot, keyboardLift } from "../lib/systemBars";
 import type { AiDockView } from "../view";
 
@@ -21,8 +22,6 @@ export interface AiDockProps {
   /** 布局后回传高度，供收纳面板定位（面板底边落在输入框之上 8px） */
   readonly onDockHeight?: (height: number) => void;
 }
-
-const GLASS_BLUR = glassBlur(24);
 
 export function AiDock(props: AiDockProps) {
   const c = () => palette();
@@ -128,9 +127,7 @@ export function AiDock(props: AiDockProps) {
                   paddingTop: 6,
                   paddingBottom: 6,
                   borderRadius: METRICS.composerRadiusNarrow,
-                  backgroundColor: c().glassBg,
-                  boxShadow: c().glassShadow,
-                  backdropFilter: GLASS_BLUR,
+                  ...glass("bar"),
                   pointerEvents: "auto",
                 }
               : {

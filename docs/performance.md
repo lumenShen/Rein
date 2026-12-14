@@ -291,8 +291,13 @@ adb shell dumpsys gfxinfo com.gozaoo.rein.v3 framestats > frames.txt
 
 1. **`backdropFilter` 是最大的一笔**。壳的导航栏、工具栏、Tab Bar、AI 输入条都是玻璃效果
    （`blur(18–30px)`），每帧都要把背后的内容重新合成一遍：单帧 30–46 ms 里有一大半花在这里，
-   而且与列表有多少内容无关（日程页同样 46 ms）。现在 `theme.glassBlur()` 在 Android 上返回
-   `undefined`，桌面/iOS 保留模糊（那两端没有这个问题，视觉也更好看）。
+   而且与列表有多少内容无关（日程页同样 46 ms）。
+   当场修法是按平台直接关掉（旧的 `theme.glassBlur()` 在 Android 上返回 `undefined`）。
+   现在这变成一个**用户可见的档位**（设置 → 外观 → 画面档位）：低 = 不透明底、中 = 背景模糊、
+   高 = 液态玻璃；手机默认「低」（保住这张表里的 8 ms），桌面默认「高」。另外「分辨率除数」
+   （1 / 2 / 4）把模糊半径按 1/N 缩小，给想要一点模糊又不想回到 30 fps 的机器留了中间档。
+   实现见 `src/lib/glass.ts` / `src/lib/glassRuntime.ts`，材质表见
+   `docs/design/shell-ui-spec.md` §1.2.1。
 2. **长列表必须用 `List`**。163 张卡片塞在 `Scroll`+`Each` 里时每帧都要为整份内容布局；
    换成原生虚拟化的 `List`（只保留视口附近的行、单元格复用、分组标题粘顶）后，视图从 ~2000
    个降到 323 个。它本身只把 30 ms 降到 30 ms——**说明当时的瓶颈是模糊，不是列表**；
@@ -331,7 +336,8 @@ adb shell dumpsys gfxinfo com.gozaoo.rein.v3 framestats > frames.txt
    的同时 `Image.prefetch` 预热，用户停下来的那一瞬间动画已经在缓存里。
 3. **行拍平被重复计算**。`flattenSections()` 与「哪些行是分组标题」原来是两个普通函数，
    各被属性表达式读一次就重算一次（163 张卡 → 每行 2 张 → 90 多个列表项）。改成
-   `computed` 之后按筛选变化算一次，滚动时为零。
+   `computed` 之后按筛选变化算一次，滚动时为零。行数是**按当前列数**切的（一行 2~5 张随
+   窗口宽度变），所以宽窗口的行更少、虚拟化省的更多：列数只在 `onLayout` 报来新宽度时变。
 4. **缩略图的淡入**。`Image` 的默认 `fadeDuration` 在 Android 上是 300 ms，列表滚过去就是
    「先白一下再出图」。静帧改成 `fadeDuration: 0`。
 5. **GIF 的帧延时**（不是性能，但同一批文件）：1324 个文件实测每个循环里只有 1 s 在动

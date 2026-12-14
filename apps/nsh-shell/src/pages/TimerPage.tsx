@@ -5,6 +5,7 @@
 // （含 @container shell (max-width:820px) 的窄容器覆盖）；环用 Canvas 画，NSH 没有 SVG 组件。
 
 import { Canvas, Text, View } from "nsh";
+import { glass } from "../lib/glassRuntime";
 import { METRICS, palette } from "../theme";
 
 export type TimerStatus = "idle" | "running" | "paused";
@@ -212,8 +213,6 @@ interface TimerCommandView {
   readonly primary?: boolean;
 }
 
-const GLASS_BLUR = "saturate(180%) blur(24px)";
-
 /** 原型 `.rein-ring` 的 SVG viewBox 是 120×120，半径与描边都按这个坐标系给。 */
 const RING_VIEWBOX = 120;
 const RING_CENTER = 60;
@@ -236,9 +235,9 @@ function cardStyle(narrow: boolean) {
     ? {
         padding: 14,
         borderRadius: 16,
-        backgroundColor: c.glassBg,
+        ...glass("panel"),
         boxShadow: c.hairlineShadow,
-        backdropFilter: GLASS_BLUR,
+
       }
     : {
         padding: 12,

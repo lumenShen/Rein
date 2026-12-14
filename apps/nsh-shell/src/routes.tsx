@@ -15,6 +15,8 @@ import { AiSettingsPage } from "./pages/AiSettingsPage";
 import type { AiSettingsPageProps } from "./pages/AiSettingsPage";
 import { TimerPage } from "./pages/TimerPage";
 import type { TimerPageProps } from "./pages/TimerPage";
+import { TimetablePage } from "./pages/TimetablePage";
+import type { TimetablePageProps } from "./pages/TimetablePage";
 import { PluginsPage } from "./pages/PluginsPage";
 import type { PluginsPageProps } from "./pages/PluginsPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -38,6 +40,7 @@ export interface RoutesViewProps {
   /** 二级页：AI 控制中心（模型服务商 / 记忆与每日 Reflect / 自动放行）。 */
   readonly "ai-settings": AiSettingsPageProps;
   readonly timer: TimerPageProps;
+  readonly timetable: TimetablePageProps;
   readonly plugins: PluginsPageProps;
   readonly settings: SettingsPageProps;
   readonly pluginError: PluginErrorViewProps;
@@ -65,6 +68,8 @@ export function RoutesView(props: RoutesViewProps) {
       return <AiSettingsPage {...props["ai-settings"]} />;
     case "timer":
       return <TimerPage {...props.timer} />;
+    case "timetable":
+      return <TimetablePage {...props.timetable} />;
     case "plugins":
       return <PluginsPage {...props.plugins} />;
     case "settings":

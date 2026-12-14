@@ -6,6 +6,14 @@
 // UI 审计发现的 `Pixel 8 · 在线` 与 `acc_0190…0001 128` 就是这么来的。
 
 import type { DeviceDto } from "../host/http";
+import {
+  GLASS_DIVISORS,
+  choiceIdForDivisor,
+  choiceIdForQuality,
+  glassDivisorLabel,
+  glassQualityLabel,
+} from "../lib/glass";
+import { glassSamplingNote, glassStatusLabel } from "../lib/glassRuntime";
 import type { DemoState, SettingsHostFacts } from "./types";
 import type {
   SettingsDeviceView,
@@ -54,6 +62,47 @@ function toSettingsDevice(device: DeviceDto, currentDeviceId?: string | null): S
     revoked: revokedAt !== null,
     isCurrent: currentDeviceId !== null && currentDeviceId !== undefined && device.device_id === currentDeviceId,
   };
+}
+
+/**
+ * 画面档位 / 分辨率除数：两条**客户端偏好**，不是宿主事实。
+ *
+ * 单独成函数而不是塞进 `sections` 字面量：这两条只有壳自己知道（`glassRuntime` 的信号），
+ * 放在字面量里会和「设备 / 游标 / 隐私」这些来自服务端的行混在一起，读代码的人分不清
+ * 哪一行改一下就真的会改变行为。
+ */
+function glassChoiceSections(state: DemoState): SettingsSectionView[] {
+  return [
+    {
+      kind: "choice",
+      title: "画面档位",
+      note: "低：不透明底；中：背景模糊；高：液态玻璃",
+      ariaLabel: "画面档位",
+      items: [
+        { id: choiceIdForQuality("low"), label: "低", pressed: state.glassQuality === "low" },
+        { id: choiceIdForQuality("medium"), label: "中", pressed: state.glassQuality === "medium" },
+        { id: choiceIdForQuality("high"), label: "高", pressed: state.glassQuality === "high" },
+      ],
+      currentLabel: glassQualityLabel(state.glassQuality),
+      // 「当前」由运行时算：用户选了高、但机器画不了背景滤镜时，这里会写「自动降级」，
+      // 而不是让界面假装还在画液态玻璃。
+      footnote: `${glassStatusLabel()}。 高 = 镜面渐变 + 上下内描边；中 = 只有模糊；低 = 不透明底。`,
+    },
+    {
+      kind: "choice",
+      title: "分辨率除数",
+      note: "背景滤镜的采样粒度：1 = 全采样，4 = 最省电",
+      ariaLabel: "分辨率除数",
+      items: GLASS_DIVISORS.map((divisor) => ({
+        id: choiceIdForDivisor(divisor),
+        label: glassDivisorLabel(divisor),
+        pressed: state.glassDivisor === divisor,
+      })),
+      currentLabel: glassSamplingNote(state.glassDivisor),
+      footnote:
+        "NSH 只把滤镜串交给渲染器：除数作用在模糊核上（半径 / 除数），越大越省电、背景越清透。档位为「低」时不画滤镜，除数不生效。",
+    },
+  ];
 }
 
 export function demoSettingsProps(state: DemoState, host: SettingsHostFacts): SettingsPageProps {
@@ -188,12 +237,13 @@ export function demoSettingsProps(state: DemoState, host: SettingsHostFacts): Se
       currentLabel:
         state.theme === "system" ? "跟随系统" : state.theme === "light" ? "浅色" : "深色",
       footnote: "窗口控件由平台绘制：Windows 右上角、macOS 左上角。",
+
     },
   ];
   return {
     title: "设置",
     note: "壳只展示服务端数据；账号、设备与游标都不在客户端缓存。",
-    sections,
+    sections: [...sections, ...glassChoiceSections(state)],
     onAction: () => undefined,
     onChoice: () => undefined,
   };

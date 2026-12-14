@@ -10,6 +10,7 @@
 import { Text, View } from "nsh";
 
 import type { TimerCommand, TimerStatus } from "../pages/TimerPage";
+import { glass } from "../lib/glassRuntime";
 import { palette } from "../theme";
 
 export interface FocusFloatBarProps {
@@ -45,9 +46,9 @@ export function FocusFloatBar(props: FocusFloatBarProps) {
           paddingTop: 10,
           paddingBottom: 10,
           borderRadius: 12,
-          backgroundColor: c().glassBg,
-          boxShadow: c().glassKeyShadow,
-          backdropFilter: "blur(24px)",
+          // 浮条是「计时在走」时唯一常驻的悬浮物：档位低时它就是一块实色卡片，
+          // 档位高时才带镜面与内描边。材质由引擎按设置算，别在这里写死。
+          ...glass("bar", { tint: c().accent }),
         }}
       >
         <View

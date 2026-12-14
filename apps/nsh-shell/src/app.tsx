@@ -91,6 +91,13 @@ export interface AppShellProps {
    */
   readonly listPane?: JSX.Element;
   /**
+   * 这一页不占左二栏：整列（连同列宽）让给主内容区（AI 单会话面、AI 控制中心）。
+   *
+   * 与 `listPane` 是两件事：那个是「换一列内容」，这个是「不放这一列」——
+   * 藏了列却不让宽度，会在内容区左边留下一条空白。
+   */
+  readonly listPaneHidden?: boolean;
+  /**
    * 内容区交给页面自己排版（不再包一层 `Scroll`）。
    *
    * 浏览是一条虚拟列表：它需要一只确定的、可滚动的高度，塞进外层 `Scroll` 里
@@ -166,7 +173,7 @@ export function AppShell(props: AppShellProps) {
    * 拖动窗口边缘时每一帧都在重新挂载页面。
    */
   const narrow = computed(() => windowSize().width <= NARROW_BREAK);
-  const showList = () => props.page !== "ai";
+  const showList = () => props.listPaneHidden !== true && props.page !== "ai";
   const leftInset = () =>
     (props.railCollapsed ? METRICS.railCollapsedW : METRICS.railW) + (showList() ? METRICS.listW : 0);
   /** 主内容列宽度：Scroll 的内容宽度不受视口约束，必须显式给出；窄屏下 rail/list 不占位 */
@@ -174,7 +181,9 @@ export function AppShell(props: AppShellProps) {
     Math.max(0, windowSize().width - (narrow() ? 0 : leftInset()));
   /** 日程工具栏要放 5 个视角分段；默认 1280 窗口下把同步胶囊让给标题。 */
   const toolbarSync = computed(() =>
-    props.toolbar.page === "agenda" && contentWidth() < 900 ? undefined : props.sync,
+    (props.toolbar.page === "agenda" || props.toolbar.page === "timetable") && contentWidth() < 900
+      ? undefined
+      : props.sync,
   );
   const toolbarView = () => ({
     ...buildToolbarView(props.toolbar),
@@ -469,7 +478,7 @@ export function AppShell(props: AppShellProps) {
           moreOpen={props.moreOpen}
           // 健身主页的左栏只有热力图与两个二级入口，搜索无处可查；
           // 二级页（全部记录 / 历史统计）与其余页面的清单都吃 query。
-          showSearchKey={props.page !== "ai" && props.page !== "fitness"}
+          showSearchKey={props.page !== "ai" && props.page !== "fitness" && props.page !== "timetable"}
           onNavigate={props.actions.onNavigate}
           onToggleMore={props.actions.onToggleMore}
           onToggleSearch={props.actions.onToggleMobileSearch}

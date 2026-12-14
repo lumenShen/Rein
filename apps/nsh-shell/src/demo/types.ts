@@ -329,6 +329,16 @@ export interface DemoState {
   readonly aiSettingsOpen: boolean;
   readonly highlightId: string | null;
   readonly theme: "light" | "dark" | "system";
+  /**
+   * 画面档位（低 / 中 / 高）。
+   *
+   * 客户端偏好而不是宿主事实：它只影响这台设备怎么画玻璃，不进任何业务流。
+   * 启动时由 `glassRuntime` 的平台默认值与 `rein.glass.v1` 里存的值初始化，
+   * 用户改一次就落盘一次（见设置页的「画面档位」）。
+   */
+  readonly glassQuality: import("../lib/glass").GlassQuality;
+  /** 分辨率除数（1 / 2 / 4）。档位为「低」时不生效。 */
+  readonly glassDivisor: import("../lib/glass").GlassDivisor;
 }
 
 export interface AccountFacts {

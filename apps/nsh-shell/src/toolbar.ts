@@ -38,6 +38,11 @@ export interface ToolbarInput {
   readonly pluginTitleLabel: string;
   readonly pluginFilter: "all" | "active" | "inactive";
   readonly settingTitleLabel: string;
+  readonly timetableTitle?: string;
+  readonly timetableTab?: "week" | "exams" | "courses";
+  readonly timetableExamCount?: number;
+  readonly timetableConnected?: boolean;
+  readonly timetableSyncing?: boolean;
 }
 
 const SEARCH_PLACEHOLDER: Record<ShellPageId, string> = {
@@ -49,6 +54,7 @@ const SEARCH_PLACEHOLDER: Record<ShellPageId, string> = {
   ai: "搜索会话",
   "ai-settings": "搜索 AI 设置",
   timer: "搜索预设",
+  timetable: "搜索课表",
   plugins: "搜索插件",
   settings: "搜索设置",
 };
@@ -68,7 +74,12 @@ export function buildToolbarView(input: ToolbarInput): ToolbarView {
   const listMode = narrow && input.pane === "list";
   const placeholder = SEARCH_PLACEHOLDER[page as ShellPageId] ?? "";
   const known =
-    page === "agenda" || page === "ai" || page === "timer" || page === "plugins" || page === "settings";
+    page === "agenda" ||
+    page === "ai" ||
+    page === "timer" ||
+    page === "timetable" ||
+    page === "plugins" ||
+    page === "settings";
 
   if (!known) {
     /* 二级页（全部记录 / 历史统计）与演示占位页：只有标题（窄窗口详情屏带返回胶囊） */
@@ -147,6 +158,59 @@ export function buildToolbarView(input: ToolbarInput): ToolbarView {
       { id: "timer:skip", icon: "skip", label: "跳过", disabled: input.timerStatus === "idle", title: "跳过阶段" },
       { id: "timer:reset", icon: "reset", label: "重置", disabled: input.timerStatus === "idle", title: "重置" },
     ];
+  } else if (page === "timetable") {
+    const ttTab = input.timetableTab ?? "week";
+    const examBadge =
+      input.timetableExamCount && input.timetableExamCount > 0
+        ? `考试 ${input.timetableExamCount}`
+        : "考试";
+    if (ttTab === "week") {
+      lead = [
+        { id: "timetable:prevWeek", icon: "chevL", ariaLabel: "上一周", title: "上一周" },
+        { id: "timetable:currentWeek", label: "本周", title: "回到当前教学周" },
+        { id: "timetable:nextWeek", icon: "chevR", ariaLabel: "下一周", title: "下一周" },
+      ];
+    }
+    title = input.timetableTitle ?? "课表";
+    toolSegments = {
+      ariaLabel: "课表视图",
+      items: [
+        { id: "timetableTab:week", label: "周课表", pressed: ttTab === "week" },
+        { id: "timetableTab:exams", label: examBadge, pressed: ttTab === "exams" },
+        { id: "timetableTab:courses", label: "课程", pressed: ttTab === "courses" },
+      ],
+    };
+    tools = input.timetableConnected
+      ? [
+          {
+            id: "timetable:sync",
+            icon: "sync",
+            label: input.timetableSyncing ? "同步中" : "同步",
+            disabled: input.timetableSyncing === true,
+            title: "从教务系统刷新课程与考试",
+          },
+          {
+            id: "timetable:add",
+            icon: "plus",
+            ariaLabel: "手动添加课程或考试",
+            title: "手动添加课程或考试",
+          },
+        ]
+      : [
+          {
+            id: "timetable:login",
+            icon: "user",
+            label: "教务登录",
+            variant: "primary",
+            title: "登录学校教务系统自动同步课程与考试",
+          },
+          {
+            id: "timetable:add",
+            icon: "plus",
+            ariaLabel: "手动添加课程或考试",
+            title: "手动添加课程或考试",
+          },
+        ];
   } else if (page === "plugins") {
     title = input.pluginTitleLabel;
     leadSegments = {
@@ -184,6 +248,41 @@ export function buildToolbarView(input: ToolbarInput): ToolbarView {
       ];
     } else if (page === "ai") {
       tools = [{ id: "aiHistory", icon: "history", pressed: input.aiHistoryOpen, ariaLabel: "历史记录搜索" }];
+    } else if (page === "timetable") {
+      lead = [];
+      title = "课表";
+      tools = input.timetableConnected
+        ? [
+            {
+              id: "timetable:sync",
+              icon: "sync",
+              disabled: input.timetableSyncing === true,
+              ariaLabel: "同步课表与考试",
+              title: "同步课表与考试",
+            },
+            {
+              id: "timetable:add",
+              icon: "plus",
+              variant: "primary",
+              ariaLabel: "添加课程或考试",
+              title: "添加课程或考试",
+            },
+          ]
+        : [
+            {
+              id: "timetable:login",
+              icon: "user",
+              variant: "primary",
+              ariaLabel: "教务登录",
+              title: "教务登录",
+            },
+            {
+              id: "timetable:add",
+              icon: "plus",
+              ariaLabel: "添加课程或考试",
+              title: "添加课程或考试",
+            },
+          ];
     } else if (page === "plugins") {
       lead = [];
       leadSegments = undefined;
@@ -201,7 +300,7 @@ export function buildToolbarView(input: ToolbarInput): ToolbarView {
   /* 详情屏返回胶囊：桌面不生成；AI 是会话根，也不需要返回。
      窄屏日程同理：它的根屏就是视角页，清单屏只在搜索时出现，没有可返回的父屏。 */
   const back: ToolbarButtonView[] =
-    listMode || !narrow || page === "ai" || page === "agenda"
+    listMode || !narrow || page === "ai" || page === "agenda" || page === "timetable"
       ? []
       : [
           {

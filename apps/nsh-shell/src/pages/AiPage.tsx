@@ -9,6 +9,7 @@ import type {
   ProvidersResponse,
 } from "../host/http";
 import type { AiSettingsTab } from "./AiSettingsPage";
+import { glass } from "../lib/glassRuntime";
 import { METRICS, palette } from "../theme";
 import { keyboardLift } from "../lib/systemBars";
 
@@ -143,8 +144,6 @@ export interface AiPageProps {
   /** 窄窗口：气泡换玻璃材质、圆角 20 */
   readonly narrow?: boolean;
 }
-
-const GLASS_BLUR = "saturate(180%) blur(24px)";
 
 /** 同侧连续消息收平内侧圆角形成一组；换人或换天才出现尾巴。 */
 function hasTail(messages: readonly AiMessageView[], index: number): boolean {
@@ -873,13 +872,10 @@ function Message(props: {
         borderTopRightRadius: radius(),
         borderBottomLeftRadius: user() ? radius() : tail() ? inner() : radius(),
         borderBottomRightRadius: user() ? (tail() ? inner() : radius()) : radius(),
-        backgroundColor: user()
-          ? narrow()
-            ? c().iosAccent
-            : c().accent
-          : narrow()
-            ? c().glassBg
-            : c().fill3,
+        // 窄屏的助手气泡是玻璃材质：低档位时它是实色，不会留下一层「没模糊的灰」。
+        ...(narrow() && !user()
+          ? glass("panel")
+          : { backgroundColor: user() ? (narrow() ? c().iosAccent : c().accent) : c().fill3 }),
         boxShadow: message().highlighted
           ? `0 0 0 3px ${c().accent}`
           : user()
@@ -887,7 +883,6 @@ function Message(props: {
             : narrow()
               ? c().hairlineShadow
               : `0 0 0 0.5px ${c().separator}`,
-        backdropFilter: !user() && narrow() ? GLASS_BLUR : undefined,
       }}
     >
       <If when={hasParts()} else={plainTextFallback()}>

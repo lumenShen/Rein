@@ -2,7 +2,7 @@
 // 是 NSH 侧的唯一样式来源：NSH 没有 CSS 文件，样式只能通过 class / style 表达。
 // 颜色按 colorScheme() 切换浅/深，不依赖 CSS 变量。
 
-import { colorScheme, platform } from "nsh";
+import { colorScheme } from "nsh";
 
 export interface Palette {
   readonly label1: string;
@@ -49,6 +49,14 @@ export interface Palette {
   readonly iosAccent: string;
   readonly iosSel: string;
   readonly glassBg: string;
+  /**
+   * 低档位（不透明）的玻璃底。
+   *
+   * 没有背景模糊时，半透明的 `glassBg` 压在高对比内容上就是一层脏灰；
+   * 低档位要的是「一块实色卡片」。这个值是按 `glassBg` 叠在窗口渐变上
+   * 得到的等效实色取的，换底色时请一起调。
+   */
+  readonly glassSolid: string;
   readonly glassHairline: string;
   /** 玻璃描边：0 0 0 .5px + 描边色 */
   readonly hairlineShadow: string;
@@ -127,6 +135,7 @@ const LIGHT: Palette = {
   iosAccent: "#0088ff",
   iosSel: "rgba(120,120,128,0.16)",
   glassBg: "rgba(248,248,248,0.72)",
+  glassSolid: "#f4f5f7",
   glassHairline: "rgba(0,0,0,0.10)",
   hairlineShadow: "0 0 0 0.5px rgba(0,0,0,0.10)",
   glassShadow: "0 0 0 0.5px rgba(0,0,0,0.10), 0 8px 15px rgba(0,0,0,0.06)",
@@ -194,6 +203,7 @@ const DARK: Palette = {
   iosAccent: "#0091ff",
   iosSel: "rgba(153,153,153,0.24)",
   glassBg: "rgba(44,44,46,0.72)",
+  glassSolid: "#2b2b2f",
   glassHairline: "rgba(255,255,255,0.12)",
   hairlineShadow: "0 0 0 0.5px rgba(255,255,255,0.12)",
   glassShadow: "0 0 0 0.5px rgba(0,0,0,0.5), 0 8px 15px rgba(0,0,0,0.32)",
@@ -341,14 +351,17 @@ export function withAlpha(color: string, alpha: number): string {
   return `rgba(${r},${g},${b},${alpha})`;
 }
 
-/**
- * 玻璃背景的模糊。**Android 上关掉**。
+/*
+ * 玻璃材质不再由这里给出。
  *
- * `backdropFilter` 每帧都要把背后的内容重新合成一遍：真机（24069RA21C，1220×2712，
- * 120 Hz）上滚动时单帧 30–46 ms，绝大多数帧掉到 30 fps 以下。关掉之后同一份列表
- * 的每帧耗时回到个位数毫秒（见 `docs/performance.md`「滚动性能」）。
- * 视觉上换成更实的底色（`glassBg` 本身带透明度），不做模糊。
+ * 旧的 `glassBlur(radius)` 只回答「模糊开不开」，而 Android 的判断又被写死在
+ * 一个按平台的三元表达式里；后来的「画面档位 / 分辨率除数」需要连底色、光泽一起
+ * 变，单靠一个布尔已经不够。现在统一走 `./lib/glass`（纯函数）+
+ * `./lib/glassRuntime`（信号 / 持久化 / 降级），组件里写：
+ *
+ *   import { glass } from "../lib/glassRuntime";
+ *   <View style={{ ...glass("key"), height: 48 }} />
+ *
+ * 读取 `glass()` 会顺带订阅 `glassQuality()` / `colorScheme()`，设置页改档位时
+ * 所有玻璃表面一起重画。
  */
-export function glassBlur(radius: number): string | undefined {
-  return platform.os === "android" ? undefined : `saturate(180%) blur(${radius}px)`;
-}

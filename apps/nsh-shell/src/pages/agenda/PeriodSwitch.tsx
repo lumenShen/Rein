@@ -10,8 +10,8 @@
 
 import { Text, View } from "nsh";
 import { Icon } from "../../components/Icon";
+import { glass } from "../../lib/glassRuntime";
 import { palette } from "../../theme";
-import { GLASS_BLUR } from "./shared";
 import type { AgendaScale } from "./types";
 
 export interface PeriodSwitchItem<T extends string> {
@@ -74,9 +74,7 @@ function GlassKey(props: {
         paddingLeft: props.label ? 8 : 0,
         paddingRight: props.label ? 8 : 0,
         borderRadius: 17,
-        backgroundColor: c().glassBg,
-        boxShadow: c().glassShadow,
-        backdropFilter: GLASS_BLUR,
+        ...glass("key"),
       }}
       hoverStyle={{ backgroundColor: c().iosSel }}
     >
@@ -200,9 +198,7 @@ function FloatingSwitch<T extends string>(props: PeriodSwitchProps<T>) {
           padding: 4,
           gap: 2,
           borderRadius: 22,
-          backgroundColor: c().glassBg,
-          boxShadow: c().glassShadow,
-          backdropFilter: GLASS_BLUR,
+          ...glass("bar"),
         }}
       >
         {steppable() ? <RoundKey icon="chevL" label="上一段" onPress={props.onPrev} /> : null}
@@ -258,9 +254,7 @@ function FloatingSwitch<T extends string>(props: PeriodSwitchProps<T>) {
             paddingLeft: 14,
             paddingRight: 14,
             borderRadius: 22,
-            backgroundColor: c().glassBg,
-            boxShadow: c().glassShadow,
-            backdropFilter: GLASS_BLUR,
+            ...glass("bar"),
           }}
           hoverStyle={{ backgroundColor: c().iosSel }}
         >

@@ -111,6 +111,7 @@ export const NAV_GROUPS: readonly { readonly title: string; readonly items: read
       { id: "nutrition", label: "营养", shortLabel: "营养", icon: "bowl" },
       { id: "ai", label: "AI", shortLabel: "AI", icon: "chat" },
       { id: "timer", label: "番茄钟", shortLabel: "番茄", icon: "timer" },
+      { id: "timetable", label: "课表", shortLabel: "课表", icon: "grid" },
     ],
   },
   {

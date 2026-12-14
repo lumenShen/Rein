@@ -16,6 +16,8 @@
 //     视觉还是 30pt 的圆，按压区放大到 44pt。
 //   - **动画只在视口里播**：`List` 的 `onViewableItemsChange` 报上来的行才把 GIF 挂上
 //     去（其余显示 180×180 的静帧），并顺手预取，见 §5.2 与 `docs/performance.md` §14。
+//   - **一行几张跟着窗口宽度走**（2026-12）：卡片 `max-width: CARD_MAX_W`，列数由量到的
+//     可用宽度算（2..5 张），宽窗口不再把两张卡拉成一米长；详见下方 `columns()`。
 
 import { Input } from "nsh/base";
 import { List, Scroll, Text, View, computed, effect, signal } from "nsh";
@@ -48,8 +50,13 @@ export interface LibraryCardView {
 export interface LibrarySectionView {
   readonly id: string;
   readonly title: string;
-  /** 每行两张卡片 */
-  readonly rows: readonly (readonly LibraryCardView[])[];
+  /**
+   * 这个器械下的全部卡片（按上游顺序）。
+   *
+   * 数据层不再切分栏：一行放几张由视图按可用宽度算（`columns()`）——桌面窗口可以拉得很宽，
+   * 固定两张会把每张卡拉成一米长的空盒子。卡片有 `max-width`，宽到一定程度就自动变 3、4、5 张。
+   */
+  readonly items: readonly LibraryCardView[];
 }
 
 export interface LibraryPartView {
@@ -102,30 +109,57 @@ export interface ExerciseLibraryViewComponentProps {
   readonly view: () => ExerciseLibraryViewProps;
 }
 
-/** 卡片区的一行：器械分组标题，或一行两张卡片。 */
+/** 卡片区的一行：器械分组标题，或一行最多 `columns` 张卡片。 */
 type LibraryRow =
   | { readonly kind: "section"; readonly id: string; readonly title: string }
   | { readonly kind: "cards"; readonly id: string; readonly items: readonly LibraryCardView[] };
 
 /**
- * 把「按器械分组的卡片」拍平成列表项。
+ * 把「按器械分组的卡片」拍平成列表项，每 `columns` 张一行。
  *
  * `List` 是原生虚拟化 + 单元格复用：只有视口附近的几行存在。分组标题也作为一项，
  * 用 `stickyHeaderIndices` 粘在顶上——这样 163 张卡片不再一次性参与布局。
+ *
+ * 行是按**当前列数**切的：窗口拉宽、`columns()` 变了，行数随之变少（163 张卡从 90 多行
+ * 掉到 40 行左右），虚拟化该省的还是省。
  */
-function flattenSections(sections: readonly LibrarySectionView[]): LibraryRow[] {
+function flattenSections(sections: readonly LibrarySectionView[], columns: number): LibraryRow[] {
   const rows: LibraryRow[] = [];
+  const per = Math.max(1, Math.floor(columns));
   for (const section of sections) {
     rows.push({ kind: "section", id: `s:${section.id}`, title: section.title });
-    section.rows.forEach((items, index) => {
-      rows.push({ kind: "cards", id: `c:${section.id}:${index}`, items });
-    });
+    for (let index = 0; index < section.items.length; index += per) {
+      rows.push({
+        kind: "cards",
+        id: `c:${section.id}:${index}`,
+        items: section.items.slice(index, index + per),
+      });
+    }
   }
   return rows;
 }
 
 const SIDEBAR_W = 112;
 const MEDIA_H = 108;
+/**
+ * 卡片的 max-width（pt）。超过它就**多塞一张**，而不是把卡片横向拉长：
+ * 窗口拉到 1920 宽时两张卡各 830 宽，媒体块只有 108 高，中间大片空白，
+ * 又难看又浪费（见参考图）。340 是「媒体 + 名字 + 查看要点 + 加号」都还站着舒服的上限。
+ */
+const CARD_MAX_W = 340;
+/** 一行最多几张：再宽也不超过 5 张，否则卡片小到看不清缩略图。 */
+const MAX_COLUMNS = 5;
+/** 一行最少几张：动作库原来固定两张，窄屏（手机）保持原样。 */
+const MIN_COLUMNS = 2;
+/** 卡片之间的横向间距（pt）。 */
+const CARD_GAP = 10;
+/** 卡片列表的左右内边距（pt）：量到的宽度要减掉它，才是卡片真正的可用宽度。 */
+const LIST_PAD = 12;
+/**
+ * 卡片区的最大宽度（pt）：`MAX_COLUMNS` 张 `CARD_MAX_W` 的卡 + 缝 + 左右内边距。
+ * 窗口比这更宽时，这一块整体居中，而不是把卡片拉宽或多塞几张。
+ */
+const GRID_MAX_W = MAX_COLUMNS * CARD_MAX_W + (MAX_COLUMNS - 1) * CARD_GAP + LIST_PAD * 2;
 /** 加号的按压区（pt）：视觉是 30pt 的圆，命中区大一圈。 */
 const ADD_HIT = 44;
 const ADD_DOT = 30;
@@ -376,6 +410,46 @@ export function ExerciseLibraryView(props: ExerciseLibraryViewComponentProps) {
     ...part.muscles,
   ];
 
+  /**
+   * 卡片区的可用宽度（pt）：列表那块的 `onLayout` 量出来的（已含左右内边距）。
+   *
+   * 用 `onLayout` 而不是 `windowSize()`：动作库是整屏浮层没错，但真按哪个尺寸算列数，
+   * 应该由它**实际拿到**的宽度决定；宽屏判定也不该让这棵树跟着每帧重建
+   * （见文件头与 `docs/performance.md` §14）。
+   */
+  const areaW = signal(0);
+  /** 卡片真正能占的宽度：再减掉列表的左右内边距。 */
+  const availableW = (): number => areaW() - LIST_PAD * 2;
+  /**
+   * 一行放几张：先按「卡片不超过 `CARD_MAX_W`」算**最少**要几列（向上取整），再夹到
+   * `MIN_COLUMNS..MAX_COLUMNS`。宽度不够分就把卡片压窄（下限 2 张，和原来一样），
+   * 宽度富余就自动变成 3、4、5 张。
+   */
+  const columns = computed<number>(() => {
+    const available = availableW();
+    if (available <= 0) {
+      return MIN_COLUMNS;
+    }
+    // `+CARD_GAP`：n 列之间只有 n-1 道缝，按 n 道算偏保守，正好让卡片略小于上限。
+    const fit = Math.ceil((available + CARD_GAP) / (CARD_MAX_W + CARD_GAP));
+    return Math.max(MIN_COLUMNS, Math.min(MAX_COLUMNS, fit));
+  });
+  /**
+   * 单张卡片的宽度上限。
+   *
+   * 卡片本身是 `flex: 1`（行内平分），再叠一个 `maxWidth`：整行填满时几张都是这个宽度，
+   * 而「最后一行只有 1、2 张」时它们也不会被拉成两倍宽——右边的空位留着，和上面几列对齐。
+   * 这条也正是需求里的「卡片 max-width」。
+   */
+  const cardW = computed<number>(() => {
+    const available = availableW();
+    if (available <= 0) {
+      return CARD_MAX_W;
+    }
+    const share = (available - (columns() - 1) * CARD_GAP) / columns();
+    return Math.max(1, Math.min(CARD_MAX_W, Math.floor(share)));
+  });
+
   // 内容列必须直接写在返回树里：包成 getter 的话，状态机每秒 tick 都会重建这个 Scroll，
   // 滚动位置会被重置。
   // 卡片区是 `List`：原生虚拟化 + 单元格复用，只有视口附近的几行存在。之前是
@@ -383,8 +457,8 @@ export function ExerciseLibraryView(props: ExerciseLibraryViewComponentProps) {
   // （见 `docs/performance.md`「动作库滚动」）。分组标题作为列表项 + 粘顶。
   //
   // `computed` 而不是普通函数：拍平与「哪些行是分组标题」原来各算一遍、而且每被属性
-  // 表达式读一次就重算一次。163 张卡按筛选变化重排一次就够，滚动时不该再算。
-  const rows = computed<readonly LibraryRow[]>(() => flattenSections(v().sections));
+  // 表达式读一次就重算一次。163 张卡按筛选变化（或列数变化）重排一次就够，滚动时不该再算。
+  const rows = computed<readonly LibraryRow[]>(() => flattenSections(v().sections, columns()));
   const sticky = computed<number[]>(() => {
     const indices: number[] = [];
     rows().forEach((row, index) => {
@@ -438,63 +512,77 @@ export function ExerciseLibraryView(props: ExerciseLibraryViewComponentProps) {
   );
 
   const content = (
-    <List
-      testID="library-list"
-      style={{ flex: 1 }}
-      contentStyle={{ paddingLeft: 12, paddingRight: 12, paddingBottom: 16 }}
-      each={rows()}
-      keyExtractor={(row) => row.id}
-      stickyHeaderIndices={sticky()}
-      estimatedItemSize={220}
-      // 「看得见」的判定：露出两成且停住 120 ms 才算。滑动过程中不开播，指头抬起才动。
-      viewabilityConfig={{ itemVisibleThreshold: 0.2, minimumViewTime: 120 }}
-      onViewableItemsChange={onViewable}
-      header={libraryHeader}
-      empty={
-        <Text style={{ color: c().label2, fontSize: 13, paddingTop: 24, textAlign: "center" }}>
-          {v().emptyHint}
-        </Text>
-      }
-    >
-      {(row) => (
-        <If
-          when={row().kind === "section"}
-          else={
-            <View class="flex-row items-start" style={{ gap: 10, paddingBottom: 10 }}>
-              <Each of={(row() as Extract<LibraryRow, { kind: "cards" }>).items}>
-                {(item) => (
-                  <View style={{ flex: 1 }}>
-                    <Card
-                      item={item()}
-                      mediaReady={v().mediaReady}
-                      animate={isVisible(row().id)}
-                      onToggle={v().onToggle}
-                      onOpenDetail={v().onOpenDetail}
-                    />
-                  </View>
-                )}
-              </Each>
-              <If when={(row() as Extract<LibraryRow, { kind: "cards" }>).items.length === 1}>
-                <View style={{ flex: 1 }} />
-              </If>
-            </View>
+    // 列数封顶在 `MAX_COLUMNS`（5 张）之后，比这更宽的窗口不再拉宽卡片、也不再一行塞更多，
+    // 而是整块内容（分组标题 + 卡片）居中——和本仓库其它页 `maxWidth + 居中` 的做法一致。
+    // `onLayout` 就挂在这块上：它的宽度才是卡片真正的可用宽度。
+    <View style={{ flex: 1, minWidth: 0, alignItems: "center" }}>
+      <View
+        style={{ flex: 1, width: "100%", maxWidth: GRID_MAX_W }}
+        onLayout={(event) => {
+          const next = event.bounds.size.width;
+          if (Math.abs(next - areaW()) > 0.5) {
+            areaW.set(next);
+          }
+        }}
+      >
+        <List
+          testID="library-list"
+          style={{ flex: 1 }}
+          contentStyle={{ paddingLeft: LIST_PAD, paddingRight: LIST_PAD, paddingBottom: 16 }}
+          each={rows()}
+          keyExtractor={(row) => row.id}
+          stickyHeaderIndices={sticky()}
+          estimatedItemSize={220}
+          // 「看得见」的判定：露出两成且停住 120 ms 才算。滑动过程中不开播，指头抬起才动。
+          viewabilityConfig={{ itemVisibleThreshold: 0.2, minimumViewTime: 120 }}
+          onViewableItemsChange={onViewable}
+          header={libraryHeader}
+          empty={
+            <Text style={{ color: c().label2, fontSize: 13, paddingTop: 24, textAlign: "center" }}>
+              {v().emptyHint}
+            </Text>
           }
         >
-          <View
-            class="flex-col justify-center"
-            style={{
-              height: 40,
-              paddingBottom: 8,
-              backgroundColor: c().winBg,
-            }}
-          >
-            <Text style={{ color: c().label1, fontSize: 17, fontWeight: "600" }}>
-              {(row() as Extract<LibraryRow, { kind: "section" }>).title}
-            </Text>
-          </View>
-        </If>
-      )}
-    </List>
+          {(row) => (
+            <If
+              when={row().kind === "section"}
+              else={
+                <View class="flex-row items-start" style={{ gap: CARD_GAP, paddingBottom: 10 }}>
+                  <Each of={(row() as Extract<LibraryRow, { kind: "cards" }>).items}>
+                    {(item) => (
+                      // `flex: 1` 平分 + `maxWidth` 封顶：整行铺满时每张一样宽；最后一行只剩
+                      // 1、2 张时也不会被拉成整行宽，右端空着、和上面的列对齐。
+                      <View style={{ flex: 1, minWidth: 0, maxWidth: cardW() }}>
+                        <Card
+                          item={item()}
+                          mediaReady={v().mediaReady}
+                          animate={isVisible(row().id)}
+                          onToggle={v().onToggle}
+                          onOpenDetail={v().onOpenDetail}
+                        />
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              }
+            >
+              <View
+                class="flex-col justify-center"
+                style={{
+                  height: 40,
+                  paddingBottom: 8,
+                  backgroundColor: c().winBg,
+                }}
+              >
+                <Text style={{ color: c().label1, fontSize: 17, fontWeight: "600" }}>
+                  {(row() as Extract<LibraryRow, { kind: "section" }>).title}
+                </Text>
+              </View>
+            </If>
+          )}
+        </List>
+      </View>
+    </View>
   );
 
   return (

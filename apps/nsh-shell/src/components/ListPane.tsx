@@ -4,7 +4,8 @@
 import { Scroll, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "./Icon";
-import { METRICS, glassBlur, palette, sourceColor } from "../theme";
+import { glass } from "../lib/glassRuntime";
+import { METRICS, palette, sourceColor } from "../theme";
 import type { ListRowView, ListView } from "../view";
 
 export interface ListPaneProps {
@@ -27,8 +28,6 @@ export interface ListPaneProps {
    */
   readonly narrowBottomInset?: number;
 }
-
-const GLASS_BLUR = glassBlur(24);
 
 function badgeTone(row: ListRowView, label: string, fallback: string): string {
   const tone = row.badges?.find((badge) => badge.label === label)?.tone;
@@ -74,9 +73,14 @@ function ListRow(props: {
               paddingTop: 10,
               paddingBottom: 10,
               borderRadius: METRICS.rowRadiusNarrow,
-              backgroundColor: selected() ? c().iosSel : c().glassBg,
+              // 主体色进光泽：日程行按来源着色（课表蓝 / 日程紫 / 训练绿…），
+              // 浅色来源会换一条更深的倒角，深色来源会把上缘提亮（见 glossTone）。
+              ...glass("panel", {
+                tint: row().swatchSource ? sourceColor(row().swatchSource!, c()) : null,
+              }),
+              ...(selected() ? { backgroundColor: c().iosSel } : {}),
+              // 行是内容层：只保留发丝描边，不拿玻璃的层级投影（长列表上阴影很贵）。
               boxShadow: c().hairlineShadow,
-              backdropFilter: GLASS_BLUR,
               opacity: disabled() ? 0.45 : 1,
             }
           : {

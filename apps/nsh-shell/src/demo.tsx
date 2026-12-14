@@ -300,6 +300,10 @@ export function initialDemoState(): DemoState {
     aiSettingsOpen: false,
     highlightId: null,
     theme: "system",
+    // 平台默认值由 `glassRuntime.defaultGlassQuality()` 决定（手机默认低档、桌面高档），
+    // `App.tsx` 建信号时会用运行时的真实值盖掉这里的占位。
+    glassQuality: "high",
+    glassDivisor: 1,
   };
 }
 
@@ -444,7 +448,9 @@ export function demoList(
   }
   if (page === "fitness-all") {
     // 二级页：完整训练记录。左栏是完整的按时间倒序列表，右栏是带数字的卡片。
-    const entries = state.items.filter((item) => item.source === "rein.fitness");
+    const entries = state.items
+      .filter((item) => item.source === "rein.fitness")
+      .filter((item) => hit(state.query, item.title));
     return {
       title: "全部记录",
       count: `${entries.length} 条`,
@@ -518,7 +524,8 @@ export function demoList(
     return {
       title: "运动",
       count: `${count} 条`,
-      searchPlaceholder: "搜索训练",
+      // 这一列只有两个入口，没有可筛的行：工具栏也没有搜索框，
+      // 所以这里不放搜索输入（放一个点了不改变任何东西的框就是死控件）。
       sections: [
         {
           title: "",
@@ -630,7 +637,8 @@ export function demoList(
       return {
         title: "插件",
         count: `${list.length} / ${managedPlugins.length}`,
-        searchPlaceholder: "搜索插件",
+        // 搜索框在工具栏（`toolbar.ts` 的 plugins 分支，与「安装插件」并排）：
+        // 左二栏再来一个同名的输入框，用户会以为两者筛的不是同一份清单。
         sections: [
           {
             rows: list.map((plugin) => {
@@ -665,7 +673,7 @@ export function demoList(
     return {
       title: "插件",
       count: `${list.length} / ${state.plugins.length}`,
-      searchPlaceholder: "搜索插件",
+      // 同上：搜索框只在工具栏，左二栏不重复一个。
       sections: [
         {
           rows: list.map((plugin) => ({
@@ -714,7 +722,7 @@ export function demoList(
     const list = DEMO_SETTINGS.filter((setting) => hit(state.query, setting.label));
     return {
       title: "设置",
-      searchPlaceholder: "搜索设置",
+      // 搜索框在工具栏（`toolbar.ts` 的 settings 分支），左二栏不重复一个。
       sections: [
         {
           rows: list.map((setting) => ({
