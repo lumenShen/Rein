@@ -1258,10 +1258,9 @@ async fn run_tool_rounds(
 ///
 /// 切块只是为了保留界面的“逐段出现”；内容本身完整，Worker 会以 Stop 收尾。
 fn worker_response(text: &str) -> rein_agent_core::ModelResponse {
-    const CHUNK_CHARS: usize = 24;
     let chars: Vec<char> = text.chars().collect();
     let chunks = chars
-        .chunks(CHUNK_CHARS)
+        .chunks(ECHO_CHUNK_CHARS)
         .map(|chunk| chunk.iter().collect::<String>())
         .collect();
     rein_agent_core::ModelResponse {
