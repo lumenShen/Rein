@@ -4,6 +4,20 @@
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-15
+
+### 新增
+
+- **AI 输入框折叠 / 展开与附件**（`src/components/AiDock.tsx`、`App.tsx`、`src/app.tsx`、`src/view.ts`、`src/theme.ts`、`src/icons.ts`、`nsh.json`）：默认折叠态与导航栏（窄屏 62pt）/ 顶栏（桌面 52pt）等高，点击或聚焦输入框展开多行编辑，切离 AI 页且无草稿/附件时自动收起；左侧常驻「+」圆键，弹出图片 / 视频 / 文件与附件菜单，支持系统选择器、输入框粘贴与待发送附件移除，发送时随消息一并携带附件摘要；发送 / 停止键在折叠与展开态统一复用。
+- **输入框主题配色函数**（`src/theme.ts` `inputThemeColors`）：显式提供正文、占位符、光标与选区色，统一接入 AI 输入框、工具栏搜索、列表与历史搜索、日程编辑、训练编辑、动作库搜索、课表课程/登录表单、插件配置、AI 控制中心与跑步结算手填距离，修复 Android 暗色主题下占位符回落黑字的问题。
+
+### 修复
+
+- **跑步地图实时定位、方向与轨迹**（`src/host/run.ts`、`src/components/run/RunMapLibre.tsx`、`src/components/run/RunMap.tsx`）：`toRunPoint` 同时兼容线上 snake_case 与桥接层已规范化的 camelCase，修复 `BridgeRunSource` 二次转换时把所有轨迹点滤成 `null`、导致下方距离正常但地图不更新、蓝点不跟随且没有轨迹的问题；MapLibre 与 Canvas 兜底地图均按最近有效位移计算并绘制行进方向箭头。
+- **移动端整页路由与列表投影判断**（`App.tsx`、`src/leftPanes.ts`、`src/app.tsx`、`src/pages/AiSettingsPage.tsx`）：新增 `hasListPane`，AI / AI 控制中心 / 主页 / 课表设置等无列表投影页面在窄屏始终直出内容页，不再落入「页面还没有列表投影」空白；重复导航时强制对齐 router 路径；壳根浮层插槽移出 `content`，窄屏列表屏下也能打开模型选择 Sheet；AI 控制中心移除嵌套 `Scroll` 并允许页签换行，避免窄屏高度坍缩。
+- **服务端与 CI 稳定性**（`apps/server/src/routes_run.rs`、`routes_connectors.rs`、`crates/agent-core/src/agent_loop.rs`）：run 回显分块对齐 `ECHO_CHUNK_CHARS`，修复 2 条 http 协议测试；清理 clippy 告警（`mem::take`、连接器查找出错返回 404、`worker_response` 借用）。
+- **回归测试**：新增 `tests/ai-dock-and-mobile-settings.test.tsx`（窄/桌面输入框几何、附件菜单、移动端设置路由）；补充 `tests/run.test.mjs` 与 `tests/run-native.test.tsx` 的轨迹点规范化与原生轨迹点读取用例。
+
 ## [0.17.0] - 2026-12-15
 
 ### 新增（模型循环、用户画像与 AI 连接器）
