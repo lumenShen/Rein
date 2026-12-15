@@ -3,15 +3,10 @@
 
 import { List, Text, View, signal } from "nsh";
 import { Input } from "nsh/base";
-import type {
-  ApprovalRequestView,
-  MemoriesResponse,
-  ProvidersResponse,
-} from "../host/http";
+import type { ApprovalRequestView, MemoriesResponse } from "../host/http";
 import type { AiSettingsTab } from "./AiSettingsPage";
 import { glass } from "../lib/glassRuntime";
 import { METRICS, palette } from "../theme";
-import { keyboardLift } from "../lib/systemBars";
 
 /**
  * 消息作者。
@@ -68,27 +63,6 @@ export interface AiConversationChip {
   readonly active: boolean;
 }
 
-/**
- * 当前生效的模型，供顶部徽章展示。
- *
- * 只放"用户需要一眼看到"的三件事：叫什么、支不支持工具、上下文多大。
- * 详细信息（服务商、密钥尾号、模型清单、配置警告）在展开面板里。
- */
-export interface AiModelBadge {
-  readonly configured: boolean;
-  /** 展示名，未配置时为空。 */
-  readonly label: string;
-  /** 服务商名（小字）。 */
-  readonly providerName: string;
-  readonly supportsTools: boolean;
-  /** 形如 "1M" / "128K"；服务商没声明时为空。 */
-  readonly contextLabel: string;
-  /** 被忽略的配置条目数量。>0 时徽章上带一个提醒点。 */
-  readonly warningCount: number;
-  /** 用户点名要但没找到的模型（服务端已退回默认模型）。 */
-  readonly requestedMissing: string | null;
-}
-
 export interface AiPageProps {
   readonly messages: readonly AiMessageView[];
   /**
@@ -120,27 +94,6 @@ export interface AiPageProps {
   readonly approvalBusy?: boolean;
   readonly onApproval?: (decision: "once" | "always" | "deny") => void;
   readonly onCancelApprovalConfirm?: () => void;
-  /**
-   * 读模型配置失败的原因。
-   *
-   * 为什么要单独一个字段：之前 `getProviders()` 失败被 `.catch(() => {})` 吞掉，
-   * 界面什么都不显示——用户在真机上看到的是"没有徽章"，完全不知道服务端根本没起
-   * 或者路由不存在（实测踩到：旧服务端进程占着端口，`/v1/providers` 一直 404）。
-   */
-  readonly modelError?: string | null;
-  /** 当前模型。缺省表示"壳还没拿到服务商信息"，此时不渲染徽章。 */
-  readonly model?: AiModelBadge;
-  /** 展开模型详情面板。 */
-  readonly modelPanelOpen?: boolean;
-  readonly onToggleModelPanel?: () => void;
-  /** 服务商全量视图。面板据此渲染模型清单与测试按钮。 */
-  readonly modelProviders?: ProvidersResponse;
-  /** 正在请求（测试/切换）时为真，按钮置灰。 */
-  readonly modelBusy?: boolean;
-  /** 上一次操作的结果。失败时是**上游原文**，不是"操作失败"。 */
-  readonly modelNotice?: { readonly ok: boolean; readonly text: string } | null;
-  readonly onSelectModel?: (modelId: string) => void;
-  readonly onTestProvider?: (providerId: string) => void;
   /** 窄窗口：气泡换玻璃材质、圆角 20 */
   readonly narrow?: boolean;
 }
@@ -274,263 +227,6 @@ function PartView(props: {
       </If>
     </View>
   );
-}
-
-/**
- * 顶部模型徽章。
- *
- * 存在的理由（设计文档准则 A「自证」）：用户改了配置之后，最需要的不是再发一条
- * 消息试试，而是**直接看到系统现在用的是谁**。
- *
- * 未配置时不说"出错了"，而是说"还没配"——那是状态，不是错误。
- */
-function ModelBadge(props: {
-  readonly badge: AiModelBadge;
-  readonly open: boolean;
-  readonly onPress: () => void;
-  readonly narrow: boolean;
-}) {
-  const c = () => palette();
-  const badge = () => props.badge;
-  const dotColor = () => {
-    if (!badge().configured) return c().label4;
-    if (badge().warningCount > 0 || badge().requestedMissing !== null) return c().warning;
-    return c().success;
-  };
-  return (
-    <View
-      role="button"
-      onPress={props.onPress}
-      class="flex-row items-center"
-      style={{
-        gap: 6,
-        height: 24,
-        paddingLeft: 9,
-        paddingRight: 9,
-        borderRadius: 12,
-        backgroundColor: c().fill2,
-      }}
-    >
-      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: dotColor() }} />
-      <Text style={{ color: c().label1, fontSize: 11 }}>
-        {badge().configured ? badge().label : "还没有配置模型 · 点这里看怎么配"}
-      </Text>
-      <If when={badge().configured && badge().supportsTools}>
-        <Text style={{ color: c().label3, fontSize: 10 }}>· 可用工具</Text>
-      </If>
-      <If when={badge().configured && badge().contextLabel.length > 0}>
-        <Text style={{ color: c().label3, fontSize: 10 }}>
-          {`· ${badge().contextLabel} 上下文`}
-        </Text>
-      </If>
-      <Text style={{ color: c().label3, fontSize: 10 }}>{props.open ? "收起" : "详情"}</Text>
-    </View>
-  );
-}
-
-/**
- * 模型详情面板（内联展开，不做浮层）。
- *
- * 为什么内联而不做底部抽屉：这一屏已经有模型徽章与消息流，再叠一层浮层会让
- * "我在看什么"变模糊；而这块内容只有几百像素高，展开即可读。
- */
-function ModelPanel(props: {
-  readonly badge: AiModelBadge;
-  readonly view?: ProvidersResponse;
-  readonly busy: boolean;
-  readonly notice: { readonly ok: boolean; readonly text: string } | null;
-  readonly onSelectModel: (modelId: string) => void;
-  readonly onTestProvider: (providerId: string) => void;
-  readonly onManage?: () => void;
-  readonly narrow: boolean;
-}) {
-  const c = () => palette();
-  const badge = () => props.badge;
-  const view = () => props.view;
-  const activeModelId = () => view()?.active?.model ?? "";
-
-  // 当前生效的服务商对象。
-  //
-  // 之前直接渲染 `active.provider`，那是**标识**（`opencode`），不是给人看的名字；
-  // 用户看到一串小写 slug，会以为是程序内部的东西。名字在 `providers[].name` 里。
-  const activeProvider = () => {
-    const current = view();
-    if (!current) return undefined;
-    const id = current.active?.provider;
-    return current.providers.find((item) => item.id === id) ?? current.providers[0];
-  };
-  const noticeColor = () => (props.notice?.ok ? c().success : c().danger);
-
-  return (
-    <View
-      class="flex-col"
-      style={{
-        marginLeft: 12,
-        marginRight: 12,
-        marginTop: 8,
-        paddingLeft: 12,
-        paddingRight: 12,
-        paddingTop: 10,
-        paddingBottom: 10,
-        gap: 8,
-        borderRadius: 12,
-        backgroundColor: c().fill2,
-      }}
-    >
-      <If
-        when={badge().configured}
-        else={
-          <View class="flex-col" style={{ gap: 6 }}>
-            <Text style={{ color: c().label1, fontSize: 13 }}>还没有配置模型</Text>
-            <Text style={{ color: c().label2, fontSize: 11 }}>
-              配置一个 OpenAI 兼容服务商（地址到 /v1、API Key、模型列表）即可启用真实模型与工具调用。
-            </Text>
-            <If when={props.onManage !== undefined}>
-              <View
-                role="button"
-                onPress={() => props.onManage?.()}
-                class="items-center justify-center"
-                style={{
-                  alignSelf: "flex-start",
-                  height: 26,
-                  paddingLeft: 12,
-                  paddingRight: 12,
-                  borderRadius: 13,
-                  backgroundColor: c().accent,
-                }}
-              >
-                <Text style={{ color: c().accentContrast, fontSize: 11, fontWeight: 600 }}>
-                  去配置模型服务商
-                </Text>
-              </View>
-            </If>
-          </View>
-        }
-      >
-        <View class="flex-col" style={{ gap: 6 }}>
-          <Text style={{ color: c().label3, fontSize: 11 }}>服务商</Text>
-          <View class="flex-row items-center" style={{ gap: 8 }}>
-            <Text style={{ color: c().label1, fontSize: 13 }}>
-              {activeProvider()?.name || activeProvider()?.id || badge().providerName}
-            </Text>
-            <View
-              role="button"
-              onPress={() => props.onTestProvider(activeProvider()?.id ?? "")}
-              class="items-center justify-center"
-              style={{
-                height: 22,
-                paddingLeft: 9,
-                paddingRight: 9,
-                borderRadius: 11,
-                backgroundColor: c().fill3,
-                opacity: props.busy ? 0.5 : 1,
-              }}
-            >
-              <Text style={{ color: c().accent, fontSize: 11 }}>
-                {props.busy ? "测试中…" : "测试连接"}
-              </Text>
-            </View>
-          </View>
-          <Text style={{ color: c().label3, fontSize: 10 }}>
-            {activeProvider()?.base_url ?? ""}
-          </Text>
-          <Text style={{ color: c().label4, fontSize: 10 }}>
-            {`密钥 ${activeProvider()?.api_key ?? ""}`}
-          </Text>
-        </View>
-
-        <If when={props.notice !== null}>
-          <Text style={{ color: noticeColor(), fontSize: 11 }}>
-            {props.notice?.text ?? ""}
-          </Text>
-        </If>
-
-        <View class="flex-col" style={{ gap: 4 }}>
-          <Text style={{ color: c().label3, fontSize: 11 }}>可用模型（点一下切换）</Text>
-          {(activeProvider()?.models ?? []).map((model) => (
-            <View
-              role="button"
-              onPress={() => props.onSelectModel(model.id)}
-              class="flex-row items-center"
-              style={{ gap: 6, height: 26 }}
-            >
-              <Text
-                style={{
-                  color: model.id === activeModelId() ? c().accent : c().label4,
-                  fontSize: 12,
-                }}
-              >
-                {model.id === activeModelId() ? "●" : "○"}
-              </Text>
-              <Text
-                style={{
-                  color: model.id === activeModelId() ? c().label1 : c().label2,
-                  fontSize: 12,
-                }}
-              >
-                {model.display_name || model.id}
-              </Text>
-              <If when={model.supports_tools}>
-                <Text style={{ color: c().label3, fontSize: 10 }}>· 工具</Text>
-              </If>
-              <If when={model.max_tokens !== null}>
-                <Text style={{ color: c().label4, fontSize: 10 }}>
-                  {`· ${formatTokens(model.max_tokens ?? 0)}`}
-                </Text>
-              </If>
-            </View>
-          ))}
-        </View>
-      </If>
-
-      <If when={badge().requestedMissing !== null}>
-        <Text style={{ color: c().warning, fontSize: 11 }}>
-          {`你指定的模型 ${badge().requestedMissing ?? ""} 不存在，当前退回使用 ${badge().label}`}
-        </Text>
-      </If>
-
-      <If when={badge().warningCount > 0}>
-        <View class="flex-col" style={{ gap: 3 }}>
-          <Text style={{ color: c().warning, fontSize: 11 }}>
-            {`有 ${badge().warningCount} 条配置被忽略：`}
-          </Text>
-          {(view()?.warnings ?? []).map((w) => (
-            <Text style={{ color: c().label2, fontSize: 10 }}>{`• ${w}`}</Text>
-          ))}
-        </View>
-      </If>
-
-      <View class="flex-row items-center justify-between" style={{ gap: 8, flexWrap: "wrap" }}>
-        <View class="flex-col" style={{ gap: 2, flex: 1, minWidth: 0 }}>
-          <Text style={{ color: c().label3, fontSize: 11 }}>配置文件</Text>
-          <Text style={{ color: c().label4, fontSize: 10 }}>{view()?.config_path ?? ""}</Text>
-        </View>
-        <If when={props.onManage !== undefined}>
-          <View
-            role="button"
-            onPress={() => props.onManage?.()}
-            class="items-center justify-center"
-            style={{
-              height: 24,
-              paddingLeft: 10,
-              paddingRight: 10,
-              borderRadius: 12,
-              backgroundColor: c().fill3,
-            }}
-          >
-            <Text style={{ color: c().accent, fontSize: 11 }}>管理服务商</Text>
-          </View>
-        </If>
-      </View>
-    </View>
-  );
-}
-
-/** 把 token 数写成 "1M" / "128K"，避免详情里出现 1048576 这种数字。 */
-function formatTokens(tokens: number): string {
-  if (tokens >= 1_000_000) return `${Math.round(tokens / 100_000) / 10}M`;
-  if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}K`;
-  return String(tokens);
 }
 
 /**
@@ -936,22 +632,9 @@ export function AiPage(props: AiPageProps) {
             // 窄屏顶部让出悬浮工具栏那一行（上内边距 8 + 圆键 48 + 4）：列表滚到
             // 开头时第一条消息不会被玻璃圆键盖住。状态栏那一条由壳统一让出。
             paddingTop: narrow() ? METRICS.narrowHeadH : 0,
-            // 键盘是窗口级的，不是这一页的属性：打开时把会话区整体缩掉键盘高度，
-            // 视口底边正好落在输入框上沿，最后一条消息才跟得上输入。
-            paddingBottom: keyboardLift(),
           }}
         >
-          <If when={props.model === undefined && props.modelError}>
-            <View
-              class="flex-row items-center"
-              style={{ paddingLeft: 12, paddingRight: 12, paddingTop: 8 }}
-            >
-              <Text style={{ color: palette().danger, fontSize: 11 }}>
-                {`模型信息读取失败：${props.modelError ?? ""}`}
-              </Text>
-            </View>
-          </If>
-          <If when={props.model !== undefined || props.memories !== undefined}>
+          <If when={props.memories !== undefined}>
             <View
               class="flex-row items-center"
               style={{
@@ -962,22 +645,12 @@ export function AiPage(props: AiPageProps) {
                 paddingTop: 8,
               }}
             >
-              <If when={props.model}>
-                <ModelBadge
-                  badge={props.model!}
-                  open={props.modelPanelOpen === true}
-                  onPress={() => props.onToggleModelPanel?.()}
-                  narrow={narrow()}
-                />
-              </If>
-              <If when={props.memories !== undefined}>
-                <MemoryBadge
-                  count={props.memories?.memories.length ?? 0}
-                  open={props.memoryOpen === true}
-                  corrupt={props.memories?.corrupt_lines ?? 0}
-                  onPress={() => props.onToggleMemory?.()}
-                />
-              </If>
+              <MemoryBadge
+                count={props.memories?.memories.length ?? 0}
+                open={props.memoryOpen === true}
+                corrupt={props.memories?.corrupt_lines ?? 0}
+                onPress={() => props.onToggleMemory?.()}
+              />
             </View>
           </If>
           <If when={props.memoryOpen === true && props.memories !== undefined}>
@@ -991,21 +664,6 @@ export function AiPage(props: AiPageProps) {
               onRunReflect={props.onRunReflect}
               onManage={
                 props.onOpenAiSettings ? () => props.onOpenAiSettings?.("memory") : undefined
-              }
-              narrow={narrow()}
-            />
-          </If>
-
-          <If when={props.modelPanelOpen === true && props.model}>
-            <ModelPanel
-              badge={props.model!}
-              view={props.modelProviders}
-              busy={props.modelBusy === true}
-              notice={props.modelNotice ?? null}
-              onSelectModel={(id) => props.onSelectModel?.(id)}
-              onTestProvider={(id) => props.onTestProvider?.(id)}
-              onManage={
-                props.onOpenAiSettings ? () => props.onOpenAiSettings?.("providers") : undefined
               }
               narrow={narrow()}
             />
@@ -1078,7 +736,7 @@ export function AiPage(props: AiPageProps) {
                 gap: 2,
                 paddingLeft: 2,
                 paddingRight: 2,
-                paddingBottom: narrow() ? 72 : 76,
+                paddingBottom: 12,
               }}
             >
               {(message, index) => (

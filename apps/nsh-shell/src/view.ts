@@ -149,13 +149,36 @@ export interface MorePanelView {
 
 /* ── 常驻 AI 输入 ── */
 
+/**
+ * 输入条上的当前模型摘要。
+ *
+ * 只放「一眼要看到」的四件事：名字、是否配置、上下文大小、有没有配置被忽略。
+ * 完整的服务商清单在模型选择 Sheet 与控制中心里——输入条不承载配置详情。
+ */
+export interface AiDockModelView {
+  readonly configured: boolean;
+  /** 展示名；未配置时为空，输入条的芯片自己写「配置模型」。 */
+  readonly label: string;
+  readonly providerName: string;
+  /** 形如 "1M" / "128K"；服务商没声明时为空。 */
+  readonly contextLabel: string;
+  readonly supportsTools: boolean;
+  /** 被忽略的配置条目数量。>0 时芯片带提醒点。 */
+  readonly warningCount: number;
+  /** 用户点名要但没找到的模型（服务端已退回默认模型）。 */
+  readonly requestedMissing: string | null;
+  /** 读取模型配置失败的原因；有值时芯片显示错误态，不假装「还没配」。 */
+  readonly error?: string | null;
+}
+
 export interface AiDockView {
   /** AI 插件四态全满足才为 true；为 false 时整条输入区隐藏 */
   readonly enabled: boolean;
   readonly placeholder: string;
   readonly value: string;
   readonly streaming: boolean;
-  readonly streamLabel?: string;
+  /** 服务商信息还没拿到时为 undefined（不渲染模型芯片，避免先闪一下「未配置」）。 */
+  readonly model?: AiDockModelView;
 }
 
 /* ── 历史记录搜索 ── */

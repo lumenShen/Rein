@@ -237,6 +237,5 @@ export function demoDock(
     placeholder: "给 AI 发消息…",
     value: state.composer,
     streaming: state.aiStreaming,
-    streamLabel: state.aiStreaming ? "正在生成…" : undefined,
   };
 }

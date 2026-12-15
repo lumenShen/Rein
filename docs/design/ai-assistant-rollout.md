@@ -26,7 +26,7 @@
 | S4c 日程读取工具 | ✅ 完成 | `AgendaPort` + `agenda.list_day`（只读，按天偏移）；服务端 adapter 复用 `routes_agenda::fold_stream`（唯一折叠实现）；读失败**报错而不是返回空**。真机验证：建 15:00 周会 → 问「今天下午有什么安排」→ `time.now` → `agenda.list_day` → 答「15:00–16:00 产品周会（3-401）」 |
 | S6 系统提示 + 技能 | ✅ 完成 | `system_prompt.rs`：行为准则 + 当前时间锚点（手写 civil-from-days）+ 工具清单（带风险标注）+ `skills/*.md`（单文件 1200 字、总量 3000 字上限）；`ModelRequest.system` 新增字段，与记忆合并成一条 system 消息。真机验证：问日期不调工具即答对；技能文件里的三段式周报格式被严格执行 |
 | S4d 日程写入工具 | ✅ 完成 | `AgendaWritePort` + `agenda.add_item`（审批后写入），走与 HTTP 完全相同的解析/提交通路；`ToolSpec.parameters` 改为带类型（修掉"数字被当字符串、静默退回默认值"的 bug）。真机验证：说「明天下午三点加个会」→ 审批 → 日历里 12/14 15:00–16:00 |
-| P1 模型服务商接入（用户自助） | 🚧 部分完成 | 模型列表语法解析（12 单测）+ `ProviderRegistry`（打码/默认模型/requested_missing）+ `GET /v1/providers`；设计见 [`model-provider-onboarding.md`](./model-provider-onboarding.md)。待做：设置页、`POST /v1/providers`、连通性测试。已完成模型徽章 + 内联详情面板（`AiPage.ModelBadge`） |
+| P1 模型服务商接入（用户自助） | 🚧 部分完成 | 模型列表语法解析（12 单测）+ `ProviderRegistry`（打码/默认模型/requested_missing）+ `GET /v1/providers`；设计见 [`model-provider-onboarding.md`](./model-provider-onboarding.md)。待做：设置页、`POST /v1/providers`、连通性测试。已完成模型入口：输入条模型芯片 + 模型选择 Sheet + 控制中心渠道列表/详情子页（原 `AiPage.ModelBadge` 内联面板已移除） |
 
 > 验证记录：[`../verification/2026-12-13-ai-run-ws-and-cancel.md`](../verification/2026-12-13-ai-run-ws-and-cancel.md)
 

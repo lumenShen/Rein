@@ -18,6 +18,14 @@ import type {
 } from "../host/http";
 import { keyboardLift } from "../lib/systemBars";
 import { glass } from "../lib/glassRuntime";
+import {
+  capabilityLabel,
+  formatTokenCount,
+  modelMeta,
+  providerCountLabel,
+  providerInitial,
+  providerIsUsable,
+} from "../lib/aiModel";
 import { METRICS, palette } from "../theme";
 
 export type AiSettingsTab = "providers" | "memory" | "approvals";
@@ -46,6 +54,7 @@ export interface AiSettingsPageProps {
   readonly providerNotice?: AiSettingsNotice | null;
   readonly onSelectModel: (modelId: string) => void;
   readonly onTestProvider: (providerId: string) => void;
+  readonly onOpenModelPicker?: () => void;
   readonly onSaveProvider: (draft: ProviderFormDraft) => Promise<boolean>;
   readonly onDeleteProvider: (providerId: string) => void;
   readonly onRefreshProviders: () => void;
@@ -152,39 +161,11 @@ function inputStyle(narrow: boolean) {
   };
 }
 
-function formatTokens(tokens: number | null): string {
-  if (!tokens || tokens <= 0) return "";
-  if (tokens >= 1_000_000) return `${Math.round(tokens / 100_000) / 10}M`;
-  if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}K`;
-  return String(tokens);
-}
-
 function formatDate(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "";
   const d = new Date(ms);
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-function capabilityLabel(cap: string): string {
-  switch (cap) {
-    case "fc":
-      return "工具调用";
-    case "vision":
-      return "视觉";
-    case "reasoning":
-      return "深度思考";
-    case "search":
-      return "联网搜索";
-    case "imageOutput":
-      return "生图";
-    case "video":
-      return "视频";
-    case "file":
-      return "文件";
-    default:
-      return cap;
-  }
 }
 
 function riskBadge(risk: string): { label: string; color: string; bg: string } {
@@ -235,6 +216,50 @@ function NoticeBanner(props: { readonly notice: AiSettingsNotice }) {
   );
 }
 
+function hostOf(url: string): string {
+  return url.replace(/^https?:\/\//, "").split("/")[0] || url;
+}
+
+function ProviderAvatar(props: {
+  readonly provider: ProviderView;
+  readonly size: number;
+}) {
+  const c = () => palette();
+  return (
+    <View
+      class="items-center justify-center"
+      style={{
+        width: props.size,
+        height: props.size,
+        borderRadius: props.size / 2,
+        backgroundColor: c().fill3,
+        flexShrink: 0,
+      }}
+    >
+      <Text
+        style={{
+          color: c().label1,
+          fontSize: Math.round(props.size * 0.42),
+          fontWeight: 700,
+        }}
+      >
+        {providerInitial(props.provider)}
+      </Text>
+    </View>
+  );
+}
+
+function groupStyle(narrow: boolean): ViewStyle {
+  const c = palette();
+  return narrow
+    ? { borderRadius: 16, ...glass("panel"), boxShadow: c.hairlineShadow }
+    : {
+        borderRadius: 12,
+        backgroundColor: c.fill1,
+        boxShadow: `0 0 0 0.5px ${c.separator}`,
+      };
+}
+
 function ProvidersTab(props: {
   readonly view?: ProvidersResponse;
   readonly error?: string | null;
@@ -245,14 +270,17 @@ function ProvidersTab(props: {
   readonly onSaveProvider: (draft: ProviderFormDraft) => Promise<boolean>;
   readonly onDeleteProvider: (providerId: string) => void;
   readonly onRefresh: () => void;
+  readonly onOpenModelPicker?: () => void;
   readonly narrow: boolean;
 }) {
   const c = () => palette();
   const narrow = () => props.narrow;
   const view = () => props.view;
 
+  type Subview = "list" | "detail" | "create" | "edit";
+  const subview = signal<Subview>("list");
+  const selectedProviderId = signal<string | null>(null);
   // 新增 / 编辑表单状态
-  const formOpen = signal(false);
   const editingId = signal<string | null>(null);
   const maskedKeyHint = signal<string | null>(null);
   const draftId = signal("");
@@ -261,7 +289,45 @@ function ProvidersTab(props: {
   const draftApiKey = signal("");
   const draftModelList = signal("");
   const formError = signal<string | null>(null);
-  const confirmDeleteId = signal<string | null>(null);
+  const confirmDelete = signal(false);
+
+  const formOpen = () => subview() === "create" || subview() === "edit";
+  const detailOpen = () => subview() === "detail" && selectedProvider() !== undefined;
+
+  const activeProvider = () => {
+    const current = view();
+    if (!current) return undefined;
+    const id = current.active?.provider;
+    return current.providers.find((provider) => provider.id === id) ?? current.providers[0];
+  };
+  const activeModel = () => {
+    const provider = activeProvider();
+    const modelId = view()?.active?.model;
+    if (!provider || !modelId) return undefined;
+    return provider.models.find((model) => model.id === modelId);
+  };
+
+  function selectedProvider(): ProviderView | undefined {
+    const current = view();
+    const id = selectedProviderId();
+    if (!current || !id) return undefined;
+    return current.providers.find((provider) => provider.id === id);
+  }
+  const selectedName = () => selectedProvider()?.name || selectedProvider()?.id || "";
+  const selectedUsable = () => {
+    const provider = selectedProvider();
+    return provider ? providerIsUsable(provider) : false;
+  };
+  const selectedHost = () => hostOf(selectedProvider()?.base_url ?? "");
+  const selectedModels = () => selectedProvider()?.models ?? [];
+
+  /** 回到渠道列表（详情、编辑、添加都共用同一页内子视图，不另开 Sheet）。 */
+  const returnToList = () => {
+    subview.set("list");
+    selectedProviderId.set(null);
+    confirmDelete.set(false);
+    formError.set(null);
+  };
 
   const openCreateForm = () => {
     editingId.set(null);
@@ -272,7 +338,16 @@ function ProvidersTab(props: {
     draftApiKey.set("");
     draftModelList.set("");
     formError.set(null);
-    formOpen.set(true);
+    confirmDelete.set(false);
+    selectedProviderId.set(null);
+    subview.set("create");
+  };
+
+  const openDetail = (provider: ProviderView) => {
+    confirmDelete.set(false);
+    formError.set(null);
+    selectedProviderId.set(provider.id);
+    subview.set("detail");
   };
 
   const openEditForm = (provider: ProviderView) => {
@@ -284,7 +359,9 @@ function ProvidersTab(props: {
     draftApiKey.set("");
     draftModelList.set(serializeModelList(provider));
     formError.set(null);
-    formOpen.set(true);
+    confirmDelete.set(false);
+    selectedProviderId.set(provider.id);
+    subview.set("edit");
   };
 
   const applyPreset = (preset: (typeof PROVIDER_PRESETS)[number]) => {
@@ -314,28 +391,30 @@ function ProvidersTab(props: {
       apiKey: draftApiKey().trim(),
       modelList: draftModelList().trim(),
     });
-    if (ok) {
-      formOpen.set(false);
-      editingId.set(null);
-    }
+    if (ok) returnToList();
   };
 
-  const activeProvider = () => {
-    const current = view();
-    if (!current) return undefined;
-    const id = current.active?.provider;
-    return current.providers.find((p) => p.id === id) ?? current.providers[0];
+  const cancelForm = () => {
+    if (subview() === "edit" && selectedProvider() !== undefined) {
+      formError.set(null);
+      confirmDelete.set(false);
+      subview.set("detail");
+      return;
+    }
+    returnToList();
   };
-  const activeModel = () => {
-    const provider = activeProvider();
-    const modelId = view()?.active?.model;
-    if (!provider || !modelId) return undefined;
-    return provider.models.find((m) => m.id === modelId);
+
+  const deleteSelected = () => {
+    const provider = selectedProvider();
+    if (!provider) return;
+    returnToList();
+    props.onDeleteProvider(provider.id);
   };
 
   return (
     <View class="flex-col" style={{ gap: 12 }}>
-      <If when={props.error}>
+      <If when={subview() === "list"}>
+      <If when={props.error !== null && props.error !== undefined}>
         <View
           class="flex-row items-center justify-between"
           style={{
@@ -363,63 +442,76 @@ function ProvidersTab(props: {
         <NoticeBanner notice={props.notice!} />
       </If>
 
-      {/* 当前生效模型自证卡 */}
-      <View class="flex-col" style={{ ...cardStyle(narrow()), gap: 10 }}>
-        <View class="flex-row items-center justify-between" style={{ gap: 8 }}>
-          <Text style={{ color: c().label1, fontSize: narrow() ? 15 : 14, fontWeight: 600 }}>
-            当前生效模型
-          </Text>
-          <View class="flex-row items-center" style={{ gap: 8 }}>
-            <View
-              role="button"
-              accessibilityLabel="添加服务商"
-              onPress={openCreateForm}
-              class="flex-row items-center justify-center"
-              style={buttonStyle(narrow(), true)}
-            >
-              <Icon name="plus" size={13} color={c().accentContrast} />
-              <Text style={{ color: c().accentContrast, fontSize: 12, fontWeight: 600 }}>
-                添加服务商
-              </Text>
-            </View>
-          </View>
-        </View>
+      {/* 页首摘要：渠道数与真正的可用数；与下方的当前模型卡一起回答"现在是什么状态" */}
+      <Text style={{ color: c().label2, fontSize: 12, paddingLeft: 4 }}>
+        {view() === undefined ? "正在读取服务商…" : providerCountLabel(view())}
+      </Text>
 
+      {/* 当前生效模型：点一下打开模型选择 Sheet */}
+      <View class="flex-col" style={{ ...cardStyle(narrow()), gap: 8 }}>
+        <Text style={{ color: c().label3, fontSize: 11 }}>当前生效模型</Text>
         <If
-          when={view()?.configured === true}
+          when={view() !== undefined}
           else={
-            <View class="flex-col" style={{ gap: 4 }}>
-              <Text style={{ color: c().label2, fontSize: 13 }}>
-                还没有配置模型服务商（当前使用本机离线助手处理日程、专注与笔记指令）。
-              </Text>
-              <Text style={{ color: c().label3, fontSize: 11 }}>
-                点击右上角「添加服务商」，填入本地 Ollama / vLLM 或任意 OpenAI 兼容 API（到 /v1）即可在本机直接使用大模型，无需连接 Rein 服务器。
-              </Text>
-            </View>
+            <Text style={{ color: c().label3, fontSize: 12 }}>正在读取模型配置…</Text>
           }
         >
-          <View class="flex-col" style={{ gap: 6 }}>
-            <View class="flex-row items-center" style={{ gap: 8, flexWrap: "wrap" }}>
+          <If
+            when={view()?.configured === true}
+            else={
+              <View class="flex-col" style={{ gap: 4 }}>
+                <Text style={{ color: c().label1, fontSize: narrow() ? 15 : 14, fontWeight: 600 }}>
+                  还没有配置模型
+                </Text>
+                <Text style={{ color: c().label2, fontSize: 12 }}>
+                  当前使用本机离线助手处理日程、专注与笔记指令。添加一个 OpenAI 兼容服务商，填入地址与密钥后即可启用真实模型与工具调用。
+                </Text>
+              </View>
+            }
+          >
+            <View
+              role="button"
+              disabled={props.onOpenModelPicker === undefined}
+              onPress={() => props.onOpenModelPicker?.()}
+              class="flex-row items-center"
+              style={{
+                gap: 8,
+                minHeight: narrow() ? 46 : 38,
+                paddingLeft: 10,
+                paddingRight: 10,
+                borderRadius: 12,
+                backgroundColor: c().fill2,
+              }}
+              hoverStyle={{ backgroundColor: c().fill3 }}
+            >
               <View
                 style={{
                   width: 8,
                   height: 8,
                   borderRadius: 4,
+                  flexShrink: 0,
                   backgroundColor:
                     (view()?.warnings.length ?? 0) > 0 || view()?.active?.requested_missing
                       ? c().warning
                       : c().success,
                 }}
               />
-              <Text style={{ color: c().label1, fontSize: 15, fontWeight: 600 }}>
-                {activeModel()?.display_name || view()?.active?.model || "未选择模型"}
-              </Text>
-              <Text style={{ color: c().label2, fontSize: 12 }}>
-                {`· ${activeProvider()?.name || activeProvider()?.id || ""}`}
-              </Text>
+              <View class="flex-col" style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                <Text
+                  class="truncate"
+                  style={{ color: c().label1, fontSize: narrow() ? 15 : 14, fontWeight: 600 }}
+                >
+                  {activeModel()?.display_name || view()?.active?.model || "未选择模型"}
+                </Text>
+                <Text class="truncate" style={{ color: c().label2, fontSize: 11 }}>
+                  {activeProvider()?.name || activeProvider()?.id || ""}
+                </Text>
+              </View>
+              <Icon name="chevR" size={14} color={c().label3} />
             </View>
-            <View class="flex-row items-center" style={{ gap: 6, flexWrap: "wrap" }}>
-              <If when={(activeModel()?.max_tokens ?? 0) > 0}>
+
+            <View class="flex-row flex-wrap items-center" style={{ gap: 6 }}>
+              <If when={activeModel() !== undefined}>
                 <View
                   style={{
                     paddingLeft: 8,
@@ -431,7 +523,7 @@ function ProvidersTab(props: {
                   }}
                 >
                   <Text style={{ color: c().label2, fontSize: 11 }}>
-                    {`${formatTokens(activeModel()?.max_tokens ?? null)} 上下文`}
+                    {`${formatTokenCount(activeModel()?.max_tokens ?? null)} 上下文`}
                   </Text>
                 </View>
               </If>
@@ -452,7 +544,10 @@ function ProvidersTab(props: {
                 </View>
               ))}
             </View>
-          </View>
+            <Text style={{ color: c().label3, fontSize: 10.5 }}>
+              新消息将使用这个模型；切换后只影响之后的生成。
+            </Text>
+          </If>
         </If>
 
         <If when={view()?.active?.requested_missing !== null && view()?.active?.requested_missing !== undefined}>
@@ -482,181 +577,69 @@ function ProvidersTab(props: {
             <Text style={{ color: c().warning, fontSize: 12, fontWeight: 600 }}>
               {`以下 ${view()?.warnings.length ?? 0} 条配置被忽略`}
             </Text>
-            {(view()?.warnings ?? []).map((w) => (
-              <Text style={{ color: c().label1, fontSize: 11 }}>{`• ${w}`}</Text>
+            {(view()?.warnings ?? []).map((warning) => (
+              <Text style={{ color: c().label1, fontSize: 11 }}>{`• ${warning}`}</Text>
             ))}
-          </View>
-        </If>
-
-        <If when={(view()?.config_path ?? "").length > 0}>
-          <View class="flex-row items-center" style={{ gap: 6, flexWrap: "wrap" }}>
-            <Text style={{ color: c().label3, fontSize: 11 }}>配置文件</Text>
-            <Text style={{ color: c().label2, fontSize: 11, fontFamily: MONO_FONT }}>
-              {view()?.config_path ?? ""}
-            </Text>
           </View>
         </If>
       </View>
 
-      {/* 新增 / 编辑服务商表单 */}
-      <If when={formOpen()}>
-        <View class="flex-col" style={{ ...cardStyle(narrow()), gap: 10 }}>
-          <View class="flex-row items-center justify-between">
-            <Text style={{ color: c().label1, fontSize: 14, fontWeight: 600 }}>
-              {editingId() ? `编辑服务商 · ${editingId()}` : "新增模型服务商"}
-            </Text>
-            <View
-              role="button"
-              accessibilityLabel="关闭表单"
-              onPress={() => formOpen.set(false)}
-              class="items-center justify-center"
-              style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: c().fill3 }}
-            >
-              <Icon name="x" size={14} color={c().label2} />
-            </View>
-          </View>
+      <Text style={{ color: c().label2, fontSize: 12, fontWeight: 600, paddingLeft: 4 }}>
+        服务商
+      </Text>
 
-          <If when={!editingId()}>
-            <View class="flex-row items-center" style={{ gap: 6, flexWrap: "wrap" }}>
-              <Text style={{ color: c().label3, fontSize: 11 }}>快捷模板：</Text>
-              {PROVIDER_PRESETS.map((preset) => (
+      {/* 渠道清单：只展示摘要，点进去才是连接、模型与删除 */}
+      <View style={{ ...groupStyle(narrow()) }}>
+        <If when={(view()?.providers.length ?? 0) === 0}>
+          <Text
+            style={{
+              color: c().label3,
+              fontSize: 12,
+              paddingLeft: 14,
+              paddingRight: 14,
+              paddingTop: 12,
+              paddingBottom: 6,
+            }}
+          >
+            还没有服务商。可以从下方添加一个 OpenAI 兼容服务商。
+          </Text>
+        </If>
+        <If when={(view()?.providers.length ?? 0) > 0}>
+          <View class="flex-col">
+            {(view()?.providers ?? []).map((provider) => {
+              const active = () => view()?.active?.provider === provider.id;
+              const usable = () => providerIsUsable(provider);
+              return (
                 <View
                   role="button"
-                  onPress={() => applyPreset(preset)}
-                  class="items-center justify-center"
+                  accessibilityLabel={`服务商 ${provider.name || provider.id}`}
+                  onPress={() => openDetail(provider)}
+                  class="flex-row items-center"
                   style={{
-                    height: 24,
-                    paddingLeft: 9,
-                    paddingRight: 9,
-                    borderRadius: 12,
-                    backgroundColor: c().fill3,
+                    minHeight: narrow() ? 62 : 48,
+                    gap: 10,
+                    paddingLeft: 14,
+                    paddingRight: 14,
+                    paddingTop: 8,
+                    paddingBottom: 8,
                   }}
+                  hoverStyle={{ backgroundColor: c().fill2 }}
                 >
-                  <Text style={{ color: c().accent, fontSize: 11 }}>{preset.label}</Text>
-                </View>
-              ))}
-            </View>
-          </If>
-
-          <View class="flex-col" style={{ gap: 4 }}>
-            <Text style={{ color: c().label2, fontSize: 11 }}>
-              服务商标识（小写字母、数字、- 或 _）
-            </Text>
-            <Input
-              value={draftId()}
-              placeholder="例如 deepseek 或 opencode"
-              accessibilityLabel="服务商标识"
-              disabled={editingId() !== null}
-              style={inputStyle(narrow())}
-              onChange={({ value }) => draftId.set(value)}
-            />
-          </View>
-
-          <View class="flex-col" style={{ gap: 4 }}>
-            <Text style={{ color: c().label2, fontSize: 11 }}>显示名称（可选）</Text>
-            <Input
-              value={draftName()}
-              placeholder="例如 DeepSeek 官方"
-              accessibilityLabel="服务商显示名称"
-              style={inputStyle(narrow())}
-              onChange={({ value }) => draftName.set(value)}
-            />
-          </View>
-
-          <View class="flex-col" style={{ gap: 4 }}>
-            <Text style={{ color: c().label2, fontSize: 11 }}>
-              API 基址（填到 /v1 这一层，不要填 /chat/completions）
-            </Text>
-            <Input
-              value={draftBaseUrl()}
-              placeholder="https://api.deepseek.com/v1"
-              accessibilityLabel="API 基址"
-              style={{ ...inputStyle(narrow()), fontFamily: MONO_FONT }}
-              onChange={({ value }) => draftBaseUrl.set(value)}
-            />
-          </View>
-
-          <View class="flex-col" style={{ gap: 4 }}>
-            <View class="flex-row items-center justify-between" style={{ gap: 8 }}>
-              <Text style={{ color: c().label2, fontSize: 11 }}>
-                {editingId() ? "API Key（留空表示保持原密钥不变）" : "API Key"}
-              </Text>
-              <If when={maskedKeyHint() !== null}>
-                <Text style={{ color: c().label3, fontSize: 11, fontFamily: MONO_FONT }}>
-                  {`当前：${maskedKeyHint() ?? ""}`}
-                </Text>
-              </If>
-            </View>
-            <Input
-              value={draftApiKey()}
-              placeholder={editingId() ? "留空不修改已有密钥" : "sk-..."}
-              accessibilityLabel="API Key"
-              style={{ ...inputStyle(narrow()), fontFamily: MONO_FONT }}
-              onChange={({ value }) => draftApiKey.set(value)}
-            />
-          </View>
-
-          <View class="flex-col" style={{ gap: 4 }}>
-            <Text style={{ color: c().label2, fontSize: 11 }}>
-              模型列表（兼容 LobeHub 语法：-all,+模型ID=显示名&lt;上下文:fc:vision:reasoning&gt;）
-            </Text>
-            <Input
-              value={draftModelList()}
-              placeholder="-all,+deepseek-v4.1-flash=DeepSeek V4 Flash<1048576:fc:reasoning>"
-              accessibilityLabel="模型列表"
-              style={{ ...inputStyle(narrow()), fontFamily: MONO_FONT }}
-              onChange={({ value }) => draftModelList.set(value)}
-            />
-          </View>
-
-          <If when={formError() !== null}>
-            <Text style={{ color: c().danger, fontSize: 12 }}>{formError() ?? ""}</Text>
-          </If>
-
-          <View class="flex-row items-center" style={{ gap: 8, marginTop: 2 }}>
-            <View
-              role="button"
-              accessibilityLabel="保存服务商"
-              disabled={props.busy}
-              onPress={() => void submitForm()}
-              class="flex-row items-center justify-center"
-              style={{ ...buttonStyle(narrow(), true), opacity: props.busy ? 0.5 : 1 }}
-            >
-              <Text style={{ color: c().accentContrast, fontSize: 12, fontWeight: 600 }}>
-                {props.busy ? "保存中…" : "保存并生效"}
-              </Text>
-            </View>
-            <View
-              role="button"
-              onPress={() => formOpen.set(false)}
-              class="flex-row items-center justify-center"
-              style={buttonStyle(narrow())}
-            >
-              <Text style={{ color: c().label2, fontSize: 12 }}>取消</Text>
-            </View>
-          </View>
-        </View>
-      </If>
-
-      {/* 已配置服务商清单 */}
-      <If when={(view()?.providers.length ?? 0) > 0}>
-        <View class="flex-col" style={{ gap: 10 }}>
-          {(view()?.providers ?? []).map((provider) => {
-            const isDeleting = () => confirmDeleteId() === provider.id;
-            const activeModelId = () => view()?.active?.model ?? "";
-            const isActiveProvider = () => view()?.active?.provider === provider.id;
-            return (
-              <View class="flex-col" style={{ ...cardStyle(narrow()), gap: 10 }}>
-                <View class="flex-row items-start justify-between" style={{ gap: 8 }}>
-                  <View class="flex-col" style={{ gap: 3, flex: 1, minWidth: 0 }}>
-                    <View class="flex-row items-center" style={{ gap: 6 }}>
-                      <Text style={{ color: c().label1, fontSize: 14, fontWeight: 600 }}>
+                  <ProviderAvatar provider={provider} size={narrow() ? 38 : 32} />
+                  <View class="flex-col" style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                    <View class="flex-row items-center" style={{ gap: 6, minWidth: 0 }}>
+                      <Text
+                        class="truncate"
+                        style={{
+                          color: c().label1,
+                          fontSize: narrow() ? 14.5 : 13,
+                          fontWeight: 600,
+                          minWidth: 0,
+                        }}
+                      >
                         {provider.name || provider.id}
                       </Text>
-                      <Text style={{ color: c().label3, fontSize: 11, fontFamily: MONO_FONT }}>
-                        {provider.id}
-                      </Text>
-                      <If when={isActiveProvider()}>
+                      <If when={active()}>
                         <View
                           style={{
                             paddingLeft: 6,
@@ -665,142 +648,550 @@ function ProvidersTab(props: {
                             paddingBottom: 1,
                             borderRadius: 999,
                             backgroundColor: c().successSoft,
+                            flexShrink: 0,
                           }}
                         >
-                          <Text style={{ color: c().success, fontSize: 10 }}>使用中</Text>
+                          <Text style={{ color: c().success, fontSize: 9.5 }}>使用中</Text>
                         </View>
                       </If>
                     </View>
-                    <Text style={{ color: c().label2, fontSize: 11, fontFamily: MONO_FONT }}>
-                      {provider.base_url}
-                    </Text>
-                    <Text style={{ color: c().label3, fontSize: 11, fontFamily: MONO_FONT }}>
-                      {provider.has_key ? `密钥 ${provider.api_key}` : "未填写 API Key"}
+                    <Text
+                      class="truncate"
+                      style={{ color: c().label2, fontSize: narrow() ? 11.5 : 10.5 }}
+                    >
+                      {`${provider.models.length} 个模型 · ${provider.has_key ? provider.api_key : "未填写 API Key"}`}
                     </Text>
                   </View>
-
-                  <View class="flex-row items-center" style={{ gap: 6, flexWrap: "wrap" }}>
-                    <View
-                      role="button"
-                      disabled={props.busy}
-                      onPress={() => props.onTestProvider(provider.id)}
-                      class="items-center justify-center"
-                      style={{ ...buttonStyle(narrow()), opacity: props.busy ? 0.5 : 1 }}
-                    >
-                      <Text style={{ color: c().accent, fontSize: 12 }}>测试连接</Text>
-                    </View>
-                    <View
-                      role="button"
-                      onPress={() => openEditForm(provider)}
-                      class="items-center justify-center"
-                      style={buttonStyle(narrow())}
-                    >
-                      <Text style={{ color: c().label1, fontSize: 12 }}>编辑</Text>
-                    </View>
-                    <If
-                      when={isDeleting()}
-                      else={
-                        <View
-                          role="button"
-                          onPress={() => confirmDeleteId.set(provider.id)}
-                          class="items-center justify-center"
-                          style={buttonStyle(narrow())}
-                        >
-                          <Text style={{ color: c().danger, fontSize: 12 }}>删除</Text>
-                        </View>
-                      }
-                    >
-                      <View class="flex-row items-center" style={{ gap: 4 }}>
-                        <View
-                          role="button"
-                          onPress={() => {
-                            confirmDeleteId.set(null);
-                            props.onDeleteProvider(provider.id);
-                          }}
-                          class="items-center justify-center"
-                          style={{
-                            ...buttonStyle(narrow()),
-                            backgroundColor: c().dangerSoft,
-                            boxShadow: undefined,
-                          }}
-                        >
-                          <Text style={{ color: c().danger, fontSize: 12, fontWeight: 600 }}>
-                            确认删除
-                          </Text>
-                        </View>
-                        <View
-                          role="button"
-                          onPress={() => confirmDeleteId.set(null)}
-                          class="items-center justify-center"
-                          style={buttonStyle(narrow())}
-                        >
-                          <Text style={{ color: c().label2, fontSize: 12 }}>取消</Text>
-                        </View>
-                      </View>
-                    </If>
-                  </View>
+                  <View
+                    style={{
+                      width: 7,
+                      height: 7,
+                      borderRadius: 3.5,
+                      backgroundColor: usable() ? c().success : c().label3,
+                      flexShrink: 0,
+                    }}
+                  />
+                  <Icon name="chevR" size={14} color={c().label3} />
                 </View>
+              );
+            })}
+          </View>
+        </If>
+        <View
+          role="button"
+          onPress={openCreateForm}
+          class="flex-row items-center"
+          style={{
+            minHeight: narrow() ? 56 : 46,
+            gap: 10,
+            paddingLeft: 14,
+            paddingRight: 14,
+            paddingTop: 6,
+            paddingBottom: 6,
+          }}
+          hoverStyle={{ backgroundColor: c().fill2 }}
+        >
+          <View
+            class="items-center justify-center"
+            style={{
+              width: narrow() ? 38 : 32,
+              height: narrow() ? 38 : 32,
+              borderRadius: narrow() ? 19 : 16,
+              backgroundColor: c().fill3,
+              flexShrink: 0,
+            }}
+          >
+            <Icon name="plus" size={16} color={c().accent} />
+          </View>
+          <Text style={{ color: c().accent, fontSize: narrow() ? 14 : 13, fontWeight: 500 }}>
+            添加服务商
+          </Text>
+        </View>
+      </View>
 
-                <View class="flex-col" style={{ gap: 6 }}>
-                  <Text style={{ color: c().label3, fontSize: 11 }}>
-                    {`可用模型（${provider.models.length} 个，点击切换）`}
+      <If when={(view()?.config_path ?? "").length > 0}>
+        <View class="flex-col" style={{ gap: 2, paddingLeft: 4, paddingRight: 4 }}>
+          <Text style={{ color: c().label3, fontSize: 11 }}>配置文件</Text>
+          <Text style={{ color: c().label2, fontSize: 10.5, fontFamily: MONO_FONT }}>
+            {view()?.config_path ?? ""}
+          </Text>
+        </View>
+      </If>
+
+      </If>
+
+      <If when={subview() !== "list"}>
+        <View class="flex-col" style={{ gap: 12 }}>
+        <View
+          class="flex-row items-center"
+          style={{ gap: 10 }}
+        >
+          <View
+            role="button"
+            accessibilityLabel={detailOpen() ? "返回服务商列表" : "返回"}
+            onPress={detailOpen() ? returnToList : cancelForm}
+            class="items-center justify-center"
+            style={{
+              width: narrow() ? 38 : 34,
+              height: narrow() ? 38 : 34,
+              borderRadius: narrow() ? 19 : 17,
+              backgroundColor: c().fill3,
+              flexShrink: 0,
+            }}
+          >
+            <Icon name="chevL" size={17} color={c().label1} />
+          </View>
+          <If
+            when={detailOpen()}
+            else={
+              <View class="flex-col" style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                <Text
+                  style={{
+                    color: c().label1,
+                    fontSize: narrow() ? 17 : 16,
+                    fontWeight: 700,
+                  }}
+                >
+                  {subview() === "create" ? "添加服务商" : "编辑服务商"}
+                </Text>
+                <Text style={{ color: c().label2, fontSize: 11.5 }}>
+                  OpenAI 兼容 · 地址填到 /v1 这一层
+                </Text>
+              </View>
+            }
+          >
+            <View class="flex-row items-center" style={{ flex: 1, minWidth: 0, gap: 10 }}>
+              <If when={selectedProvider() !== undefined}>
+                <ProviderAvatar provider={selectedProvider()!} size={narrow() ? 36 : 32} />
+              </If>
+              <View class="flex-col" style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                <Text
+                  class="truncate"
+                  style={{
+                    color: c().label1,
+                    fontSize: narrow() ? 17 : 16,
+                    fontWeight: 700,
+                  }}
+                >
+                  {selectedName()}
+                </Text>
+                <Text class="truncate" style={{ color: c().label2, fontSize: 11.5 }}>
+                  {selectedProvider() === undefined
+                    ? ""
+                    : `${selectedUsable() ? "可用" : "未配置密钥"} · ${selectedHost()}`}
+                </Text>
+              </View>
+            </View>
+          </If>
+          <If when={detailOpen()}>
+            <View
+              role="button"
+              accessibilityLabel="编辑服务商"
+              onPress={() => {
+                const provider = selectedProvider();
+                if (provider) openEditForm(provider);
+              }}
+              class="items-center justify-center"
+              style={{
+                width: narrow() ? 38 : 34,
+                height: narrow() ? 38 : 34,
+                borderRadius: narrow() ? 19 : 17,
+                backgroundColor: c().fill3,
+                flexShrink: 0,
+              }}
+            >
+              <Icon name="edit" size={15} color={c().label1} />
+            </View>
+          </If>
+        </View>
+
+        <View class="flex-col" style={{ gap: 12 }}>
+            <If when={detailOpen()}>
+              {/* 计数与协议：先回答"这个渠道接了多少模型、什么协议" */}
+              <View class="flex-row" style={{ gap: 28, paddingLeft: 4, paddingTop: 2 }}>
+                <View class="flex-col" style={{ gap: 1 }}>
+                  <Text style={{ color: c().label1, fontSize: 24, fontWeight: 700 }}>
+                    {String(selectedModels().length)}
                   </Text>
-                  <View class="flex-row" style={{ gap: 6, flexWrap: "wrap" }}>
-                    {provider.models.map((model) => {
-                      const selected = () =>
-                        isActiveProvider() && activeModelId() === model.id;
-                      return (
+                  <Text style={{ color: c().label2, fontSize: 11 }}>模型</Text>
+                </View>
+                <View class="flex-col" style={{ gap: 1 }}>
+                  <Text style={{ color: c().label1, fontSize: 24, fontWeight: 700 }}>
+                    OpenAI
+                  </Text>
+                  <Text style={{ color: c().label2, fontSize: 11 }}>协议</Text>
+                </View>
+              </View>
+
+              <Text style={{ color: c().label2, fontSize: 12, fontWeight: 600, paddingLeft: 4 }}>
+                连接
+              </Text>
+              <View style={{ ...groupStyle(narrow()) }}>
+                <View
+                  role="button"
+                  onPress={() => {
+                    const provider = selectedProvider();
+                    if (provider) openEditForm(provider);
+                  }}
+                  class="flex-row items-center"
+                  style={{
+                    gap: 10,
+                    paddingLeft: 14,
+                    paddingRight: 14,
+                    paddingTop: 10,
+                    paddingBottom: 10,
+                  }}
+                >
+                  <Icon name="link" size={17} color={c().label2} />
+                  <View class="flex-col" style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                    <Text style={{ color: c().label1, fontSize: 13 }}>Base URL</Text>
+                    <Text class="truncate" style={{ color: c().label2, fontSize: 11 }}>
+                      {selectedProvider()?.base_url ?? ""}
+                    </Text>
+                  </View>
+                  <Icon name="chevR" size={14} color={c().label3} />
+                </View>
+                <View
+                  role="button"
+                  onPress={() => {
+                    const provider = selectedProvider();
+                    if (provider) openEditForm(provider);
+                  }}
+                  class="flex-row items-center"
+                  style={{
+                    gap: 10,
+                    paddingLeft: 14,
+                    paddingRight: 14,
+                    paddingTop: 10,
+                    paddingBottom: 10,
+                  }}
+                >
+                  <Icon name="lock" size={17} color={c().label2} />
+                  <View class="flex-col" style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                    <Text style={{ color: c().label1, fontSize: 13 }}>API Key</Text>
+                    <Text class="truncate" style={{ color: c().label2, fontSize: 11, fontFamily: MONO_FONT }}>
+                      {selectedProvider()?.has_key
+                        ? selectedProvider()?.api_key ?? ""
+                        : "未填写 API Key"}
+                    </Text>
+                  </View>
+                  <Icon name="chevR" size={14} color={c().label3} />
+                </View>
+                <View
+                  role="button"
+                  disabled={props.busy}
+                  onPress={() => {
+                    const provider = selectedProvider();
+                    if (provider) props.onTestProvider(provider.id);
+                  }}
+                  class="flex-row items-center"
+                  style={{
+                    gap: 10,
+                    paddingLeft: 14,
+                    paddingRight: 14,
+                    paddingTop: 10,
+                    paddingBottom: 10,
+                    opacity: props.busy ? 0.5 : 1,
+                  }}
+                >
+                  <Icon name="activity" size={17} color={c().label2} />
+                  <Text style={{ color: c().label1, fontSize: 13 }}>
+                    {props.busy ? "测试中…" : "测试连接"}
+                  </Text>
+                </View>
+              </View>
+
+              <Text style={{ color: c().label2, fontSize: 12, fontWeight: 600, paddingLeft: 4 }}>
+                {`模型 · ${selectedModels().length}`}
+              </Text>
+              <View style={{ ...groupStyle(narrow()) }}>
+                <If
+                  when={selectedModels().length > 0}
+                  else={
+                    <Text
+                      style={{
+                        color: c().label3,
+                        fontSize: 12,
+                        paddingLeft: 14,
+                        paddingRight: 14,
+                        paddingTop: 12,
+                        paddingBottom: 12,
+                      }}
+                    >
+                      还没有声明模型。点右上角编辑，填入模型列表。
+                    </Text>
+                  }
+                >
+                  {selectedModels().map((model) => {
+                    const selected = () =>
+                      view()?.active?.provider === selectedProvider()?.id &&
+                      view()?.active?.model === model.id;
+                    return (
+                      <View
+                        role="button"
+                        disabled={props.busy}
+                        onPress={() => props.onSelectModel(model.id)}
+                        class="flex-row items-center"
+                        style={{
+                          gap: 10,
+                          minHeight: narrow() ? 58 : 46,
+                          paddingLeft: 14,
+                          paddingRight: 14,
+                          paddingTop: 8,
+                          paddingBottom: 8,
+                          opacity: props.busy ? 0.6 : 1,
+                        }}
+                        hoverStyle={{ backgroundColor: c().fill2 }}
+                      >
                         <View
-                          role="button"
-                          disabled={props.busy}
-                          onPress={() => props.onSelectModel(model.id)}
-                          class="flex-row items-center"
+                          class="items-center justify-center"
                           style={{
-                            gap: 6,
-                            paddingLeft: 10,
-                            paddingRight: 10,
-                            paddingTop: 6,
-                            paddingBottom: 6,
-                            borderRadius: 10,
-                            backgroundColor: selected() ? c().accentSoft : c().fill2,
-                            boxShadow: selected()
-                              ? `0 0 0 1px ${c().accent}`
-                              : `0 0 0 0.5px ${c().separator}`,
+                            width: 30,
+                            height: 30,
+                            borderRadius: 15,
+                            flexShrink: 0,
+                            backgroundColor: selected() ? c().accentSoft : c().fill3,
                           }}
                         >
-                          <View
-                            style={{
-                              width: 6,
-                              height: 6,
-                              borderRadius: 3,
-                              backgroundColor: selected() ? c().accent : c().label4,
-                            }}
+                          <Icon
+                            name="spark"
+                            size={15}
+                            color={selected() ? c().accent : c().label2}
                           />
+                        </View>
+                        <View class="flex-col" style={{ flex: 1, minWidth: 0, gap: 2 }}>
                           <Text
+                            class="truncate"
                             style={{
                               color: selected() ? c().accent : c().label1,
-                              fontSize: 12,
-                              fontWeight: selected() ? 600 : 400,
+                              fontSize: 13.5,
+                              fontWeight: 600,
                             }}
                           >
                             {model.display_name || model.id}
                           </Text>
-                          <If when={model.supports_tools}>
-                            <Text style={{ color: c().label3, fontSize: 10 }}>工具</Text>
-                          </If>
-                          <If when={model.max_tokens !== null}>
-                            <Text style={{ color: c().label3, fontSize: 10 }}>
-                              {formatTokens(model.max_tokens)}
-                            </Text>
-                          </If>
+                          <Text
+                            class="line-clamp-2"
+                            style={{ color: c().label2, fontSize: 11 }}
+                          >
+                            {modelMeta(model)}
+                          </Text>
                         </View>
-                      );
-                    })}
+                        <If when={selected()}>
+                          <View
+                            style={{
+                              paddingLeft: 6,
+                              paddingRight: 6,
+                              paddingTop: 1,
+                              paddingBottom: 1,
+                              borderRadius: 999,
+                              backgroundColor: c().accentSoft,
+                              flexShrink: 0,
+                            }}
+                          >
+                            <Text style={{ color: c().accent, fontSize: 9.5 }}>使用中</Text>
+                          </View>
+                        </If>
+                        <Icon name="chevR" size={14} color={c().label3} />
+                      </View>
+                    );
+                  })}
+                </If>
+              </View>
+
+              <View class="flex-col" style={{ gap: 6, paddingTop: 2 }}>
+                <If
+                  when={confirmDelete()}
+                  else={
+                    <View
+                      role="button"
+                      onPress={() => confirmDelete.set(true)}
+                      class="items-center justify-center"
+                      style={{
+                        height: narrow() ? 44 : 36,
+                        borderRadius: 12,
+                        backgroundColor: c().dangerSoft,
+                      }}
+                    >
+                      <Text style={{ color: c().danger, fontSize: 13, fontWeight: 600 }}>
+                        删除服务商
+                      </Text>
+                    </View>
+                  }
+                >
+                  <Text style={{ color: c().label2, fontSize: 11.5 }}>
+                    {`删除后这个渠道的密钥与模型清单会从配置里移除，不能撤销。`}
+                  </Text>
+                  <View class="flex-row" style={{ gap: 8 }}>
+                    <View
+                      role="button"
+                      onPress={deleteSelected}
+                      class="items-center justify-center"
+                      style={{
+                        flexGrow: 1,
+                        height: narrow() ? 42 : 36,
+                        borderRadius: 12,
+                        backgroundColor: c().danger,
+                      }}
+                    >
+                      <Text style={{ color: "#ffffff", fontSize: 13, fontWeight: 600 }}>
+                        确认删除
+                      </Text>
+                    </View>
+                    <View
+                      role="button"
+                      onPress={() => confirmDelete.set(false)}
+                      class="items-center justify-center"
+                      style={{ ...buttonStyle(narrow()), flexGrow: 1, height: narrow() ? 42 : 36 }}
+                    >
+                      <Text style={{ color: c().label2, fontSize: 13 }}>取消</Text>
+                    </View>
+                  </View>
+                </If>
+              </View>
+            </If>
+
+            <If when={formOpen()}>
+              <If when={subview() === "create"}>
+                <View class="flex-col" style={{ gap: 6 }}>
+                  <Text style={{ color: c().label2, fontSize: 12, fontWeight: 600, paddingLeft: 4 }}>
+                    快速模板
+                  </Text>
+                  <View class="flex-row flex-wrap" style={{ gap: 6 }}>
+                    {PROVIDER_PRESETS.map((preset) => (
+                      <View
+                        role="button"
+                        onPress={() => applyPreset(preset)}
+                        class="items-center justify-center"
+                        style={{
+                          height: narrow() ? 34 : 28,
+                          paddingLeft: 12,
+                          paddingRight: 12,
+                          borderRadius: 17,
+                          backgroundColor: c().fill2,
+                        }}
+                      >
+                        <Text style={{ color: c().accent, fontSize: 12 }}>{preset.label}</Text>
+                      </View>
+                    ))}
                   </View>
                 </View>
+              </If>
+
+              <Text style={{ color: c().label2, fontSize: 12, fontWeight: 600, paddingLeft: 4 }}>
+                连接
+              </Text>
+              <View style={{ ...groupStyle(narrow()), padding: 14, gap: 12 }}>
+                <View class="flex-col" style={{ gap: 4 }}>
+                  <Text style={{ color: c().label2, fontSize: 11 }}>
+                    服务商标识（小写字母、数字、- 或 _）
+                  </Text>
+                  <Input
+                    value={draftId()}
+                    placeholder="例如 deepseek 或 opencode"
+                    accessibilityLabel="服务商标识"
+                    disabled={editingId() !== null}
+                    style={inputStyle(narrow())}
+                    onChange={({ value }) => draftId.set(value)}
+                  />
+                </View>
+
+                <View class="flex-col" style={{ gap: 4 }}>
+                  <Text style={{ color: c().label2, fontSize: 11 }}>显示名称（可选）</Text>
+                  <Input
+                    value={draftName()}
+                    placeholder="例如 DeepSeek 官方"
+                    accessibilityLabel="服务商显示名称"
+                    style={inputStyle(narrow())}
+                    onChange={({ value }) => draftName.set(value)}
+                  />
+                </View>
+
+                <View class="flex-col" style={{ gap: 4 }}>
+                  <Text style={{ color: c().label2, fontSize: 11 }}>API 基址</Text>
+                  <Input
+                    value={draftBaseUrl()}
+                    placeholder="https://api.deepseek.com/v1"
+                    accessibilityLabel="API 基址"
+                    style={{ ...inputStyle(narrow()), fontFamily: MONO_FONT }}
+                    onChange={({ value }) => draftBaseUrl.set(value)}
+                  />
+                  <Text style={{ color: c().label3, fontSize: 10.5 }}>
+                    填到 /v1 这一层，不要填 /chat/completions。
+                  </Text>
+                </View>
+
+                <View class="flex-col" style={{ gap: 4 }}>
+                  <Text style={{ color: c().label2, fontSize: 11 }}>API Key</Text>
+                  <Input
+                    value={draftApiKey()}
+                    placeholder={editingId() ? "留空不修改已有密钥" : "sk-..."}
+                    accessibilityLabel="API Key"
+                    style={{ ...inputStyle(narrow()), fontFamily: MONO_FONT }}
+                    onChange={({ value }) => draftApiKey.set(value)}
+                  />
+                  <If when={maskedKeyHint() !== null}>
+                    <Text style={{ color: c().label3, fontSize: 10.5, fontFamily: MONO_FONT }}>
+                      {`已保存，留空则不修改 · 当前：${maskedKeyHint() ?? ""}`}
+                    </Text>
+                  </If>
+                </View>
               </View>
-            );
-          })}
+
+              <Text style={{ color: c().label2, fontSize: 12, fontWeight: 600, paddingLeft: 4 }}>
+                模型
+              </Text>
+              <View style={{ ...groupStyle(narrow()), padding: 14, gap: 8 }}>
+                <Input
+                  value={draftModelList()}
+                  placeholder="-all,+deepseek-v4.1-flash=DeepSeek V4 Flash<1048576:fc:reasoning>"
+                  accessibilityLabel="模型列表"
+                  style={{ ...inputStyle(narrow()), fontFamily: MONO_FONT }}
+                  onChange={({ value }) => draftModelList.set(value)}
+                />
+                <Text style={{ color: c().label3, fontSize: 10.5 }}>
+                  兼容 LobeHub 语法：-all,+模型ID=显示名&lt;上下文:fc:vision:reasoning&gt;
+                </Text>
+              </View>
+
+              <If when={formError() !== null}>
+                <Text style={{ color: c().danger, fontSize: 12 }}>{formError() ?? ""}</Text>
+              </If>
+
+              <View class="flex-row items-center" style={{ gap: 8, marginTop: 2 }}>
+                <View
+                  role="button"
+                  accessibilityLabel="保存服务商"
+                  disabled={props.busy}
+                  onPress={() => void submitForm()}
+                  class="flex-row items-center justify-center"
+                  style={{
+                    ...buttonStyle(narrow(), true),
+                    flexGrow: 1,
+                    height: narrow() ? 46 : 38,
+                    opacity: props.busy ? 0.5 : 1,
+                  }}
+                >
+                  <Text style={{ color: c().accentContrast, fontSize: 13, fontWeight: 600 }}>
+                    {props.busy ? "保存中…" : "保存并生效"}
+                  </Text>
+                </View>
+                <View
+                  role="button"
+                  onPress={cancelForm}
+                  class="flex-row items-center justify-center"
+                  style={{
+                    ...buttonStyle(narrow()),
+                    height: narrow() ? 46 : 38,
+                    paddingLeft: 18,
+                    paddingRight: 18,
+                  }}
+                >
+                  <Text style={{ color: c().label2, fontSize: 13 }}>取消</Text>
+                </View>
+              </View>
+            </If>
+          </View>
         </View>
       </If>
     </View>
@@ -1366,6 +1757,7 @@ export function AiSettingsPage(props: AiSettingsPageProps) {
           notice={props.providerNotice}
           onSelectModel={props.onSelectModel}
           onTestProvider={props.onTestProvider}
+          onOpenModelPicker={props.onOpenModelPicker}
           onSaveProvider={props.onSaveProvider}
           onDeleteProvider={props.onDeleteProvider}
           onRefresh={props.onRefreshProviders}

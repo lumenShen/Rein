@@ -1,5 +1,5 @@
 // AI 控制中心（/ai/settings）的端到端 UI 验收：
-// - 模型与服务商：展示生效模型、真实 warnings、多服务商测试连接与新增表单；
+// - 模型与服务商：当前生效模型、渠道列表 → 详情子页里的连接测试与编辑入口、真实 warnings；
 // - 记忆与每日 Reflect：手动记一条、手动触发 Reflect（正常写入 / 当天已跑过）；
 // - 自动放行权限：列出已放行工具并支持一键撤销，同时展示服务端已注册工具清单。
 
@@ -195,15 +195,22 @@ async function openControlCenter(state: TestState): Promise<App> {
   return app;
 }
 
-test("AI 控制中心展示当前模型、配置警告，并能测试服务商连接", async () => {
+test("AI 控制中心展示当前模型与渠道摘要，点进详情能测试连接", async () => {
   const state = createState();
   const app = await openControlCenter(state);
 
   const texts = app.texts();
   expect(texts).toContain("当前生效模型");
-  expect(texts).toContain("OpenCode");
+  expect(texts.some((text) => text.includes("OpenCode"))).toBe(true);
   // 准则 C：被忽略的配置警告原文必须出现在界面上。
   expect(texts).toContain("• 「bogus<9999」的 < 没有闭合，已忽略");
+
+  // 渠道列表保持只读摘要；连接、密钥、模型清单与测试都收进详情子页。
+  await app.press("服务商 OpenCode");
+  await app.waitFor("测试连接");
+  const detail = app.texts();
+  expect(detail).toContain("https://opencode.ai/inference/go/openai/v1");
+  expect(detail).toContain("oc_s••••••qNQ2");
 
   await app.press("测试连接");
   await app.waitFor("连接成功，这把密钥可以看到 37 个模型");

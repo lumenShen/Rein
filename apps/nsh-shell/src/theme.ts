@@ -329,6 +329,12 @@ export const METRICS = {
   composerInputHNarrow: 44,
   composerBtn: 36,
   composerBtnNarrow: 44,
+  /**
+   * 窄屏两行输入条（输入行 + 模型/发送行）的估算高度。
+   * 真实高度由 AiDock 的 onLayout 回传；这里只给 AppShell 初始布局与
+   * （没有 onLayout 的）日程浏览跳转器一个一致的起点，避免两处各写一个魔数。
+   */
+  composerDockHNarrow: 108,
   moreW: 240,
   moreRadius: 26,
   morePad: 6,

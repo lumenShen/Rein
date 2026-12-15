@@ -49,6 +49,8 @@ export interface ShellActions {
   readonly onComposerSubmit: () => void;
   readonly onComposerFocus: () => void;
   readonly onStopRun: () => void;
+  /** 打开模型选择 Sheet（输入条上的模型芯片）。 */
+  readonly onOpenModelPicker: () => void;
   readonly onHistQueryChange: (query: string) => void;
   readonly onHistJump: (id: string) => void;
   readonly onCloseHist: () => void;
@@ -166,7 +168,9 @@ function StatusIcons() {
 export function AppShell(props: AppShellProps) {
   const c = () => palette();
   /** 常驻输入区布局后的高度：收纳面板的底边要落在它之上 8px */
-  const dockHeight = signal(56);
+  // 窄屏输入条现在是两行（输入 + 模型/发送），初始值取一行的近似高度即可，
+  // 首次布局后 onDockHeight 会立即回传真实高度。
+  const dockHeight = signal(METRICS.composerDockHNarrow);
   /**
    * 断点与阈值一律走 `computed`：窗口尺寸每帧都在变，但这些值只在跨过阈值时才变。
    * 直接读 `windowSize()` 会让所有读它的 getter 每帧重跑——它们创建的元素会被整棵重建，
@@ -209,6 +213,17 @@ export function AppShell(props: AppShellProps) {
    * 否则按浮层栈让位。少了这一条，点开输入框后最后一行内容就再也滚不出来。
    */
   const contentBottomInset = () => Math.max(bottomStackHeight(), keyboardLift()) + 16;
+  /**
+   * AI 页自己的底部让位。
+   *
+   * 这里不能用上面的 `contentBottomInset`：键盘打开时输入条仍然在键盘上方，
+   * 内容必须让出「键盘高度 + 输入条高度」，只让键盘会让最后一条消息被输入条压住。
+   * 键盘收起时与其它页一样让出 Tab Bar + 输入条。
+   */
+  const aiContentBottomInset = () =>
+    (keyboardLift() > 0
+      ? keyboardLift() + (props.dock.enabled ? dockHeight() : 0)
+      : bottomStackHeight()) + 16;
 
   // 主内容列只创建一次：宽度这类逐帧变化的值走属性表达式（只改样式，不重建子树）。
   const content = (
@@ -250,7 +265,17 @@ export function AppShell(props: AppShellProps) {
         </View>
       ) : null}
       {props.page === "ai" ? (
-        props.children
+        <View
+          class="flex-col"
+          style={{
+            flexGrow: 1,
+            minWidth: 0,
+            minHeight: 0,
+            paddingBottom: aiContentBottomInset(),
+          }}
+        >
+          {props.children}
+        </View>
       ) : props.fill === true ? (
         <View class="flex-col" style={{ flexGrow: 1, minWidth: 0, minHeight: 0 }}>
           {props.children}
@@ -413,6 +438,7 @@ export function AppShell(props: AppShellProps) {
         onSubmit={props.actions.onComposerSubmit}
         onFocus={props.actions.onComposerFocus}
         onStop={props.actions.onStopRun}
+        onOpenModelPicker={props.actions.onOpenModelPicker}
         onDockHeight={(height) => dockHeight.set(height)}
       />
 

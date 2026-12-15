@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 变更（AI 输入条与模型配置）
+
+- **输入条重构**（`src/components/AiDock.tsx`、`src/pages/AiPage.tsx`、`src/app.tsx`、`src/theme.ts`、`App.tsx`）：窄屏改成两行——上行输入，下行左侧模型芯片、右侧发送/停止圆键；流式生成时同一颗圆键变停止键，删除输入框上方的独立停止条；生成中仍可输入，键盘提交即插话（取消当前 Run、保留已生成部分并标「已停止」，用 Run 代次丢弃旧回调）；未配置/读取失败时芯片分别写「配置模型」/「模型信息读取失败」，不再假装成正常模型。AI 会话区改为按输入条 + Tab Bar / 键盘高度让位（`aiContentBottomInset`），最后一条消息不再被两行输入条压住；Toast、更多面板与日程跳转器共用 `METRICS.composerDockHNarrow` 的高度口径。
+- **模型选择 Sheet**（`src/components/ModelPickerSheet.tsx`，`App.tsx` 挂载）：点输入条模型芯片打开，服务商分页签 + 模型清单（显示名、模型 ID、上下文与能力摘要）+ 警告与 `requested_missing`，底部「管理服务商」跳 AI 控制中心；窄屏底部抽屉、桌面右侧面板，沿用 NSH `Sheet`。
+- **AI 控制中心模型页改版**（`src/pages/AiSettingsPage.tsx`）：首页只保留当前生效模型卡与渠道摘要（首字头像、模型数、密钥尾码、状态点、使用中标记），点渠道进入详情子页（Base URL / API Key / 测试连接 / 模型清单切换 / 删除），编辑与添加各用表单子页；列表末尾保留「添加服务商」，警告、配置文件位置、打码密钥与 `requested_missing` 仍然可见（准则 A/B/C）。
+- **公共文案纯函数**（`src/lib/aiModel.ts`、`tests/ai-model.test.mjs`）：token 缩写、能力标签、服务商首字、可用口径、模型摘要与当前生效模型解析由输入条/选择 Sheet/控制中心共用；新增 4 条纯函数测试。
+- **验收更新**（`tests/ai-model-picker.test.tsx`、`tests/ai-control-center.test.tsx`）：模型徽章验收改为「输入条芯片 → 选择 Sheet → 切换」，控制中心验收改为「渠道列表 → 详情子页 → 测试连接」；结果/警告/未配置文案逐条断言。没有照搬 DSH Go 的思考深度、余额与渠道登录：后端没有这些数据，不画假控件；上下文只显示容量，不显示无来源的已用百分比。
+
 ## [0.16.0] - 2026-12-14
 
 ### 修复（前端健壮性）

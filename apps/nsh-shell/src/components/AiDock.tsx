@@ -1,5 +1,12 @@
 // 常驻 AI 输入区：停在窗口底部，AI 页时就是会话输入框，其余视图点一下跳进会话。
 // 输入框节点常驻不重建，因此「点一下就切到 AI 会话并聚焦」不会因页面重绘丢焦点。
+//
+// 2026-12 交互收口（对齐 DSH Go 的输入条体验，仍用 Rein 的设计 token）：
+// - 窄屏两行：上行输入，下行左侧模型芯片、右侧发送/停止圆键；
+// - 模型芯片就是入口：显示当前模型（和上下文大小），点开模型选择 Sheet；
+// - 流式生成时同一颗圆键变成停止键，不再在输入框上方另起一条状态胶囊；
+// - 生成中输入仍可继续打字，键盘提交即插话（发送前会取消当前 Run，保留已生成部分）。
+// - 不摆假按钮：没有附件/语音能力就不画附件与语音。
 
 import { Text, View } from "nsh";
 import { Input } from "nsh/base";
@@ -7,7 +14,7 @@ import { Icon } from "./Icon";
 import { glass } from "../lib/glassRuntime";
 import { METRICS, palette } from "../theme";
 import { homeBarSlot, keyboardLift } from "../lib/systemBars";
-import type { AiDockView } from "../view";
+import type { AiDockModelView, AiDockView } from "../view";
 
 export interface AiDockProps {
   readonly view: AiDockView;
@@ -19,14 +26,138 @@ export interface AiDockProps {
   readonly onSubmit: () => void;
   readonly onFocus: () => void;
   readonly onStop: () => void;
+  /** 点模型芯片：由宿主打开模型选择 Sheet（输入条自己不做浮层，避免嵌套）。 */
+  readonly onOpenModelPicker: () => void;
   /** 布局后回传高度，供收纳面板定位（面板底边落在输入框之上 8px） */
   readonly onDockHeight?: (height: number) => void;
+}
+
+/**
+ * 模型芯片。未配置时不说「出错了」，而是说「配置模型」；
+ * 配置读失败时才显示错误态（真实原因在模型选择 Sheet 里展开）。
+ */
+function ModelChip(props: {
+  readonly model: AiDockModelView;
+  readonly narrow: boolean;
+  readonly onPress: () => void;
+}) {
+  const c = () => palette();
+  const model = () => props.model;
+  const label = () => {
+    if (model().error && !model().configured) return "模型信息读取失败";
+    if (!model().configured) return "配置模型";
+    return model().label || "未选择模型";
+  };
+  const dotColor = () => {
+    if (model().error) return c().danger;
+    if (model().warningCount > 0 || model().requestedMissing !== null) return c().warning;
+    return model().configured ? c().success : c().label3;
+  };
+  const accessibilityLabel = () => {
+    if (model().error && !model().configured) return "模型信息读取失败，打开模型配置";
+    if (!model().configured) return "还没有配置模型，打开模型选择";
+    const context = model().contextLabel.length > 0 ? `，${model().contextLabel} 上下文` : "";
+    return `当前模型 ${model().label}${context}，打开模型选择`;
+  };
+  return (
+    <View
+      role="button"
+      accessibilityLabel={accessibilityLabel()}
+      onPress={props.onPress}
+      class="flex-row items-center"
+      style={{
+        height: props.narrow ? 36 : 28,
+        // 窄屏整行只有芯片与发送键；给芯片留出被压缩的余地，长模型名截断而不是把发送键挤出去。
+        flexShrink: 1,
+        minWidth: 0,
+        maxWidth: props.narrow ? "76%" : 250,
+        gap: 5,
+        paddingLeft: 10,
+        paddingRight: 8,
+        borderRadius: props.narrow ? 18 : 14,
+        backgroundColor: c().iosSel,
+      }}
+      hoverStyle={{ backgroundColor: c().fill4 }}
+    >
+      <View
+        style={{
+          width: 6,
+          height: 6,
+          borderRadius: 3,
+          flexShrink: 0,
+          backgroundColor: dotColor(),
+        }}
+      />
+      <Text
+        class="truncate"
+        style={{
+          color: c().label1,
+          fontSize: props.narrow ? 12.5 : 11,
+          fontWeight: 500,
+          minWidth: 0,
+          flexShrink: 1,
+        }}
+      >
+        {label()}
+      </Text>
+      <If when={model().configured && !model().error && model().contextLabel.length > 0}>
+        <Text style={{ color: c().label3, fontSize: props.narrow ? 10.5 : 9.5, flexShrink: 0 }}>
+          {model().contextLabel}
+        </Text>
+      </If>
+      <Icon name="chevD" size={props.narrow ? 13 : 11} color={c().label3} />
+    </View>
+  );
+}
+
+/** 发送 / 停止圆键。流式时同一颗键变停止键；非流式且无内容时降低透明度。 */
+function SendStopButton(props: {
+  readonly narrow: boolean;
+  readonly streaming: boolean;
+  readonly hasText: boolean;
+  readonly onPress: () => void;
+}) {
+  const c = () => palette();
+  const size = () => (props.narrow ? METRICS.composerBtnNarrow : METRICS.composerBtn);
+  const disabled = () => !props.streaming && !props.hasText;
+  const label = () => (props.streaming ? "停止生成" : "发送");
+  return (
+    <View
+      role="button"
+      accessibilityLabel={label()}
+      tooltip={label()}
+      disabled={disabled()}
+      onPress={props.onPress}
+      class="items-center justify-center"
+      style={{
+        width: props.narrow ? size() : undefined,
+        height: size(),
+        minWidth: size(),
+        borderRadius: size() / 2,
+        backgroundColor: props.narrow ? c().iosAccent : c().accent,
+        opacity: disabled() ? 0.35 : 1,
+        flexShrink: 0,
+      }}
+      hoverStyle={{ filter: "brightness(0.9)" }}
+    >
+      <Icon name={props.streaming ? "stop" : "send"} size={props.narrow ? 19 : 16} color="#ffffff" />
+    </View>
+  );
 }
 
 export function AiDock(props: AiDockProps) {
   const c = () => palette();
   const narrow = () => props.narrow;
   const streaming = () => props.view.streaming;
+  const placeholder = () =>
+    streaming() ? "生成中 · 可直接插话" : props.view.placeholder;
+  const submitOrStop = () => {
+    if (streaming()) {
+      props.onStop();
+      return;
+    }
+    props.onSubmit();
+  };
 
   return (
     <If when={props.view.enabled}>
@@ -78,55 +209,18 @@ export function AiDock(props: AiDockProps) {
           />
         )}
 
-        {streaming() ? (
-          <View
-            class="flex-row items-center"
-            style={{
-              alignSelf: "center",
-              gap: 8,
-              paddingLeft: 12,
-              paddingRight: 6,
-              paddingTop: 4,
-              paddingBottom: 4,
-              borderRadius: 999,
-              backgroundColor: c().accentSoft,
-              pointerEvents: "auto",
-            }}
-          >
-            <Text style={{ color: c().accent, fontSize: narrow() ? 12 : 11 }}>
-              {props.view.streamLabel ?? "正在生成…"}
-            </Text>
-            <View
-              role="button"
-              accessibilityLabel="停止生成"
-              onPress={props.onStop}
-              class="items-center justify-center"
-              style={{
-                height: 24,
-                paddingLeft: 10,
-                paddingRight: 10,
-                borderRadius: 999,
-                backgroundColor: c().winBg,
-                boxShadow: c().ctlShadow,
-              }}
-            >
-              <Text style={{ color: c().label1, fontSize: 11 }}>停止</Text>
-            </View>
-          </View>
-        ) : null}
-
         <View
-          class="flex-row items-center"
+          class={narrow() ? "flex-col" : "flex-row items-center"}
           style={
             narrow()
               ? {
                   width: "100%",
                   boxSizing: "border-box",
-                  gap: 6,
-                  paddingLeft: 14,
-                  paddingRight: 6,
-                  paddingTop: 6,
-                  paddingBottom: 6,
+                  gap: 4,
+                  paddingLeft: 10,
+                  paddingRight: 8,
+                  paddingTop: 8,
+                  paddingBottom: 8,
                   borderRadius: METRICS.composerRadiusNarrow,
                   ...glass("bar"),
                   pointerEvents: "auto",
@@ -148,13 +242,19 @@ export function AiDock(props: AiDockProps) {
           }
           focusWithinStyle={{ boxShadow: c().composerFocusShadow }}
         >
-          <View class="items-center justify-center" style={{ width: narrow() ? 22 : 20, height: narrow() ? 22 : 20 }}>
-            <Icon name="spark" size={narrow() ? 20 : 18} color={c().accent} />
-          </View>
+          {narrow() ? null : (
+            <View
+              class="items-center justify-center"
+              style={{ width: 20, height: 20, flexShrink: 0 }}
+            >
+              <Icon name="spark" size={18} color={c().accent} />
+            </View>
+          )}
           <Input
-            class="flex-1"
+            class={narrow() ? "" : "flex-1"}
             style={{
               height: narrow() ? METRICS.composerInputHNarrow : METRICS.composerInputH,
+              width: narrow() ? "100%" : undefined,
               paddingLeft: 4,
               paddingRight: 4,
               fontSize: narrow() ? 15 : 13,
@@ -162,43 +262,50 @@ export function AiDock(props: AiDockProps) {
               backgroundColor: "transparent",
             }}
             value={props.view.value}
-            placeholder={props.view.placeholder}
+            placeholder={placeholder()}
             accessibilityLabel="给 AI 发消息"
             submitBehavior="submit"
             onChange={({ value }) => props.onChange(value)}
+            // 键盘的发送/回车键同样是提交：生成中提交就是插话。
             onSubmit={() => props.onSubmit()}
             onFocus={() => props.onFocus()}
           />
-          <View
-            role="button"
-            accessibilityLabel="发送"
-            tooltip="发送"
-            disabled={streaming()}
-            onPress={props.onSubmit}
-            class="items-center justify-center"
-            style={
-              narrow()
-                ? {
-                    width: METRICS.composerBtnNarrow,
-                    height: METRICS.composerBtnNarrow,
-                    borderRadius: METRICS.composerBtnNarrow / 2,
-                    backgroundColor: c().iosAccent,
-                    opacity: streaming() ? 0.35 : 1,
-                  }
-                : {
-                    height: METRICS.composerBtn,
-                    minWidth: METRICS.composerBtn,
-                    paddingLeft: 14,
-                    paddingRight: 14,
-                    borderRadius: 18,
-                    backgroundColor: c().accent,
-                    opacity: streaming() ? 0.35 : 1,
-                  }
-            }
-            hoverStyle={{ filter: "brightness(0.9)" }}
-          >
-            <Icon name="send" size={narrow() ? 19 : 16} color="#ffffff" />
-          </View>
+          {narrow() ? (
+            <View
+              class="flex-row items-center"
+              style={{ gap: 8, minWidth: 0, width: "100%" }}
+            >
+              <If when={props.view.model !== undefined}>
+                <ModelChip
+                  model={props.view.model!}
+                  narrow
+                  onPress={props.onOpenModelPicker}
+                />
+              </If>
+              <View style={{ flexGrow: 1 }} />
+              <SendStopButton
+                narrow
+                streaming={streaming()}
+                hasText={props.view.value.trim().length > 0}
+                onPress={submitOrStop}
+              />
+            </View>
+          ) : null}
+          <If when={!narrow() && props.view.model !== undefined}>
+            <ModelChip
+              model={props.view.model!}
+              narrow={false}
+              onPress={props.onOpenModelPicker}
+            />
+          </If>
+          <If when={!narrow()}>
+            <SendStopButton
+              narrow={false}
+              streaming={streaming()}
+              hasText={props.view.value.trim().length > 0}
+              onPress={submitOrStop}
+            />
+          </If>
         </View>
       </View>
     </If>

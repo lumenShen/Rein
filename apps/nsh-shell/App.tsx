@@ -183,8 +183,10 @@ import type {
   ServerProbeResult,
 } from "./src/host/http";
 import type { SettingsNotice } from "./src/pages/SettingsPage";
-import type { HistHitView } from "./src/view";
-import type { AiModelBadge, AiPart } from "./src/pages/AiPage";
+import type { AiDockModelView, HistHitView } from "./src/view";
+import type { AiPart } from "./src/pages/AiPage";
+import { activeModelPair, formatTokenCount } from "./src/lib/aiModel";
+import { ModelPickerSheet } from "./src/components/ModelPickerSheet";
 import type { AiSettingsTab, ProviderFormDraft } from "./src/pages/AiSettingsPage";
 import type {
   ApprovalRequestView,
@@ -328,6 +330,9 @@ function formatClock(atMs: number): string {
 let aiConversation: string | null = null;
 // 当前正在生成的 Run。停止按钮要拿它去请求取消，而不是只把本地布尔翻成 false。
 let aiRunId: string | null = null;
+// 生成代次：每次提交、插话、停止都 +1。旧 Run 的流式回调晚到时按代次丢弃，
+// 否则「插话后旧回复继续写进旧气泡」或「停止后 finally 把新 Run 的 loading 清掉」。
+let aiRunToken = 0;
 const ensureAiConversation = async (api: HostApi): Promise<string> => {
   if (aiConversation) {
     return aiConversation;
@@ -750,7 +755,8 @@ const TARGET_BY_NAME = new Map<string, string>();
   const aiProviders = signal<ProvidersResponse | null>(null);
   // 读模型配置失败的原因。不吞掉：静默失败会让用户以为"这个版本没有模型信息"。
   const aiModelError = signal<string | null>(null);
-  const aiModelPanelOpen = signal(false);
+  // 模型选择 Sheet（输入条上的芯片打开）是否展开。
+  const aiModelPickerOpen = signal(false);
   // 模型面板的请求状态与结果。`notice.ok=false` 时显示的是**上游原文**，
   // 不是"操作失败"——用户要的是"401 invalid api key"这句话。
   const aiModelBusy = signal(false);
@@ -839,7 +845,7 @@ const TARGET_BY_NAME = new Map<string, string>();
    */
   const browseBottomInset = (): number => {
     if (!narrow()) return 12;
-    const dock = demo.demoDock(state()).enabled ? 64 : 0;
+    const dock = demo.demoDock(state()).enabled ? METRICS.composerDockHNarrow : 0;
     return METRICS.tabBarH + METRICS.periodBarH + 8 + dock + 8;
   };
 
@@ -1766,9 +1772,9 @@ const TARGET_BY_NAME = new Map<string, string>();
     return () => clearInterval(timer);
   });
 
-  /* 模型服务商：进 AI 页、AI 控制中心或每次展开详情时重新读一次（服务端每次请求都会重读环境） */
+  /* 模型服务商：进 AI 页、AI 控制中心或打开模型选择时重新读一次（服务端每次请求都会重读环境） */
   effect(() => {
-    const open = aiModelPanelOpen();
+    const open = aiModelPickerOpen();
     const page = state().page;
     const onAiSurface = page === "ai" || page === "ai-settings";
     if (!open && !onAiSurface) return;
@@ -1924,9 +1930,58 @@ const TARGET_BY_NAME = new Map<string, string>();
 
   const openAiSettings = (tab: AiSettingsTab) => {
     aiSettingsTab.set(tab);
-    aiModelPanelOpen.set(false);
+    aiModelPickerOpen.set(false);
     aiMemoryOpen.set(false);
     navigate("ai-settings");
+  };
+
+  const openModelPicker = () => {
+    // 打开前重读一次服务商：用户可能刚在另一个页面改完配置。
+    refreshAiProviders();
+    aiModelPickerOpen.set(true);
+  };
+
+  /**
+   * 切换当前模型（模型选择 Sheet 与控制中心共用）。
+   *
+   * 成功后收起 Sheet；失败时把上游原文交给 Toast，Sheet 留着让用户换一个模型。
+   */
+  const selectAiModel = (modelId: string) => {
+    const api = createHostApi();
+    if (!api) return;
+    aiModelBusy.set(true);
+    void api
+      .setActiveModel(modelId)
+      .then((view) => {
+        aiProviders.set(view);
+        aiModelError.set(null);
+        const name = activeModelPair(view).model?.display_name || modelId;
+        aiModelNotice.set({ ok: true, text: `已切换到 ${name}` });
+        aiModelPickerOpen.set(false);
+      })
+      .catch((error: unknown) => {
+        aiModelNotice.set({ ok: false, text: String(error) });
+      })
+      .finally(() => aiModelBusy.set(false));
+  };
+
+  /** 连通性测试。`ok=false` 是上游不可用，不是服务端错误，所以照样把原文给用户。 */
+  const testAiProvider = (providerId: string) => {
+    const api = createHostApi();
+    if (!api || providerId.length === 0) return;
+    aiModelBusy.set(true);
+    void api
+      .testProvider(providerId)
+      .then((outcome) => {
+        aiModelNotice.set({ ok: outcome.ok, text: outcome.message });
+        if (outcome.ok) {
+          aiModelError.set(null);
+        }
+      })
+      .catch((error: unknown) => {
+        aiModelNotice.set({ ok: false, text: String(error) });
+      })
+      .finally(() => aiModelBusy.set(false));
   };
 
   const saveAiProvider = async (draft: ProviderFormDraft): Promise<boolean> => {
@@ -2205,9 +2260,34 @@ const TARGET_BY_NAME = new Map<string, string>();
 
   const send = async () => {
     const text = state().composer.trim();
-    if (!text || state().aiStreaming) {
-      return;
+    if (!text) return;
+
+    // 生成中再提交 = 插话。服务端没有「往运行中的 Run 追加用户消息」的端点，
+    // 所以实现是「取消当前 Run + 发新 Run」：已生成的部分保留并标「已停止」，
+    // 不把输入框做成一个点了没反应的假排队。
+    if (state().aiStreaming) {
+      const api = createHostApi();
+      if (api && aiRunId) {
+        void api.cancelRun(aiRunId).catch(() => {
+          // 取消失败不阻塞插话：旧 Run 的后续回调会按代次丢弃。
+        });
+      }
+      const current = aiMessages() ?? state().messages;
+      aiMessages.set(
+        current.map((message) =>
+          message.streaming ? { ...message, streaming: false, stopped: true } : message,
+        ),
+      );
+      // 先让旧 Run 的代次失效；旧 Run 的 finally 不会再清掉新 Run 的 loading。
+      aiRunToken += 1;
+      aiRunId = null;
+      aiActiveRunId.set(null);
+      aiApproval.set(null);
+      aiApprovalConfirming.set(false);
     }
+
+    const token = aiRunToken + 1;
+    aiRunToken = token;
     const now = new Date();
     const at = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
     const base = aiMessages() ?? state().messages;
@@ -2241,21 +2321,36 @@ const TARGET_BY_NAME = new Map<string, string>();
     try {
       const conversationId = await ensureAiConversation(api);
       const created = await api.createRun(conversationId, text);
+      if (token !== aiRunToken) {
+        // 这次提交在等网络时已经被停止、或被新的提交取代：把刚创建的 Run 也取消掉，
+        // 不再让它往界面上写一个字。
+        void api.cancelRun(created.run_id).catch(() => undefined);
+        return;
+      }
       aiRunId = created.run_id;
       aiActiveRunId.set(created.run_id);
+      const alive = () => token === aiRunToken;
       const result = await runStream(
         api,
         created.run_id,
-        (chunk) => appendAiText(assistantId, chunk),
-        (full) => replaceAiText(assistantId, full),
-        (step) => appendAiStepStarted(assistantId, step),
+        (chunk) => {
+          if (alive()) appendAiText(assistantId, chunk);
+        },
+        (full) => {
+          if (alive()) replaceAiText(assistantId, full);
+        },
         (step) => {
+          if (alive()) appendAiStepStarted(assistantId, step);
+        },
+        (step) => {
+          if (!alive()) return;
           if (step.ok && (step.tool === "agenda.add_item" || step.tool === "focus.save_record")) {
             mutatedByTool = true;
           }
           completeAiStep(assistantId, step);
         },
       );
+      if (!alive()) return;
       // 终态：完成时用权威全文覆盖；中断时保留已生成的部分并标「已停止」。
       if (result.status === "completed") {
         endAiMessage(assistantId, result.text, false);
@@ -2273,13 +2368,17 @@ const TARGET_BY_NAME = new Map<string, string>();
       }
     } catch (error) {
       // 失败要说清楚原因，但同样不伪造正文：这条气泡本身就是"这次没成"。
-      endAiMessage(assistantId, `没有拿到回复：${String(error)}`, true);
+      if (token === aiRunToken) {
+        endAiMessage(assistantId, `没有拿到回复：${String(error)}`, true);
+      }
     } finally {
-      aiRunId = null;
-      aiActiveRunId.set(null);
-      aiApproval.set(null);
-      aiApprovalConfirming.set(false);
-      update((s) => ({ ...s, aiStreaming: false }));
+      if (token === aiRunToken) {
+        aiRunId = null;
+        aiActiveRunId.set(null);
+        aiApproval.set(null);
+        aiApprovalConfirming.set(false);
+        update((s) => ({ ...s, aiStreaming: false }));
+      }
     }
   };
 
@@ -4838,7 +4937,7 @@ const TARGET_BY_NAME = new Map<string, string>();
         ? kb + 14
         : METRICS.tabBarH +
           homeBarSlot() +
-          (dockEnabled ? 66 : 14) +
+          (dockEnabled ? METRICS.composerDockHNarrow : 14) +
           (hasBottomBar ? METRICS.periodBarH + 8 : 0)
       : (dockEnabled ? 84 : 28) + homeBarSlot();
 
@@ -5779,6 +5878,7 @@ const TARGET_BY_NAME = new Map<string, string>();
           ? s
           : { ...s, page: "ai", pane: "content", query: "", moreOpen: false, aiHistOpen: false },
       ),
+    onOpenModelPicker: openModelPicker,
     // 停止：先请服务端取消（幂等），再改本地状态。
     // 只改本地会得到"界面说停了、服务端还在烧 token"的假象——这正是修复前的问题。
     onStopRun: () => {
@@ -5789,6 +5889,18 @@ const TARGET_BY_NAME = new Map<string, string>();
           // 取消失败不阻塞 UI：连接已断时后台任务也会在写失败后自行收尾。
         });
       }
+      // 让旧 Run 的流式回调失效，并把正在生成的气泡就地收尾（保留已生成部分）。
+      aiRunToken += 1;
+      const current = aiMessages() ?? state().messages;
+      aiMessages.set(
+        current.map((message) =>
+          message.streaming ? { ...message, streaming: false, stopped: true } : message,
+        ),
+      );
+      aiRunId = null;
+      aiActiveRunId.set(null);
+      aiApproval.set(null);
+      aiApprovalConfirming.set(false);
       update((s) => ({ ...s, aiStreaming: false }));
     },
     onHistQueryChange: (query) => update((s) => ({ ...s, aiHistQuery: query })),
@@ -5814,33 +5926,25 @@ const TARGET_BY_NAME = new Map<string, string>();
   );
 
   /**
-   * 把 `/v1/providers` 压成徽章需要的几个字段。
+   * 把 `/v1/providers` 压成输入条模型芯片需要的字段。
    *
-   * 只挑"一眼要看到"的：名字、是否支持工具、上下文大小、有没有配置被忽略。
-   * 服务商、密钥尾号这些放进详情面板，不挤占徽章。
+   * 只挑「一眼要看到」的：名字、是否配置、上下文大小、有没有配置被忽略；
+   * 完整服务商清单交给模型选择 Sheet 与控制中心。
    */
-  const aiModelBadge = (): AiModelBadge | undefined => {
+  const aiDockModel = (): AiDockModelView | undefined => {
     const view = aiProviders();
-    if (!view) return undefined;
-    const active = view.active;
-    const provider = active
-      ? view.providers.find((item) => item.id === active.provider)
-      : view.providers[0];
-    const model = provider && active ? provider.models.find((m) => m.id === active.model) : undefined;
-    const formatContext = (tokens: number | null): string => {
-      if (!tokens || tokens <= 0) return "";
-      if (tokens >= 1_000_000) return `${Math.round(tokens / 100_000) / 10}M`;
-      if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}K`;
-      return String(tokens);
-    };
+    const error = aiModelError();
+    if (!view && !error) return undefined;
+    const { provider, model } = activeModelPair(view ?? undefined);
     return {
-      configured: view.configured,
-      label: model ? model.display_name || model.id : (active?.model ?? ""),
+      configured: view?.configured === true,
+      label: model ? model.display_name || model.id : (view?.active?.model ?? ""),
       providerName: provider ? provider.name || provider.id : "",
       supportsTools: model?.supports_tools === true,
-      contextLabel: formatContext(model?.max_tokens ?? null),
-      warningCount: view.warnings.length,
-      requestedMissing: active?.requested_missing ?? null,
+      contextLabel: formatTokenCount(model?.max_tokens ?? null),
+      warningCount: view?.warnings.length ?? 0,
+      requestedMissing: view?.active?.requested_missing ?? null,
+      error: error ?? null,
     };
   };
 
@@ -5906,29 +6010,6 @@ const TARGET_BY_NAME = new Map<string, string>();
           aiMessages() ? { ...s, messages: aiMessages() ?? s.messages } : s,
           isNarrow,
         ),
-        // 模型徽章：没拿到数据前不渲染（`undefined`），避免先显示"未配置"再跳成已配置。
-        model: aiModelBadge(),
-        modelError: aiModelError(),
-        modelPanelOpen: aiModelPanelOpen(),
-        onToggleModelPanel: () => aiModelPanelOpen.set(!aiModelPanelOpen()),
-        modelProviders: aiProviders() ?? undefined,
-        modelBusy: aiModelBusy(),
-        modelNotice: null,
-        onSelectModel: (modelId: string) => {
-          const api = createHostApi();
-          if (!api) return;
-          aiModelBusy.set(true);
-          void api
-            .setActiveModel(modelId)
-            .then((view) => {
-              aiProviders.set(view);
-              aiModelNotice.set({ ok: true, text: `已切换到 ${modelId}` });
-            })
-            .catch((error: unknown) => {
-              aiModelNotice.set({ ok: false, text: String(error) });
-            })
-            .finally(() => aiModelBusy.set(false));
-        },
         memories: aiMemories() ?? undefined,
         memoryOpen: aiMemoryOpen(),
         memoryBusy: aiMemoryBusy(),
@@ -5986,22 +6067,6 @@ const TARGET_BY_NAME = new Map<string, string>();
             })
             .finally(() => aiApprovalBusy.set(false));
         },
-        onTestProvider: (providerId: string) => {
-          const api = createHostApi();
-          if (!api || providerId.length === 0) return;
-          aiModelBusy.set(true);
-          void api
-            .testProvider(providerId)
-            .then((outcome) => {
-              // 接口本身 200，成败在 body 里：`ok=false` 是"上游不可用"，
-              // 不是"服务端出错"，所以照样把原文给用户。
-              aiModelNotice.set({ ok: outcome.ok, text: outcome.message });
-            })
-            .catch((error: unknown) => {
-              aiModelNotice.set({ ok: false, text: String(error) });
-            })
-            .finally(() => aiModelBusy.set(false));
-        },
         // 会话切换条：只显示最近 6 个，再多就挤占消息区。
         conversations: aiConversations()
           .slice(0, 6)
@@ -6024,35 +6089,9 @@ const TARGET_BY_NAME = new Map<string, string>();
         providersError: aiModelError(),
         providerBusy: aiModelBusy(),
         providerNotice: null,
-        onSelectModel: (modelId: string) => {
-          const api = createHostApi();
-          if (!api) return;
-          aiModelBusy.set(true);
-          void api
-            .setActiveModel(modelId)
-            .then((view) => {
-              aiProviders.set(view);
-              aiModelNotice.set({ ok: true, text: `已切换到 ${modelId}` });
-            })
-            .catch((error: unknown) => {
-              aiModelNotice.set({ ok: false, text: String(error) });
-            })
-            .finally(() => aiModelBusy.set(false));
-        },
-        onTestProvider: (providerId: string) => {
-          const api = createHostApi();
-          if (!api || providerId.length === 0) return;
-          aiModelBusy.set(true);
-          void api
-            .testProvider(providerId)
-            .then((outcome) => {
-              aiModelNotice.set({ ok: outcome.ok, text: outcome.message });
-            })
-            .catch((error: unknown) => {
-              aiModelNotice.set({ ok: false, text: String(error) });
-            })
-            .finally(() => aiModelBusy.set(false));
-        },
+        onSelectModel: selectAiModel,
+        onTestProvider: testAiProvider,
+        onOpenModelPicker: openModelPicker,
         onSaveProvider: saveAiProvider,
         onDeleteProvider: deleteAiProvider,
         onRefreshProviders: refreshAiProviders,
@@ -7084,7 +7123,7 @@ const TARGET_BY_NAME = new Map<string, string>();
 
         fill={narrow() && state().page === "agenda" && state().agendaView === "browse"}
         tabbar={demo.demoTabBar(state(), managedPlugins())}
-        dock={demo.demoDock(state(), managedPlugins())}
+        dock={{ ...demo.demoDock(state(), managedPlugins()), model: aiDockModel() }}
         hist={(() => {
           const base = demo.demoHist(state());
           const query = state().aiHistQuery.trim();
@@ -7241,6 +7280,17 @@ const TARGET_BY_NAME = new Map<string, string>();
               onStart={() => void startPlannedFocus()}
               onStartCountUp={() => void startCountUpFocus()}
               onClose={() => planSheetOpen.set(false)}
+            />
+            <ModelPickerSheet
+              open={aiModelPickerOpen()}
+              narrow={narrow()}
+              view={aiProviders() ?? undefined}
+              error={aiModelError()}
+              busy={aiModelBusy()}
+              onSelectModel={selectAiModel}
+              onManage={() => openAiSettings("providers")}
+              onRefresh={refreshAiProviders}
+              onClose={() => aiModelPickerOpen.set(false)}
             />
           </View>
         }
