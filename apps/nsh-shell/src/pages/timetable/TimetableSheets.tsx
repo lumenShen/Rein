@@ -22,7 +22,7 @@ import {
   type TimetableSyncSummary,
 } from "../../lib/timetable";
 import { homeBarSlot } from "../../lib/systemBars";
-import { METRICS, palette, withAlpha } from "../../theme";
+import { METRICS, inputThemeColors, palette, withAlpha } from "../../theme";
 import { TIMETABLE_MONO_FONT, courseSwatch, formatSyncTime } from "./palette";
 
 /* ───────────────────── 1. 教务登录与账号管理 Sheet ───────────────────── */
@@ -112,7 +112,7 @@ function fieldInputStyle(narrow: boolean) {
     borderRadius: 8,
     backgroundColor: c.panelBg,
     boxShadow: `0 0 0 0.5px ${c.separator}`,
-    color: c.label1,
+    ...inputThemeColors("solid", narrow),
     fontSize: 13,
   } as const;
 }

@@ -5,7 +5,7 @@ import { Scroll, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "./Icon";
 import { glass } from "../lib/glassRuntime";
-import { METRICS, palette, sourceColor } from "../theme";
+import { METRICS, inputThemeColors, palette, sourceColor } from "../theme";
 import type { ListRowView, ListView } from "../view";
 
 export interface ListPaneProps {
@@ -265,7 +265,7 @@ export function ListPane(props: ListPaneProps) {
                   style={{
                     height: METRICS.searchH,
                     fontSize: METRICS.tbFont,
-                    color: c().label1,
+                    ...inputThemeColors("solid", false),
                     backgroundColor: "transparent",
                   }}
                   value={props.searchQuery}

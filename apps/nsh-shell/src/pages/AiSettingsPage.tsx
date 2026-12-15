@@ -5,7 +5,7 @@
 // - 准则 B（说人话）：校验与连通性错误原文直出，不吞掉上游消息；
 // - 准则 C（透明）：被忽略的配置警告、退回默认模型、损坏记忆行数全部显式呈现。
 
-import { Scroll, Text, View, signal } from "nsh";
+import { Text, View, signal } from "nsh";
 import type { ViewStyle } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "../components/Icon";
@@ -19,7 +19,6 @@ import type {
   ReflectResponse,
   StandingApprovalsResponse,
 } from "../host/http";
-import { keyboardLift } from "../lib/systemBars";
 import { glass } from "../lib/glassRuntime";
 import {
   capabilityLabel,
@@ -29,7 +28,7 @@ import {
   providerInitial,
   providerIsUsable,
 } from "../lib/aiModel";
-import { METRICS, palette } from "../theme";
+import { METRICS, inputThemeColors, palette } from "../theme";
 
 export type AiSettingsTab = "providers" | "memory" | "approvals" | "connectors";
 
@@ -176,7 +175,7 @@ function inputStyle(narrow: boolean) {
     borderRadius: narrow ? 10 : 8,
     backgroundColor: c.fill2,
     boxShadow: `0 0 0 0.5px ${c.separator}`,
-    color: c.label1,
+    ...inputThemeColors("solid", narrow),
     fontSize: narrow ? 14 : 13,
   };
 }
@@ -1375,7 +1374,7 @@ function MemoryTab(props: {
                 minHeight: 132,
                 padding: 12,
                 fontSize: 14,
-                color: c().label1,
+                ...inputThemeColors("solid", narrow()),
                 backgroundColor: c().fill2,
                 borderRadius: 10,
               }}
@@ -2080,21 +2079,14 @@ export function AiSettingsPage(props: AiSettingsPageProps) {
   const narrow = () => props.narrow === true;
 
   return (
-    <Scroll
-      class="flex-1"
+    <View
+      class="flex-col"
       style={{
         width: "100%",
-        paddingTop: narrow() ? METRICS.narrowHeadH : 0,
-        paddingBottom: keyboardLift(),
-      }}
-      contentStyle={{
         maxWidth: 760,
-        width: "100%",
         alignSelf: "center",
-        paddingLeft: narrow() ? 14 : 20,
-        paddingRight: narrow() ? 14 : 20,
-        paddingTop: 12,
-        paddingBottom: narrow() ? 110 : 48,
+        paddingTop: narrow() ? 8 : 0,
+        paddingBottom: narrow() ? 24 : 32,
         gap: 14,
       }}
     >
@@ -2128,6 +2120,7 @@ export function AiSettingsPage(props: AiSettingsPageProps) {
             padding: 3,
             borderRadius: 10,
             gap: 2,
+            flexWrap: "wrap",
             backgroundColor: c().fill3,
           }}
         >
@@ -2223,6 +2216,6 @@ export function AiSettingsPage(props: AiSettingsPageProps) {
           narrow={narrow()}
         />
       </If>
-    </Scroll>
+    </View>
   );
 }

@@ -23,6 +23,7 @@ import {
   statusBarSlot,
 } from "./lib/systemBars";
 import type {
+  AiComposerAttachmentKind,
   AiDockView,
   HistPanelView,
   InspectorView,
@@ -52,6 +53,12 @@ export interface ShellActions {
   readonly onStopRun: () => void;
   /** 打开模型选择 Sheet（输入条上的模型芯片）。 */
   readonly onOpenModelPicker: () => void;
+  /** 点击输入条左侧「+」菜单里的图片 / 视频 / 文件与附件。 */
+  readonly onPickAttachment?: (kind: AiComposerAttachmentKind) => void;
+  /** 移除输入条里的待发送附件。 */
+  readonly onRemoveAttachment?: (id: string) => void;
+  /** 输入框粘贴图片或文件。 */
+  readonly onPasteFiles?: (files: readonly File[]) => void;
   readonly onHistQueryChange: (query: string) => void;
   readonly onHistJump: (id: string) => void;
   readonly onCloseHist: () => void;
@@ -187,6 +194,8 @@ export function AppShell(props: AppShellProps) {
    */
   const narrow = computed(() => windowSize().width <= NARROW_BREAK);
   const showList = () => props.listPaneHidden !== true && props.page !== "ai";
+  /** 窄屏只有具备列表投影的页面才能落入列表屏；整页直出的页面（如 AI / AI 控制中心）永不渲染空白列表占位。 */
+  const showNarrowList = () => narrow() && props.pane === "list" && showList();
   const leftInset = () =>
     (props.railCollapsed ? METRICS.railCollapsedW : METRICS.railW) + (showList() ? METRICS.listW : 0);
   /** 主内容列宽度：Scroll 的内容宽度不受视口约束，必须显式给出；窄屏下 rail/list 不占位 */
@@ -337,7 +346,6 @@ export function AppShell(props: AppShellProps) {
         onJump={props.actions.onHistJump}
         onClose={props.actions.onCloseHist}
       />
-      {props.overlay}
       {props.inspector ? (
         <Inspector
           view={props.inspector}
@@ -422,7 +430,7 @@ export function AppShell(props: AppShellProps) {
           />
         )}
         {narrow()
-          ? props.pane === "list"
+          ? showNarrowList()
             ? (
               <View class="flex-col" style={{ flexGrow: 1, minWidth: 0, minHeight: 0 }}>
                 <Toolbar
@@ -450,18 +458,22 @@ export function AppShell(props: AppShellProps) {
               // 由调用方决定给不给，壳不再按页面名硬编码。
               (props.listPane ?? listPane)
             : null}
-        {narrow() && props.pane === "list" ? null : content}
+        {showNarrowList() ? null : content}
       </View>
 
       <AiDock
         view={props.dock}
         narrow={narrow()}
         leftInset={leftInset()}
+        page={props.page}
         onChange={props.actions.onComposerChange}
         onSubmit={props.actions.onComposerSubmit}
         onFocus={props.actions.onComposerFocus}
         onStop={props.actions.onStopRun}
         onOpenModelPicker={props.actions.onOpenModelPicker}
+        onPickAttachment={props.actions.onPickAttachment}
+        onRemoveAttachment={props.actions.onRemoveAttachment}
+        onPasteFiles={props.actions.onPasteFiles}
         onDockHeight={(height) => dockHeight.set(height)}
       />
 
@@ -555,6 +567,10 @@ export function AppShell(props: AppShellProps) {
           onClose={props.actions.onToggleMore}
         />
       ) : null}
+
+      {/* 壳根部浮层插槽（模型选择 Sheet / 专注抽屉 / 沉浸层）：
+          放在壳根节点而非 content 内，保证窄屏处于列表屏（如设置/插件列表）时同样可打开。 */}
+      {props.overlay}
 
       {/*
         底部横条：手机上有系统手势条，壳不再自绘（画了就是两条）；

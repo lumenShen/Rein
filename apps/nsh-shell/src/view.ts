@@ -171,6 +171,16 @@ export interface AiDockModelView {
   readonly error?: string | null;
 }
 
+export type AiComposerAttachmentKind = "image" | "video" | "file";
+
+export interface AiComposerAttachmentView {
+  readonly id: string;
+  readonly kind: AiComposerAttachmentKind;
+  readonly name: string;
+  readonly mime: string;
+  readonly size: number;
+}
+
 export interface AiDockView {
   /** AI 插件四态全满足才为 true；为 false 时整条输入区隐藏 */
   readonly enabled: boolean;
@@ -179,6 +189,8 @@ export interface AiDockView {
   readonly streaming: boolean;
   /** 服务商信息还没拿到时为 undefined（不渲染模型芯片，避免先闪一下「未配置」）。 */
   readonly model?: AiDockModelView;
+  /** 待发送的附件（图片 / 视频 / 文件）。 */
+  readonly attachments?: readonly AiComposerAttachmentView[];
 }
 
 /* ── 历史记录搜索 ── */

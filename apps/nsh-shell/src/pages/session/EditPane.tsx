@@ -8,10 +8,10 @@
 
 import { Input } from "nsh/base";
 import { PanResponder, Text, View, createAnimatedValue, effect, signal } from "nsh";
-import type { TextStyle, ViewRef } from "nsh";
+import type { InputStyle, ViewRef } from "nsh";
 import { GlassSurface } from "../../components/GlassSurface";
 import { Icon } from "../../components/Icon";
-import { palette } from "../../theme";
+import { inputThemeColors, palette } from "../../theme";
 import { ExerciseMedia } from "./ExerciseMedia";
 import { card } from "./surface";
 
@@ -111,7 +111,7 @@ function parseNumber(text: string): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
-function inputStyle(narrow: boolean): TextStyle {
+function inputStyle(narrow: boolean): InputStyle {
   const c = palette();
   return {
     height: narrow ? 40 : 34,
@@ -119,7 +119,7 @@ function inputStyle(narrow: boolean): TextStyle {
     paddingRight: 10,
     borderRadius: 10,
     fontSize: 14,
-    color: c.label1,
+    ...inputThemeColors("solid", narrow),
     backgroundColor: c.fill3,
   };
 }
@@ -265,7 +265,7 @@ export function EditPane(props: EditPaneProps) {
               height: narrow() ? 40 : 34,
               fontSize: 18,
               fontWeight: "600",
-              color: c().label1,
+              ...inputThemeColors("solid", narrow()),
               backgroundColor: "transparent",
             }}
             value={props.title}
@@ -374,7 +374,7 @@ export function EditPane(props: EditPaneProps) {
                   style={{
                     height: narrow() ? 40 : 34,
                     fontSize: 13,
-                    color: c().label1,
+                    ...inputThemeColors("solid", narrow()),
                     backgroundColor: "transparent",
                   }}
                   value={exercise().note}

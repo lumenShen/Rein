@@ -7,7 +7,7 @@ import { Icon } from "./Icon";
 import { DrawerGrabber, createDrawerDrag, sheetSurface } from "./Drawer";
 import { splitHighlight } from "../highlight";
 import { glassBackdrop } from "../lib/glassRuntime";
-import { METRICS, palette } from "../theme";
+import { METRICS, inputThemeColors, palette } from "../theme";
 import type { HistPanelView, InspectorView } from "../view";
 
 export interface HistPanelProps {
@@ -63,7 +63,7 @@ export function HistPanel(props: HistPanelProps) {
             style={{
               height: narrow() ? 44 : 36,
               fontSize: narrow() ? 15 : 13,
-              color: c().label1,
+              ...inputThemeColors(narrow() ? "glass" : "solid", narrow()),
               backgroundColor: "transparent",
             }}
             value={props.view.query}

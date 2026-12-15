@@ -8,7 +8,7 @@ import {
   groupCoursesByCourse,
   type TimetableCourseSession,
 } from "../../lib/timetable";
-import { METRICS, palette } from "../../theme";
+import { METRICS, inputThemeColors, palette } from "../../theme";
 import { TIMETABLE_MONO_FONT, courseSwatch } from "./palette";
 
 export interface CoursesViewProps {
@@ -77,7 +77,7 @@ export function CoursesView(props: CoursesViewProps) {
               paddingRight: 9,
               borderRadius: 7,
               backgroundColor: c().fill2,
-              color: c().label1,
+              ...inputThemeColors("solid", props.narrow),
               fontSize: 12,
             }}
           />

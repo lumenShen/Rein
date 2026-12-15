@@ -6,7 +6,7 @@ import { Input } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { Icon } from "./Icon";
 import { GlassSurface } from "./GlassSurface";
-import { METRICS, palette } from "../theme";
+import { METRICS, inputThemeColors, palette } from "../theme";
 import type { Palette } from "../theme";
 import type {
   ToolbarButtonView,
@@ -288,7 +288,7 @@ function ToolbarSearch(props: {
           style={{
             height: props.narrow ? 30 : METRICS.searchH,
             fontSize: props.narrow ? 15 : METRICS.tbFont,
-            color: c().label1,
+            ...inputThemeColors(props.narrow ? "glass" : "solid", props.narrow),
             backgroundColor: "transparent",
           }}
           value={props.search.value}

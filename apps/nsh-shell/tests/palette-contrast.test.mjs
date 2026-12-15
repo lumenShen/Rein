@@ -104,3 +104,9 @@ test("parseColor 支持 rgba 与 #rrggbb", () => {
   assert.deepEqual(rgba?.rgb, [0, 0, 0]);
   assert.equal(rgba?.alpha, 0.62);
 });
+
+test("inputThemeColors 同时提供正文与占位符配色，避免暗色主题回落到黑字", () => {
+  assert.ok(source.includes("export function inputThemeColors"), "theme.ts 缺少 inputThemeColors");
+  assert.ok(source.includes("placeholderColor:"), "inputThemeColors 必须显式给出 placeholderColor");
+  assert.ok(source.includes("caretColor:"), "inputThemeColors 必须显式给出 caretColor");
+});

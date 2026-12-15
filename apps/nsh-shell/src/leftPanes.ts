@@ -72,6 +72,11 @@ export function leftPaneFor(page: string): ShellLeftPaneKind {
   return LEFT_PANE_REGISTRY[page] ?? "list";
 }
 
+/** 某一页是否有列表投影（左二栏 / 窄屏列表屏）。`none` 表示整页直出内容，绝不该落进列表屏。 */
+export function hasListPane(page: string): boolean {
+  return leftPaneFor(page) !== "none";
+}
+
 /** 已登记的页面 id（测试用来对照路由表，检查没有页面漏登记）。 */
 export function registeredLeftPanePages(): readonly string[] {
   return Object.keys(LEFT_PANE_REGISTRY);

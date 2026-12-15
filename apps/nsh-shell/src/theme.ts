@@ -229,6 +229,21 @@ export function palette(): Palette {
   return colorScheme() === "dark" ? DARK : LIGHT;
 }
 
+/**
+ * 输入框主题配色：显式提供正文、占位符、光标与选区色。
+ * Android `EditText` 未传 `placeholderColor` 时会落回默认深色提示字（暗色主题下变成黑字），
+ * 统一走此函数可确保所有平台的文本框严格跟随主题。
+ */
+export function inputThemeColors(surface: "solid" | "glass" = "solid", narrow = false) {
+  const c = palette();
+  return {
+    color: c.label1,
+    placeholderColor: surface === "glass" ? c.label2 : c.label3,
+    caretColor: narrow ? c.iosAccent : c.accent,
+    selectionColor: c.accentSoft,
+  } as const;
+}
+
 /** 窗口窄于该宽度切到手机悬浮式布局（原型的 @container shell 断点）。 */
 export const NARROW_BREAK = 820;
 
@@ -327,17 +342,22 @@ export const METRICS = {
   msgRadiusNarrow: 20,
   msgMaxW: 580,
   composerRadius: 26,
-  composerRadiusNarrow: 30,
-  composerInputH: 34,
+  composerRadiusNarrow: 31,
+  composerExpandedRadius: 22,
+  composerExpandedRadiusNarrow: 24,
+  composerCollapsedH: 52,
+  composerInputH: 36,
   composerInputHNarrow: 44,
+  composerExpandedInputH: 72,
+  composerExpandedInputHNarrow: 76,
   composerBtn: 36,
   composerBtnNarrow: 44,
   /**
-   * 窄屏两行输入条（输入行 + 模型/发送行）的估算高度。
-   * 真实高度由 AiDock 的 onLayout 回传；这里只给 AppShell 初始布局与
-   * （没有 onLayout 的）日程浏览跳转器一个一致的起点，避免两处各写一个魔数。
+   * 窄屏默认折叠态输入条的估算高度：与底部导航栏主胶囊等高（62pt）。
+   * 展开后真实高度由 AiDock 的 onLayout 实时回传给 AppShell；这里只给初始布局与
+   * 日程浏览跳转器一个一致的起点。
    */
-  composerDockHNarrow: 108,
+  composerDockHNarrow: 62,
   moreW: 240,
   moreRadius: 26,
   morePad: 6,

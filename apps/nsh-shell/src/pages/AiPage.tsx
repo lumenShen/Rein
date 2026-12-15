@@ -6,7 +6,7 @@ import { Input } from "nsh/base";
 import type { ApprovalRequestView, MemoriesResponse } from "../host/http";
 import type { AiSettingsTab } from "./AiSettingsPage";
 import { glass } from "../lib/glassRuntime";
-import { METRICS, palette } from "../theme";
+import { METRICS, inputThemeColors, palette } from "../theme";
 
 /**
  * 消息作者。
@@ -422,7 +422,7 @@ function MemoryPanel(props: {
               paddingRight: 9,
               borderRadius: 8,
               backgroundColor: c().fill3,
-              color: c().label1,
+              ...inputThemeColors("solid", props.narrow),
               fontSize: 11,
             }}
             onChange={({ value }) => quickInput.set(value)}

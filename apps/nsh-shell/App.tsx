@@ -1,7 +1,7 @@
 // Rein 壳的 NSH 入口：声明窗口、持有演示状态、把交互接到壳的视图模型上。
 // 真实实现里状态来自宿主（Rust 领域层 + Host API）；这里用 src/demo 的演示投影让壳跑起来。
 
-import { ErrorBoundary, Notifications, Storage, Text, View, computed, effect, keymap, mount, openUrl, setColorScheme, signal, windowSize } from "nsh";
+import { ErrorBoundary, Notifications, Picker, Storage, Text, View, computed, effect, keymap, mount, openUrl, setColorScheme, signal, windowSize } from "nsh";
 import { Window } from "nsh/desktop";
 import { AlertDialog } from "nsh/base";
 import { AppShell } from "./src/app";
@@ -58,7 +58,7 @@ import {
   routeHasDetail,
 } from "./src/routeTable";
 import type { ShellRouteLocation } from "./src/routeTable";
-import { leftPaneFor } from "./src/leftPanes";
+import { hasListPane, leftPaneFor } from "./src/leftPanes";
 import type { ShellLeftPaneKind } from "./src/leftPanes";
 import { NARROW_BREAK, METRICS, palette } from "./src/theme";
 import { divisorFromChoiceId, qualityFromChoiceId } from "./src/lib/glass";
@@ -195,7 +195,12 @@ import type {
   ServerProbeResult,
 } from "./src/host/http";
 import type { SettingsNotice } from "./src/pages/SettingsPage";
-import type { AiDockModelView, HistHitView } from "./src/view";
+import type {
+  AiComposerAttachmentKind,
+  AiComposerAttachmentView,
+  AiDockModelView,
+  HistHitView,
+} from "./src/view";
 import type { AiPart } from "./src/pages/AiPage";
 import { activeModelPair, formatTokenCount } from "./src/lib/aiModel";
 import { ModelPickerSheet } from "./src/components/ModelPickerSheet";
@@ -772,6 +777,9 @@ const TARGET_BY_NAME = new Map<string, string>();
   const aiModelError = signal<string | null>(null);
   // 模型选择 Sheet（输入条上的芯片打开）是否展开。
   const aiModelPickerOpen = signal(false);
+  // 待发送的 AI 附件（通过输入条左侧「+」按钮或粘贴添加）。
+  const aiAttachments = signal<readonly AiComposerAttachmentView[]>([]);
+  let aiAttachmentSeq = 0;
   // 模型面板的请求状态与结果。`notice.ok=false` 时显示的是**上游原文**，
   // 不是"操作失败"——用户要的是"401 invalid api key"这句话。
   const aiModelBusy = signal(false);
@@ -1539,7 +1547,9 @@ const TARGET_BY_NAME = new Map<string, string>();
         // 而不是先给一屏 41 条记录——那正是用户说过不想要的样子。
         // 窄屏想翻全部记录仍可从顶部入口进列表。
         pane:
-          page === "ai" ||
+          // 没有列表投影的整页（AI / AI 控制中心 / 主页 / 课表设置等）在任何宽度下都直出内容页，
+          // 绝不因窗口缩放或首次路由时机落进「页面还没有列表投影」的空白清单屏。
+          !hasListPane(page) ||
           page === "not-found" ||
           routeHasDetail(location) ||
           // 手机上「日程」必须直接落到视角页（日 / 周 / 月 / 四象限 / 浏览 + 前后翻页 + 今天）。
@@ -1553,18 +1563,11 @@ const TARGET_BY_NAME = new Map<string, string>();
           // 选一个预设又回到计时页。
           (narrow() &&
             (page === "agenda" ||
-              // 主页是占位页：没有清单可看，窄屏直接落到内容页。
-              page === "home" ||
               page === "fitness" ||
               page === "fitness-stats" ||
               page === "nutrition" ||
               page === "timer" ||
               page === "timetable" ||
-              // AI 控制中心与 AI 会话一样是整页（分区页签自带内容），没有清单可看：
-              // 落到列表屏只会得到一块「页面「ai-settings」还没有列表投影」的空白。
-              page === "ai-settings" ||
-              // 课表设置同理：它是一整页表单，没有清单屏。
-              page === "timetable-settings" ||
               page.startsWith("plugin:")))
             ? "content"
             : "list",
@@ -2007,7 +2010,8 @@ const TARGET_BY_NAME = new Map<string, string>();
 
   const navigate = (id: string) => {
     if (state().page === id) {
-      if (id === "ai") {
+      if (!hasListPane(id)) {
+        // 整页无列表投影（AI / AI 控制中心 / 主页 / 课表设置）：重复导航保持内容页，绝不切到列表屏。
         update((s) => ({ ...s, pane: "content", moreOpen: false }));
       } else if (narrow() && (id === "agenda" || id === "timetable")) {
         // 窄屏日程的根屏是视角页：再点一次标签只收起浮层与搜索，
@@ -2029,7 +2033,10 @@ const TARGET_BY_NAME = new Map<string, string>();
       }
       return;
     }
-    router.push(rootPath(id));
+    const target = rootPath(id);
+    // 若 router.current 已指向目标路径（例如页面状态曾被局部更新），replace 强制触发订阅对齐状态。
+    if (router.current.path === target) router.replace(target);
+    else router.push(target);
   };
 
   const backToList = () => {
@@ -2056,6 +2063,11 @@ const TARGET_BY_NAME = new Map<string, string>();
     aiModelPickerOpen.set(false);
     aiMemoryOpen.set(false);
     navigate("ai-settings");
+    update((s) =>
+      s.page === "ai-settings" && s.pane !== "content"
+        ? { ...s, pane: "content", moreOpen: false }
+        : s,
+    );
   };
 
   const openModelPicker = () => {
@@ -2381,9 +2393,100 @@ const TARGET_BY_NAME = new Map<string, string>();
       };
     });
 
+  const inferAttachmentKind = (mime: string, name: string): AiComposerAttachmentKind => {
+    const lowerMime = mime.toLowerCase();
+    if (lowerMime.startsWith("image/")) return "image";
+    if (lowerMime.startsWith("video/")) return "video";
+    const ext = name.split(".").pop()?.toLowerCase() ?? "";
+    if (["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "svg"].includes(ext)) return "image";
+    if (["mp4", "mov", "webm", "mkv", "avi", "m4v"].includes(ext)) return "video";
+    return "file";
+  };
+
+  const appendAiAttachments = (items: readonly Omit<AiComposerAttachmentView, "id">[]) => {
+    if (items.length === 0) return;
+    aiAttachments.update((current) => [
+      ...current,
+      ...items.map((item) => {
+        aiAttachmentSeq += 1;
+        return { ...item, id: `att_${Date.now()}_${aiAttachmentSeq}` };
+      }),
+    ]);
+    if (state().page !== "ai") {
+      navigate("ai");
+    }
+  };
+
+  const removeAiAttachment = (id: string) => {
+    aiAttachments.update((current) => current.filter((item) => item.id !== id));
+  };
+
+  const pasteAiFiles = (files: readonly File[]) => {
+    appendAiAttachments(
+      files.map((file) => {
+        const name = file.name || "粘贴文件";
+        const mime = file.type || "application/octet-stream";
+        return {
+          kind: inferAttachmentKind(mime, name),
+          name,
+          mime,
+          size: file.size ?? 0,
+        };
+      }),
+    );
+  };
+
+  const pickAiAttachment = (kind: AiComposerAttachmentKind) => {
+    const run = async () => {
+      if (kind === "image") {
+        const picked = await Picker.pickImages({ multiple: true, limit: 9, maxDimension: 2048 });
+        appendAiAttachments(
+          picked.map((item) => ({
+            kind: "image",
+            name: item.file.name || "图片.jpg",
+            mime: item.file.type || "image/jpeg",
+            size: item.file.size ?? 0,
+          })),
+        );
+        return;
+      }
+      const picked = await Picker.pickFiles({
+        multiple: true,
+        limit: kind === "video" ? 4 : 10,
+        filters:
+          kind === "video"
+            ? [{ name: "视频", extensions: ["mp4", "mov", "webm", "mkv", "avi", "m4v"] }]
+            : undefined,
+      });
+      const ready: Omit<AiComposerAttachmentView, "id">[] = [];
+      const oversized: string[] = [];
+      for (const item of picked) {
+        if (item.status === "tooLarge") {
+          oversized.push(item.name);
+          continue;
+        }
+        const resolvedKind = kind === "video" ? "video" : inferAttachmentKind(item.type, item.name);
+        ready.push({
+          kind: resolvedKind,
+          name: item.name || "未命名文件",
+          mime: item.type || "application/octet-stream",
+          size: item.size ?? 0,
+        });
+      }
+      appendAiAttachments(ready);
+      if (oversized.length > 0) {
+        aiModelNotice.set({ ok: false, text: `以下文件超出大小限制，未添加：${oversized.join("、")}` });
+      }
+    };
+    void run().catch((error: unknown) => {
+      aiModelNotice.set({ ok: false, text: `无法打开文件选择器：${String(error)}` });
+    });
+  };
+
   const send = async () => {
     const text = state().composer.trim();
-    if (!text) return;
+    const attachments = aiAttachments();
+    if (!text && attachments.length === 0) return;
 
     // 生成中再提交 = 插话。宿主现在已支持步边界注入（`steerRun`），但壳还只有
     // 单条 assistant 气泡：真插话会让后续增量跑到用户气泡上面。这里先保留
@@ -2419,13 +2522,43 @@ const TARGET_BY_NAME = new Map<string, string>();
     const stamp = now.getTime();
     const userId = `u${stamp}`;
     const assistantId = `a${stamp}`;
+    const userParts: AiPart[] = [
+      ...(text ? [{ kind: "text" as const, text }] : []),
+      ...attachments.map((item) => ({
+        kind: "attachment" as const,
+        name: item.name,
+        size: item.size,
+      })),
+    ];
+    const attachmentSummary = attachments
+      .map((item) => {
+        const sizeLabel =
+          item.size >= 1024 * 1024
+            ? `${(item.size / (1024 * 1024)).toFixed(1)} MB`
+            : item.size >= 1024
+              ? `${Math.max(1, Math.round(item.size / 1024))} KB`
+              : `${item.size} B`;
+        const kindLabel = item.kind === "image" ? "图片" : item.kind === "video" ? "视频" : "文件";
+        return `[${kindLabel}附件: ${item.name} (${item.mime}, ${sizeLabel})]`;
+      })
+      .join("\n");
+    const promptText = text
+      ? attachmentSummary
+        ? `${text}\n\n${attachmentSummary}`
+        : text
+      : `请查看以下附件：\n${attachmentSummary}`;
+    const displayText = text || attachments.map((item) => item.name).join("、");
     // 先把用户消息 + 一条空的 assistant 消息放进去：后者是流式的落点，
     // 增量到达时只改它的 text，不再"等全部生成完再追加一条"。
     aiMessages.set([
       ...base,
-      { id: userId, role: "user", text, timeLabel: at, dayLabel },
+      { id: userId, role: "user", text: displayText, parts: userParts, timeLabel: at, dayLabel },
       { id: assistantId, role: "assistant", text: "", timeLabel: at, dayLabel, streaming: true },
     ]);
+    aiAttachments.set([]);
+    if (state().page !== "ai") {
+      navigate("ai");
+    }
     update((s) => ({
       ...s,
       composer: "",
@@ -2444,7 +2577,7 @@ const TARGET_BY_NAME = new Map<string, string>();
     let mutatedByTool = false;
     try {
       const conversationId = await ensureAiConversation(api);
-      const created = await api.createRun(conversationId, text);
+      const created = await api.createRun(conversationId, promptText);
       if (token !== aiRunToken) {
         // 这次提交在等网络时已经被停止、或被新的提交取代：把刚创建的 Run 也取消掉，
         // 不再让它往界面上写一个字。
@@ -6032,13 +6165,15 @@ const TARGET_BY_NAME = new Map<string, string>();
     onToggleMobileSearch: toggleMobileSearch,
     onComposerChange: (value) => update((s) => ({ ...s, composer: value })),
     onComposerSubmit: send,
-    onComposerFocus: () =>
-      update((s) =>
-        s.page === "ai"
-          ? s
-          : { ...s, page: "ai", pane: "content", query: "", moreOpen: false, aiHistOpen: false },
-      ),
+    onComposerFocus: () => {
+      if (state().page !== "ai") {
+        navigate("ai");
+      }
+    },
     onOpenModelPicker: openModelPicker,
+    onPickAttachment: pickAiAttachment,
+    onRemoveAttachment: removeAiAttachment,
+    onPasteFiles: pasteAiFiles,
     // 停止：先请服务端取消（幂等），再改本地状态。
     // 只改本地会得到"界面说停了、服务端还在烧 token"的假象——这正是修复前的问题。
     onStopRun: () => {
@@ -6254,6 +6389,9 @@ const TARGET_BY_NAME = new Map<string, string>();
         onSelectModel: selectAiModel,
         onTestProvider: testAiProvider,
         onOpenModelPicker: openModelPicker,
+    onPickAttachment: pickAiAttachment,
+    onRemoveAttachment: removeAiAttachment,
+    onPasteFiles: pasteAiFiles,
         onSaveProvider: saveAiProvider,
         onDeleteProvider: deleteAiProvider,
         onRefreshProviders: refreshAiProviders,
@@ -7229,7 +7367,11 @@ const TARGET_BY_NAME = new Map<string, string>();
         mobileSearchOpen={state().mobileSearchOpen}
         moreOpen={state().moreOpen}
         toolbar={demo.demoToolbarInput(
-          { ...state(), agendaView: agendaViewFor(state(), narrow()) },
+          {
+            ...state(),
+            pane: hasListPane(state().page) ? state().pane : "content",
+            agendaView: agendaViewFor(state(), narrow()),
+          },
           narrow(),
           agendaCompact(),
           managedPlugins(),
@@ -7358,8 +7500,8 @@ const TARGET_BY_NAME = new Map<string, string>();
                 // `"none"`：这一页不占左二栏，整列让给主内容区（AI / AI 控制中心）。
                 undefined
         }
-        // AI 系列不要左二栏：整列（连同列宽）让给主内容区。
-        listPaneHidden={leftPane() === "none"}
+        // 没有列表投影的整页（AI / AI 控制中心 / 主页 / 课表设置）在宽窄屏均不渲染列表屏。
+        listPaneHidden={!hasListPane(state().page)}
         listHeader={
           !narrow() && state().page === "fitness" ? (
             <FitnessSidebarSummary
@@ -7381,7 +7523,11 @@ const TARGET_BY_NAME = new Map<string, string>();
 
         fill={narrow() && state().page === "agenda" && state().agendaView === "browse"}
         tabbar={demo.demoTabBar(state(), managedPlugins())}
-        dock={{ ...demo.demoDock(state(), managedPlugins()), model: aiDockModel() }}
+        dock={{
+          ...demo.demoDock(state(), managedPlugins()),
+          model: aiDockModel(),
+          attachments: aiAttachments(),
+        }}
         hist={(() => {
           const base = demo.demoHist(state());
           const query = state().aiHistQuery.trim();

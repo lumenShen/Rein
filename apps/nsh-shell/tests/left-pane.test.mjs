@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { LEFT_PANE_REGISTRY, leftPaneFor, registeredLeftPanePages } from "../src/leftPanes.ts";
+import { LEFT_PANE_REGISTRY, hasListPane, leftPaneFor, registeredLeftPanePages } from "../src/leftPanes.ts";
 import { pageForRoute, parseRoute, rootPath } from "../src/routeTable.ts";
 
 /** 根级页面（`/名字`）。与 `routeTable.ROOT_PATHS` 对齐。 */
@@ -77,6 +77,11 @@ test("番茄钟 / 课表 / AI 各自的特例还在", () => {
   assert.equal(leftPaneFor("timetable"), "timetable");
   assert.equal(leftPaneFor("ai"), "none");
   assert.equal(leftPaneFor("ai-settings"), "none");
+  assert.equal(hasListPane("ai"), false);
+  assert.equal(hasListPane("ai-settings"), false);
+  assert.equal(hasListPane("timetable-settings"), false);
+  assert.equal(hasListPane("home"), false);
+  assert.equal(hasListPane("settings"), true);
 });
 
 test("没登记的页面落到自己的列表，而不是别人的浏览列", () => {

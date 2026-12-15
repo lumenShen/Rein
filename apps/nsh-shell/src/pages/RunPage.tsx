@@ -37,7 +37,7 @@ import {
   formatSpeed,
 } from "../lib/runMetrics";
 import type { SheetDetent } from "../lib/runSheet";
-import { palette } from "../theme";
+import { inputThemeColors, palette } from "../theme";
 
 export type RunPhase = "ready" | "running" | "paused" | "summary";
 
@@ -1192,7 +1192,7 @@ export function RunPage(rawProps: RunPageInput) {
                     borderRadius: 8,
                     paddingLeft: 10,
                     backgroundColor: c().fill3,
-                    color: c().label1,
+                    ...inputThemeColors("solid", p().narrow),
                     fontSize: 13,
                   }}
                 />

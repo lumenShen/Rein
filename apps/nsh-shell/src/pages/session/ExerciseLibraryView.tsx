@@ -21,11 +21,11 @@
 
 import { Input } from "nsh/base";
 import { List, Scroll, Text, View, computed, effect, signal } from "nsh";
-import type { TextStyle } from "nsh";
+import type { InputStyle } from "nsh";
 import { DrawerGrabber, createDrawerDrag, sheetSurface } from "../../components/Drawer";
 import { Icon } from "../../components/Icon";
 import { prefetchExerciseMedia } from "../../lib/exerciseMedia";
-import { palette } from "../../theme";
+import { inputThemeColors, palette } from "../../theme";
 import { ExerciseMedia } from "./ExerciseMedia";
 
 export interface LibraryCardView {
@@ -174,12 +174,11 @@ const ADD_DOT = 30;
 const FEATURED_ADD_HIT = 40;
 const FEATURED_ADD_DOT = 28;
 
-function searchInputStyle(): TextStyle {
-  const c = palette();
+function searchInputStyle(): InputStyle {
   return {
     height: 36,
     fontSize: 14,
-    color: c.label1,
+    ...inputThemeColors("solid", false),
     backgroundColor: "transparent",
   };
 }

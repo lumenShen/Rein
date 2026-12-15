@@ -18,7 +18,7 @@ import {
   type ManagedPlugin,
 } from "../lib/plugins";
 import { glass } from "../lib/glassRuntime";
-import { METRICS, palette } from "../theme";
+import { METRICS, inputThemeColors, palette } from "../theme";
 
 export type PluginStateKey = "installed" | "enabled" | "entitled" | "supported";
 
@@ -386,7 +386,7 @@ export function PluginsPage(props: PluginsPageProps) {
                       paddingRight: 8,
                       borderRadius: 6,
                       backgroundColor: palette().fill1,
-                      color: palette().label1,
+                      ...inputThemeColors("solid", false),
                       fontSize: 12,
                     }}
                   />
@@ -403,7 +403,7 @@ export function PluginsPage(props: PluginsPageProps) {
                       paddingRight: 8,
                       borderRadius: 6,
                       backgroundColor: palette().fill1,
-                      color: palette().label1,
+                      ...inputThemeColors("solid", false),
                       fontSize: 12,
                     }}
                   />
@@ -420,7 +420,7 @@ export function PluginsPage(props: PluginsPageProps) {
                       paddingRight: 8,
                       borderRadius: 6,
                       backgroundColor: palette().fill1,
-                      color: palette().label1,
+                      ...inputThemeColors("solid", false),
                       fontSize: 12,
                     }}
                   />
@@ -440,7 +440,7 @@ export function PluginsPage(props: PluginsPageProps) {
                       paddingRight: 8,
                       borderRadius: 6,
                       backgroundColor: palette().fill1,
-                      color: palette().label1,
+                      ...inputThemeColors("solid", false),
                       fontSize: 12,
                     }}
                   />
@@ -457,7 +457,7 @@ export function PluginsPage(props: PluginsPageProps) {
                       paddingRight: 8,
                       borderRadius: 6,
                       backgroundColor: palette().fill1,
-                      color: palette().label1,
+                      ...inputThemeColors("solid", false),
                       fontSize: 12,
                     }}
                   />
@@ -476,7 +476,7 @@ export function PluginsPage(props: PluginsPageProps) {
                     paddingRight: 8,
                     borderRadius: 6,
                     backgroundColor: palette().fill1,
-                    color: palette().label1,
+                    ...inputThemeColors("solid", false),
                     fontSize: 12,
                   }}
                 />
@@ -1050,7 +1050,7 @@ export function PluginsPage(props: PluginsPageProps) {
                                           paddingRight: 8,
                                           borderRadius: 6,
                                           backgroundColor: palette().fill2,
-                                          color: palette().label1,
+                                          ...inputThemeColors("solid", false),
                                           fontSize: 12,
                                         }}
                                       />

@@ -25,7 +25,7 @@ import {
   type ServerProfileDraft,
 } from "../host/serverProfiles";
 import { glass } from "../lib/glassRuntime";
-import { METRICS, palette } from "../theme";
+import { METRICS, inputThemeColors, palette } from "../theme";
 
 export interface SettingsDeviceView {
   readonly id: string;
@@ -233,7 +233,7 @@ function inputStyle(narrow: boolean) {
     paddingRight: 10,
     borderRadius: narrow ? 10 : METRICS.radiusCtl,
     backgroundColor: c.ctlBg,
-    color: c.label1,
+    ...inputThemeColors("solid", narrow),
     fontSize: narrow ? 14 : 12,
     boxShadow: `0 0 0 0.5px ${c.separator}`,
   };

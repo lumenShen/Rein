@@ -26,7 +26,7 @@ import {
 } from "../../lib/agendaRecurrence";
 import type { AgendaRecurrenceMode } from "../../lib/agendaRecurrence";
 import { homeBarSlot } from "../../lib/systemBars";
-import { palette } from "../../theme";
+import { inputThemeColors, palette } from "../../theme";
 import { AgendaChip, FieldRow, InfoRow, SheetButton, SourceDot, pad2 } from "./shared";
 import type {
   AgendaAttachmentDraft,
@@ -745,7 +745,7 @@ function EditBody(props: {
             autoFocus={draft().mode === "create"}
             readonly={!business()}
             onChange={(event) => props.onChange({ title: event.value })}
-            style={{ height: 50, paddingLeft: 14, paddingRight: 14, fontSize: 17, color: c().label1 }}
+            style={{ height: 50, paddingLeft: 14, paddingRight: 14, fontSize: 17, ...inputThemeColors("solid", false) }}
           />
         </View>
 
@@ -877,7 +877,7 @@ function EditBody(props: {
                 borderRadius: 8,
                 backgroundColor: c().fill4,
                 fontSize: 15,
-                color: c().label1,
+                ...inputThemeColors("solid", false),
               }}
             />
           </FieldRow>
@@ -1120,7 +1120,7 @@ function EditBody(props: {
             accessibilityLabel="备注"
             readonly={!annotations()}
             onChange={(event) => props.onChange({ note: event.value })}
-            style={{ minHeight: 76, padding: 14, fontSize: 15, color: c().label1 }}
+            style={{ minHeight: 76, padding: 14, fontSize: 15, ...inputThemeColors("solid", false) }}
           />
         </View>
 
@@ -1190,7 +1190,7 @@ function EditBody(props: {
                       borderRadius: 7,
                       backgroundColor: c().fill4,
                       fontSize: 14,
-                      color: c().label1,
+                      ...inputThemeColors("solid", false),
                     }}
                   />
                   <View
@@ -1218,6 +1218,7 @@ function EditBody(props: {
                     borderRadius: 7,
                     backgroundColor: c().fill4,
                     fontSize: 13,
+                    ...inputThemeColors("solid", false),
                     color: c().label2,
                   }}
                 />
