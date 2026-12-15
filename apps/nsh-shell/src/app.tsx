@@ -13,6 +13,7 @@ import { HistPanel, Inspector } from "./components/Panels";
 import { buildToolbarView } from "./toolbar";
 import type { ToolbarInput } from "./toolbar";
 import { METRICS, NARROW_BREAK, palette } from "./theme";
+import { FLOAT_STACK_GAP, floatingTaskBottomOffset } from "./lib/taskFloat";
 import {
   homeBarSlot,
   keyboardLift,
@@ -128,6 +129,14 @@ export interface AppShellProps {
    * 交互，壳只负责把它摆在正确的位置并让出内容区的底部内边距。
    */
   readonly bottomBar?: JSX.Element;
+  /**
+   * 跨页/收起后的进行中任务悬浮窗（力量训练 / 户外跑步 / 番茄钟）。
+   * 挂在壳根节点而非 `content` 内的 `overlay`，确保窄屏列表屏也能看到，
+   * 并由壳按实测 `dockHeight` 与 `bottomBar` 统一避让。
+   */
+  readonly floatingTask?: JSX.Element;
+  /** 悬浮窗是否有可展示任务；传 `computed` 布尔避免每秒 tick 重建子树。 */
+  readonly floatingTaskVisible?: boolean;
   readonly actions: ShellActions;
   /** 当前路由页面（由 RoutesView 产出） */
   readonly children?: JSX.Element;
@@ -193,21 +202,35 @@ export function AppShell(props: AppShellProps) {
     ...buildToolbarView(props.toolbar),
     sync: toolbarSync(),
   });
+  const showFloatingTask = computed(
+    () => props.floatingTaskVisible === true && !props.moreOpen && keyboardLift() === 0,
+  );
+  const floatingTaskInset = () =>
+    floatingTaskBottomOffset({
+      narrow: narrow(),
+      tabBarH: METRICS.tabBarH,
+      homeBar: homeBarSlot(),
+      dockEnabled: props.dock.enabled,
+      dockHeight: dockHeight(),
+      hasBottomBar: narrow() && props.bottomBar !== undefined && keyboardLift() === 0,
+      periodBarH: METRICS.periodBarH,
+    });
   /**
    * 底部悬浮行的落点：Tab Bar 之上；常驻输入区启用时再让出它的高度与 8px 间距。
    * 输入区没启用时它就是底部第二行，启用时是第三行——两种都够得着。
    */
   const bottomBarInset = () =>
-    METRICS.tabBarH + homeBarSlot() + (props.dock.enabled ? dockHeight() + 8 : 0);
+    METRICS.tabBarH + homeBarSlot() + (props.dock.enabled ? dockHeight() + FLOAT_STACK_GAP : 0);
   /**
-   * 底部叠起来的浮层总高：Tab Bar + 系统手势条让位 + 常驻输入区 + 悬浮行。
+   * 底部叠起来的浮层总高：Tab Bar + 系统手势条让位 + 常驻输入区 + 悬浮行 + 任务胶囊。
    * 内容区底部内边距按它让位，否则最后一行内容会被压在玻璃条底下——
    * 输入区启用时原来只让了 96（只算了 Tab Bar），本来就少了一条输入区的高度。
    */
   const bottomStackHeight = () =>
     METRICS.tabBarH +
     (props.dock.enabled ? dockHeight() : 0) +
-    (props.bottomBar ? METRICS.periodBarH + 8 : 0);
+    (props.bottomBar ? METRICS.periodBarH + FLOAT_STACK_GAP : 0) +
+    (showFloatingTask() ? METRICS.taskFloatH + FLOAT_STACK_GAP : 0);
   /**
    * 内容区底部内边距：键盘打开时按键盘让位（它盖住的比浮层还多），
    * 否则按浮层栈让位。少了这一条，点开输入框后最后一行内容就再也滚不出来。
@@ -299,7 +322,7 @@ export function AppShell(props: AppShellProps) {
                     paddingLeft: METRICS.gutter,
                     paddingRight: METRICS.gutter,
                     paddingTop: 16,
-                    paddingBottom: 20,
+                    paddingBottom: showFloatingTask() ? METRICS.taskFloatH + 36 : 20,
                   }
             }
           >
@@ -459,6 +482,39 @@ export function AppShell(props: AppShellProps) {
           {props.bottomBar}
         </View>
       ) : null}
+
+      <If when={showFloatingTask()}>
+        <View
+          testID="task-float-slot"
+          style={
+            narrow()
+              ? {
+                  position: "absolute",
+                  left: 0,
+                  right: 0,
+                  bottom: floatingTaskInset(),
+                  zIndex: 6,
+                  paddingLeft: METRICS.gutterNarrow,
+                  paddingRight: METRICS.gutterNarrow,
+                  alignItems: "center",
+                  pointerEvents: "box-none",
+                }
+              : {
+                  position: "absolute",
+                  left: leftInset(),
+                  right: 0,
+                  bottom: floatingTaskInset(),
+                  zIndex: 6,
+                  paddingLeft: METRICS.gutter,
+                  paddingRight: METRICS.gutter,
+                  alignItems: "center",
+                  pointerEvents: "box-none",
+                }
+          }
+        >
+          {props.floatingTask ?? null}
+        </View>
+      </If>
 
       {/* 底部渐隐：内容滚到下面时先淡出，再从玻璃条上面穿过时不会露出文字与网格。 */}
       {narrow() ? (

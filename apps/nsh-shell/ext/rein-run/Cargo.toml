@@ -31,7 +31,9 @@ windows = { version = "0.62.2", optional = true, features = [
 windows-future = { version = "0.3.2", optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
-nsh-platform-android = "0.8.1"
+# NSH 0.9.0 生成的 app-crate 清单会带 `package = "nsh-platform-android"`，显式命名为 `nsh`
+# 可避免 Cargo 将其暴露为 `nsh_platform_android` 而破坏 `nsh::with_env` / `nsh::jni`。
+nsh = { package = "nsh-platform-android", version = "0.9.0" }
 ndk-context = "0.1"
 
 [package.metadata.nsh.android]

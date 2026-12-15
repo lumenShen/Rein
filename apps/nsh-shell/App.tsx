@@ -7,7 +7,18 @@ import { AlertDialog } from "nsh/base";
 import { AppShell } from "./src/app";
 import { AGENDA_PERIOD_ITEMS } from "./src/pages/agenda/PeriodSwitch";
 
-import { FocusFloatBar } from "./src/components/FocusFloatBar";
+import {
+  TaskFloatWindow,
+  type FloatingTaskItem,
+  type TaskFloatView,
+} from "./src/components/TaskFloatWindow";
+import {
+  FLOAT_STACK_GAP,
+  floatingTaskOrder,
+  focusTaskSpec,
+  runTaskSpec,
+  workoutTaskSpec,
+} from "./src/lib/taskFloat";
 import { FocusImmersive } from "./src/components/FocusImmersive";
 import { FocusPlanSheet } from "./src/components/FocusPlanSheet";
 import type { FocusPlanMode } from "./src/components/FocusPlanSheet";
@@ -83,6 +94,7 @@ import {
   currentExercise,
   defaultSet,
   loadSetupFor,
+  primaryAction,
   sessionReducer,
   sessionStats,
 } from "./src/lib/sessionMachine";
@@ -521,6 +533,7 @@ const TARGET_BY_NAME = new Map<string, string>();
   let runMapApi: RunMapApi | null = null;
   let runTimer: ReturnType<typeof setInterval> | null = null;
   const runStartedAt = signal<number | null>(null);
+  const isRunActive = () => runPhase() === "running" || runPhase() === "paused";
 
   // ---- 关闭守卫 ----
   //
@@ -851,14 +864,26 @@ const TARGET_BY_NAME = new Map<string, string>();
     return windowSize().width - rail - METRICS.listW < 760;
   });
   const update = (next: (current: DemoState) => DemoState) => state.update(next);
+  const taskFloatVisible = computed(() => {
+    if (sessionMounted() || runMounted() || immersiveLevel() !== 0 || planSheetOpen()) {
+      return false;
+    }
+    const s = state();
+    if (s.mobileSearchOpen || s.aiHistOpen) return false;
+    if (sessionMachine() !== null || isRunActive()) return true;
+    const snap = timerSnapshot();
+    if (snap === null || snap.status === "idle") return false;
+    return s.page !== "timer" || (narrow() && s.pane === "list");
+  });
   /**
-   * 窄屏浏览列表的时间跳转器要抬到底部浮层之上：Tab Bar + 周期切换行 +（AI 常驻输入区）。
+   * 窄屏浏览列表的时间跳转器要抬到底部浮层之上：Tab Bar + 周期切换行 +（AI 常驻输入区）+（任务胶囊）。
    * 与 `AppShell` 的 `bottomBarInset` 同一套叠放顺序，这里只需要一个够用的数值。
    */
   const browseBottomInset = (): number => {
     if (!narrow()) return 12;
     const dock = demo.demoDock(state()).enabled ? METRICS.composerDockHNarrow : 0;
-    return METRICS.tabBarH + METRICS.periodBarH + 8 + dock + 8;
+    const floatTask = taskFloatVisible() ? METRICS.taskFloatH + FLOAT_STACK_GAP : 0;
+    return METRICS.tabBarH + METRICS.periodBarH + 8 + dock + floatTask + 8;
   };
 
   /**
@@ -3582,7 +3607,13 @@ const TARGET_BY_NAME = new Map<string, string>();
   };
 
   const openRun = () => {
-    if (sessionMounted()) {
+    if (isRunActive()) {
+      runError.set(null);
+      runMounted.set(true);
+      return;
+    }
+    if (sessionMounted() || sessionMachine() !== null) {
+      showToast("先结束当前力量训练，再开始跑步。", "warning");
       return;
     }
     resetRunState();
@@ -3641,7 +3672,7 @@ const TARGET_BY_NAME = new Map<string, string>();
   };
 
   const startRun = async () => {
-    if (sessionMounted()) {
+    if (sessionMounted() || sessionMachine() !== null) {
       runError.set("先结束当前力量训练，再开始跑步。");
       return;
     }
@@ -3809,8 +3840,13 @@ const TARGET_BY_NAME = new Map<string, string>();
   };
 
   const closeRun = () => {
-    if (runPhase() === "running" || runPhase() === "paused") {
-      runError.set("跑步进行中，请先暂停并结束，或保存/放弃。");
+    if (isRunActive()) {
+      runError.set(null);
+      runHrOpen.set(false);
+      // 卸载 WebView 前重置地图单实例状态，再次展开时重新初始化并回放完整轨迹。
+      runMapApi = null;
+      resetRunMap();
+      runMounted.set(false);
       return;
     }
     runMounted.set(false);
@@ -3819,8 +3855,8 @@ const TARGET_BY_NAME = new Map<string, string>();
 
   /** 停止当前跑步并保存；失败抛错，交给关闭守卫显示。 */
   const stopRunAndSave = async () => {
-    if (!runMounted()) return;
-    if (runPhase() === "running" || runPhase() === "paused") {
+    if (!runMounted() && !isRunActive()) return;
+    if (isRunActive()) {
       await finishRun();
     }
     if (runPhase() !== "summary" || runSummary() === null) {
@@ -3832,10 +3868,11 @@ const TARGET_BY_NAME = new Map<string, string>();
 
   /** 停止当前力量训练并保存。 */
   const stopSessionAndSave = async () => {
-    if (!sessionMounted()) return;
     const machine = sessionMachine();
+    if (!sessionMounted() && machine === null) return;
     if (machine !== null) {
       await saveSession(machine);
+      sessionMachine.set(null);
     }
     sessionMounted.set(false);
   };
@@ -3929,6 +3966,10 @@ const TARGET_BY_NAME = new Map<string, string>();
     typeof lock.title === "function" ? lock.title() : lock.title;
 
   const openSession = () => {
+    if (isRunActive()) {
+      showToast("先结束当前跑步，再开始力量训练。", "warning");
+      return;
+    }
     sessionMachine.set(null);
     sessionMounted.set(true);
     update((current) => ({
@@ -3949,6 +3990,10 @@ const TARGET_BY_NAME = new Map<string, string>();
    * `origin` 是被点的那张卡片的矩形：浮层从它长到全屏。
    */
   const startSessionFromItem = (id: string, origin: SessionOrigin | null) => {
+    if (isRunActive()) {
+      showToast("先结束当前跑步，再开始力量训练。", "warning");
+      return;
+    }
     const item = (agendaItems() ?? []).find((row) => row.id === id);
     const detail = item?.workoutExercises ?? [];
     if (detail.length === 0) {
@@ -4293,6 +4338,10 @@ const TARGET_BY_NAME = new Map<string, string>();
    * 这条记录再练一遍」；两条路最后都落进同一个训练状态机。
    */
   const playCourse = (id: string, origin: SessionOrigin | null) => {
+    if (isRunActive()) {
+      showToast("先结束当前跑步，再开始力量训练。", "warning");
+      return;
+    }
     const entry = courseEntries().find((item) => item.course.id === id);
     if (entry === undefined) {
       return;
@@ -4465,6 +4514,10 @@ const TARGET_BY_NAME = new Map<string, string>();
   };
 
   const startSession = () => {
+    if (isRunActive()) {
+      showToast("先结束当前跑步，再开始力量训练。", "warning");
+      return;
+    }
     sessionMachine.set(
       createSession(sessionExercisesFromLibrary(state().sessionChosen), { title: "自选训练" }),
     );
@@ -4482,9 +4535,12 @@ const TARGET_BY_NAME = new Map<string, string>();
     }
   };
 
-  /** 收起：只把浮层藏起来，状态机继续走（健身页的恢复胶囊能回到场上）。 */
+  /** 收起：只把浮层藏起来，状态机继续走（全局悬浮窗与健身页恢复胶囊都能回到场上）。 */
   const leaveSession = () => {
     sessionMounted.set(false);
+    update((current) =>
+      current.sessionOrigin === null ? current : { ...current, sessionOrigin: null },
+    );
   };
 
   /**
@@ -5029,7 +5085,9 @@ const TARGET_BY_NAME = new Map<string, string>();
       !s.mobileSearchOpen &&
       !s.moreOpen &&
       !sessionMounted() &&
-      (s.page === "agenda" || s.page === "fitness-stats");
+      !runMounted() &&
+      (s.page === "agenda" || s.page === "fitness-stats" || s.page === "timetable");
+    const hasTaskFloat = taskFloatVisible() && !s.moreOpen;
     const kb = keyboardLift();
     const bottomOffset = isNarrow
       ? kb > 0
@@ -5037,8 +5095,11 @@ const TARGET_BY_NAME = new Map<string, string>();
         : METRICS.tabBarH +
           homeBarSlot() +
           (dockEnabled ? METRICS.composerDockHNarrow : 14) +
-          (hasBottomBar ? METRICS.periodBarH + 8 : 0)
-      : (dockEnabled ? 84 : 28) + homeBarSlot();
+          (hasBottomBar ? METRICS.periodBarH + 8 : 0) +
+          (hasTaskFloat ? METRICS.taskFloatH + FLOAT_STACK_GAP : 0)
+      : (dockEnabled ? 84 : 28) +
+        (hasTaskFloat && kb === 0 ? METRICS.taskFloatH + FLOAT_STACK_GAP : 0) +
+        homeBarSlot();
 
     return (
       <ToastOverlay
@@ -6734,6 +6795,88 @@ const TARGET_BY_NAME = new Map<string, string>();
   const runOverlay = () =>
     runMounted() ? <RunPage view={runView} /> : null;
 
+  const openFocusPage = () => {
+    if (state().page === "timer") {
+      update((current) => ({ ...current, pane: "content", moreOpen: false }));
+    } else {
+      navigate("timer");
+    }
+  };
+
+  /** 全局任务返回悬浮窗视图：仅投出当前收起/后台运行的沉浸任务。 */
+  const taskFloatView = computed<TaskFloatView>(() => {
+    const isNarrow = narrow();
+    const s = state();
+    const machine = sessionMachine();
+    const workout: FloatingTaskItem | null =
+      machine !== null && !sessionMounted()
+        ? {
+            ...workoutTaskSpec(machine),
+            onOpen: resumeSession,
+            onPrimary: () => {
+              const current = sessionMachine();
+              if (current === null) return;
+              if (current.phase === "done") finishSessionAndSave();
+              else dispatchSession(primaryAction(current).action);
+            },
+          }
+        : null;
+    const phase = runPhase();
+    const run: FloatingTaskItem | null =
+      !runMounted() && (phase === "running" || phase === "paused")
+        ? {
+            ...runTaskSpec({
+              phase,
+              elapsedMs: runElapsedMs(),
+              distanceM: runDistanceM(),
+              paceSPerKm: runPace(),
+              autoPaused: runAutoPaused(),
+              goal: runGoal(),
+              demo: runDemo(),
+            }),
+            onOpen: () => {
+              runError.set(null);
+              runMounted.set(true);
+            },
+            onPrimary: () => {
+              if (runPhase() === "paused") void resumeRun();
+              else void pauseRun();
+            },
+          }
+        : null;
+    const snap = timerSnapshot();
+    const showFocus =
+      snap !== null &&
+      (snap.status === "running" || snap.status === "paused") &&
+      (s.page !== "timer" || (isNarrow && s.pane === "list"));
+    let focus: FloatingTaskItem | null = null;
+    if (showFocus) {
+      const timer = demo.demoTimerProps({ ...s, timer: snap }, []);
+      focus = {
+        ...focusTaskSpec({
+          mode: snap.mode,
+          status: snap.status === "paused" ? "paused" : "running",
+          modeLabel: timer.modeLabel,
+          reading: timer.remainingLabel,
+          caption: demo.timerCaption(snap, focusPlan()),
+          remainingMs: timer.remainingMs,
+          phaseTotalMs: timer.phaseTotalMs,
+          countUp: snap.mode === "count_up",
+        }),
+        onOpen: openFocusPage,
+        onPrimary: () =>
+          void runTimerCommand(
+            (timerSnapshot()?.status ?? "idle") === "paused" ? "resume" : "pause",
+          ),
+        onSecondary: () => void runTimerCommand("skip"),
+      };
+    }
+    return {
+      narrow: isNarrow,
+      tasks: floatingTaskOrder({ workout, run, focus }),
+    };
+  });
+
   /**
    * 桌面左二栏「浏览」的数据源。
    *
@@ -6852,7 +6995,7 @@ const TARGET_BY_NAME = new Map<string, string>();
 
   effect(() => {
     if (!isDesktopPlatform) return;
-    const running = runMounted() && (runPhase() === "running" || runPhase() === "paused");
+    const running = isRunActive();
     if (!running) {
       Application.setQuitMode("platform");
       Tray.set(null);
@@ -6897,32 +7040,35 @@ const TARGET_BY_NAME = new Map<string, string>();
     closeGuardWired = true;
     let activeRemoteSessionId: string | null = null;
     let activeRemoteEpoch: number | undefined;
+    const runLive = () => runMounted() || isRunActive();
+    const sessionLive = () => sessionMounted() || sessionMachine() !== null;
     closeGuard.register({
       id: "live-task",
       title: () =>
-        runMounted()
+        runLive()
           ? `户外跑 · ${formatKm(runDistanceM())} km`
-          : sessionMounted()
+          : sessionLive()
             ? "力量训练"
             : "当前任务",
       detail: () =>
-        runMounted()
+        runLive()
           ? runPhase() === "paused"
             ? "已暂停 · 计时停止"
             : `正在记录 · ${formatRunTime(runElapsedMs())}`
-          : sessionMounted()
+          : sessionLive()
             ? "训练进行中 · 结束并保存后关闭"
             : "",
-      blocking: () => runMounted() || sessionMounted(),
+      blocking: () => runLive() || sessionLive(),
       scope: "owned",
       priority: 1,
       stopAndSave: async () => {
-        if (runMounted()) await stopRunAndSave();
-        if (sessionMounted()) await stopSessionAndSave();
+        if (runLive()) await stopRunAndSave();
+        if (sessionLive()) await stopSessionAndSave();
       },
       open: () => {
-        // 两个浮层已经在最上层；关闭守卫后就能看到。
         showMainWindow();
+        if (isRunActive()) runMounted.set(true);
+        else if (sessionMachine() !== null) sessionMounted.set(true);
         closeMode.set(null);
       },
     });
@@ -6932,8 +7078,8 @@ const TARGET_BY_NAME = new Map<string, string>();
       const api = createHostApi();
       const deviceId = configuredDeviceId();
       if (!api || deviceId === null || deviceId.length === 0) return;
-      const liveRun = runMounted() && (runPhase() === "running" || runPhase() === "paused");
-      const liveWorkout = sessionMounted();
+      const liveRun = isRunActive();
+      const liveWorkout = sessionMounted() || sessionMachine() !== null;
       const currentId = liveRun
         ? `run_${runStartedAt() || "live"}`
         : liveWorkout
@@ -7257,7 +7403,8 @@ const TARGET_BY_NAME = new Map<string, string>();
             state().pane !== "content" ||
             state().mobileSearchOpen ||
             state().moreOpen ||
-            sessionMounted()
+            sessionMounted() ||
+            runMounted()
           ) {
             return undefined;
           }
@@ -7315,6 +7462,8 @@ const TARGET_BY_NAME = new Map<string, string>();
           }
           return undefined;
         })()}
+        floatingTaskVisible={taskFloatVisible()}
+        floatingTask={<TaskFloatWindow view={taskFloatView} />}
         actions={actions}
         notice={null}
         onDismissNotice={dismissToast}
@@ -7331,17 +7480,6 @@ const TARGET_BY_NAME = new Map<string, string>();
               pointerEvents: "box-none",
             }}
           >
-            <FocusFloatBar
-              // 只在「不在番茄钟页」且「计时在走」时出现：与页面本身重复只会占地方。
-              open={state().page !== "timer" && (timerSnapshot()?.status ?? "idle") !== "idle"}
-              narrow={narrow()}
-              modeLabel={pageProps().timer.modeLabel}
-              reading={pageProps().timer.remainingLabel}
-              status={pageProps().timer.status}
-              caption={pageProps().timer.caption ?? pageProps().timer.modeLabel}
-              onOpenTimer={() => navigate("timer")}
-              onCommand={(command) => void runTimerCommand(command)}
-            />
             <FocusImmersive
               open={immersiveLevel() !== 0}
               level={immersiveLevel() === 2 ? 2 : 1}
@@ -7459,13 +7597,7 @@ const TARGET_BY_NAME = new Map<string, string>();
           onConfirm={() => void confirmClose()}
           onForce={forceClose}
           onDismiss={dismissClose}
-          onHideToTray={
-            isDesktopPlatform &&
-            runMounted() &&
-            (runPhase() === "running" || runPhase() === "paused")
-              ? hideToTray
-              : undefined
-          }
+          onHideToTray={isDesktopPlatform && isRunActive() ? hideToTray : undefined}
         />
       )}
       {courseOverlay()}

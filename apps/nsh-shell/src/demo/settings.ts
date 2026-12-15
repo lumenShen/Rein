@@ -86,7 +86,7 @@ function glassChoiceSections(state: DemoState): SettingsSectionView[] {
       currentLabel: glassQualityLabel(state.glassQuality),
       // 「当前」由运行时算：用户选了高、但机器画不了背景滤镜时，这里会写「自动降级」，
       // 而不是让界面假装还在画液态玻璃。
-      footnote: `${glassStatusLabel()}。 高 = 镜面渐变 + 上下内描边；中 = 只有模糊；低 = 不透明底。`,
+      footnote: `${glassStatusLabel()}。高 = 折射层（模糊 + 边缘位移 + 色散 + 镜面，无着色器时退回背景模糊）；中 = 背景模糊；低 = 不透明底。`,
     },
     {
       kind: "choice",
@@ -100,7 +100,7 @@ function glassChoiceSections(state: DemoState): SettingsSectionView[] {
       })),
       currentLabel: glassSamplingNote(state.glassDivisor),
       footnote:
-        "NSH 只把滤镜串交给渲染器：除数作用在模糊核上（半径 / 除数），越大越省电、背景越清透。档位为「低」时不画滤镜，除数不生效。",
+        "除数作用在模糊核（半径 / 除数）与折射采样数（1× 24 / 2× 16 / 4× 10）上，越大越省电、背景越清透。档位为「低」时不画滤镜，除数不生效。",
     },
   ];
 }

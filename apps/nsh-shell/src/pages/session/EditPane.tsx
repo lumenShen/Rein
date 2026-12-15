@@ -9,10 +9,11 @@
 import { Input } from "nsh/base";
 import { PanResponder, Text, View, createAnimatedValue, effect, signal } from "nsh";
 import type { TextStyle, ViewRef } from "nsh";
+import { GlassSurface } from "../../components/GlassSurface";
 import { Icon } from "../../components/Icon";
 import { palette } from "../../theme";
 import { ExerciseMedia } from "./ExerciseMedia";
-import { card, floating } from "./surface";
+import { card } from "./surface";
 
 export type EditSetState = "done" | "current" | "pending" | "skipped";
 export type EditDifficulty = "easy" | "normal" | "hard";
@@ -505,18 +506,16 @@ export function EditPane(props: EditPaneProps) {
 
                       {/* 三点菜单：标记热身组 / 正式组。 */}
                       <If when={menuRow() === `${exercise().index}:${set().index}`}>
-                        <View
+                        <GlassSurface
+                          kind="key"
                           class="flex-col"
-                          style={[
-                            floating(),
-                            {
-                              alignSelf: "flex-end",
-                              gap: 2,
-                              padding: 6,
-                              borderRadius: 14,
-                              zIndex: 5,
-                            },
-                          ]}
+                          style={{
+                            alignSelf: "flex-end",
+                            gap: 2,
+                            padding: 6,
+                            borderRadius: 14,
+                            zIndex: 5,
+                          }}
                         >
                           <View
                             role="button"
@@ -545,7 +544,7 @@ export function EditPane(props: EditPaneProps) {
                           >
                             <Text style={{ color: c().label1, fontSize: 13 }}>标记为正式组</Text>
                           </View>
-                        </View>
+                        </GlassSurface>
                       </If>
                     </View>
                   )}

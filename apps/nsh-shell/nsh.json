@@ -3,7 +3,7 @@
   "id": "com.gozaoo.rein.v3",
   "version": "0.16.0",
   "build": 5,
-  "nsh": ">=0.8",
+  "nsh": ">=0.9",
   "statusBar": {
     "foreground": "auto"
   },

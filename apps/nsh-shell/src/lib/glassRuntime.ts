@@ -27,26 +27,38 @@
 // 所以这里能诚实说的是：材质由渲染器的 GPU 合成路径完成，后端选择权在 wgpu。
 // `glassCapability().label` 就按这个口径写，不假装探测到了 Vulkan。
 
-import { Storage, colorScheme, platform, signal } from "nsh";
+import { Storage, colorScheme, platform, shadersAvailable, signal } from "nsh";
 import { palette } from "../theme";
 import {
   GLASS_RADIUS,
   GLASS_STORAGE_KEY,
   coerceDivisor,
+  glassBlurRadius,
   glassFilter,
   glassSurface,
-  glassTierFor,
   glassTierLabel,
+  glossTone,
+  isValidGlassFilter,
   parseGlassPreferences,
+  refractionTint,
+  resolveGlassTier,
   serializeGlassPreferences,
   type GlassColors,
   type GlassDivisor,
+  type GlassGloss,
   type GlassPreferences,
   type GlassQuality,
   type GlassSurface,
   type GlassSurfaceKind,
   type GlassTier,
 } from "./glass";
+import {
+  defaultAberration,
+  glassRefractionPlan,
+  refractionFor,
+  refractionTaps,
+  type GlassRefractionPlan,
+} from "./glassShader";
 
 function platformKey(): string {
   const raw = platform === undefined || platform === null ? "" : platform.os;
@@ -55,6 +67,24 @@ function platformKey(): string {
 
 const MOBILE_OS: ReadonlySet<string> = new Set(["android", "ios"]);
 const NATIVE_OS: ReadonlySet<string> = new Set(["android", "ios", "windows", "macos", "linux"]);
+
+/**
+ * 着色器是否可用。
+ *
+ * `shadersAvailable()` 是响应式的，但它在第一个着色器挂载失败时才翻成 false
+ * （浏览器没有 WebGL 2 的情况）。所以这里只在**平台没有着色器**时提前返回 false，
+ * 其余交给运行时自己报。终端没有渲染器，直接排除。
+ */
+function shadersReady(): boolean {
+  const os = platformKey();
+  if (os === "") return false;
+  if (platform.idiom === "terminal") return false;
+  try {
+    return shadersAvailable() === true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * 默认档位：手机从「低」起步，桌面 / 笔记本默认「高」。
@@ -85,9 +115,24 @@ export interface GlassCapability {
   readonly backend: GlassBackend;
   /** 能不能画背景滤镜。认不出的运行时按「不能」处理，直接走不透明底。 */
   readonly backdropFilter: boolean;
+  /** 能不能画 GPU 折射层（`<Shader>`）。 */
+  readonly refraction: boolean;
   /** 一句可以直接显示在设置页里的说明。 */
   readonly label: string;
 }
+
+/**
+ * 画得出 `backdropFilter` 的平台。
+ *
+ * 这不是猜的，是 NSH 文档逐平台列的口径：iOS / macOS / Android 把它画成系统模糊，
+ * Windows 与 Web 画全部滤镜，**Linux 与 GPUI 一个都不画**。旧的实现把 Linux 也算进
+ * `NATIVE_OS`，于是 Linux 上会得到一层「半透明但没有模糊」的脏灰——正好是低档
+ * 想避免的那种。
+ */
+const BACKDROP_OS: ReadonlySet<string> = new Set(["ios", "macos", "android", "windows"]);
+
+/** Android 的背景模糊从 12（API 31）才有；更早的版本会静默不画。 */
+const ANDROID_BACKDROP_API = 31;
 
 /**
  * 背景滤镜能力。
@@ -98,20 +143,51 @@ export interface GlassCapability {
  */
 export function glassCapability(): GlassCapability {
   const os = platformKey();
-  if (NATIVE_OS.has(os)) {
+  if (os === "android") {
+    const api = Number.parseInt(platform.version, 10);
+    if (Number.isFinite(api) && api < ANDROID_BACKDROP_API) {
+      return {
+        backend: "gpu",
+        backdropFilter: false,
+        refraction: shadersReady(),
+        label: `Android API ${api}：12 以下不画背景模糊，折射走 GPU 着色器`,
+      };
+    }
     return {
       backend: "gpu",
       backdropFilter: true,
-      label:
-        os === "android" || os === "windows"
-          ? "GPU 合成（wgpu，Vulkan / DX12 可用时）"
-          : "GPU 合成（wgpu）",
+      refraction: shadersReady(),
+      label: "GPU 合成（wgpu，Vulkan）",
+    };
+  }
+  if (BACKDROP_OS.has(os)) {
+    return {
+      backend: "gpu",
+      backdropFilter: true,
+      refraction: shadersReady(),
+      label: os === "windows" ? "GPU 合成（wgpu，DX12）" : "GPU 合成（wgpu）",
     };
   }
   if (os === "web") {
-    return { backend: "browser", backdropFilter: true, label: "浏览器合成器" };
+    return {
+      backend: "browser",
+      backdropFilter: true,
+      // Web 上 NSH 把着色器翻成 GLSL 跑 WebGL 2；没有 WebGL 2 的浏览器会在第一个
+      // 着色器挂载时把 `shadersAvailable()` 翻成 false，这里读的就是那个值。
+      refraction: shadersReady(),
+      label: shadersReady() ? "浏览器合成器（WebGL 2 折射）" : "浏览器合成器",
+    };
   }
-  return { backend: "unknown", backdropFilter: false, label: "未识别的渲染后端" };
+  if (NATIVE_OS.has(os)) {
+    // Linux / GPUI：wgpu 在，但背景滤镜不画。折射仍是可用的。
+    return {
+      backend: "gpu",
+      backdropFilter: false,
+      refraction: shadersReady(),
+      label: os === "linux" ? "GPU 合成（不画背景模糊，折射走着色器）" : "GPU 合成",
+    };
+  }
+  return { backend: "unknown", backdropFilter: false, refraction: false, label: "未识别的渲染后端" };
 }
 
 /** 最近一次自动降级的原因；`null` = 没有降级。 */
@@ -129,8 +205,21 @@ function degrade(reason: string): GlassTier {
 /**
  * 当前实际材质。
  *
- * 读 `glassQuality()` 与能力探测；用户选低档时**清掉**降级原因——那是主动选择，
- * 不是降级，设置页不应该显示「自动降级」。
+ * 三档的降级链（高层次在低层次之上，逐级退）：
+ *
+ * ```
+ * 低 ──────────────────────────────────────────→ 不透明底
+ * 中 ── 画不了背景滤镜 ────────────────────────→ 不透明底
+ *      └─ 能画 ────────────────────────────────→ 背景模糊
+ * 高 ── 能画折射（着色器） ────────────────────→ 折射层（模糊也由着色器做）
+ *      ├─ 画不了折射、能画背景滤镜 ────────────→ 背景模糊（降一级，不报错）
+ *      └─ 都画不了 ────────────────────────────→ 不透明底
+ * ```
+ *
+ * 「画不了折射」不是错误，只是这台机器没有 GPU 着色器：设置页仍显示当前实际
+ * 材质（「背景模糊」），用户看得出高档没完整生效，但界面不会因此变脏。
+ *
+ * 用户选低档时**清掉**降级原因——那是主动选择，不是降级。
  */
 export function glassTier(): GlassTier {
   const quality = glassQuality();
@@ -139,15 +228,23 @@ export function glassTier(): GlassTier {
     return "opaque";
   }
   const capability = glassCapability();
-  if (!capability.backdropFilter) {
-    return degrade("当前运行时不支持背景滤镜");
+  const tier = resolveGlassTier(quality, capability.backdropFilter, capability.refraction);
+  if (tier === "opaque") {
+    return degrade(capability.refraction ? "这台机器画不了背景模糊" : "当前运行时不支持背景滤镜与着色器");
   }
-  return glassTierFor(quality, true);
+  fallbackReason = null;
+  return tier;
 }
 
-/** 渲染器接受的滤镜函数（和 `glassFilter()` 生成的集合一致）。 */
-const FILTER_SYNTAX =
-  /^(?:saturate|brightness|contrast|blur)\(\d+(?:\.\d+)?%?\)(?: (?:saturate|brightness|contrast|blur)\(\d+(?:\.\d+)?%?\))*$/u;
+/**
+ * 折射层是否真的会画。
+ *
+ * 和 `glassTier()` 分开：前者回答「当前材质档位」，这里回答「要不要挂 `<ShaderEffect>`」。
+ * 只有高档 + 着色器可用才挂——中档用系统合成的背景模糊更便宜。
+ */
+export function glassRefracts(): boolean {
+  return glassQuality() === "high" && glassCapability().refraction;
+}
 
 function glassColors(): GlassColors {
   const c = palette();
@@ -194,9 +291,12 @@ export function glass(kind: GlassSurfaceKind = "panel", opts: GlassOptions = {})
     tint: opts.tint ?? null,
   };
   const tier = glassTier();
+  // `glass()` 产出的是 CSS 材质（供 `panel` 或未走折射层的面使用）；Linux / Android < 12
+  // 等支持着色器但不画 `backdropFilter` 的平台，纯 CSS 面必须保持不透明，避免半透明脏灰。
+  const cssTier: GlassTier = tier !== "opaque" && !glassCapability().backdropFilter ? "opaque" : tier;
   try {
-    const surface = glassSurface({ ...input, tier });
-    if (tier !== "opaque" && surface.backdropFilter !== undefined && !FILTER_SYNTAX.test(surface.backdropFilter)) {
+    const surface = glassSurface({ ...input, tier: cssTier });
+    if (cssTier !== "opaque" && surface.backdropFilter !== undefined && !isValidGlassFilter(surface.backdropFilter)) {
       const quiet = degrade(`滤镜串不被渲染器接受：${surface.backdropFilter}`);
       return glassSurface({ ...input, tier: quiet });
     }
@@ -208,17 +308,89 @@ export function glass(kind: GlassSurfaceKind = "panel", opts: GlassOptions = {})
 }
 
 /**
+ * 折射层的计划；`null` = 这一面不画折射，调用方照常用 `glass()` 的 style。
+ *
+ * 只在三件事同时成立时返回计划：
+ *
+ * 1. 用户选了高档；
+ * 2. 这台机器的着色器可用（`shadersAvailable()`）；
+ * 3. 这个表面类型值得画（`panel` 是 0——内容卡片铺满整列，位移会把邻居折进来）。
+ *
+ * 返回的 `frame` 是折射层的盒子样式：底色与投影仍然来自 `glass()`，但
+ * **不带 `backdropFilter` 与 `backgroundImage`**——模糊由着色器做，镜面由着色器画，
+ * 再叠一份 CSS 渐变会把两层高光叠成一团。`borderRadius` 保留：它决定命中测试与
+ * 子节点的裁剪，着色器的圆角 SDF 与它取同一个值。
+ */
+export function glassRefraction(
+  kind: GlassSurfaceKind,
+  radius: number,
+  opts: GlassOptions = {},
+): { source: string; uniforms: GlassRefractionPlan["uniforms"]; maxSampleOffset: number; frame: GlassSurface } | null {
+  if (!glassRefracts()) return null;
+  const refract = refractionFor(kind);
+  if (refract <= 0) return null;
+  try {
+    const divisor = coerceDivisor(glassDivisor());
+    const dark = colorScheme() === "dark";
+    const colors = glassColors();
+    // 模糊半径跟着「表面类型的默认值」走，不是跟着调用方传进来的圆角走。
+    const base = GLASS_RADIUS[kind];
+    const gloss: GlassGloss = glossTone(dark, opts.tint ?? null);
+    const plan = glassRefractionPlan({
+      kind,
+      divisor,
+      dark,
+      tint: refractionTint(colors, dark),
+      solid: colors.glassSolid,
+      press: colors.glassPress,
+      pressAmount: opts.pressed === true ? 1 : 0,
+      rimTop: gloss.rimTop,
+      rimBottom: gloss.rimBottom,
+      sheen: gloss.sheen,
+      radius: Math.max(0, radius),
+      blur: glassBlurRadius(base, divisor),
+      refract,
+      aberration: defaultAberration(),
+      taps: refractionTaps(divisor),
+    });
+    const shadow = kind === "key" || kind === "sheet" ? colors.glassKeyShadow : colors.glassShadow;
+    return {
+      source: plan.source,
+      uniforms: plan.uniforms,
+      maxSampleOffset: plan.maxSampleOffset,
+      frame: {
+        // 不设置 `clipPath`：Windows 渲染器里 `clipPath` 会连同外层 `boxShadow` 一起裁掉。
+        // 阴影交给 `<ShaderEffect>` 自身绘制（位于 `take_backdrop` 之后、着色器位图之前），
+        // 避免自身阴影被折射采样进去。
+        backgroundColor: "transparent",
+        boxShadow: shadow,
+      },
+    };
+  } catch (error) {
+    // 折射层的计算失败不该让玻璃整个消失：退回 CSS 材质，并记下降级原因。
+    const reason = error instanceof Error ? error.message : String(error);
+    fallbackReason = `折射层计算失败，已退回 CSS 材质：${reason}`;
+    return null;
+  }
+}
+
+/**
  * 只取背景滤镜串，给「底色不能换」的浮层用（左一栏、整屏历史面板这类跟三栏布局
  * 绑死的面）。它们的底色是布局的一部分，硬换成 `glassSolid` 会破坏三栏的关系；
  * 但档位为低时同样不该画模糊，所以滤镜要跟着档位走。
  */
 export function glassBackdrop(base: number): string | undefined {
-  if (glassTier() === "opaque") return undefined;
-  const filter = glassFilter(glassTier(), base, coerceDivisor(glassDivisor()), colorScheme() === "dark");
-  return filter !== undefined && FILTER_SYNTAX.test(filter) ? filter : undefined;
+  // 注意：这里**不能**因为 `glassRefracts()` 就返回 undefined。这个函数是给
+  // 「底色是布局的一部分、不会走 `GlassSurface`」的面（左一栏、整屏历史面板）用的，
+  // 它们没有折射层，模糊只能靠 `backdropFilter`。真正叠了折射层的面自己不带滤镜
+  // （`glassRefraction()` 的 frame 里没有 `backdropFilter`），两边互不干扰。
+  const tier = glassTier();
+  if (tier === "opaque" || !glassCapability().backdropFilter) return undefined;
+  const filter = glassFilter(tier, base, coerceDivisor(glassDivisor()), colorScheme() === "dark");
+  return filter !== undefined && isValidGlassFilter(filter) ? filter : undefined;
 }
 
-/** 设置页的一句话状态：「当前：液态玻璃 · GPU 合成…」/「当前：不透明底（自动降级：…）」。 */
+/** 设置页的一句话状态：「当前：液态玻璃（折射） · GPU 合成…」/「当前：不透明底（自动降级：…）」。 */
 export function glassStatusLabel(): string {
   const tier = glassTier();
   const capability = glassCapability();
@@ -229,6 +401,14 @@ export function glassStatusLabel(): string {
     return glassQuality() === "low"
       ? "当前：不透明底（低档位，不画背景滤镜）"
       : "当前：不透明底";
+  }
+  if (tier === "liquid") {
+    const divisor = coerceDivisor(glassDivisor());
+    return `当前：液态玻璃（折射 ${refractionTaps(divisor)} 次采样） · ${capability.label}`;
+  }
+  if (glassQuality() === "high") {
+    // 高档但画不了折射：如实说清是退到哪一层，不假装还在画液态玻璃。
+    return `当前：背景模糊（高档的折射层不可用：这台机器没有 GPU 着色器） · ${capability.label}`;
   }
   return `当前：${glassTierLabel(tier)} · ${capability.label}`;
 }

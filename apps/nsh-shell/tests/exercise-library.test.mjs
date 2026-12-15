@@ -34,9 +34,14 @@ const {
   groupByEquipment,
   libraryEntry,
 } = await import("../src/data/exerciseLibrary.ts");
-const { exerciseGifUrl, exerciseImageUrl, exerciseMediaUrl } = await import(
-  "../src/data/exerciseMedia.ts"
-);
+const {
+  EXERCISE_MEDIA_REMOTE_BASE,
+  EXERCISE_MEDIA_REMOTE_FALLBACK,
+  exerciseGifUrl,
+  exerciseImageFallbackUrl,
+  exerciseImageUrl,
+  exerciseMediaUrl,
+} = await import("../src/data/exerciseMedia.ts");
 const { EXERCISE_LIBRARY } = await import("../src/data/exercises.ts");
 
 test("侧栏是两级：部位 → 肌群，顺序按训练习惯而不是字母", () => {
@@ -102,20 +107,18 @@ test("按 id 取动作", () => {
   assert.equal(libraryEntry("没有这个 id"), undefined);
 });
 
-test("媒体地址：默认走远程按需（数据集 raw），空路径给 null", () => {
-  assert.equal(
-    exerciseMediaUrl("videos/0001-2gPfomN.gif"),
-    "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0001-2gPfomN.gif",
-  );
-  assert.equal(
-    exerciseMediaUrl("/images/x.jpg"),
-    "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/images/x.jpg",
-  );
+test("媒体地址：默认走远程按需（jsDelivr 固定 commit），空路径给 null", () => {
+  const base = EXERCISE_MEDIA_REMOTE_BASE;
+  assert.ok(base.startsWith("https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@"));
+  assert.equal(exerciseMediaUrl("videos/0001-2gPfomN.gif"), `${base}/videos/0001-2gPfomN.gif`);
+  assert.equal(exerciseMediaUrl("/images/x.jpg"), `${base}/images/x.jpg`);
   assert.equal(exerciseMediaUrl("   "), null);
   assert.equal(exerciseGifUrl({ gif: "" }), null);
+  assert.equal(exerciseImageUrl({ image: "images/a.jpg" }), `${base}/images/a.jpg`);
+  // 单张失败时的回退：同 commit 的 raw（也在数据集仓库，内容与主地址一致）。
   assert.equal(
-    exerciseImageUrl({ image: "images/a.jpg" }),
-    "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/images/a.jpg",
+    exerciseImageFallbackUrl({ image: "images/a.jpg" }),
+    `${EXERCISE_MEDIA_REMOTE_FALLBACK}/images/a.jpg`,
   );
 });
 

@@ -895,7 +895,7 @@ export function defaultManagedPlugins(): readonly ManagedPlugin[] {
           id: "rein.focus:overlay",
           kind: "overlay_immersive",
           label: "专注悬浮条与沉浸层槽位",
-          target: "AppShell · overlay (FocusFloatBar / FocusImmersive)",
+          target: "AppShell · floatingTask / overlay (TaskFloatWindow / FocusImmersive)",
           description: "在跨页面切走时保持专注倒计时浮条，支持两级沉浸模式",
           mounted: true,
           status_reason: "已就绪，计时运行后自动挂载悬浮条",

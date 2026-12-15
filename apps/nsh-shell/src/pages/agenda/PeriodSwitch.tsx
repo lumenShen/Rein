@@ -10,7 +10,7 @@
 
 import { Text, View } from "nsh";
 import { Icon } from "../../components/Icon";
-import { glass } from "../../lib/glassRuntime";
+import { GlassSurface } from "../../components/GlassSurface";
 import { palette } from "../../theme";
 import type { AgendaScale } from "./types";
 
@@ -63,7 +63,8 @@ function GlassKey(props: {
 }) {
   const c = () => palette();
   return (
-    <View
+    <GlassSurface
+      kind="key"
       role="button"
       accessibilityLabel={props.label ?? (props.icon === "chevL" ? "上一段" : "下一段")}
       onPress={props.onPress}
@@ -74,7 +75,6 @@ function GlassKey(props: {
         paddingLeft: props.label ? 8 : 0,
         paddingRight: props.label ? 8 : 0,
         borderRadius: 17,
-        ...glass("key"),
       }}
       hoverStyle={{ backgroundColor: c().iosSel }}
     >
@@ -83,7 +83,7 @@ function GlassKey(props: {
       ) : (
         <Text style={{ color: c().label1, fontSize: 11, fontWeight: 500 }}>{props.label}</Text>
       )}
-    </View>
+    </GlassSurface>
   );
 }
 
@@ -186,7 +186,8 @@ function FloatingSwitch<T extends string>(props: PeriodSwitchProps<T>) {
   const showToday = () => props.showToday !== false;
   return (
     <View class="flex-row items-center" style={{ gap: 8, pointerEvents: "auto" }}>
-      <View
+      <GlassSurface
+        kind="bar"
         class="flex-row items-center"
         role="group"
         accessibilityLabel="周期视角"
@@ -198,7 +199,6 @@ function FloatingSwitch<T extends string>(props: PeriodSwitchProps<T>) {
           padding: 4,
           gap: 2,
           borderRadius: 22,
-          ...glass("bar"),
         }}
       >
         {steppable() ? <RoundKey icon="chevL" label="上一段" onPress={props.onPrev} /> : null}
@@ -240,10 +240,11 @@ function FloatingSwitch<T extends string>(props: PeriodSwitchProps<T>) {
         })}
 
         {steppable() ? <RoundKey icon="chevR" label="下一段" onPress={props.onNext} /> : null}
-      </View>
+      </GlassSurface>
 
       {showToday() ? (
-        <View
+        <GlassSurface
+          kind="bar"
           role="button"
           accessibilityLabel="今天"
           onPress={props.onToday}
@@ -254,12 +255,11 @@ function FloatingSwitch<T extends string>(props: PeriodSwitchProps<T>) {
             paddingLeft: 14,
             paddingRight: 14,
             borderRadius: 22,
-            ...glass("bar"),
           }}
           hoverStyle={{ backgroundColor: c().iosSel }}
         >
           <Text style={{ color: c().iosAccent, fontSize: 13, fontWeight: 600 }}>今天</Text>
-        </View>
+        </GlassSurface>
       ) : null}
     </View>
   );

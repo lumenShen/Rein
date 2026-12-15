@@ -35,7 +35,13 @@ registerHooks({
 
 const {
   EXERCISE_MEDIA_ATTRIBUTION,
+  EXERCISE_MEDIA_COMMIT,
   EXERCISE_MEDIA_REMOTE_BASE,
+  EXERCISE_MEDIA_REMOTE_FALLBACK,
+  exerciseGifFallbackUrl,
+  exerciseImageFallbackUrl,
+  exerciseMediaFallbackUrl,
+  exerciseMediaFallbackBase,
   localAssetExerciseMediaUrl,
   localExerciseMediaAvailable,
   exerciseMediaBase,
@@ -52,14 +58,36 @@ test("相对路径归一化：去空白与前导斜杠，空路径是 null", () 
   assert.equal(normalizeExerciseMediaPath("   "), null);
 });
 
-test("默认来源是远程：给出 raw 地址并标明 source", () => {
+test("默认来源是远程：固定 commit 的 jsDelivr 地址（immutable 缓存）", () => {
   setExerciseMediaBase(EXERCISE_MEDIA_REMOTE_BASE);
   assert.equal(localExerciseMediaAvailable(), false, "本地资产默认关闭，要探针实测后才打开");
+  assert.ok(EXERCISE_MEDIA_REMOTE_BASE.startsWith("https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@"));
+  assert.ok(EXERCISE_MEDIA_REMOTE_BASE.endsWith(EXERCISE_MEDIA_COMMIT), "根地址必须钉在固定 commit 上");
   assert.deepEqual(resolveExerciseMedia("videos/0001-2gPfomN.gif"), {
-    url: "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0001-2gPfomN.gif",
+    url: `${EXERCISE_MEDIA_REMOTE_BASE}/videos/0001-2gPfomN.gif`,
     source: "remote",
   });
   assert.equal(exerciseMediaBase(), EXERCISE_MEDIA_REMOTE_BASE);
+});
+
+test("回退地址：默认根退到同 commit 的 raw，且不正文缓存", () => {
+  setExerciseMediaBase(EXERCISE_MEDIA_REMOTE_BASE);
+  const primary = "videos/0001-2gPfomN.gif";
+  const resolved = resolveExerciseMedia(primary);
+  assert.equal(
+    exerciseMediaFallbackUrl(resolved.url),
+    `${EXERCISE_MEDIA_REMOTE_FALLBACK}/${primary}`,
+  );
+  assert.ok(EXERCISE_MEDIA_REMOTE_FALLBACK.endsWith(EXERCISE_MEDIA_COMMIT), "回退也必须钉在同一 commit");
+  assert.equal(exerciseGifFallbackUrl({ gif: primary }), `${EXERCISE_MEDIA_REMOTE_FALLBACK}/${primary}`);
+  assert.equal(
+    exerciseImageFallbackUrl({ image: "images/a.jpg" }),
+    `${EXERCISE_MEDIA_REMOTE_FALLBACK}/images/a.jpg`,
+  );
+  // 不是这个根下的地址（回退自己、别的站）没有回退。
+  assert.equal(exerciseMediaFallbackUrl(`${EXERCISE_MEDIA_REMOTE_FALLBACK}/${primary}`), null);
+  assert.equal(exerciseMediaFallbackUrl("https://example.com/a.gif"), null);
+  assert.equal(exerciseMediaFallbackUrl(""), null);
 });
 
 test("本地资产地址：拼在 asset:/assets/exercises/ 下，空路径是 null", () => {
@@ -94,12 +122,20 @@ test("本地媒体可用（探针测到文件）后默认走 asset:，不再联�
   assert.equal(resolveExerciseMedia("videos/a.gif")?.source, "remote");
 });
 
-test("自建镜像：结尾斜杠归一化，不拼出双斜杠", () => {
+test("自建镜像：结尾斜杠归一化，不拼出双斜杠；也不替部署者加回退", () => {
   setExerciseMediaBase("https://media.example.com/exercises///");
   assert.equal(
     exerciseMediaUrl("images/0001-2gPfomN.jpg"),
     "https://media.example.com/exercises/images/0001-2gPfomN.jpg",
   );
+  // 换过根就没有回退：不该被悄悄请求上游 raw。
+  assert.equal(exerciseMediaFallbackBase(), null);
+  assert.equal(
+    exerciseMediaFallbackUrl("https://media.example.com/exercises/images/0001-2gPfomN.jpg"),
+    null,
+  );
+  setExerciseMediaBase(EXERCISE_MEDIA_REMOTE_BASE);
+  assert.equal(exerciseMediaFallbackBase(), EXERCISE_MEDIA_REMOTE_FALLBACK);
 });
 
 test("关掉远程来源：没有包内清单就是 null（界面留占位，不发请求）", () => {

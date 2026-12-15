@@ -8,6 +8,7 @@
 import { Text, View, signal } from "nsh";
 import type { ViewStyle } from "nsh";
 import { Input } from "nsh/base";
+import { GlassSurface } from "../components/GlassSurface";
 import { Icon } from "../components/Icon";
 import type { ServerProbeResult } from "../host/http";
 import {
@@ -1766,7 +1767,9 @@ function ChoiceCard(props: {
     <View style={cardStyle(props.narrow)}>
       <CardHead title={section().title} note={section().note} narrow={props.narrow} />
       <View class="flex-row items-center" style={{ flexWrap: "wrap", gap: 12 }}>
-        <View
+        <GlassSurface
+          kind="bar"
+          enabled={props.narrow}
           class="flex-row items-center"
           role="group"
           accessibilityLabel={section().ariaLabel}
@@ -1777,7 +1780,6 @@ function ChoiceCard(props: {
                   padding: 4,
                   borderRadius: METRICS.navKeyRadius,
                   gap: 2,
-                  ...glass("bar"),
                 }
               : {
                   padding: METRICS.segPad,
@@ -1827,7 +1829,7 @@ function ChoiceCard(props: {
               </View>
             )}
           </Each>
-        </View>
+        </GlassSurface>
         {section().currentLabel ? (
           <Text style={{ color: c().label2, fontSize: 11 }}>{section().currentLabel}</Text>
         ) : null}

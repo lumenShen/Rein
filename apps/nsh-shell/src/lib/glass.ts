@@ -125,6 +125,31 @@ export function glassTierFor(quality: GlassQuality, canUseBackdropFilter: boolea
   return quality === "high" ? "liquid" : "blur";
 }
 
+/**
+ * 结合背景滤镜与 GPU 折射着色器能力的完整档位解析：
+ * - `low` → `opaque`
+ * - `medium` → 有 `backdropFilter` 则 `blur`，否则 `opaque`
+ * - `high` → 有折射着色器则 `liquid`；仅有 `backdropFilter` 则降级 `blur`；均无则 `opaque`
+ */
+export function resolveGlassTier(
+  quality: GlassQuality,
+  canUseBackdropFilter: boolean,
+  canUseRefraction: boolean,
+): GlassTier {
+  if (quality === "low") return "opaque";
+  if (quality === "high" && canUseRefraction) return "liquid";
+  if (!canUseBackdropFilter) return "opaque";
+  return "blur";
+}
+
+/** 渲染器接受的 `backdropFilter` 语法（与 `glassFilter()` 生成的函数与单位一致）。 */
+const GLASS_FILTER_SYNTAX =
+  /^(?:saturate|brightness|contrast|blur)\(\d+(?:\.\d+)?(?:%|px)?\)(?: (?:saturate|brightness|contrast|blur)\(\d+(?:\.\d+)?(?:%|px)?\))*$/u;
+
+export function isValidGlassFilter(filter: string): boolean {
+  return GLASS_FILTER_SYNTAX.test(filter);
+}
+
 /** 分辨率除数 → 实际模糊半径。除数越大，采样粒度越粗、开销越低、背景越清透。 */
 export function glassBlurRadius(base: number, divisor: GlassDivisor): number {
   const safeBase = Number.isFinite(base) && base > 0 ? base : GLASS_RADIUS.bar;
@@ -166,6 +191,19 @@ export interface GlassGloss {
 function toCss(rgb: Rgb, alpha: number): string {
   const clamped = Math.min(1, Math.max(0, alpha));
   return `rgba(${Math.round(rgb[0])},${Math.round(rgb[1])},${Math.round(rgb[2])},${Number(clamped.toFixed(3))})`;
+}
+
+/**
+ * 把一个颜色换成给定 alpha（解析不了就原样返回）。
+ *
+ * 折射层要把 `glassBg` / `iosSel` 这类带 alpha 的令牌重新配一个 alpha，而它拿到的
+ * 只是字符串。放在这里是因为「只认 `#rrggbb` 与 `rgb()` / `rgba()`」这条规则必须与
+ * 材质引擎共享——两处各写一个正则，迟早会对同一个令牌给出不同答案。
+ */
+export function colorWithAlpha(color: string, alpha: number): string {
+  const parsed = parseColor(color);
+  if (parsed === null) return color;
+  return toCss(parsed.rgb, alpha);
 }
 
 function mixRgb(from: Rgb, to: Rgb, t: number): Rgb {
@@ -267,15 +305,22 @@ function liquidShadow(input: GlassMaterialInput, gloss: GlassGloss): string {
 }
 
 /** 液态玻璃的底色：把 `glassBg` 的透明度压下来，让背景真的透进来。 */
-function liquidBase(colors: GlassColors, dark: boolean): string {
-  const parsed = parseColor(colors.glassBg);
-  if (parsed === null) return colors.glassBg;
-  return toCss(parsed.rgb, dark ? 0.4 : 0.46);
+export function liquidBase(colors: GlassColors, dark: boolean): string {
+  return colorWithAlpha(colors.glassBg, dark ? 0.4 : 0.46);
 }
 
 /** 液态玻璃的镜面渐变：顶部亮、中段几乎透明、下缘回一点光。 */
-function liquidSheen(gloss: GlassGloss): string {
+export function liquidSheen(gloss: GlassGloss): string {
   return `linear-gradient(180deg, ${gloss.sheen} 0%, ${gloss.sheenMid} 46%, rgba(255,255,255,0) 64%, ${gloss.bounce} 100%)`;
+}
+
+/**
+ * 折射层用的底色：比 `liquidBase` 再低一点，因为背景已经被着色器采样过一遍，
+ * 再压一层 46% 的灰会把折射看没了。取不到背景时仍由 `glassSolid` 兜底
+ * （见 `glassShader.ts` 的 `solid` uniform）。
+ */
+export function refractionTint(colors: GlassColors, dark: boolean): string {
+  return colorWithAlpha(colors.glassBg, dark ? 0.32 : 0.42);
 }
 
 /**
@@ -307,6 +352,9 @@ export function glassSurface(input: GlassMaterialInput): GlassSurface {
   }
   const gloss = glossTone(input.dark, input.tint);
   const filter = glassFilter("liquid", base, input.divisor, input.dark);
+  // 注意：`backdropFilter` 在这里**保留**。有折射层时它被折射层取代（见
+  // `glassRuntime.glassSurfaceWithRefraction()`），没有折射层时它就是高档的兜底——
+  // 一份 CSS 渐变镜面 + 背景模糊，仍然比不透明底好看，也仍然是「玻璃」。
   return {
     backgroundColor: input.pressed === true ? input.colors.glassPress : liquidBase(input.colors, input.dark),
     backgroundImage: liquidSheen(gloss),

@@ -5,7 +5,7 @@ import { Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { Icon } from "./Icon";
-import { glass } from "../lib/glassRuntime";
+import { GlassSurface } from "./GlassSurface";
 import { METRICS, palette } from "../theme";
 import type { Palette } from "../theme";
 import type {
@@ -42,16 +42,16 @@ function ToolbarButton(props: {
   const disabled = () => button().disabled === true;
   const variant = () => button().variant;
 
+  // 主体色只用带强调色的圆键「借」一下色相：普通键保持中性玻璃，
+  // 否则一串按钮会各带一点颜色，看起来像五种材质（见 glass.ts 的 tint 注释）。
+  const accentTint = () => (variant() === "back" || variant() === "primary" ? c().iosAccent : null);
+
   const style = () => {
     if (props.narrow) {
-      // 主体色只用问强调色的圆键「借」一下色相：普通键保持中性玻璃，
-      // 否则一串按钮会各带一点颜色，看起来像五种材质（见 glass.ts 的 tint 注释）。
-      const accentTint = () => (variant() === "back" || variant() === "primary" ? c().iosAccent : null);
       // 窄屏顶栏只有一种键尺寸：38pt 圆键（见 METRICS.narrowKey 的注释）。
       // 图标 17 + 左右各 10 的内边距 = 37 < 38，所以图标恰好落在标准圆的正中；
       // 带文案的返回胶囊同高（38），整行只有一个高度，标题才不会被高低不齐的键顶歪。
       const surface = {
-        ...glass("key", { pressed: pressed(), tint: accentTint() }),
         height: METRICS.narrowKey,
         minWidth: METRICS.narrowKey,
         borderRadius: METRICS.narrowKeyRadius,
@@ -115,7 +115,11 @@ function ToolbarButton(props: {
   };
 
   return (
-    <View
+    <GlassSurface
+      kind="key"
+      enabled={props.narrow}
+      pressed={pressed()}
+      tint={accentTint()}
       testID={`tb-${button().id}`}
       role="button"
       accessibilityLabel={button().ariaLabel ?? button().label}
@@ -154,7 +158,7 @@ function ToolbarButton(props: {
           {button().label}
         </Text>
       ) : null}
-    </View>
+    </GlassSurface>
   );
 }
 
@@ -165,7 +169,9 @@ function ToolbarSegmented(props: {
 }) {
   const c = () => palette();
   return (
-    <View
+    <GlassSurface
+      kind="bar"
+      enabled={props.narrow}
       class="flex-row items-center"
       accessibilityLabel={props.seg.ariaLabel}
       style={
@@ -175,7 +181,6 @@ function ToolbarSegmented(props: {
               padding: 3,
               borderRadius: METRICS.narrowKeyRadius,
               gap: 2,
-              ...glass("bar"),
             }
           : {
               padding: METRICS.segPad,
@@ -231,7 +236,7 @@ function ToolbarSegmented(props: {
           </View>
         )}
       </Each>
-    </View>
+    </GlassSurface>
   );
 }
 
@@ -244,7 +249,9 @@ function ToolbarSearch(props: {
   const c = () => palette();
   const open = () => props.search.open === true;
   return (
-    <View
+    <GlassSurface
+      kind="bar"
+      enabled={props.narrow}
       class="flex-row items-center"
       style={
         props.narrow
@@ -259,7 +266,6 @@ function ToolbarSearch(props: {
               paddingLeft: open() ? 12 : 0,
               paddingRight: open() ? 4 : 0,
               borderRadius: METRICS.narrowKeyRadius,
-              ...glass("bar"),
             }
           : {
               height: METRICS.searchH,
@@ -303,7 +309,7 @@ function ToolbarSearch(props: {
           <Icon name="x" size={15} color={c().label1} />
         </View>
       ) : null}
-    </View>
+    </GlassSurface>
   );
 }
 

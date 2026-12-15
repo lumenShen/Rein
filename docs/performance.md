@@ -295,9 +295,17 @@ adb shell dumpsys gfxinfo com.gozaoo.rein.v3 framestats > frames.txt
    当场修法是按平台直接关掉（旧的 `theme.glassBlur()` 在 Android 上返回 `undefined`）。
    现在这变成一个**用户可见的档位**（设置 → 外观 → 画面档位）：低 = 不透明底、中 = 背景模糊、
    高 = 液态玻璃；手机默认「低」（保住这张表里的 8 ms），桌面默认「高」。另外「分辨率除数」
-   （1 / 2 / 4）把模糊半径按 1/N 缩小，给想要一点模糊又不想回到 30 fps 的机器留了中间档。
-   实现见 `src/lib/glass.ts` / `src/lib/glassRuntime.ts`，材质表见
-   `docs/design/shell-ui-spec.md` §1.2.1。
+   （1 / 2 / 4）把 CSS 模糊半径按 1/N 缩小，高档的 GPU 折射着色器（`<ShaderEffect>`，仅采
+   `sample_backdrop`、不回读子节点 `sample_content`）则按除数切到 24 / 16 / 10 次采样
+   （单 pass 有效模糊半径收敛至 `[2, 14]` 点，平坦中段仅 1 次读取、不重复采 R/B 色散）。
+   实现见 `src/lib/glass.ts` / `src/lib/glassShader.ts` / `src/lib/glassRuntime.ts` /
+   `src/components/GlassSurface.tsx`，材质表见 `docs/design/shell-ui-spec.md` §1.2.1。
+   Windows 端随 NSH 升级至 `0.9.0`，并通过 `apps/nsh-shell/.cargo/config.toml` +
+   `apps/nsh-shell/vendor/nsh-platform-windows/` 临时修补了三处后端缺陷：`window_frame` /
+   `popup_frame` / `snapshot` 补调 `shader::reveal()`（并按设备 generation 记住跨 GPU 共享纹理失败，
+   避免双显卡本的 `<Window>` 无限重绘与着色器不可见）、`Readback::read` 按源位图格式建读回缓冲
+   （修复 `D2D1_ALPHA_MODE_IGNORE` 下 `CopyFromBitmap` 报 `E_INVALIDARG` 静默丢弃背景），以及
+   `take_backdrop` 对不透明目标的窗口内像素补齐 alpha `0xFF`。
 2. **长列表必须用 `List`**。163 张卡片塞在 `Scroll`+`Each` 里时每帧都要为整份内容布局；
    换成原生虚拟化的 `List`（只保留视口附近的行、单元格复用、分组标题粘顶）后，视图从 ~2000
    个降到 323 个。它本身只把 30 ms 降到 30 ms——**说明当时的瓶颈是模糊，不是列表**；
@@ -325,22 +333,31 @@ adb shell dumpsys gfxinfo com.gozaoo.rein.v3 framestats > frames.txt
 
 ### 检查到的瓶颈（按影响排序）
 
-1. **媒体探测挡在首屏前面**。`probeExerciseMedia()` 先拿三张缩略图做 `Image.getSize`，
-   任意一张成功才把 `exerciseMediaReady` 打开；卡片在那之前只画占位。**媒体在安装包里时
-   这次探测纯属白等**（`asset:` 不需要网络），现在清单非空就直接置位，零往返
-   （`src/lib/exerciseMedia.ts`）。
-2. **GIF 解码是可滚动的最大成本**。库里有 1324 个动画，每个 12 帧（中位）/ 180×180。之前
+1. **远程媒体的缓存头让每次启动都重新校验**（2026-12 修复）。原来的远程根是
+   `raw.githubusercontent.com/.../main`，响应头 `Cache-Control: max-age=300`；NSH 的图片
+   磁盘缓存严格按头走，所以启动 5 分钟之后，**每一张图都要发一次条件请求**（实测 TTFB
+   0.5–1.7 s）。1324 张缩略图叠起来就是「每次启动都要等很久」。现在远程根改为
+   **jsDelivr 固定 commit**（`Cache-Control: public, max-age=31536000, immutable`），
+   同一张图下载一次、一年内零请求；单张失败逐张回退到同 commit 的 raw
+   （`exerciseMediaFallbackUrl`）。固定 commit 取上游唯一一次媒体提交，逐文件 sha 比对过
+   `main`，内容一致。
+2. **媒体探测挡在首屏前面**。`probeExerciseMedia()` 原来拿三张缩略图做 `Image.getSize`，
+   `Promise.allSettled` 等**三个**请求全部结束才把 `exerciseMediaReady` 打开；卡片在那之前
+   只画占位。现在：包内清单非空 → 直接置位；否则本地 `asset:` 试读（读盘，最多等 400 ms），
+   再到远程时**乐观放行**（立即打开 `exerciseMediaReady`）并在后台做一次健康检查，失败才
+   收回到占位（`src/lib/exerciseMedia.ts`）。
+3. **GIF 解码是可滚动的最大成本**。库里有 1324 个动画，每个 12 帧（中位）/ 180×180。之前
    卡片只显示 JPG，所以还好；一旦卡片要播动画，屏幕边上那几行（`List` 的 overscan）
    会一次性开十几个解码器。现在只有 `onViewableItemsChange` 报上来的行才挂 GIF
    （`itemVisibleThreshold: 0.2` + `minimumViewTime: 120`），其余显示静帧；被判定「看得见」
    的同时 `Image.prefetch` 预热，用户停下来的那一瞬间动画已经在缓存里。
-3. **行拍平被重复计算**。`flattenSections()` 与「哪些行是分组标题」原来是两个普通函数，
+4. **行拍平被重复计算**。`flattenSections()` 与「哪些行是分组标题」原来是两个普通函数，
    各被属性表达式读一次就重算一次（163 张卡 → 每行 2 张 → 90 多个列表项）。改成
    `computed` 之后按筛选变化算一次，滚动时为零。行数是**按当前列数**切的（一行 2~5 张随
    窗口宽度变），所以宽窗口的行更少、虚拟化省的更多：列数只在 `onLayout` 报来新宽度时变。
-4. **缩略图的淡入**。`Image` 的默认 `fadeDuration` 在 Android 上是 300 ms，列表滚过去就是
+5. **缩略图的淡入**。`Image` 的默认 `fadeDuration` 在 Android 上是 300 ms，列表滚过去就是
    「先白一下再出图」。静帧改成 `fadeDuration: 0`。
-5. **GIF 的帧延时**（不是性能，但同一批文件）：1324 个文件实测每个循环里只有 1 s 在动
+6. **GIF 的帧延时**（不是性能，但同一批文件）：1324 个文件实测每个循环里只有 1 s 在动
    （10 帧 × 100 ms）+ 2 s 定格，一次下放 0.5 s。归一化脚本把运动帧统一抬到 200 ms、定格
    帧不动（中位循环 3.0 s → 4.0 s，像素不变、幂等），见 `docs/design/workout-immersive.md` §5.2。
 

@@ -10,7 +10,7 @@
 
 import { Text, View } from "nsh";
 import { Icon } from "../../components/Icon";
-import { glass } from "../../lib/glassRuntime";
+import { GlassSurface } from "../../components/GlassSurface";
 import { palette } from "../../theme";
 import { TIMETABLE_TAB_ITEMS, type TimetableTab } from "./palette";
 
@@ -53,7 +53,8 @@ function WeekStepper(props: TimetableBottomBarProps) {
   const c = () => palette();
   const isCurrent = () => props.currentWeek !== null && props.currentWeek === props.week;
   return (
-    <View
+    <GlassSurface
+      kind="bar"
       class="flex-row items-center"
       role="group"
       accessibilityLabel="周次"
@@ -63,7 +64,6 @@ function WeekStepper(props: TimetableBottomBarProps) {
         padding: 4,
         gap: 2,
         borderRadius: 22,
-        ...glass("bar"),
       }}
     >
       <RoundKey icon="chevL" label="上一周" onPress={props.onPrevWeek} />
@@ -87,7 +87,7 @@ function WeekStepper(props: TimetableBottomBarProps) {
         </Text>
       </View>
       <RoundKey icon="chevR" label="下一周" onPress={props.onNextWeek} />
-    </View>
+    </GlassSurface>
   );
 }
 
@@ -95,7 +95,8 @@ function WeekStepper(props: TimetableBottomBarProps) {
 function ViewSegments(props: TimetableBottomBarProps) {
   const c = () => palette();
   return (
-    <View
+    <GlassSurface
+      kind="bar"
       class="flex-row items-center"
       role="group"
       accessibilityLabel="课表视图"
@@ -107,7 +108,6 @@ function ViewSegments(props: TimetableBottomBarProps) {
         padding: 4,
         gap: 2,
         borderRadius: 22,
-        ...glass("bar"),
       }}
     >
       <Each of={TIMETABLE_TAB_ITEMS}>
@@ -144,7 +144,7 @@ function ViewSegments(props: TimetableBottomBarProps) {
           </View>
         )}
       </Each>
-    </View>
+    </GlassSurface>
   );
 }
 

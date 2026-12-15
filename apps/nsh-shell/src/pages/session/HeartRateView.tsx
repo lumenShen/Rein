@@ -3,10 +3,12 @@
 // v2 的心率卡只有版式（大号读数 + 五段等高区间条 + 设备抽屉），v3 在这里把
 // 真数据接上：
 // - 读数来自 `HeartRateRecorder` 每秒轮询的桥接层样本；
-// - 折线图是 `HeartRateChart`（Canvas），断档不连线、尖峰不平均；
+// - 状态板上的区间条回到 v2 的手表式样：等高五段色块 + 当前区间名 + 底沿三角，
+//   随心率在 50%–100% HRmax 上连续滑动；抽屉里的大图仍是 `HeartRateChart`
+//   （Canvas 折线，断档不连线、尖峰不平均）；
 // - 区间时长由摘要给出（Rust 口径，壳只显示），不再由 UI 自己算。
 //
-// 没有数据时仍然不编读数：卡片显示「—」，抽屉显示空态与原因。心率是会被
+// 没有数据时仍然不编读数：卡片不摆读数位，抽屉显示空态与原因。心率是会被
 // 当成事实读的数字，占位符可以空，但不能看起来像真的。
 //
 // 五档区间与 v2 一致：热身 <60% / 燃脂 60–70% / 有氧 70–80% / 无氧 80–90% / 极限 ≥90%。
@@ -14,16 +16,15 @@
 import { Scroll, Text, View, createMotion, effect } from "nsh";
 import {
   HeartRateChart,
-  HeartRateSparkline,
   HeartRateZoneLegend,
   zoneColor,
 } from "../../components/HeartRateChart";
+import { HeartRateZoneBar } from "../../components/HeartRateZoneBar";
 import { Icon } from "../../components/Icon";
 import { DrawerGrabber, createDrawerDrag, sheetSurface } from "../../components/Drawer";
 import {
   ZONES,
   formatDuration,
-  zoneIndexFor,
   type HeartRateSample,
   type HeartRateSummary,
 } from "../../lib/heartRate";
@@ -191,43 +192,9 @@ function Spinner(props: {
   );
 }
 
-/** 当前读数落在哪一档；没有读数时返回 -1。 */
-function currentZone(props: HeartRateViewProps): number {
-  const bpm = props.liveBpm ?? null;
-  if (bpm === null) {
-    return -1;
-  }
-  return zoneIndexFor(bpm, props.maxHrBpm ?? 190);
-}
-
-/** 等高五段色条：有读数时点亮当前档，没有读数时整条淡成图例（v2 的做法）。 */
-function ZoneBar(props: HeartRateViewProps) {
-  const c = () => palette();
-  const zone = () => currentZone(props);
-  return (
-    <View class="flex-row" style={{ gap: 2, height: 10 }}>
-      <Each of={ZONES}>
-        {(item, index) => (
-          <View
-            style={{
-              flex: 1,
-              height: 10,
-              opacity: zone() < 0 ? 0.35 : zone() === index() ? 1 : 0.22,
-              backgroundColor: zoneColor(index(), c()),
-            }}
-          />
-        )}
-      </Each>
-    </View>
-  );
-}
-
 export function HeartRateCard(props: HeartRateViewProps) {
   const c = () => palette();
   const bpm = () => props.liveBpm ?? null;
-  const zone = () => currentZone(props);
-  const zoneMeta = () => (zone() < 0 ? null : (ZONES[zone()] ?? null));
-  const samples = () => props.samples ?? [];
   const line = () => statusLine(props);
   const device = () => props.deviceName ?? null;
   return (
@@ -271,25 +238,17 @@ export function HeartRateCard(props: HeartRateViewProps) {
             {String(bpm())}
           </Text>
           <Text style={{ color: c().label3, fontSize: 12 }}>次/分</Text>
-          <View style={{ flex: 1 }} />
-          <If when={zoneMeta() !== null}>
-            <Text style={{ color: zoneColor(zone(), c()), fontSize: 11, fontWeight: "600" }}>
-              {zoneMeta()?.label ?? ""}
-            </Text>
-          </If>
         </View>
       </If>
 
-      <If when={samples().length > 0}>
-        <HeartRateSparkline
-          samples={samples()}
-          maxHrBpm={props.maxHrBpm}
-          live={props.state === "connected"}
-        />
-      </If>
-      {/* 连上但第一帧曲线还没来时用区间条当强度表；没连上就不占位。 */}
-      <If when={samples().length === 0 && props.state === "connected"}>
-        <ZoneBar {...props} />
+      {/*
+        v2 的手表式区间条：等高五段色块、当前档写区间名、底沿三角随心率滑动。
+        不再画迷你折线：状态板这格只有半行宽，折线太矮读不出东西，色块 + 当前档
+        才是一眼可读的「此刻强度」；完整曲线留在点开的抽屉里。
+        没连上时不占位（同旧的「连上才显示色条」口径）。
+      */}
+      <If when={props.state === "connected"}>
+        <HeartRateZoneBar bpm={bpm()} maxHrBpm={props.maxHrBpm} live />
       </If>
 
       {/* 状态说明：搜索中 / 没找到 / 连接中 / 连接失败各有各的话。 */}
@@ -360,8 +319,6 @@ export function HeartRateSheet(props: HeartRateViewProps) {
   // 与动作详情抽屉同一套：纯色淡灰 + 投影，把手能拖。
   const drag = createDrawerDrag({ onDismiss: () => props.onClose?.() });
   const bpm = () => props.liveBpm ?? null;
-  const zone = () => currentZone(props);
-  const zoneMeta = () => (zone() < 0 ? null : (ZONES[zone()] ?? null));
   const summary = () => props.summary ?? null;
   const samples = () => props.samples ?? [];
   const device = () => props.deviceName ?? null;
@@ -450,14 +407,12 @@ export function HeartRateSheet(props: HeartRateViewProps) {
                   {String(bpm())}
                 </Text>
                 <Text style={{ color: c().label3, fontSize: 13 }}>次/分</Text>
-                <View style={{ flex: 1 }} />
-                <If when={zoneMeta() !== null}>
-                  <Text style={{ color: zoneColor(zone(), c()), fontSize: 12, fontWeight: "600" }}>
-                    {zoneMeta()?.label ?? ""}
-                  </Text>
-                </If>
               </View>
-              <ZoneBar {...props} />
+              <HeartRateZoneBar
+                bpm={bpm()}
+                maxHrBpm={props.maxHrBpm}
+                live={connected()}
+              />
               <HeartRateZoneLegend />
             </View>
           </If>

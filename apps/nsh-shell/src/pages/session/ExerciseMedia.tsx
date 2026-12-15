@@ -20,9 +20,16 @@
 //   - `src`：GIF，只有 `play` 为真（这一行真的在视口里）时才挂上去解码播放。
 //
 // 不给 `poster` 时行为和以前一样：只有 `src`，没有就画占位图标。
+//
+// ## 单张地址回退（jsDelivr → raw）
+//
+// 远程主地址是 jsDelivr 固定 commit（`immutable` 缓存头：下载一次之后不再发请求）。个别
+// 网络下它可能不可达，所以**这张图**失败时先换同 commit 的 raw 再试一次；两次都失败才
+// 画占位。回退地址由 `exerciseMediaFallbackUrl` 算——包内 / 本地 / 自建镜像都没有回退。
 
 import { Image, Text, View, effect, signal } from "nsh";
 import { Icon } from "../../components/Icon";
+import { exerciseMediaFallbackUrl } from "../../data/exerciseMedia";
 import { palette } from "../../theme";
 
 export interface ExerciseMediaProps {
@@ -50,23 +57,74 @@ export function ExerciseMedia(props: ExerciseMediaProps) {
   const failed = signal(false);
   /** 正在下载/解码（远程媒体第一次显示会走这里）。 */
   const loading = signal(false);
+  /** 静帧已经退到回退地址（jsDelivr → raw）：再失败就画占位。 */
+  const posterFallback = signal(false);
+  /** 动画已经退到回退地址：再失败就画占位。 */
+  const animationFallback = signal(false);
   let currentSrc: string | null = null;
+  let currentPoster: string | null = null;
   effect(() => {
-    if (props.src !== currentSrc) {
+    const poster = props.poster ?? null;
+    if (props.src !== currentSrc || poster !== currentPoster) {
       currentSrc = props.src;
+      currentPoster = poster;
       failed.set(false);
       loading.set(false);
+      posterFallback.set(false);
+      animationFallback.set(false);
     }
   });
   const available = () => props.ready && props.src !== null && !failed();
-  const poster = () => props.poster ?? null;
-  const posterReady = () => props.ready && poster() !== null;
+  const posterUrl = (): string | null => {
+    const url = props.poster ?? null;
+    return posterFallback() ? exerciseMediaFallbackUrl(url ?? "") : url;
+  };
+  /**
+   * 动画这次该加载哪个地址。
+   *
+   * 回退过一次之后再失败就把 `animationFallback()` 留在 `true`，`onAnimationError` 会画占位；
+   * 这里仍返回回退地址而不是 `null`，是为了让 `<Image>` 的 `src` 始终是字符串——
+   * 传 `null` 会让类型检查落到另一个重载上。
+   */
+  const animationUrl = (): string => {
+    const url = props.src ?? "";
+    if (!animationFallback()) {
+      return url;
+    }
+    return exerciseMediaFallbackUrl(url) ?? url;
+  };
+  const posterReady = () => props.ready && posterUrl() !== null;
   const playing = () => available() && (props.play ?? true);
   const mediaStyle = () => ({
     width: "100%" as const,
     height: "100%" as const,
     objectFit: props.fit ?? ("contain" as const),
   });
+
+  /** 静帧失败：有回退地址就换一次，没有再退回占位。 */
+  const onPosterError = () => {
+    if (!posterFallback()) {
+      const fallback = exerciseMediaFallbackUrl(props.poster ?? "");
+      if (fallback !== null) {
+        posterFallback.set(true);
+        return;
+      }
+    }
+    failed.set(true);
+  };
+
+  /** 动画失败：同上。回退只做一次，避免两个地址互相抖动。 */
+  const onAnimationError = () => {
+    loading.set(false);
+    if (!animationFallback()) {
+      const fallback = exerciseMediaFallbackUrl(props.src ?? "");
+      if (fallback !== null) {
+        animationFallback.set(true);
+        return;
+      }
+    }
+    failed.set(true);
+  };
 
   return (
     <View
@@ -98,27 +156,24 @@ export function ExerciseMedia(props: ExerciseMediaProps) {
         }
       >
         <Image
-          src={poster() ?? ""}
+          src={posterUrl() ?? ""}
           style={mediaStyle()}
           fadeDuration={0}
-          onError={() => failed.set(true)}
+          onError={onPosterError}
         />
       </If>
 
       {/* 动画在上：只有需要它动的时候才挂上去（不在视口里就不解码）。 */}
       <If when={playing()}>
         <Image
-          src={props.src ?? ""}
+          src={animationUrl()}
           style={[
             mediaStyle(),
             { position: "absolute", left: 0, top: 0, right: 0, bottom: 0 },
           ]}
           onLoadStart={() => loading.set(true)}
           onLoad={() => loading.set(false)}
-          onError={() => {
-            loading.set(false);
-            failed.set(true);
-          }}
+          onError={onAnimationError}
         />
       </If>
 

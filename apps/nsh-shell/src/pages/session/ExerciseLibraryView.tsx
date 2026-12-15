@@ -45,6 +45,13 @@ export interface LibraryCardView {
   readonly locked: boolean;
   /** 加号的无障碍说明里那句「已经在这一场里 / 已经在这门课里」 */
   readonly lockedLabel: string;
+  /**
+   * 这次搜索是靠口语别名命中的（「面拉」→「绳索站姿后束划船」）。
+   *
+   * 只有官方名里搜不到、但别名命中时才非空：卡片副标题会显示一行
+   * 「别名：面拉」，否则用户会以为结果是乱的。
+   */
+  readonly matchedAlias?: string | null;
 }
 
 export interface LibrarySectionView {
@@ -254,6 +261,12 @@ function Card(props: CardProps) {
           <If when={item().nameEn.length > 0}>
             <Text class="line-clamp-1" style={{ color: c().label3, fontSize: 11 }}>
               {item().nameEn}
+            </Text>
+          </If>
+          {/* 靠口语别名搜到的（「面拉」→「绳索站姿后束划船」）：说明为什么它在结果里。 */}
+          <If when={(item().matchedAlias ?? "").length > 0}>
+            <Text class="line-clamp-1" style={{ color: c().accent, fontSize: 11 }}>
+              {`别名：${item().matchedAlias ?? ""}`}
             </Text>
           </If>
         </View>

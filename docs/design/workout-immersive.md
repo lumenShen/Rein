@@ -118,6 +118,9 @@
 - **展开状态是界面状态**：`ExerciseLibraryView` 里一个 `signal<readonly string[]>`，选中的部位自动展开（`effect` 跟随 `partId`），不写进 `DemoState`；收起选中的部位不改变筛选结果。
 - **选中样式**：部位行选中时用卡片底色 + 加粗，肌群行选中时用 `fill4` 底 + 加粗，都不靠整块强调色。
 - **搜索跨部位**：搜索词非空时忽略当前部位，中英文名都能命中，最多 60 条。
+- **口语别名**（`src/data/exerciseAliases.ts`，2026-12）：动作库的中文名是上游英文名的逐条直译，健身房里说的是另一套词——「面拉」在库里叫「绳索站姿后束划船（绳柄）」（`cable standing rear delt row`），搜「面拉」一条都没有。现在有一张约 130 条的口语别名表，搜索时**别名命中排在最前**（整词匹配，不做包含），官方名里搜不到时卡片副标题显示「别名：面拉」。
+  别名表是**显式手写**的，不是自动拆词/同义词扩展：自动扩展会把「中束提拉」匹配到 `cable standing lift`（那是练腰腹的 `0230`），比搜不到更糟。每个 id 都对着 `name_en` 与 `target` 核对过，`tests/exercise-aliases.test.mjs` 有反向断言（「中束提拉」不能命中 `0230`）。
+  同一批词也回填进了系统预设课程的空映射（`coursePresets.ts`：面拉 → `0233`、中束提拉 → `0246`）。
 - **按器械分组**：组标题就是器械（哑铃 / 杠铃 / 绳索 / 自重 …），多的排前面。
 - **一行几张由窗口宽度定**（不是固定两列）：卡片有 `max-width: 340`，一行放几张 = 按「卡片不超过 340」算**最少**要几列，再夹到 2..5——窄屏（手机）仍是两张，900 宽三张、1200 宽四张、1900 宽五张。之前固定两列，桌面窗口拉到 1920 时两张卡各 830 宽，媒体块只有 108 高，中间大片空白。卡片宽度上限同时保证「最后一行只剩 1、2 张」时不会被拉成整行宽。窗口比 5 列还宽时，整块内容（组标题 + 卡片）按 `maxWidth` 居中，不再拉宽也不再塞第 6 张。
 - **卡片**：缩略图（180×180 JPG）+ 右上角默认处方「4 组」+ 中文名 + 英文原名（库里有 49 组中文重名，只给中文名分不出谁是谁）+「查看要点」+ 加号。左上角原来还有一个「讲解」角标（标「这条动作有说明」），已去掉：整张卡点开就是讲解，角标只是噪音。
@@ -141,11 +144,21 @@
    打包后缺失，见 <https://nsh.dev/docs/images-and-assets>）。所以探针在小样上读一次文件，
    读到就优先走本地——`nsh run` 起来就是动画，不联网、断网也能播；打包后探针失败，自动退回第 3 层。
 3. **远程按需 + 磁盘缓存**：相对路径拼到 `EXERCISE_MEDIA_REMOTE_BASE`
-   （数据集仓库的 raw 地址），也可以在 embedding 里用 `__REIN_HOST__.mediaBaseUrl` 换成自建镜像。
+   （**jsDelivr 固定 commit** `cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@6990c56…`），
+   也可以在 embedding 里用 `__REIN_HOST__.mediaBaseUrl` 换成自建镜像。
    NSH 的 `<Image>` 自带磁盘缓存（每应用 256 MiB、按 HTTP 缓存头复用、离线回退到已有副本，
    见 <https://nsh.dev/docs/images-and-assets> 的「Kept on disk」），所以**应用侧没有一行下载/缓存代码**：
    同一条动作只下一次，之后断网也能看。
-4. **没有**：三层都给不出地址 → 返回 `null`，界面画占位 + 署名，不发请求。
+   **为什么必须是固定 commit 的 jsDelivr 而不是 raw `main`**：raw 的响应头是
+   `Cache-Control: max-age=300`，NSH 严格按头走——启动 5 分钟后每张图都要重新发一次条件请求
+   （实测 TTFB 0.5–1.7 s），1324 张叠起来就是「每次启动都等很久」。固定 commit 的 jsDelivr 返回
+   `Cache-Control: public, max-age=31536000, immutable`，下载一次一年内不再请求。
+   固定 commit 取的是上游唯一一次媒体提交（2026-07-08 导入全部 2648 个媒体文件），此后上游
+   只改过 JSON 说明与 README，**媒体逐文件 sha 比对无变化**，所以内容与 `main` 等价。
+4. **单张回退**：主地址（jsDelivr）某张图失败时换**同 commit 的 raw** 再试一次
+   （`exerciseMediaFallbackUrl`），两次都失败才画占位。包内 / 本地 / 自建镜像不回退——
+   它们要么在、要么整批不在，退回网络会掩盖「同步脚本没跑」。
+5. **没有**：这几层都给不出地址 → 返回 `null`，界面画占位 + 署名，不发请求。
 
 - 数据集只给相对路径（`videos/0001-2gPfomN.gif`、`images/0001-2gPfomN.jpg`），媒体文件**不在 git 里**：
   版权属于 Gym visual，不在数据集的 MIT 之内。
@@ -156,13 +169,14 @@
   （`src/pages/session/ExerciseMedia.tsx`）只管三态：来源没就绪 / 正在下载 / 失败，失败可以点一下重试。
 - **落盘与预取**：媒体字节由 NSH 的 `<Image>` 自己写磁盘缓存（每应用 256 MiB、按 HTTP 缓存头复用、
   离线回退已有副本），应用侧不另存一份——`fs/promises` 在 Android / iOS 上本身就报
-  `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`，自己落盘这条路走不通。省流量靠的是两件事：
-  这套缓存 + `prefetchExerciseMedia()` 在状态板显示某个动作时就把它的 GIF 预取进内存/磁盘，
-  点开详情不再等一次下载。
+  `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`，自己落盘这条路走不通。配合 jsDelivr 固定 commit 的
+  `immutable` 头，同一张图只下载一次；省流量靠的是两件事：这套缓存 +
+  `prefetchExerciseMedia()` 在状态板显示某个动作时就把它的 GIF 预取进内存/磁盘，点开详情不再等一次下载。
 - 探测（`src/lib/exerciseMedia.ts`，启动时一次，失败可在占位处重试）：包内清单非空 → 直接用；
-  否则试 3 条**动画**（不同部位各一）的本地 `asset:` 地址，读到就开本地；再不行试 3 张远程缩略图。
-  任意一层成功才让卡片去加载，避免来源不可用时为 1300 多张卡片各发一次请求；
-  探测成功后 `exerciseMediaSource` 记住是 `bundled` / `local` / `remote`。
+  否则本地 `asset:` 试读（读盘，最多等 400 ms）→ 远程**乐观放行**（一进入就打开
+  `exerciseMediaReady`，不再等三个网络往返）+ 后台健康检查（失败关回去，让界面回到占位）。
+  旧实现要等三个远程请求全部结束才放行，TTFB 0.5–1.7 s × 3 就是启动时那次可见停顿。
+  探测结果 `exerciseMediaSource` 记 `bundled` / `local` / `remote`。
 - **署名**：详情抽屉里只要留了媒体位就写着 `© Gym visual — https://gymvisual.com/`。
 - **动画节奏：运动帧统一 200 ms，定格帧不动**。官方 GIF（媒体 © Gym visual）实测 1324/1324 个文件，`ffprobe -show_entries frame=duration_time` 逐帧读出来是同一个套路：**每个循环里只有 1 秒在动（10 帧 × 100 ms），另外 2 秒是人不动 1 s 的定格**——也就是一次下放只有 0.5 秒，俯卧撑 0.5 秒做完一次，快到不真实。官方 README 与 `data/exercises.schema.json` 都没有声明帧率或时长（字段只有 `image` / `gif_url` / `media_id`），帧延时是唯一口径。
   `scripts/normalize-gif-timing.mjs` 把 `< 500 ms` 的帧统一抬到 **200 ms**、把 ≥ 500 ms 的定格原样保留：一次动作变 2 s、循环 ~4 s（中位数 3.0 s → 4.0 s），幂等、只改延时字节（像素 / 帧数 / 文件大小都不变），`scripts/sync-exercise-media.mjs` 每次写入媒体后自动跑。要换标准只有 `--motion-ms` 一个旋钮。
@@ -307,6 +321,6 @@ NSH 的**组件体只跑一次**，属性表达式是 getter。由此：
     用 `--clear` 还原。**随包分发等于再分发 Gym visual 的媒体，先确认授权。**
 - 全量离线在 Android 上的体积：GIF 原样 139 MB → APK 约 160 MB，超过 Play 的 100 MB APK 上限；
   换成动画 WebP（约 43 MB，§5.2 的实测比例）后合计约 52 MB，才回到可上架的范围。重编码脚本只做评估，没接线。
-- 动作库还没有收藏、常用（需要动作级使用记录）、超级组、虚拟列表；搜索只搜名称（中英文），不搜肌群与器械。
+- 动作库还没有收藏、常用（需要动作级使用记录）、超级组、虚拟列表；搜索只搜名称（中英文）与别名，不搜肌群与器械。
 - 动作库在横屏（~411pt 高）里仍然是一整屏：卡片列表被底部「已选 N 个动作 / 开始训练」压住，靠滚动才能按到加号。这一轮只改了训练沉浸页的分栏，动作库没跟着改。
 - `src/lib/sessionView.ts` 是并行编辑者给**旧**沉浸页写的映射层，现在无人引用（已补上漏掉的 import 让类型检查通过）；确认无用后可以删。

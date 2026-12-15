@@ -11,7 +11,7 @@
 import { Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "./Icon";
-import { glass } from "../lib/glassRuntime";
+import { GlassSurface } from "./GlassSurface";
 import { METRICS, palette } from "../theme";
 import { homeBarSlot, keyboardLift } from "../lib/systemBars";
 import type { AiDockModelView, AiDockView } from "../view";
@@ -209,7 +209,9 @@ export function AiDock(props: AiDockProps) {
           />
         )}
 
-        <View
+        <GlassSurface
+          kind="bar"
+          enabled={narrow()}
           class={narrow() ? "flex-col" : "flex-row items-center"}
           style={
             narrow()
@@ -222,7 +224,6 @@ export function AiDock(props: AiDockProps) {
                   paddingTop: 8,
                   paddingBottom: 8,
                   borderRadius: METRICS.composerRadiusNarrow,
-                  ...glass("bar"),
                   pointerEvents: "auto",
                 }
               : {
@@ -306,7 +307,7 @@ export function AiDock(props: AiDockProps) {
               onPress={submitOrStop}
             />
           </If>
-        </View>
+        </GlassSurface>
       </View>
     </If>
   );

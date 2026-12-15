@@ -1,0 +1,108 @@
+// 玻璃面的统一渲染组件：模糊层（`backdropFilter`）与折射层（`<ShaderEffect>`）。
+//
+// ## 渲染结构
+//
+// 外层始终是同一个 `<View>`，`children` 永远挂载其内、不随档位或 `enabled` 切换而卸载
+// （保证 `<Input>` 焦点与 `<Scroll>` 滚动位置不丢）。高档且支持折射时，在首个子位置插入
+// 一层**空的、绝对定位的 `<ShaderEffect>`**，仅读取 `sample_backdrop(uv)` 而不调用
+// `sample_content(uv)`：跳过子节点离屏渲染与 GPU→CPU 回读，保留原生文字清晰度与命中测试。
+//
+// 阴影挂在 `<ShaderEffect>` 自身上而非外层 `<View>`：渲染器先 `take_backdrop` 再画该节点
+// 的 `boxShadow`，最后画着色器位图，因此外投影不会被折射采样进去，也不会被 `clipPath` 裁掉。
+
+import { ShaderEffect, View } from "nsh";
+import type { JSX, ViewProps, ViewStyle } from "nsh";
+import { glass, glassRefraction, type GlassOptions } from "../lib/glassRuntime";
+
+export interface GlassSurfaceProps
+  extends Pick<
+    ViewProps,
+    | "class"
+    | "role"
+    | "onPress"
+    | "onLongPress"
+    | "onLayout"
+    | "hoverStyle"
+    | "activeStyle"
+    | "focusWithinStyle"
+    | "disabled"
+    | "tooltip"
+    | "accessibilityState"
+    | "accessibilityHint"
+    | "testID"
+    | "accessibilityLabel"
+  > {
+  /** 表面类型：影响投影强弱、默认模糊半径与折射强度。 */
+  readonly kind: "key" | "bar" | "panel" | "sheet";
+  /** 为 `false` 时退化为普通 `<View>`（原样使用 `style`），用于窄/宽屏切换时保持子树不卸载。 */
+  readonly enabled?: boolean;
+  /** 该表面的度量。圆角写在这里，折射层读取同一个值。 */
+  readonly style?: ViewStyle;
+  readonly pressed?: boolean;
+  readonly tint?: string | null;
+  /** 覆盖折射圆角（默认读 `style.borderRadius`）。 */
+  readonly radius?: number;
+  readonly children?: JSX.Element;
+}
+
+function radiusOf(style: ViewStyle | undefined, override: number | undefined): number {
+  if (override !== undefined) return Math.max(0, override);
+  const value = style?.borderRadius;
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : 0;
+}
+
+export function GlassSurface(props: GlassSurfaceProps): JSX.Element {
+  const active = () => props.enabled !== false;
+  const opts = (): GlassOptions => ({ pressed: props.pressed === true, tint: props.tint ?? null });
+  const currentRadius = () => radiusOf(props.style, props.radius);
+  const refraction = () => (active() ? glassRefraction(props.kind, currentRadius(), opts()) : null);
+  const containerStyle = (): ViewStyle => {
+    if (!active()) return props.style ?? {};
+    if (refraction() !== null) {
+      return { ...props.style, backgroundColor: "transparent", boxShadow: undefined };
+    }
+    return { ...glass(props.kind, opts()), ...props.style };
+  };
+
+  return (
+    <View
+      class={props.class}
+      role={props.role}
+      onPress={props.onPress}
+      onLongPress={props.onLongPress}
+      onLayout={props.onLayout}
+      hoverStyle={props.hoverStyle}
+      activeStyle={props.activeStyle}
+      focusWithinStyle={props.focusWithinStyle}
+      disabled={props.disabled}
+      tooltip={props.tooltip}
+      accessibilityState={props.accessibilityState}
+      accessibilityHint={props.accessibilityHint}
+      testID={props.testID}
+      accessibilityLabel={props.accessibilityLabel}
+      style={containerStyle()}
+    >
+      <If when={refraction()}>
+        {(plan) => (
+          <ShaderEffect
+            source={plan().source}
+            uniforms={plan().uniforms}
+            maxSampleOffset={plan().maxSampleOffset}
+            style={{
+              position: "absolute",
+              left: 0,
+              top: 0,
+              right: 0,
+              bottom: 0,
+              borderRadius: currentRadius(),
+              backgroundColor: plan().frame.backgroundColor,
+              boxShadow: plan().frame.boxShadow,
+              pointerEvents: "none",
+            }}
+          />
+        )}
+      </If>
+      {props.children ?? null}
+    </View>
+  );
+}

@@ -305,6 +305,9 @@ export const METRICS = {
   /** 窄屏底部悬浮的周期切换行高度；壳按它让出内容区底部内边距。 */
   periodBarH: 44,
   periodBarRadius: 22,
+  /** 底部悬浮的任务返回胶囊高度与圆角（与 Tab Bar / 周期切换共用对齐线）。 */
+  taskFloatH: 54,
+  taskFloatRadius: 27,
   tabMainH: 62,
   tabMainRadius: 31,
   tabH: 54,

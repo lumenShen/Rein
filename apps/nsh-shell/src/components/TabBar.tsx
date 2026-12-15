@@ -5,7 +5,7 @@ import { Scroll, Text, View } from "nsh";
 import { Icon } from "./Icon";
 import { splitTabs, overflowCurrent } from "../nav";
 import type { ShellNavItem } from "../nav";
-import { glass } from "../lib/glassRuntime";
+import { GlassSurface } from "./GlassSurface";
 import { METRICS, palette } from "../theme";
 import { homeBarSlot } from "../lib/systemBars";
 import type { TabBarView } from "../view";
@@ -92,20 +92,21 @@ export function TabBar(props: TabBarProps) {
         pointerEvents: "none",
       }}
     >
-      <View
+      <GlassSurface
         testID="tabbar-main"
-        class="flex-row items-center"
+        kind="bar"
         style={{
           flexGrow: 1,
           flexShrink: 1,
           minWidth: 0,
+          flexDirection: "row",
+          alignItems: "center",
           height: METRICS.tabMainH,
           paddingLeft: 6,
           paddingRight: 6,
           paddingTop: 4,
           paddingBottom: 4,
           borderRadius: METRICS.tabMainRadius,
-          ...glass("bar"),
           pointerEvents: "auto",
         }}
       >
@@ -133,35 +134,36 @@ export function TabBar(props: TabBarProps) {
             onPress={props.onToggleMore}
           />
         ) : null}
-      </View>
+      </GlassSurface>
 
       {/*
         常驻圆键：主页（占位）。
         与主胶囊并排、宽度恒定——它是底栏几何的一部分，不随页面显隐，
         否则每次切页主胶囊都会变宽，底栏看起来一直在动。
       */}
-      <View
+      <GlassSurface
         testID="tabbar-home"
-        role="button"
-        accessibilityLabel={props.view.homeLabel}
-        accessibilityState={{ selected: props.view.homeActive === true }}
-        onPress={() => props.onNavigate("home")}
-        class="items-center justify-center"
+        kind="key"
+        pressed={props.view.homeActive === true}
         style={{
           width: METRICS.tabKey,
           height: METRICS.tabKey,
           borderRadius: METRICS.tabKey / 2,
-          ...glass("key", { pressed: props.view.homeActive === true }),
+          alignItems: "center",
+          justifyContent: "center",
           pointerEvents: "auto",
         }}
-        hoverStyle={{ backgroundColor: c().iosSel }}
+        role="button"
+        accessibilityLabel={props.view.homeLabel}
+        accessibilityState={{ selected: props.view.homeActive === true }}
+        onPress={() => props.onNavigate("home")}
       >
         <Icon
           name="home"
           size={22}
           color={props.view.homeActive === true ? c().iosAccent : c().label1}
         />
-      </View>
+      </GlassSurface>
     </View>
   );
 }
@@ -184,7 +186,8 @@ export function MorePanel(props: MorePanelProps) {
         }}
         onPress={props.onClose}
       />
-      <View
+      <GlassSurface
+        kind="sheet"
         class="flex-col"
         style={{
           position: "absolute",
@@ -196,7 +199,6 @@ export function MorePanel(props: MorePanelProps) {
           padding: METRICS.morePad,
           boxSizing: "border-box",
           borderRadius: METRICS.moreRadius,
-          ...glass("sheet"),
         }}
       >
         <Scroll>
@@ -205,6 +207,7 @@ export function MorePanel(props: MorePanelProps) {
               {(item) => (
                 <View
                   role="button"
+                  accessibilityLabel={item().label}
                   accessibilityState={{ selected: props.activeId === item().id }}
                   onPress={() => props.onNavigate(item().id)}
                   class="flex-row items-center"
@@ -225,7 +228,7 @@ export function MorePanel(props: MorePanelProps) {
             </Each>
           </View>
         </Scroll>
-      </View>
+      </GlassSurface>
     </If>
   );
 }

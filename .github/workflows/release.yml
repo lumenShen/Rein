@@ -37,7 +37,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  NSH_VERSION: v0.8.1
+  NSH_VERSION: v0.9.0
 
 jobs:
   detect:

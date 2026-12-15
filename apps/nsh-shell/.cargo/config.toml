@@ -1,0 +1,23 @@
+# Vendored patch for NSH 0.9.0's Windows backend (`nsh-platform-windows`).
+#
+# Three bugs in `nsh-platform-windows` 0.9.0 are fixed here:
+# 1. `render::window_frame`, `popup_frame`, and `snapshot` did not call
+#    `shader::reveal()` (unlike `render::frame()`). On apps using `<Window>`
+#    (where the main host window stays hidden), any shader whose shared
+#    D3D12/D3D11 texture fails to open (e.g. hybrid-GPU adapter mismatch)
+#    remained stuck in `UNSHARED`, leaving shaders invisible and spinning in an
+#    invalidation loop instead of switching to readback. Also remembers the
+#    failed device generation so subsequent shader views skip the wasted round
+#    trip until device loss.
+# 2. `render::Readback::read` created its CPU-read bitmap with hardcoded
+#    `D2D1_ALPHA_MODE_PREMULTIPLIED`, while opaque swap-chain targets use
+#    `D2D1_ALPHA_MODE_IGNORE`. Direct2D `CopyFromBitmap` rejects mismatched
+#    formats with `E_INVALIDARG`, silently dropping shader backdrops. The
+#    staging bitmap now matches `source.GetPixelFormat()`.
+# 3. `shader::take_backdrop` clamps in-window pixel alpha to 0xFF when the
+#    target uses `D2D1_ALPHA_MODE_IGNORE`, since Direct2D leaves that alpha
+#    channel undefined and `nsh_straight()` drops alpha <= 0 texels.
+#
+# Remove this file and `vendor/` once a released NSH includes these fixes.
+[patch.crates-io]
+nsh-platform-windows = { path = "vendor/nsh-platform-windows" }

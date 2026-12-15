@@ -465,6 +465,8 @@ export function RunMapLibre(props: RunMapLibreProps) {
     };
     return {
       setPoints: (points) => {
+        // WebView 未 ready 前发出的消息会丢失且提前推进 sent，导致收起再展开后漏画旧轨迹。
+        if (!mapReady()) return;
         const fresh = points.filter((point) => point.tMs > sent);
         if (fresh.length === 0) return;
         sent = fresh[fresh.length - 1].tMs;

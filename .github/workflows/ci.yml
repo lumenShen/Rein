@@ -1,7 +1,7 @@
 name: CI
 
 # 当前覆盖 Rust 工作区、分层依赖检查，以及 `apps/nsh-shell/tests/*.mjs` 的 node:test 套件：
-# - `nsh check` / `nsh test`（.tsx 用例）仍不在 CI 里：需要可复现安装的 nsh 0.8.1，
+# - `nsh check` / `nsh test`（.tsx 用例）仍不在 CI 里：需要可复现安装的 nsh 0.9.0，
 #   还没有 pin 得住的安装方式；Android 宿主另需 AAR 与 Gradle 工具链。这些版本要在
 #   M0 验证后锁定，再作为独立 job 加入，避免 CI 跟随上游漂移而出现“本地能过、CI 不能过”。
 # - 本工作流不执行 git 写操作，也不发布构建产物。

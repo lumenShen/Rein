@@ -20,6 +20,16 @@
 - **公共文案纯函数**（`src/lib/aiModel.ts`、`tests/ai-model.test.mjs`）：token 缩写、能力标签、服务商首字、可用口径、模型摘要与当前生效模型解析由输入条/选择 Sheet/控制中心共用；新增 4 条纯函数测试。
 - **验收更新**（`tests/ai-model-picker.test.tsx`、`tests/ai-control-center.test.tsx`）：模型徽章验收改为「输入条芯片 → 选择 Sheet → 切换」，控制中心验收改为「渠道列表 → 详情子页 → 测试连接」；结果/警告/未配置文案逐条断言。没有照搬 DSH Go 的思考深度、余额与渠道登录：后端没有这些数据，不画假控件；上下文只显示容量，不显示无来源的已用百分比。
 
+### 变更（界面）
+
+- **状态板心率卡换回 v2 的手表式区间条**（`src/components/HeartRateZoneBar.tsx`、`src/pages/session/HeartRateView.tsx`）：等高五段色块连成一条、只有首尾外端圆角；当前档把区间名写在段上（白字），底沿按进一枚上指三角并挖出等距缺口，随心率在 50%–100% HRmax 上连续滑动；没有读数时整条淡成图例。抽屉里的读数块共用同一条，完整折线仍只留在抽屉。同时移除旧的 34pt 迷你折线（`HeartRateSparkline` 与 `compact` 分支）。
+- **接入模糊层与 GPU 玻璃折射层并升级至 NSH 0.9.0**（`src/components/GlassSurface.tsx`、`src/lib/glassShader.ts`、`src/lib/glass.ts`、`src/lib/glassRuntime.ts`、`apps/nsh-shell/vendor/nsh-platform-windows/`）：
+  - 全量悬浮控制面（`TabBar` / `MorePanel`、`Toolbar`、`AiDock`、`FocusPlanSheet`、`TimetableBottomBar`、`PeriodSwitch`、`BrowseView`、`SettingsPage` 窄屏分段、`EditPane` 菜单）统一走 `GlassSurface`；采用**空的绝对定位 `<ShaderEffect>` 背景层**（仅读 `sample_backdrop`，不回读子节点 `sample_content`），保留原生文字清晰度、`<Input>` 焦点与命中测试，避免切换档位或窄宽屏时卸载子树。
+  - WGSL 折射层改用解析圆角矩形 SDF 外法线、高斯加权螺旋核（`24 / 16 / 10` 次采样，平坦中段免三通道重复读取）、交错梯度噪声与有效模糊上限 `[2, 14]` 点，消除高对比文字重影与宽胶囊边缘拉扯。
+  - 修复 `FILTER_SYNTAX` 漏掉 `px` 单位导致中/高档 CSS `backdropFilter` 全部静默降级为不透明底的既有缺陷；修复高档无着色器时未降级到 `blur`、`clipPath` 裁掉外投影，以及 Linux / Android API < 31 能力探测。
+  - 通过 `apps/nsh-shell/.cargo/config.toml` + `vendor/nsh-platform-windows`（Apache-2.0）修补 NSH 0.9.0 Windows 后端三处问题：`window_frame` / `popup_frame` / `snapshot` 补调 `shader::reveal()` 并按设备 generation 记住跨 GPU 共享纹理失败；`Readback::read` 按源位图格式建 staging 位图以修复 `D2D1_ALPHA_MODE_IGNORE` 下 `CopyFromBitmap` 的 `E_INVALIDARG`；`take_backdrop` 对不透明目标窗口内像素补齐 alpha `0xFF`。
+  - 同步 `.github/workflows/release.yml`（`NSH_VERSION: v0.9.0`）、`apps/nsh-shell/nsh.json`（`>=0.9`），并在 `ext/rein-run/Cargo.toml` 与 `ext/rein-ble/Cargo.toml` 为 Android 依赖显式声明 `nsh = { package = "nsh-platform-android", version = "0.9.0" }`，兼容 NSH 0.9.0 生成的带 `package =` 字段的 app-crate 清单。
+
 ## [0.16.0] - 2026-12-14
 
 ### 修复（前端健壮性）

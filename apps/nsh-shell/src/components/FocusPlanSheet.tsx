@@ -21,7 +21,7 @@ import { Text, View } from "nsh";
 import type { TimerPlanView, TimerStatus } from "../pages/TimerPage";
 import { TimeWheel } from "./TimeWheel";
 import type { UntilValue } from "./TimeWheel";
-import { glass } from "../lib/glassRuntime";
+import { GlassSurface } from "./GlassSurface";
 import { METRICS, palette } from "../theme";
 
 /** 四种排法。`count_up` 不是「排」，是「不排，一直记」。 */
@@ -253,7 +253,6 @@ export function FocusPlanSheet(props: FocusPlanSheetProps) {
           paddingTop: 8,
           paddingBottom: 16,
           borderRadius: METRICS_SHEET,
-          ...glass("sheet"),
         }
       : {
           position: "absolute" as const,
@@ -276,7 +275,7 @@ export function FocusPlanSheet(props: FocusPlanSheetProps) {
 
   return (
     <If when={props.open || isColumn()}>
-      <View class="flex-col" accessibilityLabel="安排专注" style={panelStyle()}>
+      <GlassSurface kind="sheet" enabled={!isColumn() && narrow()} class="flex-col" accessibilityLabel="安排专注" style={panelStyle()}>
         {/* 标题行 */}
         <View class="flex-row items-center justify-between" style={{ marginBottom: 10 }}>
           <Text style={{ color: c().label1, fontSize: 16, fontWeight: "600" }}>安排专注</Text>
@@ -595,7 +594,7 @@ export function FocusPlanSheet(props: FocusPlanSheetProps) {
                   : "开始专注"}
           </Text>
         </View>
-      </View>
+      </GlassSurface>
     </If>
   );
 }

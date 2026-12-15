@@ -8,6 +8,7 @@
 
 import { EXERCISE_LIBRARY } from "./exercises";
 import type { LibraryExercise } from "./exercises";
+import { ALIAS_TERMS_BY_ID, aliasTargets, normalizeAlias } from "./exerciseAliases";
 import { equipmentLabel, partLabel, targetLabel } from "./exerciseLabels";
 
 export interface LibraryMuscle {
@@ -80,7 +81,15 @@ export interface LibraryFilter {
 /** 搜索命中上限：手机上再往下滚也没有意义。 */
 export const LIBRARY_SEARCH_LIMIT = 60;
 
-function matches(entry: LibraryExercise, needle: string): boolean {
+/**
+ * 名称匹配：官方中文名 / 英文原名 / 口语别名。
+ *
+ * 别名的命中规则与名字略有不同：名字按「包含」算（搜「卧推」也出「杠铃下斜卧推」），
+ * 别名按**整词**算（搜「面」不该把「面拉」全拉出来，那条动作的官方名里根本没有「面」字）。
+ * 别名命中由 `aliasTargets` 提供 id 集合，这里只多做一次集合判断。
+ */
+function matches(entry: LibraryExercise, needle: string, aliasHit: boolean): boolean {
+  if (aliasHit) return true;
   return (
     entry.name.toLowerCase().includes(needle) ||
     entry.name_en.toLowerCase().includes(needle)
@@ -92,17 +101,27 @@ function matches(entry: LibraryExercise, needle: string): boolean {
  *
  * 搜索词非空时**跨部位**搜：用户搜「卧推」是想找动作，不是想先猜它属于哪个部位。
  * 搜索为空时才按部位 / 肌群收窄。
+ *
+ * 别名命中排在前面：搜「面拉」时第一条必须是 `cable standing rear delt row`，而不是
+ * 恰好名字里带「拉」的十几条动作。排序稳定（同分保持动作库原顺序），不额外抖动。
  */
 export function filterLibrary(filter: LibraryFilter): readonly LibraryExercise[] {
   const needle = filter.query.trim().toLowerCase();
   if (needle.length > 0) {
+    const aliasIds = new Set(aliasTargets(needle));
     const hits: LibraryExercise[] = [];
+    // 先放别名精确命中：它们就是用户要的那一条。
     for (const entry of EXERCISE_LIBRARY) {
-      if (matches(entry, needle)) {
+      if (!aliasIds.has(entry.id)) continue;
+      hits.push(entry);
+      if (hits.length >= LIBRARY_SEARCH_LIMIT) return hits;
+    }
+    // 再放名字包含匹配，跳过已经放过的别名命中。
+    for (const entry of EXERCISE_LIBRARY) {
+      if (aliasIds.has(entry.id)) continue;
+      if (matches(entry, needle, false)) {
         hits.push(entry);
-        if (hits.length >= LIBRARY_SEARCH_LIMIT) {
-          break;
-        }
+        if (hits.length >= LIBRARY_SEARCH_LIMIT) break;
       }
     }
     return hits;
@@ -111,6 +130,22 @@ export function filterLibrary(filter: LibraryFilter): readonly LibraryExercise[]
     (entry) =>
       entry.part === filter.part && (filter.muscle === null || entry.target === filter.muscle),
   );
+}
+
+/**
+ * 一条动作在搜索结果里为什么被搜到（用于卡片副标题的「别名」提示）。
+ *
+ * 返回第一个命中搜索词的口语别名；没有就是 `null`。界面只在**官方名里搜不到**时用它，
+ * 免得每张卡都挂一行冗余说明。
+ */
+export function matchedAlias(entry: LibraryExercise, query: string): string | null {
+  const needle = normalizeAlias(query);
+  if (needle.length === 0) return null;
+  if (entry.name.toLowerCase().includes(query.trim().toLowerCase())) return null;
+  if (entry.name_en.toLowerCase().includes(query.trim().toLowerCase())) return null;
+  const terms = ALIAS_TERMS_BY_ID.get(entry.id);
+  if (terms === undefined) return null;
+  return terms.find((term) => term.includes(needle)) ?? null;
 }
 
 export interface LibrarySection {

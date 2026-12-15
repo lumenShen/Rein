@@ -6,7 +6,13 @@
 import { EXERCISE_LIBRARY } from "../data/exercises";
 import type { LibraryExercise } from "../data/exercises";
 import { equipmentLabel, partLabel, targetLabel } from "../data/exerciseLabels";
-import { LIBRARY_PARTS, filterLibrary, groupByEquipment, libraryEntry } from "../data/exerciseLibrary";
+import {
+  LIBRARY_PARTS,
+  filterLibrary,
+  groupByEquipment,
+  libraryEntry,
+  matchedAlias,
+} from "../data/exerciseLibrary";
 import { exerciseGifUrl, exerciseImageUrl } from "../data/exerciseMedia";
 import { LOAD_CHIP_LABELS, basisAlternatives, fmtKg, readLoad } from "../lib/loadBasis";
 import type { LoadBasis } from "../lib/loadBasis";
@@ -193,6 +199,8 @@ function libraryCard(
   locked: boolean,
   /** 课程草稿里说「这门课」，训练里说「这一场」 */
   noun: string,
+  /** 这次搜索靠哪个口语别名命中的；不是别名命中就是 null */
+  matchedAliasTerm: string | null = null,
 ): LibraryCardView {
   return {
     id: entry.id,
@@ -205,6 +213,7 @@ function libraryCard(
     chosen,
     locked: locked && chosen,
     lockedLabel: `${entry.name} 已经在${noun}里`,
+    matchedAlias: matchedAliasTerm,
   };
 }
 
@@ -227,7 +236,14 @@ export function buildLibraryProps(lib: SessionLibraryInput): ExerciseLibraryView
   const items = filterLibrary({ part: part.id, muscle: lib.muscle, query: lib.query });
   const cards = (entries: readonly LibraryExercise[]): LibraryCardView[] =>
     entries.map((entry) =>
-      libraryCard(entry, chosen.has(entry.id), lib.locked, course ? "这门课" : "这一场"),
+      libraryCard(
+        entry,
+        chosen.has(entry.id),
+        lib.locked,
+        course ? "这门课" : "这一场",
+        // 只有「官方名搜不到、靠别名命中」时才给提示（见 `matchedAlias`）。
+        searching ? matchedAlias(entry, lib.query) : null,
+      ),
     );
   const sections: LibrarySectionView[] = groupByEquipment(items).map((section) => ({
     id: section.id,

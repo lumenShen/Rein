@@ -36,8 +36,9 @@ btleplug = { version = "0.13", optional = true }
 futures = { version = "0.3", optional = true }
 
 # Android 用自带的 BleHeartRateHelper.java（零第三方 Java 依赖）+ JNI 桥接。
+# 显式命名为 `nsh` 以兼容 NSH 0.9.0 生成的带 `package = ...` 的 app-crate 清单。
 [target.'cfg(target_os = "android")'.dependencies]
-nsh-platform-android = { version = "0.8.1", optional = true }
+nsh = { package = "nsh-platform-android", version = "0.9.0", optional = true }
 ndk-context = { version = "0.1", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
@@ -50,7 +51,7 @@ nsh = ["dep:nsh-core"]
 ble = [
   "dep:btleplug",
   "dep:futures",
-  "dep:nsh-platform-android",
+  "dep:nsh",
   "dep:ndk-context",
   "dep:serde",
   "dep:serde_json",

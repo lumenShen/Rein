@@ -10,6 +10,7 @@
 import { List, Text, View, computed, effect, signal } from "nsh";
 import type { ListRef, ViewToken } from "nsh";
 import { addDays, startOfWeek } from "../../agenda/model";
+import { GlassSurface } from "../../components/GlassSurface";
 import { Icon } from "../../components/Icon";
 import { METRICS, palette, sourceColor, withAlpha } from "../../theme";
 import { glass } from "../../lib/glassRuntime";
@@ -260,7 +261,8 @@ function JumperBody(props: {
   const fontSize = (): number => (props.narrow ? 13 : 11);
   return (
     <View testID="agenda-browse-jumper" class="flex-row items-center" style={{ gap: props.narrow ? 8 : 6 }}>
-      <View
+      <GlassSurface
+        kind="bar"
         class="flex-row items-center"
         role="group"
         accessibilityLabel="按周跳转"
@@ -271,7 +273,6 @@ function JumperBody(props: {
           paddingLeft: props.narrow ? 0 : 1,
           paddingRight: props.narrow ? 0 : 1,
           borderRadius: height() / 2,
-          ...glass("bar"),
         }}
       >
         <JumpKey icon="chevL" label="上一周" onPress={props.onPrev} size={height()} />
@@ -288,9 +289,10 @@ function JumperBody(props: {
           {props.label}
         </Text>
         <JumpKey icon="chevR" label="下一周" onPress={props.onNext} size={height()} />
-      </View>
+      </GlassSurface>
 
-      <View
+      <GlassSurface
+        kind="bar"
         role="button"
         accessibilityLabel="回到今天"
         onPress={props.onToday}
@@ -301,12 +303,11 @@ function JumperBody(props: {
           paddingLeft: props.narrow ? 16 : 8,
           paddingRight: props.narrow ? 16 : 8,
           borderRadius: height() / 2,
-          ...glass("bar"),
         }}
         hoverStyle={{ backgroundColor: c().iosSel }}
       >
         <Text style={{ color: c().iosAccent, fontSize: fontSize(), fontWeight: 600 }}>今天</Text>
-      </View>
+      </GlassSurface>
     </View>
   );
 }

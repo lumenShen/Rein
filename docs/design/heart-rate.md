@@ -12,7 +12,8 @@
 | 壳（纯函数） | `apps/nsh-shell/src/lib/heartRate.ts` | 摘要、线格式、断档切分、图表几何、格式化 |
 | 壳（存储） | `apps/nsh-shell/src/lib/heartRateRecorder.ts` | 每秒轮询、15 秒批量落盘、索引、崩溃恢复、30 场淘汰 |
 | 壳（桥接契约） | `apps/nsh-shell/src/host/ble.ts` | `BleHeartRateBridge` 形状、注入校验、DTO 归一化 |
-| 壳（渲染） | `apps/nsh-shell/src/components/HeartRateChart.tsx` | Canvas 折线图、迷你图、区间图例 |
+| 壳（渲染） | `apps/nsh-shell/src/components/HeartRateChart.tsx` | Canvas 折线图、区间图例 |
+| 壳（渲染） | `apps/nsh-shell/src/components/HeartRateZoneBar.tsx` | 手表式区间条：五段等高色块 + 当前区间名 + 底沿上指三角（v2 口径） |
 | 壳（界面） | `apps/nsh-shell/src/pages/session/HeartRateView.tsx` | 状态板卡片、抽屉（读数/曲线/区间/设备） |
 | 壳（接线） | `apps/nsh-shell/App.tsx` | 记录器实例、开场开始、每秒 poll、结束时提交摘要 |
 | 原生 | `apps/nsh-shell/ext/rein-ble/src/core/hrm.rs` | GATT `0x2A37` 字节解析 |
@@ -97,16 +98,19 @@
 | `scanning` | 搜索中 | 不显示 | 「搜索中：…」+ 转圈 |
 | `not-found` | 没找到 | 不显示 | 「没找到心率设备：…」 |
 | `connecting` | 连接中 | 不显示 | 「连接中：正在连接 X…」+ 转圈 |
-| `connected` + 有样本 | 实时 | 当前 bpm | 34pt 迷你曲线 + 当前区间 |
-| `connected` 但无样本 | 实时 | 不显示 | 区间色条（强度表） |
+| `connected` + 有样本 | 实时 | 当前 bpm | 手表式区间条（等高五段色块 + 当前区间名 + 底沿三角，随心率在 50%–100% HRmax 连续滑动） |
+| `connected` 但无样本 | 实时 | 不显示 | 区间条淡成图例（不写区间名、不画三角） |
 | `error` | 连接失败 | 不显示 | 错误原因（一行） |
 
 **不用占位符、不摆空状态**：没有读数就不画读数位——`—` 看着像「测出了 0」。读数、
-曲线、区间时长都包在 `If` 里，只有真有数据才出现；空态不摆「还没有样本」这类空框。
+区间条、区间时长都包在 `If` 里，只有真有数据才出现；空态不摆「还没有样本」这类空框。
+
+**状态板只用区间条，不放迷你折线**：这格只有半行宽，折线太矮读不出东西；色块 +
+当前档才是一眼可读的「此刻强度」（v2 的手表式样），完整曲线留给点开的抽屉。
 
 ### 4.2 抽屉
 
-- 读数块：有 bpm 才出现（实时读数 + 当前区间 + 五档图例）；
+- 读数块：有 bpm 才出现（实时读数 + 同一枚手表式区间条 + 五档图例）；
 - 本次曲线：有样本才画（窄屏 132pt / 宽屏 156pt），`live` 时最后一点有脉冲点；
 - 区间时长：有结算摘要才出现（五条进度 + `mm:ss`，底部注明断档）；
 - 设备：**常驻**，连接入口在这一块——名称/状态/按钮/失败原因/「数据默认只保存在本机」。

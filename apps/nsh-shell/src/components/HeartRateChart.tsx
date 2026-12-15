@@ -31,11 +31,6 @@ export interface HeartRateChartProps {
   readonly height?: number;
   /** 是否在最后一个点上画「正在跳动」的实心点。 */
   readonly live?: boolean;
-  /**
-   * 紧凑模式：卡片里的小图。不画刻度与区间带，只保留曲线，避免 14pt 高的
-   * 卡片出现一堆读不清的小字。
-   */
-  readonly compact?: boolean;
   /** 没有样本时显示的文案。 */
   readonly emptyLabel?: string;
   readonly accessibilityLabel?: string;
@@ -53,8 +48,6 @@ export function zoneColor(index: number, colors: Palette): string {
   ];
   return ordered[index] ?? colors.accent;
 }
-
-const COMPACT_PADDING = { top: 4, right: 4, bottom: 4, left: 4 };
 
 export function HeartRateChart(props: HeartRateChartProps) {
   const c = () => palette();
@@ -78,10 +71,7 @@ export function HeartRateChart(props: HeartRateChartProps) {
           style={{ flex: 1, width: "100%" }}
           draw={(cx, size) => {
             const colors = c();
-            const compact = props.compact === true;
             const geometry = chartGeometry(props.samples, size, maxHr(), {
-              padding: compact ? COMPACT_PADDING : undefined,
-              maxPoints: compact ? 48 : undefined,
               gapMs: 5_000,
             });
             if (geometry.points.length === 0) {
@@ -89,37 +79,35 @@ export function HeartRateChart(props: HeartRateChartProps) {
             }
             const plot = geometry.plot;
 
-            if (!compact) {
-              // 五档区间底：淡到不影响读线，只提示「这一段大概在什么强度」。
-              for (const band of geometry.zoneBands) {
-                cx.globalAlpha = 0.07;
-                cx.fillStyle = zoneColor(band.zone, colors);
-                cx.fillRect(plot.left, band.y0, plot.width, band.y1 - band.y0);
-              }
-              cx.globalAlpha = 1;
+            // 五档区间底：淡到不影响读线，只提示「这一段大概在什么强度」。
+            for (const band of geometry.zoneBands) {
+              cx.globalAlpha = 0.07;
+              cx.fillStyle = zoneColor(band.zone, colors);
+              cx.fillRect(plot.left, band.y0, plot.width, band.y1 - band.y0);
+            }
+            cx.globalAlpha = 1;
 
-              // 横向网格 + bpm 刻度。
-              cx.font = "10px system-ui";
-              cx.textBaseline = "middle";
-              cx.textAlign = "end";
-              for (const tick of geometry.yTicks) {
-                cx.strokeStyle = colors.gridLine;
-                cx.lineWidth = 1;
-                cx.beginPath();
-                cx.moveTo(plot.left, tick.y);
-                cx.lineTo(plot.left + plot.width, tick.y);
-                cx.stroke();
-                cx.fillStyle = colors.label3;
-                cx.fillText(`${tick.bpm}`, plot.left - 6, tick.y);
-              }
+            // 横向网格 + bpm 刻度。
+            cx.font = "10px system-ui";
+            cx.textBaseline = "middle";
+            cx.textAlign = "end";
+            for (const tick of geometry.yTicks) {
+              cx.strokeStyle = colors.gridLine;
+              cx.lineWidth = 1;
+              cx.beginPath();
+              cx.moveTo(plot.left, tick.y);
+              cx.lineTo(plot.left + plot.width, tick.y);
+              cx.stroke();
+              cx.fillStyle = colors.label3;
+              cx.fillText(`${tick.bpm}`, plot.left - 6, tick.y);
+            }
 
-              // 时间刻度。
-              cx.textAlign = "center";
-              cx.textBaseline = "top";
-              for (const tick of geometry.xTicks) {
-                cx.fillStyle = colors.label3;
-                cx.fillText(tick.label, tick.x, plot.top + plot.height + 5);
-              }
+            // 时间刻度。
+            cx.textAlign = "center";
+            cx.textBaseline = "top";
+            for (const tick of geometry.xTicks) {
+              cx.fillStyle = colors.label3;
+              cx.fillText(tick.label, tick.x, plot.top + plot.height + 5);
             }
 
             // 面积：每条连续折线各自闭合，断档处不会连成一片。
@@ -139,32 +127,30 @@ export function HeartRateChart(props: HeartRateChartProps) {
               }
               cx.lineTo(last.x, plot.top + plot.height);
               cx.closePath();
-              cx.globalAlpha = compact ? 0.12 : 0.1;
+              cx.globalAlpha = 0.1;
               cx.fillStyle = colors.accent;
               cx.fill();
               cx.globalAlpha = 1;
             }
 
             // 最小–最大竖条：保留尖峰。
-            if (!compact) {
-              cx.globalAlpha = 0.35;
-              cx.strokeStyle = colors.accent;
-              cx.lineWidth = 1;
-              for (const point of geometry.points) {
-                if (point.maxY - point.minY < 1) {
-                  continue;
-                }
-                cx.beginPath();
-                cx.moveTo(point.x, point.minY);
-                cx.lineTo(point.x, point.maxY);
-                cx.stroke();
+            cx.globalAlpha = 0.35;
+            cx.strokeStyle = colors.accent;
+            cx.lineWidth = 1;
+            for (const point of geometry.points) {
+              if (point.maxY - point.minY < 1) {
+                continue;
               }
-              cx.globalAlpha = 1;
+              cx.beginPath();
+              cx.moveTo(point.x, point.minY);
+              cx.lineTo(point.x, point.maxY);
+              cx.stroke();
             }
+            cx.globalAlpha = 1;
 
             // 折线本体。
             cx.strokeStyle = colors.accent;
-            cx.lineWidth = compact ? 1.5 : 2;
+            cx.lineWidth = 2;
             cx.lineCap = "round";
             cx.lineJoin = "round";
             for (const run of geometry.runs) {
@@ -219,11 +205,6 @@ export function HeartRateChart(props: HeartRateChartProps) {
       </If>
     </View>
   );
-}
-
-/** 卡片里的一行小图：固定高度、无刻度、无区间带。 */
-export function HeartRateSparkline(props: Omit<HeartRateChartProps, "compact" | "height">) {
-  return <HeartRateChart {...props} compact height={34} emptyLabel="等待读数" />;
 }
 
 /** 区间图例：五档名称 + 百分比范围。 */
