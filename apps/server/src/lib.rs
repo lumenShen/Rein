@@ -106,7 +106,9 @@
 pub mod agenda_port;
 pub mod auth;
 pub mod backend;
+pub mod connector_store;
 pub mod devices;
+pub mod goal_store;
 pub mod health;
 pub mod logging;
 pub mod metrics;
@@ -114,14 +116,17 @@ pub mod routes_account_delete;
 pub mod routes_advice;
 mod routes_agenda;
 pub mod routes_agenda_write;
+pub mod routes_connectors;
 pub mod routes_conv;
 pub mod routes_conversations_list;
 pub mod routes_export;
+pub mod routes_goals;
 
 pub mod approval_desk;
 
 pub mod memory_store;
 pub mod plugin_store;
+pub mod profile_store;
 
 pub mod system_prompt;
 
@@ -130,6 +135,7 @@ pub mod reflect;
 pub mod routes_memories;
 pub mod routes_messages;
 pub mod routes_plugins;
+pub mod routes_profile;
 pub mod routes_providers;
 pub mod routes_reflect;
 pub mod routes_run;

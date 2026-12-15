@@ -72,6 +72,12 @@ pub struct AppState {
     /// 当前是单实例，这个约束成立；一旦要横向扩展，这里要换成共享状态（如 Redis
     /// 标记或消息总线广播），而不是继续在进程内加字段。
     pub(crate) cancelled_runs: Mutex<BTreeSet<RunId>>,
+    /// 运行中 Run 的“插话”队列（EffiBuddy 的 steer 语义）。
+    ///
+    /// 插话不在模型调用中途打断它，而是在下一个步边界进入对话。存在这里而不是
+    /// Run 流里，是因为它是控制面动作，且不需要可重放：进程死了就像 EffiBuddy 的
+    /// pending 队列一样丢弃，已经注入的内容会随 Run 的事件保留。
+    pub(crate) steered_runs: Mutex<BTreeMap<RunId, Vec<String>>>,
     /// 可执行工具注册表。启动时注册 `utility_tools()`（不依赖存储端口）；
     /// 需要 `FocusRecordPort` 的工具等端口接好后在这里追加。
     tools: rein_agent_core::ToolRegistry,
@@ -83,6 +89,15 @@ pub struct AppState {
     ///
     /// 用 `Mutex` 而不是 `RwLock`：检索与写入都很短，且写入要落盘，串行化更省心。
     memory: Mutex<crate::memory_store::MemoryStore>,
+    /// 用户画像（每次聊天都完整注入的个人资料文本）。
+    ///
+    /// 与记忆分开：记忆可以按相关度检索，画像必须完整——少一段就会让模型对这个人
+    /// 判断错误。
+    profile: Mutex<crate::profile_store::ProfileStore>,
+    /// 目标循环：每个会话最多一个目标，自动一轮接一轮直到模型 `goal` 提交结果。
+    goals: Mutex<crate::goal_store::GoalStore>,
+    /// AI 连接器：工具分组的账号级导入/开关。界面与执行门禁共用同一份状态。
+    connectors: Mutex<crate::connector_store::ConnectorStore>,
     /// 插件注册表、四态开关、能力授权与配置存储（按账号隔离并落盘）。
     plugins: Mutex<crate::plugin_store::PluginStore>,
     /// 记事文件路径（AI 用 `notes.save` 写到这里）。
@@ -158,17 +173,43 @@ impl AppState {
             metrics: Metrics::new(Instant::now()),
             write_limiter: WriteRateLimiter::new(write_limit),
             cancelled_runs: Mutex::new(BTreeSet::new()),
+            steered_runs: Mutex::new(BTreeMap::new()),
             tools: {
                 // 只注册"这台机器真的能执行"的工具：
                 // `utility_tools` 不依赖端口，`agenda.list_day` 由下面的端口支撑。
                 let mut tools = rein_agent_core::utility_tools();
                 let _ = tools.register(Box::new(rein_agent_core::ListAgendaDayTool));
                 let _ = tools.register(Box::new(rein_agent_core::AddAgendaItemTool));
+                // 目标循环工具：只在会话有活动目标时暴露给模型（见 routes_run 的工具清单过滤）。
+                let _ = tools.register(Box::new(rein_agent_core::GoalTool));
+                // 画像写入工具：放在可选连接器里，默认是否暴露由连接器开关决定。
+                let _ = tools.register(Box::new(rein_agent_core::ProfileRememberTool));
                 tools
             },
             standing: Mutex::new(rein_agent_core::StandingTable::new()),
             approvals: crate::approval_desk::ApprovalDesk::new(),
             memory: Mutex::new(crate::memory_store::MemoryStore::load_from_env()),
+            profile: Mutex::new(
+                if server_store == "memory" && std::env::var_os("REIN_CONFIG_DIR").is_none() {
+                    crate::profile_store::ProfileStore::in_memory()
+                } else {
+                    crate::profile_store::ProfileStore::load_from_env()
+                },
+            ),
+            goals: Mutex::new(
+                if server_store == "memory" && std::env::var_os("REIN_CONFIG_DIR").is_none() {
+                    crate::goal_store::GoalStore::in_memory()
+                } else {
+                    crate::goal_store::GoalStore::load_from_env()
+                },
+            ),
+            connectors: Mutex::new(
+                if server_store == "memory" && std::env::var_os("REIN_CONFIG_DIR").is_none() {
+                    crate::connector_store::ConnectorStore::in_memory()
+                } else {
+                    crate::connector_store::ConnectorStore::load_from_env()
+                },
+            ),
             plugins: Mutex::new(
                 if server_store == "memory" && std::env::var_os("REIN_CONFIG_DIR").is_none() {
                     crate::plugin_store::PluginStore::in_memory()
@@ -230,6 +271,41 @@ impl AppState {
             .remove(&run_id);
     }
 
+    /// 给运行中的 Run 追加一条用户插话。
+    ///
+    /// 返回当前排队数。取消后/已结束时仍然接受（会随 Run 收尾丢弃），避免
+    /// “停止按钮和发送按钮几乎同时按下”造成客户端报错。
+    pub(crate) fn request_steer(&self, run_id: RunId, text: &str) -> usize {
+        let text = text.trim();
+        if text.is_empty() {
+            return 0;
+        }
+        let mut steers = self
+            .steered_runs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let queue = steers.entry(run_id).or_default();
+        queue.push(text.to_owned());
+        queue.len()
+    }
+
+    /// 取走插话队列（步边界调用）。取走即清空，避免同一条被注入两次。
+    pub(crate) fn take_steers(&self, run_id: RunId) -> Vec<String> {
+        self.steered_runs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&run_id)
+            .unwrap_or_default()
+    }
+
+    /// Run 结束后清掉残留插话。
+    pub(crate) fn forget_steers(&self, run_id: RunId) {
+        self.steered_runs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&run_id);
+    }
+
     /// 把一轮生成的结果写成一条 assistant 消息（`message.created` + `message.committed`）。
     ///
     /// 返回两条事件的 `seq`，调用方负责读回权威事件并扇出——与 `run:*` 同一条纪律：
@@ -281,21 +357,6 @@ impl AppState {
         &self.approvals
     }
 
-    /// 按文本检索记忆，返回给模型注入的片段。
-    ///
-    /// 检索失败返回空：宁可这次没有记忆，也不要因为一条坏记忆让整轮对话失败。
-    pub(crate) fn memory_retrieve(
-        &self,
-        account: AccountId,
-        text: &str,
-        limit: usize,
-    ) -> Vec<rein_agent_core::MemorySnippet> {
-        self.memory
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retrieve(account, text, limit)
-    }
-
     /// 记一条（供 reflect / 工具 / 接口调用）。
     pub(crate) fn memory_remember(
         &self,
@@ -308,6 +369,278 @@ impl AppState {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remember(account, content, source, now)
+    }
+
+    /// 读取用户画像（服务端路由与系统提示共用）。
+    pub(crate) fn profile_view(&self, account: AccountId) -> crate::profile_store::ProfileView {
+        self.profile
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(account)
+    }
+
+    /// 保存用户画像。
+    pub(crate) fn profile_save(
+        &self,
+        account: AccountId,
+        text: &str,
+    ) -> Result<crate::profile_store::ProfileView, String> {
+        self.profile
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .save(account, text, Timestamp::system_now())
+    }
+
+    /// 追加一条长期事实到画像（`profile.remember` 工具用）。
+    ///
+    /// 同一句已经在画像里时直接返回，不重复追加。每次写入都要经过工具审批门禁，
+    /// 所以这里不另设权限判断。
+    pub(crate) fn profile_append(&self, account: AccountId, text: &str) -> Result<String, String> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err("画像内容不能为空".to_owned());
+        }
+        let mut store = self.profile.lock().unwrap_or_else(PoisonError::into_inner);
+        let current = store.get(account).profile;
+        let line = format!("- {text}");
+        if current.lines().any(|existing| existing.trim() == line) {
+            return Ok(line);
+        }
+        let next = if current.trim().is_empty() {
+            line.clone()
+        } else {
+            format!("{}\n{line}", current.trim_end())
+        };
+        store.save(account, &next, Timestamp::system_now())?;
+        Ok(line)
+    }
+
+    /// 某账号的全部长期记忆（不截断）。
+    ///
+    /// 用户要求“每次聊天都充分了解用户”，所以这里不按相关度只取几条；排序仍把
+    /// 高置信度、较早建立的事实放前面，避免模型只读开头时漏掉重要信息。
+    pub(crate) fn memory_all(&self, account: AccountId) -> Vec<rein_agent_core::MemorySnippet> {
+        let store = self.memory.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut views = store.list(account);
+        views.sort_by(|left, right| {
+            right
+                .confidence
+                .total_cmp(&left.confidence)
+                .then_with(|| left.created_at_ms.cmp(&right.created_at_ms))
+        });
+        views
+            .into_iter()
+            .map(|view| rein_agent_core::MemorySnippet {
+                memory_id: view.memory_id,
+                kind: match view.kind {
+                    "working" => rein_agent_core::MemoryKind::Working,
+                    "episodic" => rein_agent_core::MemoryKind::Episodic,
+                    "profile" => rein_agent_core::MemoryKind::Profile,
+                    _ => rein_agent_core::MemoryKind::Semantic,
+                },
+                scope: "account".to_owned(),
+                content: view.content,
+                confidence: view.confidence,
+                sensitivity: rein_agent_core::MemorySensitivity::Normal,
+                status: rein_agent_core::MemoryStatus::Active,
+            })
+            .collect()
+    }
+
+    /* ───────────────────── 目标循环 ───────────────────── */
+
+    /// 某会话当前的目标。
+    pub(crate) fn goal_for(
+        &self,
+        account: AccountId,
+        conversation: ConversationId,
+    ) -> Option<crate::goal_store::GoalRecord> {
+        self.goals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .for_conversation(account, conversation)
+    }
+
+    /// 某账号的全部目标。
+    pub(crate) fn goal_list(&self, account: AccountId) -> Vec<crate::goal_store::GoalRecord> {
+        self.goals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .list(account)
+    }
+
+    /// 目标记录落盘路径（界面显示用）。
+    pub(crate) fn goal_path(&self) -> String {
+        self.goals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .path()
+    }
+
+    /// 按 id 取目标（校验账号）。
+    pub(crate) fn goal_get(
+        &self,
+        account: AccountId,
+        goal_id: &str,
+    ) -> Option<crate::goal_store::GoalRecord> {
+        self.goals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(account, goal_id)
+    }
+
+    /// 新建目标。
+    pub(crate) fn goal_start(
+        &self,
+        account: AccountId,
+        conversation: ConversationId,
+        objective: &str,
+    ) -> crate::goal_store::GoalRecord {
+        self.goals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .start(account, conversation, objective, Timestamp::system_now())
+    }
+
+    /// 把一轮 Run 绑到目标上。
+    pub(crate) fn goal_attach_run(&self, account: AccountId, goal_id: &str, run_id: RunId) {
+        self.goals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .attach_run(account, goal_id, run_id, Timestamp::system_now());
+    }
+
+    /// 模型调用 `goal` 工具后的记录。
+    pub(crate) fn goal_report_by_run(
+        &self,
+        account: AccountId,
+        run_id: RunId,
+        action: &str,
+        text: &str,
+    ) -> Option<crate::goal_store::GoalRecord> {
+        self.goals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .report_by_run(account, run_id, action, text, Timestamp::system_now())
+    }
+
+    /// 成功 Run 结束后判断是否续跑目标。
+    pub(crate) fn goal_after_successful_run(
+        &self,
+        account: AccountId,
+        conversation: ConversationId,
+        run_id: RunId,
+    ) -> Option<crate::goal_store::GoalContinuation> {
+        self.goals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .after_successful_run(account, conversation, run_id, Timestamp::system_now())
+    }
+
+    /// 失败/取消/中断的 Run 让目标暂停。
+    pub(crate) fn goal_pause_by_run(
+        &self,
+        account: AccountId,
+        run_id: RunId,
+        reason: &str,
+    ) -> Option<crate::goal_store::GoalRecord> {
+        self.goals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pause_by_run(account, run_id, reason, Timestamp::system_now())
+    }
+
+    /// 用户停止目标。
+    pub(crate) fn goal_stop(
+        &self,
+        account: AccountId,
+        goal_id: &str,
+    ) -> Option<crate::goal_store::GoalRecord> {
+        self.goals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .stop(account, goal_id, Timestamp::system_now())
+    }
+
+    /// 用户继续目标。
+    pub(crate) fn goal_resume(
+        &self,
+        account: AccountId,
+        goal_id: &str,
+    ) -> Result<crate::goal_store::GoalRecord, String> {
+        self.goals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .resume(account, goal_id, Timestamp::system_now())
+    }
+
+    /// 停止该账号所有运行中的目标，并取消它们当前的 Run。
+    pub(crate) fn stop_goal_loops(&self, account: AccountId) {
+        let stopped = self
+            .goals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .stop_running(account, Timestamp::system_now());
+        for goal in stopped {
+            if let Some(run_id) = goal.active_run {
+                self.request_cancel(run_id);
+            }
+        }
+    }
+
+    /* ───────────────────── AI 连接器 ───────────────────── */
+
+    /// 某账号的连接器状态（按库顺序）。
+    pub(crate) fn connector_states(
+        &self,
+        account: AccountId,
+    ) -> Vec<(
+        &'static crate::connector_store::ConnectorDef,
+        crate::connector_store::ConnectorState,
+    )> {
+        self.connectors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .states(account)
+    }
+
+    /// 连接器落盘路径。
+    pub(crate) fn connector_path(&self) -> String {
+        self.connectors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .path()
+    }
+
+    /// 该账号当前启用的工具名集合。
+    pub(crate) fn enabled_tool_names(&self, account: AccountId) -> BTreeSet<String> {
+        self.connectors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .enabled_tools(account)
+    }
+
+    /// 该账号当前是否启用某工具。
+    pub(crate) fn tool_enabled(&self, account: AccountId, tool: &str) -> bool {
+        self.connectors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .tool_enabled(account, tool)
+    }
+
+    /// 导入 / 卸载 / 开关连接器。
+    pub(crate) fn connector_patch(
+        &self,
+        account: AccountId,
+        connector_id: &str,
+        installed: Option<bool>,
+        enabled: Option<bool>,
+    ) -> Result<crate::connector_store::ConnectorState, crate::connector_store::ConnectorError>
+    {
+        self.connectors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .patch(account, connector_id, installed, enabled)
     }
 
     /// 列出某账号的记忆。

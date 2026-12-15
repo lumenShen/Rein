@@ -52,6 +52,7 @@
 //! [`RunPublisher`]（它按值持有端口），并用同样的 `catch_unwind` 保证 panic 时把真实
 //! 后端放回（见 [`with_publisher`]）。
 
+use std::collections::BTreeSet;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -61,11 +62,11 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use rein_agent_core::echo::EchoModel;
-use rein_agent_core::{ModelRequest, RunRecord, RunWorker, WorkerSignal};
+use rein_agent_core::{AgentLoop, LoopProgress, ModelRequest, RunRecord, RunWorker, WorkerSignal};
 use rein_domain::ids::{AccountId, ConversationId, DeviceId, MessageId, RunId, StreamId};
 use rein_domain::time::Timestamp;
 use rein_model_openai::{OpenAiConfig, OpenAiModel};
-use rein_protocol::event::{RUN_COMPLETED, RUN_INTERRUPTED, RUN_STARTED};
+use rein_protocol::event::{MESSAGE_CREATED, RUN_COMPLETED, RUN_INTERRUPTED, RUN_STARTED};
 use rein_protocol::{ErrorCode, EventEnvelope};
 use rein_server_core::{RunPublisher, ServerError as CoreServerError};
 use serde_json::{Value, json};
@@ -87,14 +88,6 @@ const ECHO_CHUNK_CHARS: usize = 8;
 /// 一次 Run 会在毫秒级跑完，在线订阅者与 `GET` 轮询都来不及看到任何中间状态。
 /// 20ms 的窗口让实时 delta 真正可能出现在连接上（也是测试断言实时性的依据）。
 const STEP_INTERVAL: Duration = Duration::from_millis(20);
-
-/// 后台任务允许的最大模型调用步数。
-///
-/// `EchoModel` 一次调用就会给出终态；但 `ModelClient` 是开放端口，将来接供应商时
-/// 可能返回 [`rein_agent_core::FinishReason::Length`] 并要求继续 `step`。没有上限的话，
-/// 一个“永远返回 Length”的客户端会让后台任务永远占着这个 Run（且不断消耗事件序号）。
-/// 超限按中断处理，绝不静默停在 running。
-const MAX_WORKER_STEPS: u32 = 64;
 
 /// `GET /v1/runs/{run_id}` 允许的最大单页事件数。
 ///
@@ -196,54 +189,22 @@ pub(crate) async fn create_run(
 
     let run_id = RunId::new();
 
-    // **先把用户说过的话写进会话流，再发 `run.started`。**
-    //
-    // 之前这里不写：Run 只带一个 `prompt`，用户消息纯存在于客户端内存里。后果是
-    // 会话流只有 AI 的回复、没有用户的提问——换设备看不到自己说过什么，全文搜索
-    // 也搜不到用户的话。对"以消息为载体的动作通道"来说这是致命的。
-    //
-    // 失败与 `run.started` 失败同等处理：一个缺了用户回合的 Run 不该开始。
-    if let Err(error) = commit_user_message(&state, account_id, conversation_id, &prompt) {
-        tracing::error!(
-            account_id = %account_id,
-            conversation_id = %conversation_id,
-            error = %error,
-            "写入用户消息失败，拒绝领取该 Run"
-        );
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({
-                "error": ErrorCode::InternalRetryable.as_str(),
-                "message": "消息无法写入会话，请重新发送",
-                "run_id": run_id.to_string(),
-            })),
-        )
-            .into_response();
-    }
-
-    // 不变式：这一步必须在 202 之前完成。失败时不能 spawn，也不能返回 202——
-    // 一个没有 `run.started` 的 Run 对客户端而言根本不存在。
-    let started_seq = match publish_and_fanout(
-        &state,
-        account_id,
-        run_id,
-        conversation_id,
-        RunStep::Started,
-    ) {
+    let started_seq = match prepare_run(&state, account_id, conversation_id, run_id, &prompt, true)
+    {
         Ok(seq) => seq,
         Err(error) => {
             tracing::error!(
                 account_id = %account_id,
                 conversation_id = %conversation_id,
                 run_id = %run_id,
-                error = %error,
-                "写入 run.started 失败，拒绝领取该 Run"
+                error = error.message,
+                "写入用户消息或 run.started 失败，拒绝领取该 Run"
             );
             return (
-                StatusCode::INTERNAL_SERVER_ERROR,
+                error.status,
                 Json(json!({
-                    "error": ErrorCode::InternalRetryable.as_str(),
-                    "message": "Run 无法开始（事件写入失败），请重新发起",
+                    "error": error.code,
+                    "message": error.message,
                     "run_id": run_id.to_string(),
                 })),
             )
@@ -258,17 +219,14 @@ pub(crate) async fn create_run(
         started_seq,
         "Run 已领取（dev 回显），生成转入后台任务"
     );
-
-    // 后台任务的错误只记日志：`JoinHandle` 没人 await，panic 会带走整个进程。
-    // 这里 clone 一个 `Arc` 而不是借用 `state`：任务必须活过本次请求。
-    tokio::spawn(drive_run(
-        Arc::clone(&state),
+    spawn_run(
+        &state,
         account_id,
         conversation_id,
         run_id,
         prompt,
         device_id,
-    ));
+    );
 
     (
         StatusCode::ACCEPTED,
@@ -279,6 +237,84 @@ pub(crate) async fn create_run(
         })),
     )
         .into_response()
+}
+
+/// Run 启动失败（写用户消息或 `run.started` 失败）。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RunStartError {
+    pub(crate) status: StatusCode,
+    pub(crate) code: &'static str,
+    pub(crate) message: &'static str,
+}
+
+/// 启动前的同步部分：可选写入用户消息 + 写 `run.started`。
+///
+/// 目标循环的续跑轮次不写用户消息（那不是用户刚说的话），走同一个函数并传
+/// `record_user_message = false`。
+pub(crate) fn prepare_run(
+    state: &AppState,
+    account: AccountId,
+    conversation: ConversationId,
+    run_id: RunId,
+    prompt: &str,
+    record_user_message: bool,
+) -> Result<u64, RunStartError> {
+    if record_user_message {
+        if let Err(error) = commit_user_message(state, account, conversation, prompt) {
+            tracing::error!(
+                account_id = %account,
+                conversation_id = %conversation,
+                error = %error,
+                "写入用户消息失败，拒绝领取该 Run"
+            );
+            return Err(RunStartError {
+                status: StatusCode::INTERNAL_SERVER_ERROR,
+                code: ErrorCode::InternalRetryable.as_str(),
+                message: "消息无法写入会话，请重新发送",
+            });
+        }
+    }
+    // 不变式：这一步必须发生在 spawn / 返回 202 之前。失败时不能 spawn——
+    // 一个没有 `run.started` 的 Run 对客户端而言根本不存在。
+    match publish_and_fanout(state, account, run_id, conversation, RunStep::Started) {
+        Ok(seq) => Ok(seq),
+        Err(error) => {
+            tracing::error!(
+                account_id = %account,
+                conversation_id = %conversation,
+                run_id = %run_id,
+                error = %error,
+                "写入 run.started 失败，拒绝领取该 Run"
+            );
+            Err(RunStartError {
+                status: StatusCode::INTERNAL_SERVER_ERROR,
+                code: ErrorCode::InternalRetryable.as_str(),
+                message: "Run 无法开始（事件写入失败），请重新发起",
+            })
+        }
+    }
+}
+
+/// 启动后台生成任务。
+///
+/// 必须晚于 [`prepare_run`]：后台任务假设 `run.started` 已经落库。
+pub(crate) fn spawn_run(
+    state: &Arc<AppState>,
+    account: AccountId,
+    conversation: ConversationId,
+    run_id: RunId,
+    prompt: String,
+    device_id: Option<DeviceId>,
+) {
+    // 后台任务的错误只记日志：`JoinHandle` 没人 await，panic 会带走整个进程。
+    tokio::spawn(drive_run(
+        Arc::clone(state),
+        account,
+        conversation,
+        run_id,
+        prompt,
+        device_id,
+    ));
 }
 
 /// `POST /v1/runs/{run_id}/cancel`：请求取消一条仍在生成的 Run。
@@ -336,6 +372,108 @@ pub(crate) async fn cancel_run(
         Json(json!({
             "run_id": run_id.to_string(),
             "status": "cancelling",
+        })),
+    )
+        .into_response()
+}
+
+/// `POST /v1/runs/{run_id}/steer`：运行中插话。
+///
+/// 插话不会打断正在进行的模型调用或工具执行；它在下一个步边界进入对话
+/// （与 EffiBuddy 的 steer 语义一致）。如果 Run 已经结束，返回 409
+/// `run_not_running`，客户端据此改为发一条普通新消息，而不是把这句话丢掉。
+pub(crate) async fn steer_run(
+    State(state): State<Arc<AppState>>,
+    AccountAuth { account_id }: AccountAuth,
+    Path(raw_run_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let Ok(run_id) = RunId::parse(&raw_run_id) else {
+        return bad_request("路径里的 run_id 不是合法的 Run ID（形如 run_<uuid>）");
+    };
+    let text = body
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim();
+    if text.is_empty() {
+        return bad_request("插话内容不能为空");
+    }
+
+    let stream = StreamId::run(run_id);
+    let last_seq = state
+        .with_ports(|ports| ports.last_seq(account_id, &stream))
+        .unwrap_or(0);
+    let status = derive_run_status(&state, account_id, &stream, last_seq);
+    if status != "running" {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": "run_not_running",
+                "run_id": run_id.to_string(),
+                "status": status,
+                "message": "这次回答已经结束，请作为新消息发送",
+            })),
+        )
+            .into_response();
+    }
+    // 插话也是用户说过的话：立刻写进会话流，不能在回答结束后丢失。
+    // 会话 id 从本次 Run 的 run.started 载荷里取，不另存一份可能漂移的映射。
+    let conversation = state
+        .with_ports(|ports| ports.replay_page(account_id, &stream, 0, 1))
+        .ok()
+        .and_then(|outcome| match outcome {
+            ReplayResult::Events(page) => page.events.into_iter().next(),
+            ReplayResult::SnapshotRequired { .. } => None,
+        })
+        .and_then(|event| {
+            event
+                .payload
+                .get("conversation_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .and_then(|raw| ConversationId::parse(&raw).ok());
+    let Some(conversation) = conversation else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({
+                "error": ErrorCode::InternalRetryable.as_str(),
+                "message": "找不到这次 Run 对应的会话，插话未保存",
+            })),
+        )
+            .into_response();
+    };
+    if let Err(error) = commit_user_message(&state, account_id, conversation, text) {
+        tracing::error!(
+            account = %account_id,
+            run_id = %run_id,
+            error = %error,
+            "写入插话消息失败，拒绝排队"
+        );
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({
+                "error": ErrorCode::InternalRetryable.as_str(),
+                "message": "插话无法写入会话，请重试",
+            })),
+        )
+            .into_response();
+    }
+    let queued = state.request_steer(run_id, text);
+    tracing::info!(
+        audit = true,
+        account = %account_id,
+        run_id = %run_id,
+        queued,
+        "收到运行中插话（审计）；将在下一个步边界注入"
+    );
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({
+            "run_id": run_id.to_string(),
+            "queued": queued,
+            "status": "steered",
         })),
     )
         .into_response()
@@ -512,9 +650,8 @@ async fn drive_run(
 ) {
     let started_at = Timestamp::system_now();
     let record = RunRecord::new(run_id, conversation, started_at);
-    // 工具轮要反复改写提示词，所以留一份可变的副本；原始 prompt 仍交给 Worker
-    // （它是"用户说了什么"的权威记录）。
-    let mut prompt_for_model = prompt.clone();
+    // 循环会自己维护消息历史；原始 prompt 仍交给 Worker（它是"用户说了什么"的权威记录）。
+    let prompt_for_model = prompt.clone();
     let request = ModelRequest {
         run_id,
         prompt,
@@ -561,17 +698,6 @@ async fn drive_run(
             interrupt(&state, account, conversation, run_id, "用户取消");
             return;
         }
-        if steps >= MAX_WORKER_STEPS {
-            tracing::warn!(run_id = %run_id, steps, "模型调用超过步数上限，强制中断");
-            interrupt(
-                &state,
-                account,
-                conversation,
-                run_id,
-                "模型调用超过步数上限",
-            );
-            return;
-        }
         steps += 1;
 
         // 每次模型调用前让出一次时间片（见 `STEP_INTERVAL` 的说明）：
@@ -588,13 +714,13 @@ async fn drive_run(
                 conversation,
                 run_id,
                 device_id,
-                &mut prompt_for_model,
+                &prompt_for_model,
                 model.as_mut(),
             )
             .await
             {
-                Ok((response, steps)) => {
-                    tool_steps = steps;
+                Ok((response, rounds)) => {
+                    tool_steps = rounds;
                     precomputed = Some(response);
                 }
                 Err(reason) => {
@@ -691,6 +817,36 @@ async fn drive_run(
     // 正常走完时清掉可能残留的取消标记：取消请求与最后一条 delta 竞争时，
     // 标记可能是在后台任务已经决定收尾之后才插入的，没人会再消费它。
     state.forget_cancel(run_id);
+    state.forget_steers(run_id);
+
+    // 目标循环：这一轮正常结束、目标仍未提交结果时，自动进入下一轮。
+    // 没有轮次上限：停止由模型 `goal` 工具、用户停止或本轮失败决定。
+    if worker.run().status.as_str() == "completed" {
+        if let Some(next) = state.goal_after_successful_run(account, conversation, run_id) {
+            let next_run = RunId::new();
+            // 先绑定再启动：prepare 失败时可以用 pause_by_run 把目标暂停。
+            state.goal_attach_run(account, &next.goal.goal_id, next_run);
+            if let Err(error) =
+                prepare_run(&state, account, conversation, next_run, &next.prompt, false)
+            {
+                state.goal_pause_by_run(account, next_run, "目标循环下一轮无法启动");
+                tracing::error!(
+                    run_id = %next_run,
+                    error = error.message,
+                    "目标循环下一轮无法启动"
+                );
+            } else {
+                spawn_run(
+                    &state,
+                    account,
+                    conversation,
+                    next_run,
+                    next.prompt,
+                    device_id,
+                );
+            }
+        }
+    }
 
     tracing::info!(
         run_id = %run_id,
@@ -709,6 +865,9 @@ fn interrupt(
     run_id: RunId,
     reason: &str,
 ) {
+    state.forget_steers(run_id);
+    // 目标循环在失败/取消/中断时暂停，不拿坏掉的环境烧下一轮。
+    let _ = state.goal_pause_by_run(account, run_id, reason);
     if let Err(error) = publish_and_fanout(
         state,
         account,
@@ -766,18 +925,6 @@ fn publish_and_fanout(
     Ok(seq)
 }
 
-/// 执行"模型要求调工具"的循环，返回最终的文本回复。
-///
-/// # 为什么工具执行放在服务端而不是 Worker 里
-///
-/// 工具要账号、设备、审批、注册表——这些都属于"运行时环境"，而 `RunWorker` 是纯状态机
-/// （`agent-core` 连 tokio 都不依赖）。把环境塞进状态机会毁掉那份纯净性。
-///
-/// # 结果怎么回灌
-///
-/// 目前把工具结果拼进下一条 prompt（而不是 OpenAI 协议的 `role:"tool"` 消息）。
-/// 原因：`ModelRequest` 只有单条 prompt，没有多轮消息历史。单轮工具调用这样够用；
-/// 要做到"多轮、带工具历史"，需要给 `ModelRequest` 加 `history`——属于接口变更。
 /// 记事端口：把 AI 记下的内容追加到 `notes.jsonl`。
 ///
 /// 选择"每行一个 JSON"而不是 Markdown：追加不会破坏已有内容，也不需要在写之前读全文。
@@ -821,12 +968,36 @@ impl rein_agent_core::NotesPort for FileNotes {
     }
 }
 
-/// 执行"模型要求调工具"的循环，返回最终的文本回复与执行过的步骤。
+/// 画像端口：把 `profile.remember` 的追加写到该账号的画像存储。
+struct ProfileWrites {
+    state: Arc<AppState>,
+}
+
+impl rein_agent_core::ProfilePort for ProfileWrites {
+    fn append(
+        &self,
+        account_id: AccountId,
+        text: &str,
+    ) -> Result<String, rein_agent_core::AgentError> {
+        self.state
+            .profile_append(account_id, text)
+            .map_err(|reason| rein_agent_core::AgentError::ModelFailed { reason })
+    }
+}
+
+/// 执行 EffiBuddy 风格的模型循环，返回最终的文本回复与执行过的步骤。
 ///
 /// # 为什么是 async
 ///
 /// 因为审批要等：用户可能十几秒后才点"同意"。模型调用仍然是阻塞的（放进 `run_blocking`），
 /// 但等待审批必须是异步的——在那里做阻塞 sleep 会卡住整个 worker 线程。
+///
+/// # 循环规则（来自 EffiBuddy `run_loop`）
+///
+/// - 模型不再请求工具才结束；**没有步数上限，也没有工具轮数上限**；
+/// - 工具结果以 `role=tool` 消息回灌，不是拼进 user prompt；
+/// - 长度截断会自动续写；用户插话只在步边界注入，先于最终收尾；
+/// - 每一步仍逐个走审批台；取消在模型调用前、调用后与每个工具之前检查。
 ///
 /// # 审批的三条出路
 ///
@@ -835,44 +1006,119 @@ impl rein_agent_core::NotesPort for FileNotes {
 /// | 同意这一次 | 签发一次性令牌并立即执行 |
 /// | 以后都不用问 | 写入账号级放行表，然后同上 |
 /// | 拒绝 / 超时 | 这一步按失败收尾，把原因回灌给模型，让它如实告诉用户 |
+fn conversation_history(
+    state: &AppState,
+    account: AccountId,
+    conversation: ConversationId,
+) -> Vec<rein_agent_core::LoopMessage> {
+    let stream = StreamId::conversation(conversation);
+    let mut after_seq = 0_u64;
+    let mut messages = Vec::new();
+
+    loop {
+        let outcome = state.with_ports(|ports| ports.replay_page(account, &stream, after_seq, 200));
+        let Ok(ReplayResult::Events(page)) = outcome else {
+            // 会话历史读不到时，仍可用画像 + 长期记忆加上当前这句开始对话。
+            // 不把“读不到历史”伪装成“历史为空”而不留痕。
+            tracing::warn!(
+                conversation = %conversation,
+                after_seq,
+                "读取会话历史失败，模型只看到当前消息与用户画像"
+            );
+            break;
+        };
+        if page.events.is_empty() {
+            break;
+        }
+        for event in &page.events {
+            if event.kind.as_str() != MESSAGE_CREATED {
+                continue;
+            }
+            let Some(text) = event.payload.get("text").and_then(Value::as_str) else {
+                continue;
+            };
+            let text = text.trim();
+            if text.is_empty() {
+                continue;
+            }
+            match event
+                .payload
+                .get("role")
+                .and_then(Value::as_str)
+                .unwrap_or("user")
+            {
+                "assistant" => {
+                    messages.push(rein_agent_core::LoopMessage::assistant(text, Vec::new()))
+                }
+                "user" => messages.push(rein_agent_core::LoopMessage::user(text)),
+                // system 消息不进模型对话：它是给界面/协议看的，混进来会变成
+                // “伪装成用户说过的系统指令”。画像与记忆已经由系统提示负责。
+                _ => {}
+            }
+        }
+        if !page.has_more || page.cursor <= after_seq {
+            break;
+        }
+        after_seq = page.cursor;
+    }
+    messages
+}
+
 async fn run_tool_rounds(
     state: &Arc<AppState>,
     account: AccountId,
-    _conversation: ConversationId,
+    conversation: ConversationId,
     run_id: RunId,
     device: Option<DeviceId>,
-    prompt: &mut String,
+    prompt: &str,
     // `+ Send`：这个引用会跨 `.await`（等审批）活在 spawn 出来的任务里。
     model: &mut (dyn rein_agent_core::ModelClient + Send),
 ) -> Result<(rein_agent_core::ModelResponse, Vec<StepRecord>), String> {
     let tools = state.tools();
-    let prompts = tools.prompts();
+    let active_goal = state
+        .goal_for(account, conversation)
+        .filter(|goal| goal.status.loop_open());
+    // 连接器开关是真正的执行门禁：只把该账号已导入且启用的工具交给模型。
+    // `goal` 还要额外要求“当前会话有活动目标”，普通会话看不到它。
+    let enabled_tools = state.enabled_tool_names(account);
+    let prompts: Vec<rein_agent_core::ToolPrompt> = tools
+        .prompts()
+        .into_iter()
+        .filter(|prompt| {
+            enabled_tools.contains(&prompt.name) && (prompt.name != "goal" || active_goal.is_some())
+        })
+        .collect();
+    let allowed_tools: BTreeSet<String> =
+        prompts.iter().map(|prompt| prompt.name.clone()).collect();
     let mut steps: Vec<StepRecord> = Vec::new();
 
-    // 记忆注入：用**用户这一轮的原话**检索，而不是后面被工具结果改写的 prompt——
-    // 否则检索词会被工具输出淹没，"我刚才说过什么"就找不回来了。
-    let memory_context = state.memory_retrieve(account, prompt, MEMORY_INJECT_LIMIT);
-
-    // 系统提示：身份与准则、当前时间、可用工具、技能文档。
-    // 每轮重新组装（不缓存）：技能文件可能刚被用户改过，而组装一次的代价只是读几个小文件。
-    let system = crate::system_prompt::build(
+    // 每次模型调用都看到**完整**画像与**全部**长期记忆，不做 top-k 检索。
+    // 这比"检索最相关的 5 条"慢一点，但不会在用户换话题时突然忘记他是谁。
+    let profile = state.profile_view(account).profile;
+    let memories = state.memory_all(account);
+    let mut system = crate::system_prompt::build(
         Timestamp::system_now(),
-        state.tools(),
+        tools,
+        &prompts,
         &crate::system_prompt::skills_dir_from_env(),
+        &profile,
+        &memories,
     );
-    if prompts.is_empty() {
-        // 没有注册任何工具时不必走工具轮：直接要文本，省一次往返。
-        let response = run_blocking(|| {
-            model.complete(&rein_agent_core::ModelRequest {
-                run_id,
-                prompt: prompt.clone(),
-                context: memory_context.clone(),
-                system: Some(system.clone()),
-            })
-        })
-        .map_err(|error| error.to_string())?;
-        return Ok((response, steps));
+    if let Some(goal) = &active_goal {
+        system.push_str("\n\n");
+        system.push_str(&goal.system_section());
     }
+
+    // 完整会话历史 + 当前这一句。EffiBuddy 的 harness 以 transcript 为状态；
+    // 不把历史交给模型，它每次都会把用户当成刚认识的人，即使画像注入得再全。
+    let mut history = conversation_history(state, account, conversation);
+    if history
+        .last()
+        .is_none_or(|message| message.content.trim() != prompt.trim())
+    {
+        history.push(rein_agent_core::LoopMessage::user(prompt));
+    }
+    let mut agent = AgentLoop::with_messages(Some(system), history, prompts);
 
     // 工具上下文里的设备：请求头带了就用它，没带才退回占位。
     // 审批令牌绑定设备，所以这个值必须尽量真实——见 `x-rein-device` 的说明。
@@ -884,85 +1130,144 @@ async fn run_tool_rounds(
         DeviceId::new()
     });
 
-    for round in 0..MAX_TOOL_ROUNDS {
-        let request = rein_agent_core::ModelRequest {
-            run_id,
-            prompt: prompt.clone(),
-            context: memory_context.clone(),
-            system: Some(system.clone()),
-        };
-        let step = run_blocking(|| model.next_step(&request, &prompts))
-            .map_err(|error| error.to_string())?;
-
-        let call = match step {
-            rein_agent_core::ModelStep::Text(response) => return Ok((response, steps)),
-            rein_agent_core::ModelStep::ToolCall(call) => call,
-        };
-
-        let title = tools
-            .summary_of(&call.name)
-            .unwrap_or_else(|| call.name.clone());
-        let _ = state.publish_step_started(account, run_id, &title, &call.name);
-
-        let outcome = execute_tool(state, account, run_id, &call, device_id).await;
-
-        match outcome {
-            Ok(done) => {
-                steps.push(StepRecord {
-                    title: title.clone(),
-                    tool: call.name.clone(),
-                    ok: true,
-                });
-                let summary = summarize_tool_value(&done.value);
-                let _ = state.publish_step_completed(account, run_id, &call.name, true, &summary);
-                tracing::info!(
-                    run_id = %run_id,
-                    tool = %call.name,
-                    auto = done.auto_approved,
-                    "工具执行成功"
-                );
-                prompt.push_str(&format!(
-                    "\n\n[工具 {} 的执行结果]\n{}\n\n以上结果已由系统取得，请直接用它回答用户，不要再调用工具。",
-                    call.name, summary
-                ));
-            }
-            Err(error) => {
-                steps.push(StepRecord {
-                    title: title.clone(),
-                    tool: call.name.clone(),
-                    ok: false,
-                });
-                let reason = error.to_string();
-                let _ = state.publish_step_completed(account, run_id, &call.name, false, &reason);
-                tracing::warn!(
-                    run_id = %run_id,
-                    tool = %call.name,
-                    error = %reason,
-                    "工具执行失败"
-                );
-                prompt.push_str(&format!(
-                    "\n\n[工具 {} 执行失败]\n{}\n\n请如实告诉用户这一步没有成功，不要编造结果。",
-                    call.name, reason
-                ));
-            }
+    loop {
+        if state.take_cancel(run_id) {
+            return Err("用户取消".to_owned());
         }
+        // 步边界：上一轮模型与工具结果已经落账，把等待中的插话注入对话。
+        for steer in state.take_steers(run_id) {
+            agent.steer(steer);
+        }
+        agent.drain_steers_at_boundary();
+        let request = agent.next_request().map_err(|error| error.to_string())?;
+        let response = run_blocking(|| model.chat(&request)).map_err(|error| error.to_string())?;
+        if state.take_cancel(run_id) {
+            return Err("用户取消".to_owned());
+        }
+        // 模型调用期间到达的插话也要在决定“最终回答”前进入队列，这样 observe
+        // 会把回合延长而不是丢掉。EffiBuddy 的 run_loop 在同样的边界检查。
+        for steer in state.take_steers(run_id) {
+            agent.steer(steer);
+        }
+        let progress = agent.observe(response).map_err(|error| error.to_string())?;
 
-        if round + 1 == MAX_TOOL_ROUNDS {
-            prompt.push_str("\n\n（工具调用次数已达上限，请直接用自然语言回答）");
+        match progress {
+            LoopProgress::Continue => {}
+            LoopProgress::Done { text } => return Ok((worker_response(text), steps)),
+            LoopProgress::CallTools(calls) => {
+                for call in calls {
+                    if state.take_cancel(run_id) {
+                        agent.cancel_pending_tools("用户取消");
+                        return Err("用户取消".to_owned());
+                    }
+                    if !allowed_tools.contains(&call.name) {
+                        // 模型可能记住了上一轮的工具名而这一轮它已被隐藏（目标结束、
+                        // 连接器关闭等）。必须明确回绝，不能绕过门禁直接执行。
+                        let reason = format!("工具 {} 当前未启用", call.name);
+                        steps.push(StepRecord {
+                            title: call.name.clone(),
+                            tool: call.name.clone(),
+                            ok: false,
+                        });
+                        let _ = state.publish_step_started(
+                            account,
+                            run_id,
+                            &call.name.clone(),
+                            &call.name,
+                        );
+                        let _ = state
+                            .publish_step_completed(account, run_id, &call.name, false, &reason);
+                        agent
+                            .tool_result(&call.id, format!("执行失败：{reason}"))
+                            .map_err(|error| error.to_string())?;
+                        continue;
+                    }
+                    let title = tools
+                        .summary_of(&call.name)
+                        .unwrap_or_else(|| call.name.clone());
+                    let _ = state.publish_step_started(account, run_id, &title, &call.name);
+                    let tool_call =
+                        rein_agent_core::ToolCall::new(call.name.clone(), call.arguments.clone());
+                    let outcome = execute_tool(state, account, run_id, &tool_call, device_id).await;
+
+                    match outcome {
+                        Ok(done) => {
+                            steps.push(StepRecord {
+                                title: title.clone(),
+                                tool: call.name.clone(),
+                                ok: true,
+                            });
+                            let summary = summarize_tool_value(&done.value);
+                            let _ = state.publish_step_completed(
+                                account, run_id, &call.name, true, &summary,
+                            );
+                            tracing::info!(
+                                run_id = %run_id,
+                                tool = %call.name,
+                                auto = done.auto_approved,
+                                "工具执行成功"
+                            );
+                            if call.name == "goal" {
+                                // 模型只提交意图；真正的状态由宿主写入（与 EffiBuddy 一致）。
+                                let action = done
+                                    .value
+                                    .pointer("/goal/action")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default();
+                                let text = done
+                                    .value
+                                    .pointer("/goal/text")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default();
+                                let _ = state.goal_report_by_run(account, run_id, action, text);
+                            }
+                            let content = serde_json::to_string(&done.value)
+                                .unwrap_or_else(|_| summary.clone());
+                            agent
+                                .tool_result(&call.id, content)
+                                .map_err(|error| error.to_string())?;
+                        }
+                        Err(error) => {
+                            steps.push(StepRecord {
+                                title: title.clone(),
+                                tool: call.name.clone(),
+                                ok: false,
+                            });
+                            let reason = error.to_string();
+                            let _ = state.publish_step_completed(
+                                account, run_id, &call.name, false, &reason,
+                            );
+                            tracing::warn!(
+                                run_id = %run_id,
+                                tool = %call.name,
+                                error = %reason,
+                                "工具执行失败"
+                            );
+                            agent
+                                .tool_result(&call.id, format!("执行失败：{reason}"))
+                                .map_err(|error| error.to_string())?;
+                        }
+                    }
+                }
+            }
         }
     }
+}
 
-    // 轮数用尽仍要工具：再要一次纯文本，避免整个 Run 失败。
-    let response = run_blocking(|| {
-        model.complete(&rein_agent_core::ModelRequest {
-            run_id,
-            prompt: prompt.clone(),
-            context: memory_context.clone(),
-            system: Some(system.clone()),
-        })
-    })
-    .map_err(|error| error.to_string())?;
-    Ok((response, steps))
+/// 把循环的最终文本包装成 Worker 能消费的 [`ModelResponse`]。
+///
+/// 切块只是为了保留界面的“逐段出现”；内容本身完整，Worker 会以 Stop 收尾。
+fn worker_response(text: String) -> rein_agent_core::ModelResponse {
+    const CHUNK_CHARS: usize = 24;
+    let chars: Vec<char> = text.chars().collect();
+    let chunks = chars
+        .chunks(CHUNK_CHARS)
+        .map(|chunk| chunk.iter().collect::<String>())
+        .collect();
+    rein_agent_core::ModelResponse {
+        chunks,
+        finish: rein_agent_core::FinishReason::Stop,
+    }
 }
 
 /// 执行一次工具调用，需要审批时走审批台。
@@ -1053,6 +1358,9 @@ async fn execute_tool(
     let notes = FileNotes {
         path: state.notes_path().to_path_buf(),
     };
+    let profile = ProfileWrites {
+        state: Arc::clone(state),
+    };
     let agenda = crate::agenda_port::ProjectionAgendaPort::new(Arc::clone(state));
     let context = rein_agent_core::ToolContext {
         account_id: account,
@@ -1062,6 +1370,7 @@ async fn execute_tool(
         notes: Some(&notes),
         agenda: Some(&agenda),
         agenda_write: Some(&agenda),
+        profile: Some(&profile),
     };
     let standing = state.standing_snapshot();
     tools
@@ -1138,19 +1447,6 @@ struct StepRecord {
     tool: String,
     ok: bool,
 }
-/// 一轮里最多允许模型连续调几次工具。
-///
-/// 上限存在的理由：模型可能在"调工具 → 拿到结果 → 再调同一个工具"里打转。
-/// 3 轮足够覆盖"先查时间、再查日程、再给出建议"这类真实链路，
-/// 又不至于让一次 Run 变成无限循环。
-const MAX_TOOL_ROUNDS: u32 = 3;
-
-/// 每轮注入多少条记忆。
-///
-/// 5 条是经验值：再多会挤占用户自己的问题；再少则"我偏好上午专注"这类长期事实容易漏。
-/// 排序由 `MemoryIndex` 的相关度决定，这里只截断。
-const MEMORY_INJECT_LIMIT: usize = 5;
-
 /// 把"已经拿到的模型回复"灌回 Worker 的适配器。
 ///
 /// 工具轮在 Worker 之外完成（它需要注册表、审批、设备），但**状态机仍在 Worker 里**：

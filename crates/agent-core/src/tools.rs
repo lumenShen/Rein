@@ -110,6 +110,8 @@ pub struct ToolContext<'a> {
     pub agenda: Option<&'a dyn AgendaPort>,
     /// 日程写入端口。`None` 时 `agenda.add_item` 会明确报"不可用"。
     pub agenda_write: Option<&'a dyn AgendaWritePort>,
+    /// 用户画像写入端口。`None` 时 `profile.remember` 会明确报"不可用"。
+    pub profile: Option<&'a dyn ProfilePort>,
 }
 
 /// 参数的类型。
@@ -187,6 +189,16 @@ const RANGE_PARAMS: &[ToolParam] = &[int_param("from_ms"), int_param("to_ms")];
 
 /// 记录参数。
 const RECORD_PARAMS: &[ToolParam] = &[int_param("started_at_ms"), int_param("ended_at_ms")];
+
+/// 目标循环报告工具的参数。
+const GOAL_PARAMS: &[ToolParam] = &[
+    text_param("action"),
+    text_param("summary"),
+    text_param("reason"),
+];
+
+/// 画像写入工具的参数。
+const PROFILE_REMEMBER_PARAMS: &[ToolParam] = &[text_param("text")];
 
 /// 一个可执行工具。
 pub trait Tool {
@@ -504,6 +516,15 @@ pub trait AgendaWritePort: Send + Sync {
         start_ms: i64,
         end_ms: i64,
     ) -> Result<String, AgentError>;
+}
+
+/// 用户画像写入端口。
+///
+/// 画像与记忆分开：画像是每次聊天都会完整注入的个人资料，`profile.remember`
+/// 把模型从用户那里得知的稳定事实追加进去，而不是塞进可被检索裁掉的记忆。
+pub trait ProfilePort: Send + Sync {
+    /// 追加一条用户事实到画像，返回写入后的条目（或已有的相同条目）。
+    fn append(&self, account_id: AccountId, text: &str) -> Result<String, AgentError>;
 }
 
 /// 新增一个日程。
@@ -841,6 +862,105 @@ impl Tool for TimeNowTool {
     }
 }
 
+/// 目标循环的收尾工具（EffiBuddy `goal` 工具）。
+///
+/// 它不写任何用户数据，也不具备外部能力；它只是把“目标完成 / 等人处理”这个
+/// 宿主级信号交回去。真正的状态变更由服务端在收到结果后执行——与 EffiBuddy
+/// 一样，模型不能自己决定循环生死。
+#[derive(Debug)]
+pub struct GoalTool;
+
+impl Tool for GoalTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "goal",
+            summary: "报告当前目标循环的结果：action=finish 只在目标完成并验证后调用；action=blocked 只在必须由用户操作才能继续时调用",
+            risk: ToolRisk::ReadOnly,
+            parameters: GOAL_PARAMS,
+        }
+    }
+
+    fn execute(&self, arguments: &Value, _ctx: &ToolContext<'_>) -> Result<Value, AgentError> {
+        let action = arguments
+            .get("action")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .map(str::to_ascii_lowercase);
+        let action = match action.as_deref() {
+            Some("finish" | "done" | "complete" | "completed") => "finish",
+            Some("blocked" | "error" | "need_help" | "human") => "blocked",
+            _ => {
+                return Err(AgentError::InvalidToolArguments {
+                    tool: "goal",
+                    reason: "action 必须是 finish 或 blocked",
+                });
+            }
+        };
+        let field = if action == "finish" {
+            "summary"
+        } else {
+            "reason"
+        };
+        let text = arguments
+            .get(field)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .ok_or(AgentError::InvalidToolArguments {
+                tool: "goal",
+                reason: if action == "finish" {
+                    "action=finish 需要非空的 summary"
+                } else {
+                    "action=blocked 需要非空的 reason"
+                },
+            })?;
+        Ok(json!({
+            "goal": {
+                "action": action,
+                "text": text,
+            }
+        }))
+    }
+}
+
+/// 让模型把用户明确说出的长期事实写进画像的工具（可选连接器）。
+#[derive(Debug)]
+pub struct ProfileRememberTool;
+
+impl Tool for ProfileRememberTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "profile.remember",
+            summary: "把用户明确说出的长期事实写入用户画像（需要用户确认）；只写姓名、职业、长期偏好、目标等稳定事实，不要写一次性的对话内容",
+            risk: ToolRisk::WritesOwnData,
+            parameters: PROFILE_REMEMBER_PARAMS,
+        }
+    }
+
+    fn execute(&self, arguments: &Value, ctx: &ToolContext<'_>) -> Result<Value, AgentError> {
+        let text = arguments
+            .get("text")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .ok_or(AgentError::InvalidToolArguments {
+                tool: "profile.remember",
+                reason: "缺少非空字符串字段 text",
+            })?;
+        if text.chars().count() > 500 {
+            return Err(AgentError::InvalidToolArguments {
+                tool: "profile.remember",
+                reason: "text 超过 500 个字符；画像只放稳定的长期事实",
+            });
+        }
+        let port = ctx.profile.ok_or(AgentError::ToolPortMissing {
+            tool: "profile.remember",
+        })?;
+        let remembered = port.append(ctx.account_id, text)?;
+        Ok(json!({ "remembered": remembered }))
+    }
+}
+
 /// 不依赖存储端口的工具集合。
 ///
 /// 与 [`focus_tools`] 并列：`focus_tools` 需要 `FocusRecordPort`，而这个集合
@@ -932,6 +1052,7 @@ mod tests {
             notes: None,
             agenda: None,
             agenda_write: None,
+            profile: None,
         }
     }
 
@@ -1128,6 +1249,7 @@ mod tests {
             notes: None,
             agenda: None,
             agenda_write: None,
+            profile: None,
         };
         assert!(matches!(
             registry.call(

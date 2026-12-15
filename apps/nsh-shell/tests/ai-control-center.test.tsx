@@ -108,6 +108,97 @@ function host(state: TestState): Record<string, (request: StubRequest) => StubRe
       body: { conversations: [], cursor: 0, has_more: false },
     }),
     [`GET ${BASE}/v1/providers`]: () => ({ body: providersBody() }),
+    [`GET ${BASE}/v1/profile`]: () => ({
+      body: {
+        profile: "称呼：李雷\n职业：后端工程师",
+        config_path: "C:/data/profile.json",
+        updated_at_ms: 1_797_000_000_000,
+      },
+    }),
+    [`PUT ${BASE}/v1/profile`]: (req) => {
+      const parsed = (req.body ? JSON.parse(String(req.body)) : {}) as { profile?: string };
+      return {
+        body: {
+          profile: parsed.profile ?? "",
+          config_path: "C:/data/profile.json",
+          updated_at_ms: 1_797_000_030_000,
+        },
+      };
+    },
+    [`GET ${BASE}/v1/ai/connectors`]: () => ({
+      body: {
+        connectors: [
+          {
+            id: "rein.time",
+            name: "时间",
+            description: "读取当前时间与日期。",
+            icon: "timer",
+            is_loop: false,
+            source: "library",
+            installed: true,
+            enabled: true,
+            default_installed: true,
+            tools: [
+              { name: "time.now", summary: "获取当前时间", risk: "read_only", needs_approval: false, registered: true },
+            ],
+          },
+          {
+            id: "rein.goal",
+            name: "目标循环",
+            description: "自动一轮接一轮推进目标，没有轮次上限。",
+            icon: "repeat",
+            is_loop: true,
+            source: "library",
+            installed: true,
+            enabled: true,
+            default_installed: true,
+            tools: [
+              { name: "goal", summary: "报告目标结果", risk: "read_only", needs_approval: false, registered: true },
+            ],
+          },
+          {
+            id: "rein.profile",
+            name: "用户画像",
+            description: "让 AI 把长期事实写进画像。",
+            icon: "user",
+            is_loop: false,
+            source: "library",
+            installed: false,
+            enabled: false,
+            default_installed: false,
+            tools: [
+              { name: "profile.remember", summary: "写入画像", risk: "writes_own_data", needs_approval: true, registered: true },
+            ],
+          },
+        ],
+        config_path: "C:/data/connectors.json",
+      },
+    }),
+    [`PATCH ${BASE}/v1/ai/connectors/*`]: (req) => {
+      const id = decodeURIComponent(req.url.split("/").pop() ?? "");
+      const parsed = (req.body ? JSON.parse(String(req.body)) : {}) as {
+        installed?: boolean;
+        enabled?: boolean;
+      };
+      return {
+        body: {
+          connector: {
+            id,
+            name: "用户画像",
+            description: "让 AI 把长期事实写进画像。",
+            icon: "user",
+            is_loop: false,
+            source: "library",
+            installed: parsed.installed ?? true,
+            enabled: parsed.enabled ?? true,
+            default_installed: false,
+            tools: [
+              { name: "profile.remember", summary: "写入画像", risk: "writes_own_data", needs_approval: true, registered: true },
+            ],
+          },
+        },
+      };
+    },
     [`POST ${BASE}/v1/providers/test`]: () => ({
       body: { ok: true, status: 200, model_count: 37, message: "连接成功，这把密钥可以看到 37 个模型" },
     }),
@@ -221,7 +312,7 @@ test("AI 控制中心支持手动触发每日 Reflect 并刷新记忆列表", as
   const state = createState();
   const app = await openControlCenter(state);
 
-  await app.press("记忆与总结");
+  await app.press("记忆与画像");
   await app.waitFor("每日记忆总结（Reflect）");
   expect(app.texts()).toContain("用户叫李雷");
 

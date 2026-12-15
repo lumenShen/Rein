@@ -18,6 +18,8 @@ import {
   type AgendaItemInput,
   type AgendaSnapshot,
   type AgendaWriteResult,
+  type ConnectorView,
+  type ConnectorsResponse,
   type ConversationList,
   type DeviceList,
   type DeviceRevokeResult,
@@ -27,6 +29,7 @@ import {
   type PatchPluginRequestDto,
   type PluginListResponseDto,
   type PluginViewDto,
+  type ProfileResponse,
   type RunTrackPointDto,
   type StandingApprovalsResponse,
   type TimerConfigDto,
@@ -42,6 +45,7 @@ import {
   sanitizeManagedPlugin,
 } from "../../lib/plugins";
 import { LocalAiEngine, maskApiKey } from "./ai";
+import { applyLocalConnectorPatch, resolveLocalConnectors } from "../../lib/connectors";
 import {
   applyAgendaDelete,
   applyAgendaInput,
@@ -351,6 +355,10 @@ export class LocalHostApi implements HostApi {
     await this.ai.cancelRun(runId);
   }
 
+  async steerRun(runId: string, text: string): Promise<{ queued: number }> {
+    return await this.ai.steerRun(runId, text);
+  }
+
   async listApprovals(runId: string): Promise<ApiResult<"listApprovals">> {
     return await this.ai.listApprovals(runId);
   }
@@ -420,6 +428,30 @@ export class LocalHostApi implements HostApi {
     }));
   }
 
+  async getProfile(): Promise<ProfileResponse> {
+    const snapshot = await this.store.snapshot();
+    return {
+      profile: snapshot.profile,
+      config_path: "本机存储（rein.local.v1）",
+      updated_at_ms: snapshot.updated_at,
+    };
+  }
+
+  async saveProfile(profile: string): Promise<ProfileResponse> {
+    const now = this.nowMs();
+    await this.store.mutate((draft) => ({
+      ...draft,
+      profile: profile.trimEnd(),
+      seq: draft.seq + 1,
+      updated_at: now,
+    }));
+    return {
+      profile: profile.trimEnd(),
+      config_path: "本机存储（rein.local.v1）",
+      updated_at_ms: now,
+    };
+  }
+
   async runReflect(force = false): Promise<ApiResult<"runReflect">> {
     return await this.ai.runReflect(force);
   }
@@ -430,6 +462,40 @@ export class LocalHostApi implements HostApi {
 
   async revokeStandingApproval(toolName: string): Promise<{ tool: string; revoked: boolean }> {
     return await this.ai.revokeStandingApproval(toolName);
+  }
+
+  async listConnectors(): Promise<ConnectorsResponse> {
+    const snapshot = await this.store.snapshot();
+    return {
+      connectors: resolveLocalConnectors(snapshot.connectors),
+      config_path: "本机存储（rein.local.v1）",
+    };
+  }
+
+  async patchConnector(
+    connectorId: string,
+    patch: { installed?: boolean; enabled?: boolean },
+  ): Promise<ConnectorView> {
+    const snapshot = await this.store.snapshot();
+    let result: ReturnType<typeof applyLocalConnectorPatch> | null = null;
+    try {
+      result = applyLocalConnectorPatch(snapshot.connectors, connectorId, patch);
+    } catch (error) {
+      throw new HostApiError(
+        "INVALID_CONNECTOR",
+        400,
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+    const next = result;
+    const now = this.nowMs();
+    await this.store.mutate((draft) => ({
+      ...draft,
+      connectors: next.overrides,
+      seq: draft.seq + 1,
+      updated_at: now,
+    }));
+    return next.connector;
   }
 
   /* ───────────────────── 模型服务商：本机持久化 + 直连 ───────────────────── */
@@ -496,6 +562,9 @@ export class LocalHostApi implements HostApi {
         source: "local",
       }),
     );
+    if (snapshot.profile.trim().length > 0) {
+      lines.push(JSON.stringify({ kind: "profile", profile: snapshot.profile }));
+    }
     for (const record of snapshot.agenda) {
       for (const occurrence of expandRecord(record, Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY)) {
         lines.push(JSON.stringify({ kind: "agenda.item", item: toExportDto(occurrence.record, occurrence) }));

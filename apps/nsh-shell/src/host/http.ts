@@ -163,6 +163,42 @@ export interface StandingApprovalsResponse {
   tools: RegisteredToolView[];
 }
 
+/** 用户画像（每次聊天完整注入的个人资料）。 */
+export interface ProfileResponse {
+  profile: string;
+  config_path: string;
+  updated_at_ms: number;
+}
+
+/** 连接器里的一个工具。 */
+export interface ConnectorToolView {
+  name: string;
+  summary: string;
+  risk: string;
+  needs_approval: boolean;
+  registered: boolean;
+}
+
+/** 一个 AI 连接器（工具分组）。 */
+export interface ConnectorView {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  /** “目标循环”等 loop 能力会标出来。 */
+  is_loop: boolean;
+  source: string;
+  installed: boolean;
+  enabled: boolean;
+  default_installed: boolean;
+  tools: ConnectorToolView[];
+}
+
+export interface ConnectorsResponse {
+  connectors: ConnectorView[];
+  config_path: string;
+}
+
 export interface PluginConfigOptionDto {
   value: string;
   label: string;
@@ -809,6 +845,33 @@ function finiteNumber(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
+/** 连接器响应的形状清洗：坏条目不能带着 undefined 进入界面。 */
+function sanitizeConnector(raw: unknown): ConnectorView {
+  const entry = isRecord(raw) ? raw : {};
+  const id = typeof entry.id === "string" ? entry.id : "";
+  return {
+    id,
+    name: typeof entry.name === "string" ? entry.name : id,
+    description: typeof entry.description === "string" ? entry.description : "",
+    icon: typeof entry.icon === "string" ? entry.icon : "plugin",
+    is_loop: entry.is_loop === true,
+    source: typeof entry.source === "string" ? entry.source : "library",
+    installed: entry.installed === true,
+    enabled: entry.enabled === true,
+    default_installed: entry.default_installed === true,
+    tools: (Array.isArray(entry.tools) ? entry.tools : [])
+      .filter(isRecord)
+      .filter((tool) => typeof tool.name === "string")
+      .map((tool) => ({
+        name: String(tool.name),
+        summary: typeof tool.summary === "string" ? tool.summary : "",
+        risk: typeof tool.risk === "string" ? tool.risk : "",
+        needs_approval: tool.needs_approval === true,
+        registered: tool.registered !== false,
+      })),
+  };
+}
+
 interface TimedSignal {
   readonly signal: AbortSignal | undefined;
   readonly timedOut: () => boolean;
@@ -1326,6 +1389,22 @@ export class HttpHostApi {
     return this.request("POST", "/v1/memories", { content });
   }
 
+  /** 读用户画像（每次聊天完整注入的个人资料）。 */
+  async getProfile(): Promise<ProfileResponse> {
+    const raw: unknown = await this.request<ProfileResponse>("GET", "/v1/profile");
+    const body = isRecord(raw) ? raw : {};
+    return {
+      profile: typeof body.profile === "string" ? body.profile : "",
+      config_path: typeof body.config_path === "string" ? body.config_path : "",
+      updated_at_ms: finiteNumber(body.updated_at_ms, 0),
+    };
+  }
+
+  /** 保存用户画像。成功返回服务端实际保存的内容与时间。 */
+  async saveProfile(profile: string): Promise<ProfileResponse> {
+    return this.request<ProfileResponse>("PUT", "/v1/profile", { profile });
+  }
+
   /** 删除一条记忆。 */
   async deleteMemory(memoryId: string): Promise<void> {
     await this.request<unknown>(
@@ -1368,6 +1447,38 @@ export class HttpHostApi {
       "DELETE",
       `/v1/approvals/standing/${encodeURIComponent(toolName)}`,
     );
+  }
+
+  /** 列出 AI 连接器库以及本账号的导入/开关状态。 */
+  async listConnectors(): Promise<ConnectorsResponse> {
+    const path = "/v1/ai/connectors";
+    const raw: unknown = await this.request<ConnectorsResponse>("GET", path);
+    const body = isRecord(raw) ? raw : {};
+    return {
+      ...(body as unknown as ConnectorsResponse),
+      connectors: expectArray(raw, "connectors", path)
+        .filter(isRecord)
+        .filter((entry) => typeof entry.id === "string")
+        .map(sanitizeConnector),
+      config_path: typeof body.config_path === "string" ? body.config_path : "",
+    };
+  }
+
+  /** 导入 / 卸载 / 开关一个连接器。 */
+  async patchConnector(
+    connectorId: string,
+    patch: { installed?: boolean; enabled?: boolean },
+  ): Promise<ConnectorView> {
+    const raw: unknown = await this.request<{ connector: ConnectorView }>(
+      "PATCH",
+      `/v1/ai/connectors/${encodeURIComponent(connectorId)}`,
+      patch,
+    );
+    const body = isRecord(raw) ? raw : {};
+    if (!isRecord(body.connector) || typeof body.connector.id !== "string") {
+      throw new HostApiError("INVALID_RESPONSE", 0, "连接器响应格式异常");
+    }
+    return sanitizeConnector(body.connector);
   }
   async getProviders(): Promise<ProvidersResponse> {
     const path = "/v1/providers";
@@ -1454,6 +1565,18 @@ export class HttpHostApi {
       "POST",
       `/v1/runs/${encodeURIComponent(runId)}/cancel`,
       {},
+    );
+  }
+
+  /**
+   * 运行中插话：在下一个步边界进入这次回答，不打断当前模型调用或工具执行。
+   * Run 已经结束时服务端返回 409 `run_not_running`，调用方应改为发新消息。
+   */
+  async steerRun(runId: string, text: string): Promise<{ queued: number }> {
+    return this.request<{ queued: number }>(
+      "POST",
+      `/v1/runs/${encodeURIComponent(runId)}/steer`,
+      { text },
     );
   }
   /**

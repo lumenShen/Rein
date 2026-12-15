@@ -9,8 +9,11 @@ import { Scroll, Text, View, signal } from "nsh";
 import type { ViewStyle } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "../components/Icon";
+import type { IconName } from "../icons";
 import type {
+  ConnectorsResponse,
   MemoriesResponse,
+  ProfileResponse,
   ProviderView,
   ProvidersResponse,
   ReflectResponse,
@@ -28,7 +31,7 @@ import {
 } from "../lib/aiModel";
 import { METRICS, palette } from "../theme";
 
-export type AiSettingsTab = "providers" | "memory" | "approvals";
+export type AiSettingsTab = "providers" | "memory" | "approvals" | "connectors";
 
 export interface AiSettingsNotice {
   readonly ok: boolean;
@@ -76,6 +79,22 @@ export interface AiSettingsPageProps {
   readonly standingNotice?: AiSettingsNotice | null;
   readonly onRevokeStanding: (toolName: string) => void;
   readonly onRefreshStanding: () => void;
+  // 用户画像（每次聊天完整注入）
+  readonly profile?: ProfileResponse;
+  readonly profileError?: string | null;
+  readonly profileBusy?: boolean;
+  readonly profileNotice?: AiSettingsNotice | null;
+  readonly onSaveProfile: (text: string) => Promise<boolean>;
+  // AI 连接器：工具分组的导入与开关
+  readonly connectors?: ConnectorsResponse;
+  readonly connectorsError?: string | null;
+  readonly connectorsBusy?: boolean;
+  readonly connectorsNotice?: AiSettingsNotice | null;
+  readonly onPatchConnector: (
+    connectorId: string,
+    patch: { installed?: boolean; enabled?: boolean },
+  ) => Promise<boolean>;
+  readonly onRefreshConnectors: () => void;
   readonly narrow?: boolean;
 }
 
@@ -83,8 +102,9 @@ const MONO_FONT = '"SF Mono", ui-monospace, "Cascadia Mono", "Noto Sans Mono", m
 
 const TABS: readonly { readonly id: AiSettingsTab; readonly label: string }[] = [
   { id: "providers", label: "模型与服务商" },
-  { id: "memory", label: "记忆与总结" },
+  { id: "memory", label: "记忆与画像" },
   { id: "approvals", label: "自动放行" },
+  { id: "connectors", label: "连接器" },
 ];
 
 const PROVIDER_PRESETS: readonly {
@@ -218,6 +238,22 @@ function NoticeBanner(props: { readonly notice: AiSettingsNotice }) {
 
 function hostOf(url: string): string {
   return url.replace(/^https?:\/\//, "").split("/")[0] || url;
+}
+
+const CONNECTOR_ICON_NAMES: ReadonlySet<string> = new Set([
+  "timer",
+  "calendar",
+  "note",
+  "user",
+  "repeat",
+  "plugin",
+  "grid",
+  "spark",
+  "lock",
+]);
+
+function connectorIcon(raw: string | undefined): IconName {
+  return (raw && CONNECTOR_ICON_NAMES.has(raw) ? raw : "plugin") as IconName;
 }
 
 function ProviderAvatar(props: {
@@ -1209,12 +1245,19 @@ function MemoryTab(props: {
   readonly reflectResult?: ReflectResponse | null;
   readonly reflectError?: string | null;
   readonly onRunReflect: (force: boolean) => void;
+  readonly profile?: ProfileResponse;
+  readonly profileError?: string | null;
+  readonly profileBusy: boolean;
+  readonly profileNotice?: AiSettingsNotice | null;
+  readonly onSaveProfile: (text: string) => Promise<boolean>;
   readonly narrow: boolean;
 }) {
   const c = () => palette();
   const narrow = () => props.narrow;
   const draftMemory = signal("");
   const sourceFilter = signal<"all" | "user_explicit" | "model_candidate">("all");
+  const editingProfile = signal(false);
+  const profileDraft = signal("");
 
   const entries = () => props.view?.memories ?? [];
   const filtered = () => {
@@ -1232,6 +1275,16 @@ function MemoryTab(props: {
     if (!content || props.busy) return;
     const ok = await props.onCreate(content);
     if (ok) draftMemory.set("");
+  };
+
+  const beginProfileEdit = () => {
+    profileDraft.set(props.profile?.profile ?? "");
+    editingProfile.set(true);
+  };
+  const saveProfileEdit = async () => {
+    if (props.profileBusy) return;
+    const ok = await props.onSaveProfile(profileDraft());
+    if (ok) editingProfile.set(false);
   };
 
   const sourceLabel = (source: string) => {
@@ -1256,6 +1309,114 @@ function MemoryTab(props: {
 
   return (
     <View class="flex-col" style={{ gap: 12 }}>
+      {/* 用户画像：每次聊天都完整注入，不是按相关度检索出来的片段 */}
+      <View class="flex-col" style={{ ...cardStyle(narrow()), gap: 10 }}>
+        <View class="flex-row items-center justify-between" style={{ gap: 8 }}>
+          <View class="flex-col" style={{ gap: 2, flex: 1, minWidth: 0 }}>
+            <Text style={{ color: c().label1, fontSize: 14, fontWeight: 600 }}>
+              用户画像
+            </Text>
+            <Text style={{ color: c().label2, fontSize: 11 }}>
+              每次聊天都会把这份画像完整加入模型上下文；下面列出的记忆也会全部注入，不按相关度截断。
+            </Text>
+          </View>
+        </View>
+
+        <If when={!editingProfile()}>
+          <View class="flex-col" style={{ gap: 8 }}>
+            <View
+              style={{
+                padding: 12,
+                borderRadius: 10,
+                backgroundColor: c().fill2,
+                minHeight: 44,
+              }}
+            >
+              <Text
+                style={{
+                  color: (props.profile?.profile ?? "") ? c().label1 : c().label3,
+                  fontSize: 13,
+                }}
+              >
+                {(props.profile?.profile ?? "") || "还没有画像。可以记录称呼、职业、长期偏好、目标等稳定信息。"}
+              </Text>
+            </View>
+            <View class="flex-row items-center" style={{ gap: 8, flexWrap: "wrap" }}>
+              <View
+                role="button"
+                accessibilityLabel="编辑用户画像"
+                onPress={beginProfileEdit}
+                class="flex-row items-center justify-center"
+                style={buttonStyle(narrow(), true)}
+              >
+                <Icon name="edit" size={13} color={c().accentContrast} />
+                <Text style={{ color: c().accentContrast, fontSize: 12 }}>编辑画像</Text>
+              </View>
+              <Text style={{ color: c().label3, fontSize: 10.5, flex: 1 }}>
+                {props.profile?.updated_at_ms
+                  ? `上次更新：${new Date(props.profile?.updated_at_ms ?? 0).toLocaleString()}`
+                  : "尚未更新"}
+              </Text>
+            </View>
+            <Text style={{ color: c().label3, fontSize: 10.5, fontFamily: MONO_FONT }}>
+              {props.profile?.config_path || ""}
+            </Text>
+          </View>
+        </If>
+
+        <If when={editingProfile()}>
+          <View class="flex-col" style={{ gap: 8 }}>
+            <Input
+              multiline
+              value={profileDraft()}
+              placeholder="例如：称呼李雷，后端工程师；喜欢早上专注；不吃香菜。"
+              accessibilityLabel="用户画像内容"
+              style={{
+                minHeight: 132,
+                padding: 12,
+                fontSize: 14,
+                color: c().label1,
+                backgroundColor: c().fill2,
+                borderRadius: 10,
+              }}
+              onChange={({ value }) => profileDraft.set(value)}
+            />
+            <View class="flex-row items-center" style={{ gap: 8, flexWrap: "wrap" }}>
+              <View
+                role="button"
+                accessibilityLabel="保存用户画像"
+                onPress={() => void saveProfileEdit()}
+                class="flex-row items-center justify-center"
+                style={{
+                  ...buttonStyle(narrow(), true),
+                  opacity: props.profileBusy ? 0.5 : 1,
+                }}
+              >
+                <Text style={{ color: c().accentContrast, fontSize: 12 }}>
+                  {props.profileBusy ? "保存中…" : "保存画像"}
+                </Text>
+              </View>
+              <View
+                role="button"
+                accessibilityLabel="取消编辑用户画像"
+                onPress={() => editingProfile.set(false)}
+                class="flex-row items-center justify-center"
+                style={buttonStyle(narrow())}
+              >
+                <Text style={{ color: c().label1, fontSize: 12 }}>取消</Text>
+              </View>
+            </View>
+          </View>
+        </If>
+
+        <If when={props.profileNotice !== null && props.profileNotice !== undefined}>
+          <NoticeBanner notice={props.profileNotice!} />
+        </If>
+        <If when={(props.profileError ?? "") !== ""}>
+          <Text style={{ color: c().danger, fontSize: 11.5 }}>{props.profileError}</Text>
+        </If>
+      </View>
+
       {/* 每日 Reflect 卡片 */}
       <View class="flex-col" style={{ ...cardStyle(narrow()), gap: 10 }}>
         <View class="flex-row items-center justify-between" style={{ gap: 8 }}>
@@ -1660,7 +1821,260 @@ function ApprovalsTab(props: {
   );
 }
 
-/** AI 控制中心页（模型服务商 / 记忆与每日 Reflect / 自动放行权限）。 */
+/** AI 连接器：把工具按能力分组，从库里导入、一键开关。 */
+function ConnectorsTab(props: {
+  readonly view?: ConnectorsResponse;
+  readonly error?: string | null;
+  readonly notice?: AiSettingsNotice | null;
+  readonly busy: boolean;
+  readonly onPatchConnector: (
+    connectorId: string,
+    patch: { installed?: boolean; enabled?: boolean },
+  ) => Promise<boolean>;
+  readonly onRefresh: () => void;
+  readonly narrow: boolean;
+}) {
+  const c = () => palette();
+  const narrow = () => props.narrow;
+  const connectors = () => props.view?.connectors ?? [];
+  const enabledCount = () => connectors().filter((item) => item.installed && item.enabled).length;
+  const installedCount = () => connectors().filter((item) => item.installed).length;
+  const ordered = () => [
+    ...connectors().filter((item) => item.installed),
+    ...connectors().filter((item) => !item.installed),
+  ];
+  const riskLabel = (risk: string) => {
+    if (risk === "read_only") return "只读";
+    if (risk === "destructive") return "不可逆，需确认";
+    return "会改数据，需确认";
+  };
+  const patch = async (
+    id: string,
+    change: { installed?: boolean; enabled?: boolean },
+  ) => {
+    if (props.busy) return;
+    await props.onPatchConnector(id, change);
+  };
+
+  return (
+    <View class="flex-col" style={{ gap: 12 }}>
+      <View class="flex-col" style={{ ...cardStyle(narrow()), gap: 8 }}>
+        <Text style={{ color: c().label1, fontSize: 15, fontWeight: 700 }}>
+          连接器库
+        </Text>
+        <Text style={{ color: c().label2, fontSize: 11.5, lineHeight: 17 }}>
+          连接器 = 一组工具。从库里「导入」后即可一键开关；关闭会立刻从模型的可用工具里移除，
+          不需要改配置。每次聊天模型看到的工具清单就是这里启用的那些。
+        </Text>
+        <View class="flex-row items-center" style={{ gap: 8, flexWrap: "wrap" }}>
+          <View
+            style={{
+              paddingLeft: 9,
+              paddingRight: 9,
+              paddingTop: 4,
+              paddingBottom: 4,
+              borderRadius: 999,
+              backgroundColor: c().accentSoft,
+            }}
+          >
+            <Text style={{ color: c().accent, fontSize: 11 }}>
+              {`已启用 ${enabledCount()} · 已导入 ${installedCount()}`}
+            </Text>
+          </View>
+          <View
+            role="button"
+            accessibilityLabel="刷新连接器"
+            onPress={() => props.onRefresh()}
+            class="flex-row items-center justify-center"
+            style={buttonStyle(narrow())}
+          >
+            <Icon name="sync" size={12} color={c().label1} />
+            <Text style={{ color: c().label1, fontSize: 11.5 }}>刷新</Text>
+          </View>
+        </View>
+        <Text style={{ color: c().label3, fontSize: 10.5, fontFamily: MONO_FONT }}>
+          {props.view?.config_path || ""}
+        </Text>
+      </View>
+
+      <If when={props.notice !== null && props.notice !== undefined}>
+        <NoticeBanner notice={props.notice!} />
+      </If>
+      <If when={(props.error ?? "") !== ""}>
+        <Text style={{ color: c().danger, fontSize: 12 }}>{props.error}</Text>
+      </If>
+
+      <If
+        when={connectors().length > 0}
+        else={
+          <Text style={{ color: c().label2, fontSize: 12 }}>
+            暂无连接器。连上宿主后这里会出现可导入的工具库。
+          </Text>
+        }
+      >
+        <View class="flex-col" style={{ gap: 10 }}>
+          {ordered().map((connector) => {
+            const active = connector.installed && connector.enabled;
+            return (
+              <View
+                class="flex-col"
+                style={{ ...cardStyle(narrow()), gap: 10 }}
+              >
+                <View class="flex-row items-center" style={{ gap: 10 }}>
+                  <View
+                    class="items-center justify-center"
+                    style={{
+                      width: 36,
+                      height: 36,
+                      borderRadius: 10,
+                      backgroundColor: active ? c().accentSoft : c().fill3,
+                      flexShrink: 0,
+                    }}
+                  >
+                    <Icon
+                      name={connectorIcon(connector.icon)}
+                      size={17}
+                      color={active ? c().accent : c().label2}
+                    />
+                  </View>
+                  <View class="flex-col" style={{ gap: 3, flex: 1, minWidth: 0 }}>
+                    <View class="flex-row items-center" style={{ gap: 6, flexWrap: "wrap" }}>
+                      <Text style={{ color: c().label1, fontSize: 14, fontWeight: 600 }}>
+                        {connector.name}
+                      </Text>
+                      <Text style={{ color: c().label3, fontSize: 10, fontFamily: MONO_FONT }}>
+                        {connector.id}
+                      </Text>
+                      <If when={connector.is_loop}>
+                        <View
+                          style={{
+                            paddingLeft: 6,
+                            paddingRight: 6,
+                            paddingTop: 1,
+                            paddingBottom: 1,
+                            borderRadius: 999,
+                            backgroundColor: c().accentSoft,
+                          }}
+                        >
+                          <Text style={{ color: c().accent, fontSize: 9.5 }}>loop</Text>
+                        </View>
+                      </If>
+                    </View>
+                    <Text style={{ color: c().label2, fontSize: 11.5, lineHeight: 16 }}>
+                      {connector.description}
+                    </Text>
+                  </View>
+                  <If when={!connector.installed}>
+                    <View
+                      role="button"
+                      accessibilityLabel={`从连接器库导入${connector.name}`}
+                      onPress={() => void patch(connector.id, { installed: true })}
+                      class="flex-row items-center justify-center"
+                      style={{
+                        ...buttonStyle(narrow(), true),
+                        opacity: props.busy ? 0.5 : 1,
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Icon name="plus" size={12} color={c().accentContrast} />
+                      <Text style={{ color: c().accentContrast, fontSize: 11.5 }}>
+                        导入
+                      </Text>
+                    </View>
+                  </If>
+                  <If when={connector.installed}>
+                    <View
+                      role="button"
+                      accessibilityLabel={`${connector.name}连接器开关`}
+                      accessibilityState={{ checked: active }}
+                      onPress={() =>
+                        void patch(connector.id, { enabled: !connector.enabled })
+                      }
+                      class="flex-row items-center"
+                      style={{
+                        width: 42,
+                        height: 25,
+                        padding: 3,
+                        borderRadius: 13,
+                        backgroundColor: active ? c().accent : c().fill3,
+                        opacity: props.busy ? 0.5 : 1,
+                        justifyContent: active ? "flex-end" : "flex-start",
+                        flexShrink: 0,
+                      }}
+                    >
+                      <View
+                        style={{
+                          width: 19,
+                          height: 19,
+                          borderRadius: 10,
+                          backgroundColor: "#ffffff",
+                          boxShadow: "0 1px 2px rgba(0,0,0,0.18)",
+                        }}
+                      />
+                    </View>
+                  </If>
+                </View>
+
+                <View class="flex-col" style={{ gap: 5 }}>
+                  {connector.tools.map((entry) => (
+                    <View
+                      class="flex-row items-center justify-between"
+                      style={{ gap: 8 }}
+                    >
+                      <View class="flex-col" style={{ gap: 1, flex: 1, minWidth: 0 }}>
+                        <Text style={{ color: c().label1, fontSize: 11.5, fontFamily: MONO_FONT }}>
+                          {entry.name}
+                        </Text>
+                        <Text style={{ color: c().label3, fontSize: 10.5 }}>
+                          {entry.summary}
+                        </Text>
+                      </View>
+                      <Text
+                        style={{
+                          color:
+                            entry.risk === "read_only" ? c().label2 : c().warning,
+                          fontSize: 10,
+                          flexShrink: 0,
+                        }}
+                      >
+                        {riskLabel(entry.risk)}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+
+                <If when={connector.installed}>
+                  <View
+                    class="flex-row items-center"
+                    style={{ gap: 8, justifyContent: "space-between" }}
+                  >
+                    <Text style={{ color: c().label3, fontSize: 10.5 }}>
+                      {active ? "已启用，模型可以使用这些工具" : "已导入但已关闭，模型看不到这些工具"}
+                    </Text>
+                    <View
+                      role="button"
+                      accessibilityLabel={`移除${connector.name}连接器`}
+                      onPress={() => void patch(connector.id, { installed: false })}
+                      class="flex-row items-center justify-center"
+                      style={{
+                        ...buttonStyle(narrow()),
+                        opacity: props.busy ? 0.5 : 1,
+                      }}
+                    >
+                      <Text style={{ color: c().label2, fontSize: 11 }}>移除</Text>
+                    </View>
+                  </View>
+                </If>
+              </View>
+            );
+          })}
+        </View>
+      </If>
+    </View>
+  );
+}
+
+/** AI 控制中心页（模型服务商 / 记忆与每日 Reflect / 自动放行权限 / AI 连接器）。 */
 export function AiSettingsPage(props: AiSettingsPageProps) {
   const c = () => palette();
   const narrow = () => props.narrow === true;
@@ -1777,6 +2191,11 @@ export function AiSettingsPage(props: AiSettingsPageProps) {
           reflectResult={props.reflectResult}
           reflectError={props.reflectError}
           onRunReflect={props.onRunReflect}
+          profile={props.profile}
+          profileError={props.profileError}
+          profileBusy={props.profileBusy === true}
+          profileNotice={props.profileNotice}
+          onSaveProfile={props.onSaveProfile}
           narrow={narrow()}
         />
       </If>
@@ -1789,6 +2208,18 @@ export function AiSettingsPage(props: AiSettingsPageProps) {
           notice={props.standingNotice}
           onRevoke={props.onRevokeStanding}
           onRefresh={props.onRefreshStanding}
+          narrow={narrow()}
+        />
+      </If>
+
+      <If when={props.activeTab === "connectors"}>
+        <ConnectorsTab
+          view={props.connectors}
+          error={props.connectorsError}
+          notice={props.connectorsNotice}
+          busy={props.connectorsBusy === true}
+          onPatchConnector={props.onPatchConnector}
+          onRefresh={props.onRefreshConnectors}
           narrow={narrow()}
         />
       </If>

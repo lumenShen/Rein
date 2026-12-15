@@ -11,6 +11,7 @@
 //!
 //! 接真实供应商时新增一个实现即可，本模块不影响生产路径。
 
+use crate::agent_loop::{LoopRequest, LoopResponse, LoopRole};
 use crate::error::AgentError;
 use crate::worker::{FinishReason, ModelClient, ModelRequest, ModelResponse};
 
@@ -86,6 +87,24 @@ impl ModelClient for EchoModel {
             .collect();
         Ok(ModelResponse {
             chunks,
+            finish: self.finish,
+        })
+    }
+
+    /// 回显最后一条用户消息，不请求任何工具。
+    ///
+    /// 开发期链路只验证“循环 → 最终文本 → Worker”，不需要假的工具调用。
+    fn chat(&mut self, request: &LoopRequest) -> Result<LoopResponse, AgentError> {
+        let prompt = request
+            .messages
+            .iter()
+            .rev()
+            .find(|message| message.role == LoopRole::User)
+            .map(|message| message.content.clone())
+            .unwrap_or_default();
+        Ok(LoopResponse {
+            content: prompt,
+            tool_calls: Vec::new(),
             finish: self.finish,
         })
     }

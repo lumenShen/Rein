@@ -31,6 +31,7 @@ import {
   type StandingApprovalsResponse,
 } from "../http";
 import { applyAgendaInput, dateKeyOf, expandRecord, startOfDay, uuid } from "./model";
+import { localEnabledTools } from "../../lib/connectors";
 import { focusEntityId, focusTitle } from "./timer";
 import type {
   LocalMemory,
@@ -631,6 +632,11 @@ export const LOCAL_REGISTERED_TOOLS: readonly RegisteredToolView[] = [
   { name: "focus.list_records", summary: "查询今天的专注记录与时长统计", risk: "read_only" },
   { name: "focus.save_record", summary: "补录一条已完成的专注记录", risk: "writes_own_data" },
   { name: "notes.save", summary: "把用户让你记下的内容写进笔记", risk: "writes_own_data" },
+  {
+    name: "profile.remember",
+    summary: "把用户明确说出的长期事实写入用户画像（需要确认）",
+    risk: "writes_own_data",
+  },
 ];
 
 const OPENAI_TOOL_SCHEMAS = [
@@ -706,6 +712,19 @@ const OPENAI_TOOL_SCHEMAS = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "profile.remember",
+      description:
+        "把用户明确说出的长期事实写入用户画像（需要用户确认）。只写姓名、职业、长期偏好、目标等稳定事实，不要写一次性的对话内容。",
+      parameters: {
+        type: "object",
+        properties: { text: { type: "string", description: "要记住的用户长期事实" } },
+        required: ["text"],
+      },
+    },
+  },
 ];
 
 function describeNow(nowMs: number): string {
@@ -715,7 +734,13 @@ function describeNow(nowMs: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}（${weekdays[d.getDay()]}）`;
 }
 
-function buildSystemPrompt(nowMs: number, memories: readonly string[]): string {
+function buildSystemPrompt(
+  nowMs: number,
+  memories: readonly string[],
+  profile: string,
+  enabledTools: ReadonlySet<string>,
+): string {
+  const registered = LOCAL_REGISTERED_TOOLS.filter((tool) => enabledTools.has(tool.name));
   const lines = [
     "你是 Rein 的个人助理。Rein 是一个把日程、专注与笔记放在一起的桌面应用。",
     "准则：",
@@ -728,7 +753,7 @@ function buildSystemPrompt(nowMs: number, memories: readonly string[]): string {
     `现在是 ${describeNow(nowMs)}。`,
     "",
     "你可以使用这些工具：",
-    ...LOCAL_REGISTERED_TOOLS.map((tool) => {
+    ...registered.map((tool) => {
       const risk =
         tool.risk === "read_only"
           ? "只读"
@@ -738,8 +763,21 @@ function buildSystemPrompt(nowMs: number, memories: readonly string[]): string {
       return `- ${tool.name}（${risk}）：${tool.summary}`;
     }),
   ];
+  const trimmedProfile = profile.trim();
+  if (trimmedProfile.length > 0) {
+    lines.push(
+      "",
+      "## 用户画像（用户维护的个人资料，本次对话完整注入）",
+      trimmedProfile,
+    );
+  }
   if (memories.length > 0) {
-    lines.push("", "关于用户的长期记忆：", ...memories.map((m) => `- ${m}`));
+    lines.push(
+      "",
+      "## 你记得的关于用户的事实（全部注入，不是检索片段）",
+      "下面每一条都是用户允许你记住的事实，回答时可以自然使用，不要逐条复述：",
+      ...memories.map((m) => `- ${m}`),
+    );
   }
   return lines.join("\n");
 }
@@ -760,6 +798,8 @@ interface ActiveLocalRun {
   cancelled: boolean;
   readonly abort: AbortController;
   readonly approvals: Map<string, PendingApproval>;
+  /** 运行中插话，在下一个模型步边界进入对话。 */
+  readonly steers: string[];
 }
 
 interface StepRecord {
@@ -768,7 +808,6 @@ interface StepRecord {
   readonly ok: boolean;
 }
 
-const MAX_TOOL_ROUNDS = 3;
 const APPROVAL_TIMEOUT_MS = 120_000;
 
 export class LocalAiEngine {
@@ -1159,6 +1198,7 @@ export class LocalAiEngine {
       cancelled: false,
       abort: new AbortController(),
       approvals: new Map(),
+      steers: [],
     };
     this.runs.set(runId, run);
     // 清理过旧的已结束 run，防止长时间运行内存增长。
@@ -1210,6 +1250,52 @@ export class LocalAiEngine {
       run.approvals.delete(reqId);
       pending.resolve("deny");
     }
+  }
+
+  /**
+   * 运行中插话：下一条模型请求前作为 user 消息进入对话，不打断当前请求或工具。
+   * Run 已结束时返回 0 并由调用方改发普通消息。
+   */
+  async steerRun(runId: string, text: string): Promise<{ queued: number }> {
+    const run = this.runs.get(runId);
+    const trimmed = text.trim();
+    if (!run || run.status !== "running") {
+      throw new HostApiError("RUN_NOT_RUNNING", 409, "这次回答已经结束，请作为新消息发送");
+    }
+    if (trimmed.length === 0) {
+      throw new HostApiError("INVALID_REQUEST", 400, "插话内容不能为空");
+    }
+    // 插话也是用户说过的话：立刻写进会话历史，免得回答结束后丢失。
+    const now = this.nowMs();
+    await this.store.mutate((doc) => {
+      const nextSeq =
+        doc.messages
+          .filter((m) => m.conversation_id === run.conversationId)
+          .reduce((hi, m) => Math.max(hi, m.seq), 0) + 1;
+      const userMsg: LocalMessage = {
+        message_id: `msg_${uuid()}`,
+        conversation_id: run.conversationId,
+        role: "user",
+        text: trimmed,
+        parts: [{ kind: "text", text: trimmed, format: "plain" }],
+        state: "final",
+        run_id: run.runId,
+        seq: nextSeq,
+        created_at: now,
+        dirty: true,
+      };
+      return {
+        ...doc,
+        messages: [...doc.messages, userMsg],
+        conversations: doc.conversations.map((c) =>
+          c.conversation_id === run.conversationId ? { ...c, updated_at: now } : c,
+        ),
+        seq: doc.seq + 1,
+        updated_at: now,
+      };
+    });
+    run.steers.push(trimmed);
+    return { queued: run.steers.length };
   }
 
   private pushEvent(run: ActiveLocalRun, kind: string, payload: unknown): void {
@@ -1322,13 +1408,23 @@ export class LocalAiEngine {
     steps: StepRecord[],
   ): Promise<string> {
     const now = this.nowMs();
-    const memories = retrieveLocalMemories(snapshot.memories, prompt, now, 5);
-    const systemPrompt = buildSystemPrompt(now, memories);
+    // 用户要求每次聊天都充分了解用户：画像与全部长期记忆完整注入，不做 top-k 截断。
+    const memories = snapshot.memories.map((memory) => memory.content);
+    const enabledTools = localEnabledTools(snapshot.connectors);
+    const systemPrompt = buildSystemPrompt(now, memories, snapshot.profile, enabledTools);
 
-    const history = snapshot.messages
+    const conversationMessages = snapshot.messages
       .filter((m) => m.conversation_id === run.conversationId)
-      .sort((a, b) => a.seq - b.seq)
-      .slice(-11, -1)
+      .sort((a, b) => a.seq - b.seq);
+    const last = conversationMessages[conversationMessages.length - 1];
+    // createRun 已经把当前用户消息写进 messages；构造请求时单独带上 prompt，
+    // 所以历史要排除这最后一条，避免同一句话出现两次。
+    const prior =
+      last && last.role === "user" && last.text === prompt
+        ? conversationMessages.slice(0, -1)
+        : conversationMessages;
+    const history = prior
+      .filter((m) => m.role === "user" || m.role === "assistant")
       .map((m) => ({ role: m.role, content: m.text }));
 
     const messages: Record<string, unknown>[] = [
@@ -1336,19 +1432,52 @@ export class LocalAiEngine {
       ...history,
       { role: "user", content: prompt },
     ];
-    const tools = model.capabilities.includes("fc") ? OPENAI_TOOL_SCHEMAS : [];
+    const tools = model.capabilities.includes("fc")
+      ? OPENAI_TOOL_SCHEMAS.filter((schema) => {
+          const name = schema.function?.name;
+          return typeof name === "string" ? enabledTools.has(name) : false;
+        })
+      : [];
 
-    for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
+    // 与 EffiBuddy 的 run_loop 一致：模型不再请求工具才结束，**没有步数上限**。
+    // 停止只来自模型给最终回答、用户取消或上游失败。
+    let finalText = "";
+    for (;;) {
       if (run.cancelled) return "";
+      // 步边界：上一轮模型与工具结果已落账，把运行中插话注入对话。
+      for (const steer of run.steers.splice(0)) {
+        messages.push({ role: "user", content: steer });
+      }
       const response = await this.callChatCompletion(
         provider,
         model,
         messages,
-        round < MAX_TOOL_ROUNDS ? tools : [],
+        tools,
         run.abort.signal,
       );
-      if (response.toolCalls.length === 0 || round === MAX_TOOL_ROUNDS) {
-        return response.content;
+      if (response.toolCalls.length === 0) {
+        if (response.content.length > 0) {
+          finalText = finalText.length === 0 ? response.content : `${finalText}\n${response.content}`;
+        }
+        // 长度截断：明确告诉模型从哪里继续，没有续写次数上限。绝不把半截回答当完成。
+        if (response.finishReason === "length") {
+          messages.push({ role: "assistant", content: response.content });
+          messages.push({
+            role: "user",
+            content:
+              "上一条回答因为长度上限被截断了。请从断点继续写，不要重复已经写过的内容，也不要道歉。",
+          });
+          continue;
+        }
+        // 模型给最终文本的同时若还有插话，回合要延长而不是丢掉它。
+        if (run.steers.length > 0) {
+          messages.push({ role: "assistant", content: response.content });
+          for (const steer of run.steers.splice(0)) {
+            messages.push({ role: "user", content: steer });
+          }
+          continue;
+        }
+        return finalText;
       }
 
       messages.push({
@@ -1382,6 +1511,7 @@ export class LocalAiEngine {
     signal: AbortSignal | undefined,
   ): Promise<{
     content: string;
+    finishReason: string | null;
     toolCalls: { id: string; name: string; argumentsRaw: string; args: Record<string, unknown> }[];
   }> {
     const body: Record<string, unknown> = {
@@ -1405,6 +1535,7 @@ export class LocalAiEngine {
     }
     let parsed: {
       choices?: {
+        finish_reason?: string | null;
         message?: {
           content?: string | null;
           reasoning_content?: string | null;
@@ -1417,7 +1548,10 @@ export class LocalAiEngine {
     } catch {
       throw new Error("模型服务商返回了非 JSON 响应");
     }
-    const msg = parsed.choices?.[0]?.message;
+    const choice = parsed.choices?.[0];
+    const msg = choice?.message;
+    const finishReason =
+      typeof choice?.finish_reason === "string" ? choice.finish_reason : null;
     const toolCalls = (msg?.tool_calls ?? [])
       .filter((tc) => typeof tc.function?.name === "string" && tc.function.name.length > 0)
       .map((tc, index) => {
@@ -1440,7 +1574,7 @@ export class LocalAiEngine {
     if (content.length === 0 && toolCalls.length === 0 && typeof msg?.reasoning_content === "string") {
       throw new Error("模型仅返回了思考内容（reasoning_content），没有产出最终正文");
     }
-    return { content, toolCalls };
+    return { content, finishReason, toolCalls };
   }
 
   /** 零配置离线助手：无需服务器、无需外部模型也能完成常用本机操作，并引导配置模型。 */
@@ -1525,10 +1659,16 @@ export class LocalAiEngine {
     const def = LOCAL_REGISTERED_TOOLS.find((t) => t.name === toolName);
     const title = def?.summary ?? toolName;
     const risk = def?.risk ?? "writes_own_data";
+    const snapshot = await this.store.snapshot();
+    if (!localEnabledTools(snapshot.connectors).has(toolName)) {
+      const reason = `工具 ${toolName} 当前未启用（在 AI 连接器里打开后可用）`;
+      steps.push({ title, tool: toolName, ok: false });
+      this.pushEvent(run, "step.completed", { tool: toolName, ok: false, summary: reason });
+      return { ok: false, summary: reason };
+    }
     this.pushEvent(run, "step.started", { title, tool: toolName });
 
     if (risk !== "read_only") {
-      const snapshot = await this.store.snapshot();
       const standing = snapshot.standing_approvals.some((s) => s.tool === toolName);
       if (!standing) {
         const decision = await this.waitForApproval(run, toolName, title, risk);
@@ -1721,6 +1861,29 @@ export class LocalAiEngine {
         updated_at: now,
       }));
       return `已写入笔记（${noteId}）：${text}`;
+    }
+
+    if (toolName === "profile.remember") {
+      const text = typeof args.text === "string" ? args.text.trim() : "";
+      if (text.length === 0) throw new Error("画像内容不能为空");
+      if ([...text].length > 500) throw new Error("画像条目超过 500 个字符");
+      const line = `- ${text}`;
+      await this.store.mutate((doc) => {
+        if (doc.profile.split("\n").some((existing) => existing.trim() === line)) {
+          return doc;
+        }
+        const nextProfile =
+          doc.profile.trim().length === 0
+            ? line
+            : `${doc.profile.trimEnd()}\n${line}`;
+        return {
+          ...doc,
+          profile: nextProfile,
+          seq: doc.seq + 1,
+          updated_at: now,
+        };
+      });
+      return `已写入用户画像：${text}`;
     }
 
     throw new Error(`未知工具：${toolName}`);

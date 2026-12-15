@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 新增（模型循环、用户画像与 AI 连接器）
+
+- **模型循环从 EffiBuddy 接入 Rein**（`crates/agent-core/src/agent_loop.rs`、`crates/model-openai/src/lib.rs`、`apps/server/src/routes_run.rs`）：每步把工具结果作为 `role=tool` 消息回灌，支持一条响应里的多个工具调用；**没有步数/工具轮数上限**，模型不再请求工具才结束；长度截断会明确要求续写且不设次数上限；运行中插话只在下一次模型请求前的步边界注入（`POST /v1/runs/{id}/steer`）。同时移除了服务端 3 轮工具上限、Worker 64 步上限与本机实现的 3 轮上限。服务端请求现在带完整会话历史，模型不再每轮只看到当前一句。
+- **用户画像**（`apps/server/src/profile_store.rs`、`routes_profile.rs`、`apps/nsh-shell/src/host/local/store.ts`）：画像按账号落盘到 `<配置目录>/profile.json`，可在 AI 控制中心「记忆与画像」里编辑；**每次聊天完整注入画像与全部长期记忆**，不再按相关度只取 5 条，也不截断会话历史。可选「用户画像」连接器提供 `profile.remember` 工具，AI 在用户确认后可把长期事实写进画像。本机模式同样支持画像保存与完整注入。
+- **AI 连接器**（`apps/server/src/connector_store.rs`、`routes_connectors.rs`、`apps/nsh-shell/src/lib/connectors.ts`、AI 控制中心「连接器」分区）：工具按能力分组为连接器（时间 / 日程 / 笔记 / 用户画像 / 目标循环）；连接器库随程序分发，可「导入」到账号后一键开关，关闭立刻从模型可见工具与执行门禁中移除，不需要改配置或再抄一次清单。连接器状态按账号落盘；本机模式使用同构的连接器库（含专注工具）。服务端新增 `GET /v1/ai/connectors` 与 `PATCH /v1/ai/connectors/{id}`。
+- **目标循环服务端能力**（`apps/server/src/goal_store.rs`、`routes_goals.rs`、`GoalTool`）：一个会话最多一个目标，宿主在每轮成功结束后自动进入下一轮，直到模型通过 `goal` 工具提交 `finish` / `blocked`，或用户停止；**没有轮次上限**。目标状态按账号落盘，应用重启后暂停为可恢复状态；运行中失败/取消会暂停循环。提供 `GET/POST /v1/goals`、`/stop`、`/resume`；关闭「目标循环」连接器会真正停止该账号所有运行中的目标。
+- **验证**（`docs/verification/2026-12-15-ai-loop-profile-connectors.md`）：用本地 OpenAI 兼容 mock 服务跑通一条响应内两个工具调用 → 两个 `role=tool` 结果 → 最终回答；确认画像/全部记忆/历史消息进入系统提示与请求体；确认关闭连接器后模型看不到该工具且服务端会拒绝调用；确认目标循环自动续到第 2 轮并收尾。
+
 ### 变更（AI 输入条与模型配置）
 
 - **输入条重构**（`src/components/AiDock.tsx`、`src/pages/AiPage.tsx`、`src/app.tsx`、`src/theme.ts`、`App.tsx`）：窄屏改成两行——上行输入，下行左侧模型芯片、右侧发送/停止圆键；流式生成时同一颗圆键变停止键，删除输入框上方的独立停止条；生成中仍可输入，键盘提交即插话（取消当前 Run、保留已生成部分并标「已停止」，用 Run 代次丢弃旧回调）；未配置/读取失败时芯片分别写「配置模型」/「模型信息读取失败」，不再假装成正常模型。AI 会话区改为按输入条 + Tab Bar / 键盘高度让位（`aiContentBottomInset`），最后一条消息不再被两行输入条压住；Toast、更多面板与日程跳转器共用 `METRICS.composerDockHNarrow` 的高度口径。

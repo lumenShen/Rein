@@ -23,7 +23,7 @@
 
 use std::path::Path;
 
-use rein_agent_core::ToolRegistry;
+use rein_agent_core::{MemorySnippet, ToolPrompt, ToolRegistry};
 use rein_domain::time::Timestamp;
 
 /// 技能文档总量上限（字符）。
@@ -36,7 +36,14 @@ pub const MAX_SKILL_FILE_CHARS: usize = 1200;
 
 /// 组装系统提示。
 #[must_use]
-pub fn build(now: Timestamp, tools: &ToolRegistry, skills_dir: &Path) -> String {
+pub fn build(
+    now: Timestamp,
+    tools: &ToolRegistry,
+    prompts: &[ToolPrompt],
+    skills_dir: &Path,
+    profile: &str,
+    memories: &[MemorySnippet],
+) -> String {
     let mut out = String::new();
 
     out.push_str("你是 Rein 的个人助理。Rein 是一个把日程、专注与笔记放在一起的桌面应用。\n");
@@ -53,10 +60,34 @@ pub fn build(now: Timestamp, tools: &ToolRegistry, skills_dir: &Path) -> String 
     out.push('\n');
     out.push_str(&format!("现在是 {}。\n", describe_now(now)));
 
-    let prompts = tools.prompts();
+    // 用户画像与长期记忆**完整注入**，不做 top-k 检索。
+    //
+    // AI 助手最伤人的失败不是“答错一道题”，而是“每次都忘记你是谁”。用户明确
+    // 要求每次聊天都能充分了解自己：画像是一个人的资料，记忆是用户允许 AI 记住
+    // 的全部事实，两者都不该因为相关度排序被悄悄裁掉。
+    let profile = profile.trim();
+    if !profile.is_empty() {
+        out.push_str("\n## 用户画像（用户维护的个人资料，本次对话完整注入）\n");
+        out.push_str(profile);
+        out.push('\n');
+    }
+    if !memories.is_empty() {
+        out.push_str("\n## 你记得的关于用户的事实（全部注入，不是检索片段）\n");
+        out.push_str("下面每一条都是用户允许你记住的事实，回答时可以自然使用，不要逐条复述：\n");
+        for snippet in memories {
+            let content = snippet.content.trim();
+            if content.is_empty() {
+                continue;
+            }
+            out.push_str("- ");
+            out.push_str(content);
+            out.push('\n');
+        }
+    }
+
     if !prompts.is_empty() {
         out.push_str("\n你可以使用这些工具：\n");
-        for prompt in &prompts {
+        for prompt in prompts {
             let risk = match tools.risk_of(&prompt.name) {
                 Some("read_only") => "只读",
                 Some("destructive") => "不可逆，需要同意",
@@ -201,10 +232,14 @@ mod tests {
     #[test]
     fn prompt_always_contains_the_anchor_and_rules() {
         let tools = rein_agent_core::utility_tools();
+        let prompts = tools.prompts();
         let prompt = build(
             Timestamp::from_millis(1_797_167_040_000),
             &tools,
+            &prompts,
             &temp_dir("empty"),
+            "",
+            &[],
         );
         assert!(
             prompt.contains("2026-12-13 21:04"),

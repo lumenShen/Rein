@@ -16,6 +16,8 @@ import {
   type AgendaItemInput,
   type AgendaSnapshot,
   type AgendaWriteResult,
+  type ConnectorView,
+  type ConnectorsResponse,
   type ConversationList,
   type DeviceList,
   type DeviceRevokeResult,
@@ -25,6 +27,7 @@ import {
   type PatchPluginRequestDto,
   type PluginListResponseDto,
   type PluginViewDto,
+  type ProfileResponse,
   type RunTrackPointDto,
   type StandingApprovalsResponse,
   type TimerConfigDto,
@@ -316,6 +319,18 @@ export class ResilientHostApi implements HostApi {
     }
   }
 
+  async steerRun(runId: string, text: string): Promise<{ queued: number }> {
+    if (this.local.hasLocalRun(runId)) {
+      return await this.local.steerRun(runId, text);
+    }
+    try {
+      return await this.remote.steerRun(runId, text);
+    } catch (error) {
+      if (!isNetworkError(error)) throw error;
+      return await this.local.steerRun(runId, text);
+    }
+  }
+
   async listApprovals(runId: string): Promise<ApiResult<"listApprovals">> {
     if (this.local.hasLocalRun(runId)) {
       return await this.local.listApprovals(runId);
@@ -426,6 +441,33 @@ export class ResilientHostApi implements HostApi {
     }
   }
 
+  async getProfile(): Promise<ProfileResponse> {
+    try {
+      const remoteRes = await this.remote.getProfile();
+      await this.store
+        .mutate((draft) => ({ ...draft, profile: remoteRes.profile, updated_at: this.nowMs() }))
+        .catch(() => undefined);
+      return remoteRes;
+    } catch (error) {
+      if (!isNetworkError(error)) throw error;
+      return await this.local.getProfile();
+    }
+  }
+
+  async saveProfile(profile: string): Promise<ProfileResponse> {
+    try {
+      const saved = await this.remote.saveProfile(profile);
+      await this.store
+        .mutate((draft) => ({ ...draft, profile: saved.profile, updated_at: this.nowMs() }))
+        .catch(() => undefined);
+      return saved;
+    } catch (error) {
+      if (!isNetworkError(error)) throw error;
+      this.notifyFallback("saveProfile", error);
+      return await this.local.saveProfile(profile);
+    }
+  }
+
   async runReflect(force?: boolean): Promise<ApiResult<"runReflect">> {
     try {
       return await this.remote.runReflect(force);
@@ -452,6 +494,28 @@ export class ResilientHostApi implements HostApi {
       if (!isNetworkError(error)) throw error;
       this.notifyFallback("revokeStandingApproval", error);
       return await this.local.revokeStandingApproval(toolName);
+    }
+  }
+
+  async listConnectors(): Promise<ConnectorsResponse> {
+    try {
+      return await this.remote.listConnectors();
+    } catch (error) {
+      if (!isNetworkError(error)) throw error;
+      return await this.local.listConnectors();
+    }
+  }
+
+  async patchConnector(
+    connectorId: string,
+    patch: { installed?: boolean; enabled?: boolean },
+  ): Promise<ConnectorView> {
+    try {
+      return await this.remote.patchConnector(connectorId, patch);
+    } catch (error) {
+      if (!isNetworkError(error)) throw error;
+      this.notifyFallback("patchConnector", error);
+      return await this.local.patchConnector(connectorId, patch);
     }
   }
 

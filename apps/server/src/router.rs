@@ -9,9 +9,12 @@ use crate::consts::*;
 use crate::handshake::*;
 #[allow(unused_imports)]
 use crate::imports::*;
+use crate::routes_connectors;
+use crate::routes_goals;
 #[allow(unused_imports)]
 use crate::routes_memories;
 use crate::routes_plugins;
+use crate::routes_profile;
 use crate::routes_providers;
 use crate::routes_reflect;
 use crate::routes_search;
@@ -126,6 +129,8 @@ pub fn app(state: Arc<AppState>) -> Router {
         // 取消是控制面动作：幂等，且对未知 Run 也回 202（否则会变成 Run 枚举器）。
         // 真正的终态由后台任务写入，见 `routes_run::cancel_run` 的模块说明。
         .route("/v1/runs/{run_id}/cancel", post(routes_run::cancel_run))
+        // 运行中插话：步边界注入，不打断当前模型调用或工具执行。
+        .route("/v1/runs/{run_id}/steer", post(routes_run::steer_run))
         // 审批：先查待办，再交决定。见 `approval_desk` 的模块文档。
         .route("/v1/runs/{run_id}/approvals", get(routes_run::list_approvals))
         .route("/v1/runs/{run_id}/approvals/{request_id}", post(routes_run::decide_approval))
@@ -144,8 +149,29 @@ pub fn app(state: Arc<AppState>) -> Router {
             get(routes_memories::list_memories).post(routes_memories::create_memory),
         )
         .route("/v1/memories/{memory_id}", delete(routes_memories::delete_memory))
+        // 用户画像：每次聊天完整注入的个人资料。用户可读写，界面显示真实落盘路径。
+        .route(
+            "/v1/profile",
+            get(routes_profile::get_profile).put(routes_profile::save_profile),
+        )
         // 每日 reflect：手动触发（定时由 `daily_reflect_loop` 负责）。
         .route("/v1/reflect", post(routes_reflect::run_reflect_now))
+        // 目标循环：一个会话一个目标，宿主自动推进到模型报告完成/阻塞或用户停止。
+        .route(
+            "/v1/goals",
+            get(routes_goals::list_goals).post(routes_goals::create_goal),
+        )
+        .route("/v1/goals/{goal_id}/stop", post(routes_goals::stop_goal))
+        .route("/v1/goals/{goal_id}/resume", post(routes_goals::resume_goal))
+        // AI 连接器：工具分组的账号级导入与开关（界面与执行门禁共用同一份状态）。
+        .route(
+            "/v1/ai/connectors",
+            get(routes_connectors::list_connectors),
+        )
+        .route(
+            "/v1/ai/connectors/{connector_id}",
+            axum::routing::patch(routes_connectors::patch_connector),
+        )
         .route("/v1/providers", get(routes_providers::list_providers)
             .post(routes_providers::upsert_provider))
         .route("/v1/providers/{provider_id}", delete(routes_providers::delete_provider))

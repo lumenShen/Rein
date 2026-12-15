@@ -32,7 +32,7 @@ test("完全离线启动：AI 可直接对话调用本地工具，控制中心�
   await app.waitFor("AI 控制中心");
   expect(app.texts()).toContain("本机存储（rein.local.v1）");
 
-  await app.press("记忆与总结");
+  await app.press("记忆与画像");
   await app.waitFor("每日记忆总结（Reflect）");
 
   await app.press("自动放行");

@@ -190,8 +190,10 @@ import { ModelPickerSheet } from "./src/components/ModelPickerSheet";
 import type { AiSettingsTab, ProviderFormDraft } from "./src/pages/AiSettingsPage";
 import type {
   ApprovalRequestView,
+  ConnectorsResponse,
   InstallPluginRequestDto,
   MemoriesResponse,
+  ProfileResponse,
   ProvidersResponse,
   ReflectResponse,
   StandingApprovalsResponse,
@@ -783,6 +785,16 @@ const TARGET_BY_NAME = new Map<string, string>();
   const aiStandingError = signal<string | null>(null);
   const aiStandingBusy = signal(false);
   const aiStandingNotice = createToastNotice<{ ok: boolean; text: string }>();
+  // 用户画像（每次聊天完整注入）
+  const aiProfile = signal<ProfileResponse | null>(null);
+  const aiProfileError = signal<string | null>(null);
+  const aiProfileBusy = signal(false);
+  const aiProfileNotice = createToastNotice<{ ok: boolean; text: string }>();
+  // AI 连接器（工具分组的导入/开关）
+  const aiConnectors = signal<ConnectorsResponse | null>(null);
+  const aiConnectorsError = signal<string | null>(null);
+  const aiConnectorsBusy = signal(false);
+  const aiConnectorsNotice = createToastNotice<{ ok: boolean; text: string }>();
   /** 上次查询的序号：用来丢弃"后发先至"的旧响应。 */
   let histQuerySeq = 0;
   // 设置页的真实数据：设备列表与三条流的游标。
@@ -1717,6 +1729,85 @@ const TARGET_BY_NAME = new Map<string, string>();
       });
   };
 
+  const refreshAiProfile = () => {
+    const api = createHostApi();
+    if (!api) return;
+    void api
+      .getProfile()
+      .then((view) => {
+        aiProfile.set(view);
+        aiProfileError.set(null);
+      })
+      .catch((error: unknown) => {
+        aiProfileError.set(String(error).slice(0, 160));
+      });
+  };
+
+  const refreshAiConnectors = () => {
+    const api = createHostApi();
+    if (!api) return;
+    void api
+      .listConnectors()
+      .then((view) => {
+        aiConnectors.set(view);
+        aiConnectorsError.set(null);
+      })
+      .catch((error: unknown) => {
+        aiConnectorsError.set(String(error).slice(0, 160));
+      });
+  };
+
+  const saveAiProfile = async (text: string): Promise<boolean> => {
+    const api = createHostApi();
+    if (!api) {
+      aiProfileNotice.set({ ok: false, text: "未连接宿主，无法保存画像" });
+      return false;
+    }
+    aiProfileBusy.set(true);
+    try {
+      const view = await api.saveProfile(text);
+      aiProfile.set(view);
+      aiProfileError.set(null);
+      aiProfileNotice.set({ ok: true, text: "画像已保存，下次聊天会完整注入" });
+      return true;
+    } catch (error) {
+      aiProfileNotice.set({ ok: false, text: `保存失败：${String(error)}` });
+      return false;
+    } finally {
+      aiProfileBusy.set(false);
+    }
+  };
+
+  const patchAiConnector = async (
+    connectorId: string,
+    patch: { installed?: boolean; enabled?: boolean },
+  ): Promise<boolean> => {
+    const api = createHostApi();
+    if (!api) {
+      aiConnectorsNotice.set({ ok: false, text: "未连接宿主，无法修改连接器" });
+      return false;
+    }
+    aiConnectorsBusy.set(true);
+    try {
+      const connector = await api.patchConnector(connectorId, patch);
+      aiConnectors.set({
+        connectors: (aiConnectors()?.connectors ?? []).map((item) =>
+          item.id === connector.id ? connector : item,
+        ),
+        config_path: aiConnectors()?.config_path ?? "",
+      });
+      aiConnectorsError.set(null);
+      const verb = patch.installed === true ? "已从连接器库导入" : patch.installed === false ? "已从连接器移除" : connector.enabled ? "已启用" : "已关闭";
+      aiConnectorsNotice.set({ ok: true, text: `${verb}「${connector.name}」` });
+      return true;
+    } catch (error) {
+      aiConnectorsNotice.set({ ok: false, text: `修改失败：${String(error)}` });
+      return false;
+    } finally {
+      aiConnectorsBusy.set(false);
+    }
+  };
+
   /* 读回界面偏好：空档缓冲是「记住了就用」的（旧版同样记在本地）。 */
   /* 记忆：进 AI 页、AI 控制中心或展开面板时读一次；写入/删除后就地刷新 */
   effect(() => {
@@ -1742,6 +1833,13 @@ const TARGET_BY_NAME = new Map<string, string>();
   effect(() => {
     if (state().page !== "ai-settings") return;
     refreshAiStanding();
+  });
+
+  /* 画像与连接器：进 AI 控制中心时读一次；保存/开关后就地更新 */
+  effect(() => {
+    if (state().page !== "ai-settings") return;
+    refreshAiProfile();
+    refreshAiConnectors();
   });
 
   /* 审批轮询：有活跃 Run 时每秒问一次"有没有步骤等我点头" */
@@ -2262,9 +2360,10 @@ const TARGET_BY_NAME = new Map<string, string>();
     const text = state().composer.trim();
     if (!text) return;
 
-    // 生成中再提交 = 插话。服务端没有「往运行中的 Run 追加用户消息」的端点，
-    // 所以实现是「取消当前 Run + 发新 Run」：已生成的部分保留并标「已停止」，
-    // 不把输入框做成一个点了没反应的假排队。
+    // 生成中再提交 = 插话。宿主现在已支持步边界注入（`steerRun`），但壳还只有
+    // 单条 assistant 气泡：真插话会让后续增量跑到用户气泡上面。这里先保留
+    // 「取消当前 Run + 发新 Run」的行为（已生成的部分保留并标「已停止」），
+    // 等服务端/local 的插话能分段渲染后再切换；不是假排队。
     if (state().aiStreaming) {
       const api = createHostApi();
       if (api && aiRunId) {
@@ -6082,7 +6181,9 @@ const TARGET_BY_NAME = new Map<string, string>();
         onSelectTab: (tab: AiSettingsTab) => {
           aiSettingsTab.set(tab);
           if (tab === "providers") refreshAiProviders();
+          if (tab === "memory") refreshAiProfile();
           if (tab === "approvals") refreshAiStanding();
+          if (tab === "connectors") refreshAiConnectors();
         },
         onBackToAi: () => navigate("ai"),
         providers: aiProviders() ?? undefined,
@@ -6126,6 +6227,17 @@ const TARGET_BY_NAME = new Map<string, string>();
         standingNotice: null,
         onRevokeStanding: revokeAiStanding,
         onRefreshStanding: refreshAiStanding,
+        profile: aiProfile() ?? undefined,
+        profileError: aiProfileError(),
+        profileBusy: aiProfileBusy(),
+        profileNotice: null,
+        onSaveProfile: saveAiProfile,
+        connectors: aiConnectors() ?? undefined,
+        connectorsError: aiConnectorsError(),
+        connectorsBusy: aiConnectorsBusy(),
+        connectorsNotice: null,
+        onPatchConnector: patchAiConnector,
+        onRefreshConnectors: refreshAiConnectors,
         narrow: isNarrow,
       },
       timer: {

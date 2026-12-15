@@ -22,6 +22,7 @@
 use rein_domain::ids::RunId;
 use rein_domain::time::Timestamp;
 
+use crate::agent_loop::{LoopRequest, LoopResponse};
 use crate::error::AgentError;
 use crate::memory::MemorySnippet;
 use crate::run::{RunRecord, RunStatus};
@@ -84,6 +85,22 @@ pub trait ModelClient {
     ) -> Result<ModelStep, AgentError> {
         let _ = tools;
         self.complete(request).map(ModelStep::Text)
+    }
+
+    /// 多步工具循环使用的一步（见 [`crate::agent_loop::AgentLoop`]）。
+    ///
+    /// 与 [`ModelClient::next_step`] 的区别：请求带完整消息历史，响应允许一条里
+    /// 有多个工具调用。默认实现报错而不是悄悄退化成“只读最后一句 prompt”——
+    /// 多步循环需要工具调用与 `role=tool` 结果，退化成单轮会静默丢掉上下文。
+    ///
+    /// # Errors
+    ///
+    /// 默认实现返回不支持；具体模型实现返回传输/解析错误。
+    fn chat(&mut self, request: &LoopRequest) -> Result<LoopResponse, AgentError> {
+        let _ = request;
+        Err(AgentError::InvalidQuery(
+            "该模型客户端不支持带历史的工具循环",
+        ))
     }
 }
 

@@ -22,6 +22,7 @@ import type {
 import type { LocalAgendaRecord } from "./model";
 import { emptyRecord, uuid } from "./model";
 import { defaultTimerDoc, type LocalTimerDoc } from "./timer";
+import type { LocalConnectorOverrides } from "../../lib/connectors";
 
 /** 存储键。带 `v1`：结构变化时换键名，旧版本的数据仍然读得出来（导出用）。 */
 export const LOCAL_STORE_KEY = "rein.local.v1";
@@ -128,11 +129,15 @@ export interface LocalSnapshot {
   readonly notes: readonly LocalNote[];
   readonly providers: LocalProvidersDoc;
   readonly standing_approvals: readonly StandingApprovalView[];
+  /** 用户画像：每次聊天完整注入的个人资料文本。 */
+  readonly profile: string;
   readonly reflect_marker: LocalReflectMarker | null;
   /** `null` = 沿用内置默认插件视图；非空 = 用户在本机改过或装过插件后的持久化状态。 */
   readonly plugins: readonly PluginViewDto[] | null;
   /** 上次同步成功的服务器地址；换服务器时本机的服务器副本要清掉。 */
   readonly server_key: string | null;
+  /** AI 连接器的本机导入/开关覆盖；`null` = 使用库默认值。 */
+  readonly connectors: LocalConnectorOverrides | null;
   readonly updated_at: number;
 }
 
@@ -152,9 +157,11 @@ export function emptySnapshot(now: number): LocalSnapshot {
     notes: [],
     providers: { providers: [], active_model: null },
     standing_approvals: [],
+    profile: "",
     reflect_marker: null,
     plugins: null,
     server_key: null,
+    connectors: null,
     updated_at: now,
   };
 }
@@ -239,6 +246,11 @@ export function parseSnapshot(raw: string | null, now: number): { snapshot: Loca
       )
     : [];
   const reflect_marker = parseReflectMarker(doc.reflect_marker);
+  const profile = typeof doc.profile === "string" ? doc.profile : "";
+  const connectors =
+    typeof doc.connectors === "object" && doc.connectors !== null && !Array.isArray(doc.connectors)
+      ? (doc.connectors as LocalConnectorOverrides)
+      : null;
   const plugins = Array.isArray(doc.plugins)
     ? doc.plugins.filter(
         (entry): entry is PluginViewDto =>
@@ -266,9 +278,11 @@ export function parseSnapshot(raw: string | null, now: number): { snapshot: Loca
       notes,
       providers,
       standing_approvals,
+      profile,
       reflect_marker,
       plugins,
       server_key: typeof doc.server_key === "string" ? doc.server_key : null,
+      connectors,
       updated_at: typeof doc.updated_at === "number" ? doc.updated_at : now,
     },
   };

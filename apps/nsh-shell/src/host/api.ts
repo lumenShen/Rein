@@ -64,6 +64,7 @@ export interface HostApi {
   createRun: Method<"createRun">;
   getRun: Method<"getRun">;
   cancelRun: Method<"cancelRun">;
+  steerRun: Method<"steerRun">;
   listApprovals: Method<"listApprovals">;
   decideApproval: Method<"decideApproval">;
   requestAdvice: Method<"requestAdvice">;
@@ -72,6 +73,8 @@ export interface HostApi {
   listMemories: Method<"listMemories">;
   createMemory: Method<"createMemory">;
   deleteMemory: Method<"deleteMemory">;
+  getProfile: Method<"getProfile">;
+  saveProfile: Method<"saveProfile">;
   runReflect: Method<"runReflect">;
   listStandingApprovals: Method<"listStandingApprovals">;
   revokeStandingApproval: Method<"revokeStandingApproval">;
@@ -80,6 +83,8 @@ export interface HostApi {
   deleteProvider: Method<"deleteProvider">;
   setActiveModel: Method<"setActiveModel">;
   testProvider: Method<"testProvider">;
+  listConnectors: Method<"listConnectors">;
+  patchConnector: Method<"patchConnector">;
 
   /* 设备、账号与数据 */
   listDevices: Method<"listDevices">;

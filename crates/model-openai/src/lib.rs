@@ -38,7 +38,8 @@ pub use provider::{ActiveModel, Provider, ProviderRegistry};
 use std::time::Duration;
 
 use rein_agent_core::{
-    AgentError, FinishReason, ModelClient, ModelRequest, ModelResponse, ModelStep, ToolPrompt,
+    AgentError, FinishReason, LoopMessage, LoopRequest, LoopResponse, LoopRole, LoopToolCall,
+    ModelClient, ModelRequest, ModelResponse, ModelStep, ToolPrompt,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -196,34 +197,32 @@ impl OpenAiModel {
         });
 
         if !tools.is_empty() {
-            // 每个工具的参数用"名字 + 类型 object"的最小声明：模型只需要知道
-            // 有哪些参数，真正的校验在工具实现里（`ToolRegistry::call` 之前的注释已说明）。
-            let specs: Vec<Value> = tools
-                .iter()
-                .map(|tool| {
-                    let mut properties = serde_json::Map::new();
-                    for (name, kind) in &tool.parameters {
-                        // 类型必须如实声明：全部写成 string 会让模型把数字发成 `"3"`，
-                        // 而工具里按数字解析拿不到、静默退回默认值——实测把日程写到了今天上午。
-                        properties.insert(
-                            name.clone(),
-                            json!({ "type": kind, "description": format!("参数 {name}") }),
-                        );
-                    }
-                    json!({
-                        "type": "function",
-                        "function": {
-                            "name": tool.name,
-                            "description": tool.summary,
-                            "parameters": {
-                                "type": "object",
-                                "properties": properties,
-                            },
-                        },
-                    })
-                })
-                .collect();
+            let specs = tool_specs(tools);
             body["tools"] = Value::Array(specs);
+            body["tool_choice"] = json!("auto");
+        }
+        body
+    }
+
+    /// 多步工具循环的请求体：完整消息历史 + 工具结果（`role=tool`）。
+    fn build_chat_body(&self, request: &LoopRequest) -> Value {
+        let mut messages = Vec::new();
+        if let Some(system) = request.system.as_deref().map(str::trim) {
+            if !system.is_empty() {
+                messages.push(json!({ "role": "system", "content": system }));
+            }
+        }
+        for message in &request.messages {
+            messages.push(loop_message_to_wire(message));
+        }
+        let mut body = json!({
+            "model": self.config.model,
+            "messages": messages,
+            "max_tokens": self.config.max_tokens,
+            "stream": false,
+        });
+        if !request.tools.is_empty() {
+            body["tools"] = Value::Array(tool_specs(&request.tools));
             body["tool_choice"] = json!("auto");
         }
         body
@@ -336,6 +335,123 @@ impl ModelClient for OpenAiModel {
             finish,
         }))
     }
+
+    /// 多步工具循环的一步。
+    ///
+    /// 与 [`ModelClient::next_step`] 不同，这里把**所有** `tool_calls` 按 origin id
+    /// 原样带回；只取第一条会让模型在多工具调用时永远等不到其余结果。
+    fn chat(&mut self, request: &LoopRequest) -> Result<LoopResponse, AgentError> {
+        let choice = self.send(&self.build_chat_body(request))?;
+        let tool_calls = choice
+            .message
+            .tool_calls
+            .as_ref()
+            .map(|calls| {
+                calls
+                    .iter()
+                    .map(|call| {
+                        let name = call.function.name.clone().unwrap_or_default();
+                        let raw = call.function.arguments.clone().unwrap_or_default();
+                        let arguments = if raw.trim().is_empty() {
+                            Value::Object(serde_json::Map::new())
+                        } else {
+                            serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| {
+                                // 参数不合法时把原文放进对象，让循环把错误回灌给模型，
+                                // 而不是让整次 Run 因为一个坏 JSON 终止。
+                                json!({ "_raw": raw })
+                            })
+                        };
+                        LoopToolCall {
+                            id: call.id.clone().unwrap_or_default(),
+                            name,
+                            arguments,
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let content = choice.message.content.clone().unwrap_or_default();
+        let finish = finish_of(choice.finish_reason.as_deref());
+        if tool_calls.is_empty() {
+            ensure_not_empty(&content, &choice, self.config.max_tokens)?;
+        }
+        Ok(LoopResponse {
+            content,
+            tool_calls,
+            finish,
+        })
+    }
+}
+
+/// 工具参数声明：每个参数用名字 + JSON 类型。
+fn tool_specs(tools: &[ToolPrompt]) -> Vec<Value> {
+    tools
+        .iter()
+        .map(|tool| {
+            let mut properties = serde_json::Map::new();
+            for (name, kind) in &tool.parameters {
+                // 类型必须如实声明：全部写成 string 会让模型把数字发成 `"3"`，
+                // 而工具里按数字解析拿不到、静默退回默认值。
+                properties.insert(
+                    name.clone(),
+                    json!({ "type": kind, "description": format!("参数 {name}") }),
+                );
+            }
+            json!({
+                "type": "function",
+                "function": {
+                    "name": tool.name,
+                    "description": tool.summary,
+                    "parameters": {
+                        "type": "object",
+                        "properties": properties,
+                    },
+                },
+            })
+        })
+        .collect()
+}
+
+/// 把循环消息转成 OpenAI 协议的 message 对象。
+fn loop_message_to_wire(message: &LoopMessage) -> Value {
+    let mut object = serde_json::Map::new();
+    object.insert("role".to_owned(), json!(message.role.as_str()));
+    if message.role == LoopRole::Assistant && !message.tool_calls.is_empty() {
+        // 模型请求工具时 content 往往是空串；协议里必须是 null（不能是 ""）。
+        object.insert(
+            "content".to_owned(),
+            if message.content.is_empty() {
+                Value::Null
+            } else {
+                json!(message.content)
+            },
+        );
+        let calls: Vec<Value> = message
+            .tool_calls
+            .iter()
+            .map(|call| {
+                json!({
+                    "id": call.id,
+                    "type": "function",
+                    "function": {
+                        "name": call.name,
+                        "arguments": serde_json::to_string(&call.arguments)
+                            .unwrap_or_else(|_| "{}".to_owned()),
+                    },
+                })
+            })
+            .collect();
+        object.insert("tool_calls".to_owned(), Value::Array(calls));
+    } else {
+        object.insert("content".to_owned(), json!(message.content));
+    }
+    if message.role == LoopRole::Tool {
+        object.insert(
+            "tool_call_id".to_owned(),
+            json!(message.tool_call_id.clone().unwrap_or_default()),
+        );
+    }
+    Value::Object(object)
 }
 
 /// `finish_reason` → 内部枚举。
@@ -410,6 +526,8 @@ fn describe_transport_error(error: ureq::Error) -> String {
 /// 一次工具调用请求。
 #[derive(Debug, Deserialize)]
 struct ToolCallDto {
+    #[serde(default)]
+    id: Option<String>,
     #[serde(default)]
     function: ToolFunctionDto,
 }
