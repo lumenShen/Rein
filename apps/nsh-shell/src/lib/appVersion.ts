@@ -3,7 +3,7 @@
 // `APP_VERSION` 由 `scripts/release-version.mjs --bump <ver>` 与 `Cargo.toml`、`nsh.json`、
 // `package.json` 同步维护，并在 CI / Release 中校验一致性，避免界面与包体版本号漂移。
 
-export const APP_VERSION = "0.16.0";
+export const APP_VERSION = "0.17.0";
 
 export const GITHUB_REPO = "lumenShen/Rein";
 

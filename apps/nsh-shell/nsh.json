@@ -1,8 +1,8 @@
 {
   "name": "Rein",
   "id": "com.gozaoo.rein.v3",
-  "version": "0.16.0",
-  "build": 5,
+  "version": "0.17.0",
+  "build": 6,
   "nsh": ">=0.9",
   "statusBar": {
     "foreground": "auto"

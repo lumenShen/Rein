@@ -1,6 +1,6 @@
 # @rein/nsh-shell（NSH 主壳骨架）
 
-状态：**已接入 NSH，Windows 桌面可运行**。壳用 NSH 0.8.0（9a8afff）的 TSX 重写，`nsh build` / `nsh check` 通过，`nsh run` 在 Windows 上开出原生窗口并逐屏验收过。仓库仍然不提交 NSH 工具链与版本锁定，`package.json` 的 `scripts` 为空是刻意为之：构建、类型检查与运行都走 `nsh` CLI。
+状态：**已接入 NSH，Windows 桌面可运行**。壳用 NSH 0.9.0（24aaed6）的 TSX 重写，`nsh build` / `nsh check` 通过，`nsh run` 在 Windows 上开出原生窗口并逐屏验收过。仓库仍然不提交 NSH 工具链与版本锁定，`package.json` 的 `scripts` 为空是刻意为之：构建、类型检查与运行都走 `nsh` CLI。
 
 ## 职责
 
@@ -22,7 +22,7 @@
 
 | 项目 | 状态 |
 |---|---|
-| NSH 精确版本／工具链哈希 | 未锁定（本轮在本地用 0.8.0 / 9a8afff 验证，未写入仓库） |
+| NSH 精确版本／工具链哈希 | 未锁定（本轮在本地用 0.9.0 / 24aaed6 验证，未写入仓库） |
 | 依赖安装 | 无 npm 依赖；NSH 工具链为本地安装，未入库 |
 | 构建 | `nsh build App.tsx` 通过 |
 | 类型检查 | `nsh check` 通过 |
@@ -121,7 +121,7 @@ node scripts/sync-exercise-media.mjs --check   # 检查缺多少
 
 ## 运行方式
 
-需要本地安装 NSH 0.8.0 工具链（未入库）。在本目录执行：
+需要本地安装 NSH 0.9.0 工具链（未入库）。在本目录执行：
 
 ```bash
 nsh build App.tsx          # 打包 + 字节码

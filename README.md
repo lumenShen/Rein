@@ -11,7 +11,7 @@
 ![Self-Hosted & Local-First](https://img.shields.io/badge/Self--Hosted%20%26%20Local--First-22C55E?style=flat-square)
 ![Guarded AI](https://img.shields.io/badge/Guarded%20AI-3B82F6?style=flat-square)
 ![Rust Workspace](https://img.shields.io/badge/Rust-18%20Crates-F97316?style=flat-square)
-![NSH Shell](https://img.shields.io/badge/NSH-0.8%20TSX-8B5CF6?style=flat-square)
+![NSH Shell](https://img.shields.io/badge/NSH-0.9%20TSX-8B5CF6?style=flat-square)
 
 <!-- ══════════ 🎬 TODO：录制 30 秒演示 GIF 后替换下图 ══════════ -->
 <img src="https://placehold.co/800x450/0d1117/8b949e?text=Rein+v3+30s+Demo+GIF+%28Coming+Soon%29" width="800" alt="Rein 30 秒演示 GIF（占位）">
@@ -54,7 +54,7 @@
 - 🏋️ **硬核力量训练与肌群负荷** —— 沉浸训练页支持桌面/横屏左右分栏与手机单栏自适应，组间自动切换休息倒计时与下一组重量预判；内置 **1324 条动作库**（附 130+ 条口语别名，「部位 → 肌群」折叠树 + 视口智能播 GIF），提供日/周/月/年/总五维统计与肌群负荷评分。
 - 🏃 **户外跑步与五档心率区间** —— 搭载经实测向量验证的 GPS 闸门、断档处理、自动暂停、配速分段与 ACSM 结算引擎；OpenFreeMap 矢量地图断网自动回退 Canvas 轨迹，支持五档心率区间记录与跨设备轨迹按需拉取。
 - 🍅 **不漂移的时间锚点番茄钟** —— 同步的是「服务器时间锚点 + 语义命令」而非脆弱的每秒倒计时；长短休轮次自动推进，专注片段实时记账并投影回日程。
-- ⚡ **Rust 全栈内核 + NSH 原生壳** —— 18 个职责严明的 Rust Crate（`unsafe_code = "forbid"`，CI 强校验分层依赖）搭配 NSH 0.8 TSX 跨端原生界面：Windows 安装包仅约 12 MB，Android 120Hz 列表滚动单帧约 8 ms。
+- ⚡ **Rust 全栈内核 + NSH 原生壳** —— 18 个职责严明的 Rust Crate（`unsafe_code = "forbid"`，CI 强校验分层依赖）搭配 NSH 0.9 TSX 跨端原生界面：Windows 安装包仅约 12 MB，Android 120Hz 列表滚动单帧约 8 ms。
 
 ---
 
@@ -102,7 +102,7 @@
 
 ### 方式一 · 本地源码运行（服务端 + 原生桌面壳 ✅）
 
-环境要求：`Rust ≥ 1.85`（CI 固定 `1.96.0`）、`Node.js ≥ 22`、本地 `nsh ≥ 0.8` 工具链。
+环境要求：`Rust ≥ 1.85`（CI 固定 `1.96.0`）、`Node.js ≥ 22`、本地 `nsh ≥ 0.9` 工具链。
 
 **1. 启动本机服务端（默认仅绑定回环 `127.0.0.1:8080`）**
 
@@ -237,7 +237,7 @@ Rein_v3/
 
 ```text
 ┌──────────────────────────────────────────────────────────────┐
-│  客户端壳层 · apps/nsh-shell (NSH 0.8 TSX) + ext/* 原生扩展   │  桌面三栏 · 移动自适应 · 120Hz 虚拟列表
+│  客户端壳层 · apps/nsh-shell (NSH 0.9 TSX) + ext/* 原生扩展   │  桌面三栏 · 移动自适应 · 120Hz 虚拟列表
 ├──────────────────────────────────────────────────────────────┤
 │  客户端内核 · client-core / client-sync / plugin-host        │  乐观写入 · Outbox · 七态重连 · Ed25519 验签
 ├──────────────────────────────────────────────────────────────┤
@@ -261,7 +261,7 @@ Rein_v3/
 ```text
 Rein_v3/
 ├── apps/
-│   ├── nsh-shell/              # NSH 0.8 TSX 跨平台主壳（日程/AI/专注/健身/跑步/插件/设置）
+│   ├── nsh-shell/              # NSH 0.9 TSX 跨平台主壳（日程/AI/专注/健身/跑步/插件/设置）
 │   ├── android-host/           # Android 原生宿主与悬浮窗设计文档（APK 打包走 scripts/build-android-apk.mjs）
 │   └── server/                 # rein-server：HTTP + WebSocket 网关、票据鉴权、限流、AI Run 与审计
 ├── crates/

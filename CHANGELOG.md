@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-15
+
 ### 新增（模型循环、用户画像与 AI 连接器）
 
 - **模型循环从 EffiBuddy 接入 Rein**（`crates/agent-core/src/agent_loop.rs`、`crates/model-openai/src/lib.rs`、`apps/server/src/routes_run.rs`）：每步把工具结果作为 `role=tool` 消息回灌，支持一条响应里的多个工具调用；**没有步数/工具轮数上限**，模型不再请求工具才结束；长度截断会明确要求续写且不设次数上限；运行中插话只在下一次模型请求前的步边界注入（`POST /v1/runs/{id}/steer`）。同时移除了服务端 3 轮工具上限、Worker 64 步上限与本机实现的 3 轮上限。服务端请求现在带完整会话历史，模型不再每轮只看到当前一句。
@@ -19,6 +21,12 @@
 - **AI 控制中心模型页改版**（`src/pages/AiSettingsPage.tsx`）：首页只保留当前生效模型卡与渠道摘要（首字头像、模型数、密钥尾码、状态点、使用中标记），点渠道进入详情子页（Base URL / API Key / 测试连接 / 模型清单切换 / 删除），编辑与添加各用表单子页；列表末尾保留「添加服务商」，警告、配置文件位置、打码密钥与 `requested_missing` 仍然可见（准则 A/B/C）。
 - **公共文案纯函数**（`src/lib/aiModel.ts`、`tests/ai-model.test.mjs`）：token 缩写、能力标签、服务商首字、可用口径、模型摘要与当前生效模型解析由输入条/选择 Sheet/控制中心共用；新增 4 条纯函数测试。
 - **验收更新**（`tests/ai-model-picker.test.tsx`、`tests/ai-control-center.test.tsx`）：模型徽章验收改为「输入条芯片 → 选择 Sheet → 切换」，控制中心验收改为「渠道列表 → 详情子页 → 测试连接」；结果/警告/未配置文案逐条断言。没有照搬 DSH Go 的思考深度、余额与渠道登录：后端没有这些数据，不画假控件；上下文只显示容量，不显示无来源的已用百分比。
+
+### 新增（任务悬浮窗与动作库）
+
+- **全局任务悬浮窗**（`src/components/TaskFloatWindow.tsx`、`src/lib/taskFloat.ts`、`apps/nsh-shell/App.tsx`、`src/app.tsx`、`src/theme.ts`，移除 `FocusFloatBar`）：力量训练、户外跑步与番茄钟收起或跨页后统一收进底部胶囊悬浮窗——显示标题/进度/读数，就地推进阶段或暂停/继续，多个进行中任务可切换返回。与 Tab Bar / 常驻输入区 / 周期行 / 键盘共用同一套底部避让公式（`METRICS.taskFloatH`），窄屏与桌面都不遮挡内容；力量训练与跑步互斥（进行中互相切入先提示结束当前任务）；关闭守卫与桌面托盘识别未挂载的后台任务，可收起而不丢状态；跑步页收起再展开时重置地图单实例并完整回放轨迹（`RunMapLibre` 未 ready 前不再推进 `sent`）。
+- **动作库口语别名**（`src/data/exerciseAliases.ts`、`src/data/exerciseLibrary.ts`、`src/data/coursePresets.ts`）：约 130 条逐条核对的口语别名（面拉 / 中束提拉 / 蝴蝶机夹胸 / 罗马尼亚硬拉…），搜索时**整词命中的别名排最前**，官方名搜不到时卡片副标题提示别名；系统预设课程中留空的「面拉」「中束提拉」回填动作库 id（`0233` / `0246`）；新增 `tests/exercise-aliases.test.mjs` 校验 id 存在与反向断言。
+- **动作媒体加载优化**（`src/data/exerciseMedia.ts`、`src/lib/exerciseMedia.ts`、`src/pages/session/ExerciseMedia.tsx`、`README.md`）：远程媒体根切到 **jsDelivr 固定 commit**（`immutable` 长缓存，单张失败逐张回退同 commit raw，自建镜像不加回退）；本地 `asset:` 探针最多等 400 ms，远程改为**乐观放行 + 后台健康检查**，去掉启动时三次网络往返造成的首屏停顿；README 动作库口径统一为 1324 条。
 
 ### 变更（界面）
 

@@ -179,7 +179,7 @@ export function AppShell(props: AppShellProps) {
   /** 常驻输入区布局后的高度：收纳面板的底边要落在它之上 8px */
   // 窄屏输入条现在是两行（输入 + 模型/发送），初始值取一行的近似高度即可，
   // 首次布局后 onDockHeight 会立即回传真实高度。
-  const dockHeight = signal(METRICS.composerDockHNarrow);
+  const dockHeight = signal<number>(METRICS.composerDockHNarrow);
   /**
    * 断点与阈值一律走 `computed`：窗口尺寸每帧都在变，但这些值只在跨过阈值时才变。
    * 直接读 `windowSize()` 会让所有读它的 getter 每帧重跑——它们创建的元素会被整棵重建，
