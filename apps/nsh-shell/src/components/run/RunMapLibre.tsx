@@ -101,10 +101,12 @@ const MAP_HTML = `<!doctype html>
   var points = [];
   var lastT = -1;
   var currentLoc = null;
+  var heading = null;
   var follow = true;
   var map = null;
   var bottomPad = 28;
   var pendingFollow = null;
+  var EARTH_R = 6371000;
 
   function send(obj) {
     try { window.nsh.postMessage(JSON.stringify(obj)); } catch (e) {}
@@ -178,6 +180,46 @@ const MAP_HTML = `<!doctype html>
     return { type:'FeatureCollection', features: features };
   }
 
+  function distanceM(lat1, lon1, lat2, lon2) {
+    var toRad = Math.PI / 180;
+    var phi1 = lat1 * toRad;
+    var phi2 = lat2 * toRad;
+    var dPhi = (lat2 - lat1) * toRad;
+    var dLambda = (lon2 - lon1) * toRad;
+    var a = Math.sin(dPhi / 2) * Math.sin(dPhi / 2) +
+      Math.cos(phi1) * Math.cos(phi2) * Math.sin(dLambda / 2) * Math.sin(dLambda / 2);
+    return 2 * Math.asin(Math.sqrt(a)) * EARTH_R;
+  }
+
+  function bearingDeg(lat1, lon1, lat2, lon2) {
+    var toRad = Math.PI / 180;
+    var phi1 = lat1 * toRad;
+    var phi2 = lat2 * toRad;
+    var dLon = (lon2 - lon1) * toRad;
+    var y = Math.sin(dLon) * Math.cos(phi2);
+    var x = Math.cos(phi1) * Math.sin(phi2) -
+      Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLon);
+    return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+  }
+
+  // 取最近一段有效位移（≥2.5m、不跨断档）作为行进方向，避免原地漂移乱转。
+  function updateHeading() {
+    if (points.length < 2) {
+      heading = null;
+      return;
+    }
+    var last = points[points.length - 1];
+    if (last.brk) return;
+    for (var i = points.length - 2; i >= 0 && i >= points.length - 40; i -= 1) {
+      if (i + 1 < points.length && points[i + 1].brk) break;
+      var prev = points[i];
+      if (distanceM(prev.lat, prev.lon, last.lat, last.lon) >= 2.5) {
+        heading = bearingDeg(prev.lat, prev.lon, last.lat, last.lon);
+        return;
+      }
+    }
+  }
+
   function userLocCollection() {
     if (points.length > 0) {
       var last = points[points.length - 1];
@@ -195,11 +237,28 @@ const MAP_HTML = `<!doctype html>
     return { type: 'FeatureCollection', features: [] };
   }
 
+  function userHeadingCollection() {
+    if (heading === null) return { type: 'FeatureCollection', features: [] };
+    if (points.length > 0) {
+      var last = points[points.length - 1];
+      return {
+        type: 'FeatureCollection',
+        features: [{
+          type: 'Feature',
+          properties: { bearing: heading },
+          geometry: { type: 'Point', coordinates: [last.lon, last.lat] }
+        }]
+      };
+    }
+    return { type: 'FeatureCollection', features: [] };
+  }
+
   function syncSources() {
     if (!map) return;
     if (map.getSource('track')) map.getSource('track').setData(featureCollection());
     if (map.getSource('ends')) map.getSource('ends').setData(endpoints());
     if (map.getSource('user-loc')) map.getSource('user-loc').setData(userLocCollection());
+    if (map.getSource('user-heading')) map.getSource('user-heading').setData(userHeadingCollection());
   }
 
   function easeToLocation(lat, lon, ensureZoom) {
@@ -225,6 +284,7 @@ const MAP_HTML = `<!doctype html>
     if (!fresh.length && !fit) return;
     points = points.concat(fresh);
     lastT = points[points.length - 1].t;
+    updateHeading();
     syncSources();
     if (fit) {
       fitAll();
@@ -306,6 +366,8 @@ const MAP_HTML = `<!doctype html>
         }
         if (!map.getSource('user-loc')) {
           map.addSource('user-loc', { type: 'geojson', data: userLocCollection() });
+        }
+        if (!map.getLayer('user-loc-halo')) {
           map.addLayer({
             id: 'user-loc-halo',
             type: 'circle',
@@ -316,6 +378,47 @@ const MAP_HTML = `<!doctype html>
               'circle-opacity': 0.18
             }
           });
+        }
+        if (!map.getSource('user-heading')) {
+          if (!map.hasImage('user-heading-arrow')) {
+            var arrowCanvas = document.createElement('canvas');
+            arrowCanvas.width = 72;
+            arrowCanvas.height = 72;
+            var arrowCtx = arrowCanvas.getContext('2d');
+            if (arrowCtx) {
+              arrowCtx.translate(36, 36);
+              arrowCtx.beginPath();
+              arrowCtx.moveTo(0, -28);
+              arrowCtx.lineTo(19, 23);
+              arrowCtx.lineTo(0, 13);
+              arrowCtx.lineTo(-19, 23);
+              arrowCtx.closePath();
+              arrowCtx.fillStyle = '#0078f0';
+              arrowCtx.strokeStyle = '#ffffff';
+              arrowCtx.lineWidth = 5;
+              arrowCtx.lineJoin = 'round';
+              arrowCtx.fill();
+              arrowCtx.stroke();
+              map.addImage('user-heading-arrow', arrowCtx.getImageData(0, 0, 72, 72), { pixelRatio: 2 });
+            }
+          }
+          map.addSource('user-heading', { type: 'geojson', data: userHeadingCollection() });
+          map.addLayer({
+            id: 'user-heading-arrow',
+            type: 'symbol',
+            source: 'user-heading',
+            layout: {
+              'icon-image': 'user-heading-arrow',
+              'icon-size': 1,
+              'icon-rotate': ['get', 'bearing'],
+              'icon-rotation-alignment': 'map',
+              'icon-allow-overlap': true,
+              'icon-ignore-placement': true,
+              'icon-anchor': 'center'
+            }
+          });
+        }
+        if (!map.getLayer('user-loc-dot')) {
           map.addLayer({
             id: 'user-loc-dot',
             type: 'circle',

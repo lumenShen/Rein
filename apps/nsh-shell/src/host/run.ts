@@ -120,18 +120,27 @@ export function runBridge(): RunBridge | null {
   return injected as unknown as RunBridge;
 }
 
-/** 规范化点；坏数据返回 null（不猜一个坐标）。 */
+/**
+ * 规范化点；坏数据返回 null（不猜一个坐标）。
+ *
+ * 同时接受线上 snake_case（`t_ms`）与桥接层已规范化的 camelCase（`tMs`）：
+ * `NativeRunBridge.points()` 已转成 `RunPoint[]`，`BridgeRunSource` 再做一次
+ * 防御性校验时不能把 `tMs` 丢掉——否则轨迹点全部被滤成 null，地图永远没有轨迹。
+ */
 export function toRunPoint(value: unknown): RunPoint | null {
   if (!isRecord(value)) return null;
-  const t = value.t_ms;
+  const t = typeof value.t_ms === "number" ? value.t_ms : value.tMs;
   const lat = value.lat;
   const lon = value.lon;
   if (typeof t !== "number" || !Number.isFinite(t) || t < 0) return null;
   if (typeof lat !== "number" || !Number.isFinite(lat) || lat < -90 || lat > 90) return null;
   if (typeof lon !== "number" || !Number.isFinite(lon) || lon < -180 || lon > 180) return null;
-  const acc = typeof value.acc_m === "number" && Number.isFinite(value.acc_m) ? value.acc_m : undefined;
-  const alt = typeof value.alt_m === "number" && Number.isFinite(value.alt_m) ? value.alt_m : null;
-  const altAcc = typeof value.alt_acc_m === "number" && Number.isFinite(value.alt_acc_m) ? value.alt_acc_m : null;
+  const rawAcc = typeof value.acc_m === "number" ? value.acc_m : value.accM;
+  const rawAlt = typeof value.alt_m === "number" ? value.alt_m : value.altM;
+  const rawAltAcc = typeof value.alt_acc_m === "number" ? value.alt_acc_m : value.altAccM;
+  const acc = typeof rawAcc === "number" && Number.isFinite(rawAcc) ? rawAcc : undefined;
+  const alt = typeof rawAlt === "number" && Number.isFinite(rawAlt) ? rawAlt : null;
+  const altAcc = typeof rawAltAcc === "number" && Number.isFinite(rawAltAcc) ? rawAltAcc : null;
   return {
     tMs: Math.round(t),
     lat,

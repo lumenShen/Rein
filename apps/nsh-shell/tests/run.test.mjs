@@ -43,6 +43,7 @@ const {
 } = await import("../src/lib/run.ts");
 
 const { ReplayRunSource, demoRunTrack } = await import("../src/lib/runSession.ts");
+const { toRunPoint } = await import("../src/host/run.ts");
 
 test("格式化：配速、时长、公里", () => {
   assert.equal(formatPace(342), "5'42\"");
@@ -185,6 +186,31 @@ test("轨迹点转线上形状：t/精度/海拔/断档", () => {
   assert.equal(payload[1].acc_m, 0);
   assert.equal(payload[1].alt_m, null);
   assert.equal(payload[1].brk, true);
+});
+
+test("轨迹点规范：兼容线上 snake_case 与桥接层已规范化的 camelCase", () => {
+  const wire = toRunPoint({
+    t_ms: 1_000,
+    lat: 31.2,
+    lon: 121.4,
+    acc_m: 5,
+    alt_m: 10,
+    alt_acc_m: 3,
+    brk: true,
+  });
+  const normalized = toRunPoint({
+    tMs: 1_000,
+    lat: 31.2,
+    lon: 121.4,
+    accM: 5,
+    altM: 10,
+    altAccM: 3,
+    brk: true,
+  });
+  assert.deepEqual(normalized, wire);
+  assert.equal(normalized?.tMs, 1_000);
+  assert.equal(toRunPoint({ tMs: -1, lat: 31.2, lon: 121.4 }), null);
+  assert.equal(toRunPoint({ lat: 31.2, lon: 121.4 }), null);
 });
 
 test("回放源：距离单调、结束能结算、带演示标记", async () => {

@@ -7,6 +7,7 @@
 import { RunTracker } from "rein-run";
 import { expect, test } from "nsh/test";
 import { nativeRunBridge } from "../src/host/runNative";
+import { BridgeRunSource } from "../src/lib/runSession";
 
 test("nshm：注入 500 秒轨迹 → 实时快照 → 结算", () => {
   const tracker = new RunTracker();
@@ -68,4 +69,40 @@ test("适配层：nativeRunBridge 启动 → 注入 → 结算", async () => {
   const summary = await bridge?.finish();
   expect(summary?.distanceM).toBeGreaterThan(1100);
   expect(summary?.algorithm).toBe("rein_run_v1");
+});
+
+test("适配层：BridgeRunSource 能取回原生轨迹点（地图与轨迹的数据源）", async () => {
+  const bridge = nativeRunBridge();
+  expect(bridge).not.toBeNull();
+  if (bridge === null) return;
+  const injectable = bridge as unknown as {
+    inject: (
+      t: number,
+      lat: number,
+      lon: number,
+      acc: number,
+      alt?: number | null,
+      altAcc?: number | null,
+    ) => boolean;
+  };
+  const source = new BridgeRunSource(bridge);
+  await source.start({ goal: { kind: "open" }, auto_pause: true });
+  const start = 1_700_000_000_000;
+  for (let second = 0; second <= 30; second += 1) {
+    injectable.inject(
+      start + second * 1_000,
+      0,
+      (second * 3) / 111_194.9,
+      5,
+      10,
+      3,
+    );
+  }
+  const tick = await source.tick();
+  expect(tick.distanceM).toBeGreaterThan(50);
+  expect(tick.points.length).toBeGreaterThan(0);
+  const last = tick.points[tick.points.length - 1];
+  expect(last?.tMs).toBeGreaterThan(0);
+  expect(last?.lon).toBeGreaterThan(0);
+  await source.cancel();
 });

@@ -153,6 +153,34 @@ export function RunMap(props: RunMapProps) {
             cx.strokeStyle = "#ffffff";
             cx.lineWidth = 2;
             cx.stroke();
+
+            // 行进方向：沿最后一段同段轨迹在最新位置画白色箭头。
+            if (props.mode !== "summary") {
+              const lastRun = track.runs[track.runs.length - 1];
+              if (lastRun !== undefined && lastRun.length >= 2) {
+                const prev = track.points[lastRun[lastRun.length - 2]];
+                const last = track.points[lastRun[lastRun.length - 1]];
+                if (prev !== undefined && last !== undefined) {
+                  const dx = last.x - prev.x;
+                  const dy = last.y - prev.y;
+                  if (dx * dx + dy * dy > 0.01) {
+                    const angle = Math.atan2(dy, dx);
+                    cx.save();
+                    cx.translate(end.x, ey);
+                    cx.rotate(angle);
+                    cx.beginPath();
+                    cx.moveTo(9, 0);
+                    cx.lineTo(-4, 5);
+                    cx.lineTo(-2, 0);
+                    cx.lineTo(-4, -5);
+                    cx.closePath();
+                    cx.fillStyle = "#ffffff";
+                    cx.fill();
+                    cx.restore();
+                  }
+                }
+              }
+            }
           }
 
           const bar = scaleBar(track.scale);
