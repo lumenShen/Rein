@@ -349,7 +349,7 @@ impl AgentLoop {
     /// 返回被补齐的数量。即使调用方马上结束 Run，这一步也让“如果将来恢复”
     /// 不会出现悬空的 tool_calls。
     pub fn cancel_pending_tools(&mut self, reason: &str) -> usize {
-        let pending: Vec<String> = self.awaiting.drain(..).collect();
+        let pending: Vec<String> = std::mem::take(&mut self.awaiting);
         for id in &pending {
             self.messages.push(LoopMessage::tool(
                 id.clone(),

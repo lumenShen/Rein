@@ -1153,7 +1153,7 @@ async fn run_tool_rounds(
 
         match progress {
             LoopProgress::Continue => {}
-            LoopProgress::Done { text } => return Ok((worker_response(text), steps)),
+            LoopProgress::Done { text } => return Ok((worker_response(&text), steps)),
             LoopProgress::CallTools(calls) => {
                 for call in calls {
                     if state.take_cancel(run_id) {
@@ -1257,7 +1257,7 @@ async fn run_tool_rounds(
 /// 把循环的最终文本包装成 Worker 能消费的 [`ModelResponse`]。
 ///
 /// 切块只是为了保留界面的“逐段出现”；内容本身完整，Worker 会以 Stop 收尾。
-fn worker_response(text: String) -> rein_agent_core::ModelResponse {
+fn worker_response(text: &str) -> rein_agent_core::ModelResponse {
     const CHUNK_CHARS: usize = 24;
     let chars: Vec<char> = text.chars().collect();
     let chunks = chars

@@ -125,10 +125,12 @@ pub(crate) async fn patch_connector(
         state.stop_goal_loops(account_id);
     }
 
-    let def = crate::connector_store::LIBRARY
+    let Some(def) = crate::connector_store::LIBRARY
         .iter()
         .find(|def| def.id == connector_id)
-        .expect("connector_patch 已校验存在");
+    else {
+        return error_response(ConnectorError::NotFound(connector_id));
+    };
     (
         StatusCode::OK,
         Json(json!({ "connector": view(&state, def, status) })),
