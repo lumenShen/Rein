@@ -1,8 +1,8 @@
 {
   "name": "Rein",
   "id": "com.gozaoo.rein.v3",
-  "version": "0.18.0",
-  "build": 7,
+  "version": "0.19.0",
+  "build": 8,
   "nsh": ">=0.9",
   "statusBar": {
     "foreground": "auto"
@@ -23,6 +23,7 @@
     "windows": true,
     "statusBar": true,
     "notifications": true,
+    "audio": true,
     "picker": true,
     "openUrl": {
       "schemes": [
@@ -91,6 +92,7 @@
       "ACCESS_COARSE_LOCATION",
       "FOREGROUND_SERVICE",
       "FOREGROUND_SERVICE_LOCATION",
+      "FOREGROUND_SERVICE_MEDIA_PLAYBACK",
       "POST_NOTIFICATIONS",
       "WAKE_LOCK",
       "BLUETOOTH_SCAN",
@@ -103,7 +105,7 @@
       "ext/rein-ble/android/rein-ble.jar"
     ],
     "application": [
-      "<service android:name=\"dev.rein.run.RunLocationService\" android:foregroundServiceType=\"location\" android:exported=\"false\"/>"
+      "<service android:name=\"dev.rein.run.RunLocationService\" android:foregroundServiceType=\"location|mediaPlayback\" android:exported=\"false\"/>"
     ]
   }
 }

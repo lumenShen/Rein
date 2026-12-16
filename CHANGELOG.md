@@ -4,6 +4,36 @@
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-16
+
+### 新增（跑步专业能力与后台可靠性）
+
+- **Native 后台跑步 worker 与崩溃恢复**（`apps/nsh-shell/ext/rein-run/src/lib.rs`、`RunLocationService.java`、`crates/run-engine/src/engine.rs`）：`RunTracker` 内部改为 `Arc<Mutex<Inner>>` + 独立线程消费定位 / IMU 队列并增量落盘，JS `poll` 只读快照，锁屏或切后台、WebView 定时器被节流时 fix 照常入账；前台服务改为 `START_STICKY`，可自动恢复进行中的跑步，恢复时容忍 JSONL 半行尾行并清理 `active_run.json`。
+- **Android 传感器采集与 IMU 跑步算法**（`crates/run-motion/`、`RunLocationService.java`、`ext/rein-run/src/lib.rs`、`src/host/runNative.ts`、`src/pages/RunPage.tsx`）：前台服务以约 50Hz 采集线性加速度 / 陀螺仪；新增纯 Rust crate `run-motion`，实现自动放置识别（手持 / 口袋 / 腰包）、步频检测、步幅校准与室内距离估计、IMU 自动暂停 / 恢复状态机、GPS + IMU 融合与跑姿 / 疲劳代理指标（11 项合成测试）；**只持久化派生指标、置信度与放置类别，不保留原始采样**；引擎新增 `motion_auto_pause` / `motion_auto_resume`，自动暂停仅对用户主动开始后的会话生效，手动暂停不会被传感器自动恢复；跑步页专业数据新增运动传感器卡。
+- **Android 后台音频：节拍器 / 语音提醒 / 循环器**（`RunAudio.java`、`ext/rein-run/src/lib.rs`、`nsh.json`、`src/lib/runAudio.ts`、`src/lib/toolSounds.ts`）：前台服务声明 `location|mediaPlayback` 并开启 `audio` 能力；`RunAudio` 在独立 HandlerThread 上按绝对时间精确排程节拍、组间 / 热身步骤与最后 3 秒倒计时（ToneGenerator + TextToSpeech + 提示音），暂停 / 跳过 / 完成同步取消；桌面与无 native 环境回退 NSH `Sound` 播放程序内生成的 WAV 音色与文字提示；native 排程成功时 JS 定时器只更新界面，避免双提示。
+- **心率后台记录与恢复**（`ext/rein-ble/src/lib.rs`、`ble_android.rs`、`src/lib/heartRateRecorder.ts`、`src/host/bleNative.ts`）：BLE JNI 回调在记录会话激活时直接追加 native Store，不依赖 JS 轮询；进程被杀后由 `HeartRateNative.readSession` 合并恢复。
+- **跑步页专属配置与专业工具**（`src/components/run/RunToolsSheet.tsx`、`src/pages/RunPage.tsx`、`src/lib/tools/{metronome,interval,alerts,calculators}.ts`、`src/lib/gpx.ts`、`src/lib/runPrefs.ts`）：右上角设置入口打开配置面板，可开关 / 配置节拍器、语音音频提醒、组间与热身循环器、轨迹工具；所有后台 / 持续采样开关均明确提示权限、常驻通知与耗电影响；目标配速（±15s）、心率区间、步频区间可设置并持久化；轨迹工具支持 GPX 1.1 预览、距离统计、导出当前轨迹与导入 GPX 文件预览 / 回放（`ReplayRunSource`，标注演示且不写入真实记录）；自动暂停开关持久化（默认开启）。
+- **运动主页纯计算小工具看板**（`src/components/fitness/CalculatorBoard.tsx`、`src/lib/tools/calculators.ts`、`src/pages/FitnessHome.tsx`）：配速 / 完赛时间换算、GAP、最大心率与心率区间、周训练负荷速算，全部为离线纯函数。
+
+### 性能（启动管线与液态玻璃）
+
+- **移动端启动加载与渲染性能管线**（`src/lib/bootPerf.ts`、`src/components/BootSplash.tsx`、`App.tsx`、`src/host/local/store.ts`、`src/host/sync.ts`、`src/host/resilient.ts`、`src/agenda/model.ts`、`docs/performance.md` §16）：启动埋点 `[boot]` 与启动占位 `BootSplash`（本地主数据就绪前不构建整棵壳）；启动链移到首帧后的宏任务，日程 / 计时 / 专注 / 计划与 AI 状态并行刷新；探活与同步去重（首屏只读第一页、后续页放大到 500 条、同步后直接由本地合并结果投影）；非首屏任务延后；`LocalStore.mutate` 无变化跳过整库写，同步按阶段合并落盘，推送并发限制为 4，`listAgenda` 默认分页缓存；页面 props 按路由惰性构造，日程按天投影缓存且过滤结果引用稳定；`projectDayItems` 日期解析外提；轨迹拆到 `rein.local.v1.tracks` sidecar 延迟加载，主文档从 3.17M 字符降到 397.5KB，本地模式启动全程不解析轨迹。大数据量（600 条日程 + 4×6000 轨迹点）首屏建壳 478ms → 17–91ms，到达可绘制 1038ms → 131ms。
+- **动作库说明按需加载**（`scripts/build-exercise-names.mjs`、`src/data/exercises.ts`、`src/lib/exerciseInstructions.ts`、`src/pages/SessionPage.tsx`）：820KB 单字面量拆成索引（328KB）与说明表（482KB），首次打开动作详情才动态 `import()`；`--check` 同时校验两份生成文件。
+- **Backdrop 模糊与液态玻璃折射优化**（`vendor/nsh-platform-windows/`、`vendor/nsh-engine/`、`vendor/nsh-platform-android/`、`src/lib/glassShader.ts`、`src/lib/glassRuntime.ts`、`src/lib/glass.ts`、`src/components/GlassSurface.tsx`、`docs/performance.md` §15）：Windows 中画质引入线程级 `BackdropScratchPool`、Nyquist 2 的幂次 GPU 降采样与 `ID2D1ImageBrush` 直接圆角填充；高画质实现双显卡 LUID 对齐、D3D11 ↔ D3D12 零拷贝共享纹理与单三角形 blit；WGSL 着色器改用预计算 12-tap Vogel 盘、边缘双采样色散、凸透镜内折射与 `<Shader renderScale>`；Android 原生改用 64-bit 跨步哈希与 SWAR 2×2 降采样；移除 `glass("panel")` 卡片冗余 `backdropFilter`。Windows 实测 medium 1.197ms → 0.767ms（1304 fps），high 3.194ms → 1.13–1.31ms（762–884 fps）。
+
+### 变更 / 修复
+
+- **跑步体验**（`src/lib/runSheet.ts`、`src/components/run/RunDrawer.tsx`、`crates/run-engine/src/engine.rs`、`docs/design/run.md`）：修复抽屉松手吸附把小残余速度当成甩动、以及点击 / 拖动档位后因 `lastExternalDetent` 被提前写入而弹回的问题；Windows 桌面粗定位精度门放宽到 150m（仍走跳变 / 防抖 / 断档闸门）。
+- **同步与断线回退**（`src/host/sync.ts`、`src/host/resilient.ts`、`src/host/local/host.ts`、`src/host/local/store.ts`）：待同步摘要改读轻量提示字段，不触发轨迹 sidecar 解析；本机默认列表分页缓存、`listAgenda` 60ms 写合并窗口与按阶段落盘。
+- **设计文档、原型与种子数据**：新增 `docs/design/run-pro-capabilities-plan.md`（跑步专业能力计划与实施进度）、`docs/design/nutrition-system-plan.md`（营养系统规划）、`apps/nsh-shell/prototype/nutrition.html`（单文件交互原型）与 `plugins/nutrition/data/`（2722 条食物、22 个食谱模板，插件仍为骨架、未接入 UI）。
+
+### 验证
+
+- `cd apps/nsh-shell && node --test tests/*.mjs`：**423 passed / 0 failed**（新增 `startup-perf`、`exercise-lazy`、`run-gpx`、`run-prefs`、`run-tool-sounds`、`run-tools` 等）。
+- `cargo test -p run-motion -p rein-run-engine --offline`：`run-motion` 11 passed、`rein-run-engine` 16 passed。
+- `node scripts/release-version.mjs --check`、`node scripts/build-exercise-names.mjs --check` 通过。
+- API 35 x86_64 模拟器验收（详见 `docs/design/run-pro-capabilities-plan.md` §6）：manifest 前台服务类型 `location|mediaPlayback` 与权限齐全；锁屏 + HOME 后台 30 秒持续注入 geo fix，JSONL 3 → 51 行；自动暂停 / 继续移动恢复有效，手动暂停不被覆盖；结束后写出 `run_*.motion.json` / `motion_calibration.json` 且无原始传感器文件。
+
 ## [0.18.0] - 2026-12-15
 
 ### 新增
