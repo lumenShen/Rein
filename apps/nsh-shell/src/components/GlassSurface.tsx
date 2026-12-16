@@ -1,16 +1,19 @@
-// 玻璃面的统一渲染组件：模糊层（`backdropFilter`）与折射层（`<ShaderEffect>`）。
+// 玻璃面的统一渲染组件：模糊层（`backdropFilter`）与折射层（`<Shader>`）。
 //
 // ## 渲染结构
 //
 // 外层始终是同一个 `<View>`，`children` 永远挂载其内、不随档位或 `enabled` 切换而卸载
 // （保证 `<Input>` 焦点与 `<Scroll>` 滚动位置不丢）。高档且支持折射时，在首个子位置插入
-// 一层**空的、绝对定位的 `<ShaderEffect>`**，仅读取 `sample_backdrop(uv)` 而不调用
-// `sample_content(uv)`：跳过子节点离屏渲染与 GPU→CPU 回读，保留原生文字清晰度与命中测试。
+// 一层**空的、绝对定位的 `<Shader>`**，仅读取 `sample_backdrop(uv)` 并配合 `renderScale`：
+// 1. 跳过子节点离屏渲染与 GPU→CPU 回读，保留原生文字清晰度与命中测试；
+// 2. 向内折射 + UV 夹紧免去 `maxSampleOffset` 扩框，减少 2×–4.4× 截屏/着色像素；
+// 3. `<Shader>`（Fill 角色）在 Android 上解锁零拷贝 `TextureView` 呈现，在 Windows 上走
+//    `ID2D1ImageBrush` 直接圆角填充（零 `PushLayer` 中间靶面）。
 //
-// 阴影挂在 `<ShaderEffect>` 自身上而非外层 `<View>`：渲染器先 `take_backdrop` 再画该节点
+// 阴影挂在 `<Shader>` 自身上而非外层 `<View>`：渲染器先 `take_backdrop` 再画该节点
 // 的 `boxShadow`，最后画着色器位图，因此外投影不会被折射采样进去，也不会被 `clipPath` 裁掉。
 
-import { ShaderEffect, View } from "nsh";
+import { Shader, View } from "nsh";
 import type { JSX, ViewProps, ViewStyle } from "nsh";
 import { glass, glassRefraction, type GlassOptions } from "../lib/glassRuntime";
 
@@ -84,10 +87,10 @@ export function GlassSurface(props: GlassSurfaceProps): JSX.Element {
     >
       <If when={refraction()}>
         {(plan) => (
-          <ShaderEffect
+          <Shader
             source={plan().source}
             uniforms={plan().uniforms}
-            maxSampleOffset={plan().maxSampleOffset}
+            renderScale={plan().renderScale}
             style={{
               position: "absolute",
               left: 0,

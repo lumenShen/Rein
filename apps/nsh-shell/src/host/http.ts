@@ -1872,7 +1872,7 @@ export class HttpHostApi {
     );
   }
 
-  async listAgenda(from?: number, to?: number, offset?: number): Promise<AgendaSnapshot> {
+  async listAgenda(from?: number, to?: number, offset?: number, limit?: number): Promise<AgendaSnapshot> {
     const params: string[] = [];
     if (from !== undefined) {
       params.push(`from=${Math.floor(from)}`);
@@ -1884,6 +1884,11 @@ export class HttpHostApi {
     // 数据一多，后面的日期在界面上永远看不到（2026-12-11 在真实库里发现）。
     if (offset !== undefined && offset > 0) {
       params.push(`offset=${Math.floor(offset)}`);
+    }
+    // 调用方明确要更大的页（如启动全量拉取）时传 `limit`：服务端会把超过 500 的
+    // 值收敛到上限，这里不额外放大。页数减半 = 往返与快照折叠次数减半。
+    if (limit !== undefined && limit > 0) {
+      params.push(`limit=${Math.floor(limit)}`);
     }
     const query = params.length > 0 ? `?${params.join("&")}` : "";
     const path = `/v1/agenda${query}`;

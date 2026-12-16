@@ -295,18 +295,39 @@ export function projectDayItems(
   dateKey: DateKey,
   baseDateKey: DateKey,
 ): readonly ProjectedAgendaItem[] {
+  // 把日期解析提到循环外：occursOn / offsetOfDate 每次调用都会 parseDateKey（正则 + new Date），
+  // 单个 item 的 day 判定甚至要解析 3 次日期；600 条日程 × 每个可见日期就是上万次日期解析。
+  // 这里每投影一天只解析一次目标日期与基准日期，判定规则与 occursOn 完全一致：
+  // dows 优先，其次 daily / workday，最后看相对基准日期的 day 偏移。
   const key = normalizeDateKey(dateKey);
   const base = normalizeDateKey(baseDateKey);
+  const date = parseDateKey(key);
+  const dow = date.getDay();
   const past = key < base;
+  const ordinal = Math.floor(
+    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY_MS,
+  );
+  const baseDate = parseDateKey(base);
+  const baseOrdinal = Math.floor(
+    Date.UTC(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate()) / DAY_MS,
+  );
+  const dayOffset = ordinal - baseOrdinal;
   const projected: ProjectedAgendaItem[] = [];
 
   for (const item of items) {
-    if (!occursOn(item, key, base)) continue;
+    let occurs: boolean;
+    if (item.dows !== undefined) occurs = item.dows.includes(dow);
+    else if (item.daily === true) occurs = true;
+    else if (item.workday === true) occurs = dow >= 1 && dow <= 5;
+    else if (typeof item.day !== "number") occurs = false;
+    else occurs = item.day === dayOffset;
+    if (!occurs) continue;
     const need = item.need ?? 1;
     projected.push({
       ...item,
       dateKey: key,
-      occurrenceId: occurrenceId(item.id, key),
+      // key 已是归一化后的日期键，等价于 occurrenceId(item.id, key)，省一次 normalize。
+      occurrenceId: `${item.id}@${key}`,
       need,
       done: past ? need : item.done ?? 0,
       allDay: item.allDay === true,

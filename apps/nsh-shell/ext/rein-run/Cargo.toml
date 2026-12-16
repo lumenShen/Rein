@@ -19,6 +19,7 @@ windows-location = ["dep:windows", "dep:windows-future"]
 nsh-core = "0.8.1"
 rein-run-engine = { path = "../../../../crates/run-engine" }
 rein-domain = { path = "../../../../crates/domain" }
+run-motion = { path = "../../../../crates/run-motion" }
 serde = "1"
 serde_json = "1"
 
@@ -43,6 +44,7 @@ permissions = [
   "android.permission.ACCESS_BACKGROUND_LOCATION",
   "android.permission.FOREGROUND_SERVICE",
   "android.permission.FOREGROUND_SERVICE_LOCATION",
+  "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
   "android.permission.POST_NOTIFICATIONS",
   "android.permission.WAKE_LOCK",
 ]

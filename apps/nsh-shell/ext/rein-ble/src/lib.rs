@@ -30,7 +30,7 @@ use nsh_core::prelude::*;
 #[cfg(feature = "nsh")]
 use crate::ble::{BleTransport, Device, Transport};
 #[cfg(feature = "nsh")]
-use crate::core::stats::Recording;
+use crate::core::stats::{Recording, Sample};
 #[cfg(feature = "nsh")]
 use crate::core::store::Store;
 
@@ -42,6 +42,32 @@ pub struct HeartRateNative {
     recording: Recording,
     store: Option<Store>,
     session_id: Option<String>,
+}
+
+#[cfg(feature = "nsh")]
+fn rows_json(rows: &[Sample]) -> String {
+    let mut out = String::from("[");
+    for (index, sample) in rows.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        let contact = match sample.contact {
+            Some(true) => "true",
+            Some(false) => "false",
+            None => "null",
+        };
+        let rr = sample
+            .rr_ms
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "null".to_owned());
+        let _ = write!(
+            out,
+            "{{\"at_ms\":{},\"bpm\":{},\"contact\":{contact},\"rr_ms\":{rr}}}",
+            sample.at_ms, sample.bpm
+        );
+    }
+    out.push(']');
+    out
 }
 
 #[cfg(feature = "nsh")]
@@ -65,9 +91,11 @@ impl HeartRateNative {
 
     /// 设置落盘目录（TSX 传 `process.dataDir` 下的子目录）。
     pub fn open(&mut self, dir: String) -> String {
-        match Store::open(dir) {
+        match Store::open(dir.clone()) {
             Ok(store) => {
                 self.store = Some(store);
+                #[cfg(all(feature = "ble", target_os = "android"))]
+                crate::ble::configure_store(&dir);
                 "{\"ok\":true}".to_owned()
             }
             Err(error) => error_json(&error.to_string()),
@@ -119,6 +147,8 @@ impl HeartRateNative {
         if let Some(transport) = self.transport.as_mut() {
             transport.disconnect();
         }
+        #[cfg(all(feature = "ble", target_os = "android"))]
+        crate::ble::end_background_session();
         status_json(false, None, None)
     }
 
@@ -136,8 +166,21 @@ impl HeartRateNative {
     /// 开始一场记录（清空缓冲区；样本仍会追加到 `end` 之前的同一个文件）。
     pub fn begin(&mut self, session_id: String) -> String {
         self.recording.clear();
+        #[cfg(all(feature = "ble", target_os = "android"))]
+        crate::ble::begin_background_session(&session_id);
         self.session_id = Some(session_id);
         "{\"ok\":true}".to_owned()
+    }
+
+    /// 读取某个 session 已落盘的全部样本（崩溃恢复/后台补录用）。
+    pub fn read_session(&self, session_id: String) -> String {
+        let Some(store) = self.store.as_ref() else {
+            return "[]".to_owned();
+        };
+        match store.read(&session_id) {
+            Ok(rows) => rows_json(&rows),
+            Err(_) => "[]".to_owned(),
+        }
     }
 
     /// 取走上次调用之后的新样本：`[{"at_ms":…,"bpm":…,"contact":…,"rr_ms":…}]`。
@@ -147,33 +190,24 @@ impl HeartRateNative {
             .as_mut()
             .map(Transport::drain)
             .unwrap_or_default();
-        let mut out = String::from("[");
-        for (index, sample) in rows.iter().enumerate() {
-            if index > 0 {
-                out.push(',');
+        let background_owns_store = {
+            #[cfg(all(feature = "ble", target_os = "android"))]
+            {
+                crate::ble::background_session_active()
             }
-            if self.recording.push(*sample) {
+            #[cfg(not(all(feature = "ble", target_os = "android")))]
+            {
+                false
+            }
+        };
+        for sample in &rows {
+            if self.recording.push(*sample) && !background_owns_store {
                 if let (Some(store), Some(id)) = (self.store.as_ref(), self.session_id.as_deref()) {
                     let _ = store.append(id, sample);
                 }
             }
-            let contact = match sample.contact {
-                Some(true) => "true",
-                Some(false) => "false",
-                None => "null",
-            };
-            let rr = sample
-                .rr_ms
-                .map(|value| value.to_string())
-                .unwrap_or_else(|| "null".to_owned());
-            let _ = write!(
-                out,
-                "{{\"at_ms\":{},\"bpm\":{},\"contact\":{contact},\"rr_ms\":{rr}}}",
-                sample.at_ms, sample.bpm
-            );
         }
-        out.push(']');
-        out
+        rows_json(&rows)
     }
 
     /// 当前摘要（JSON，字段与 `workout.heart_rate` 一致）。

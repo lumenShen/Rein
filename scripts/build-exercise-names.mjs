@@ -37,6 +37,7 @@ const ROOT = path.resolve(SCRIPT_DIR, '..');
 const SOURCE_FILE = path.join(ROOT, 'assets', 'exercises', 'exercises.json');
 const NAMES_FILE = path.join(ROOT, 'assets', 'exercises', 'names-zh.json');
 const OUT_FILE = path.join(ROOT, 'apps', 'nsh-shell', 'src', 'data', 'exercises.ts');
+const OUT_INSTRUCTIONS_FILE = path.join(ROOT, 'apps', 'nsh-shell', 'src', 'data', 'exerciseInstructions.ts');
 
 const EXPECTED_COUNT = 1324;
 
@@ -65,7 +66,8 @@ const HEADER = `// 动作库（生成文件，勿手改）。
 //   instructions 上游的中文动作说明（沉浸页的「动作详情与描述」）
 //   gif          上游动画相对路径（videos/…）；**仓库里没有这些文件**，界面只能留位并标注版权
 //   image        上游 180×180 缩略图相对路径（images/…）；同样不在仓库里
-// 只抽取 id/name/name_en/body_part/target/equipment/secondary/instructions/gif/image。
+// 只抽取 id/name/name_en/body_part/target/equipment/secondary/gif/image。
+// 长段动作说明拆到 exerciseInstructions.ts（启动期不解析该模块，见文件头注释）。
 
 export interface LibraryExercise {
   readonly id: string;
@@ -75,12 +77,22 @@ export interface LibraryExercise {
   readonly target: string;
   readonly equipment: string;
   readonly secondary: readonly string[];
-  readonly instructions: readonly string[];
   readonly gif: string;
   readonly image: string;
 }
 
 `;
+
+const INSTRUCTIONS_HEADER = `// 动作说明（生成文件，勿手改）。
+//
+// 从动作库拆出来：启动时只需要 id/名称/部位/器械做索引与筛选，长段中文说明只在打开
+// 「动作详情与描述」时才用到。原先把它们和索引塞在同一个 820KB 字面量里，冷启动要
+// 解析并分配全部字符串；现在单独成模块，由界面在第一次打开详情时动态 import()。
+//
+// 数据来源：https://github.com/hasaneyldrm/exercises-dataset（MIT）。
+// 由 scripts/build-exercise-names.mjs 生成：{ [动作 id]: 中文步骤[] }。
+
+export const EXERCISE_INSTRUCTIONS: Readonly<Record<string, readonly string[]>> = `;
 
 function parseArgs(argv) {
   const options = { check: false, help: false };
@@ -179,6 +191,10 @@ function render(library) {
   return `${HEADER}\nexport const EXERCISE_LIBRARY: readonly LibraryExercise[] = ${JSON.stringify(library)};\n`;
 }
 
+function renderInstructions(byId) {
+  return `${INSTRUCTIONS_HEADER}${JSON.stringify(byId)};\n`;
+}
+
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   if (options.help) {
@@ -196,6 +212,7 @@ async function main() {
 
   // 把中文名并进动作库：英文原名一律以 name_en 为准（首次运行时来自 name）。
   const sourceById = new Map(source.map((row) => [row.id, row]));
+  const instructionsById = {};
   const merged = library.map((row) => {
     const nameEn = typeof row.name_en === 'string' && row.name_en.length > 0 ? row.name_en : row.name;
     assert.ok(/^[a-z0-9]/i.test(nameEn), `${row.id}: 取不到英文原名`);
@@ -206,6 +223,8 @@ async function main() {
       instructions.every((line) => typeof line === 'string' && line.length > 0),
       `${row.id}: instructions_zh 里有空行或非字符串`,
     );
+    // 长段动作说明不进索引（启动期不解析）；单独成表，由界面按需 import()。
+    instructionsById[row.id] = instructions;
     return {
       id: row.id,
       name: names[row.id],
@@ -214,7 +233,6 @@ async function main() {
       target: row.target,
       equipment: row.equipment,
       secondary: row.secondary,
-      instructions,
       gif: typeof upstream.gif === 'string' ? upstream.gif : '',
       image: typeof upstream.image === 'string' ? upstream.image : '',
     };
@@ -222,6 +240,7 @@ async function main() {
 
   const { stats, duplicates } = verify({ library: merged, names, source });
   const output = render(merged);
+  const instructionsOutput = renderInstructions(instructionsById);
 
   console.log('=== 校验 ===');
   console.log(`动作条数          : ${stats.total}`);
@@ -250,27 +269,42 @@ async function main() {
   }
 
   if (options.check) {
-    const current = await readFile(OUT_FILE, 'utf8');
-    if (current !== output) {
+    let stale = false;
+    if ((await readFile(OUT_FILE, 'utf8')) !== output) {
       console.error('\n[check] exercises.ts 与生成结果不一致，请运行 node scripts/build-exercise-names.mjs');
+      stale = true;
+    }
+    if ((await readFile(OUT_INSTRUCTIONS_FILE, 'utf8')) !== instructionsOutput) {
+      console.error('\n[check] exerciseInstructions.ts 与生成结果不一致，请运行 node scripts/build-exercise-names.mjs');
+      stale = true;
+    }
+    if (stale) {
       process.exitCode = 1;
       return;
     }
-    console.log('\n[check] exercises.ts 已是最新。');
+    console.log('\n[check] exercises.ts 与 exerciseInstructions.ts 已是最新。');
     return;
   }
 
-  const tempFile = `${OUT_FILE}.tmp`;
-  await writeFile(tempFile, output, 'utf8');
-  await rename(tempFile, OUT_FILE);
-
-  // 重新读回磁盘，确认写出的就是刚刚校验过的那份文件。
-  const onDisk = await readFile(OUT_FILE, 'utf8');
-  assert.equal(onDisk, output, '写出的文件与内存内容不一致');
+  for (const [file, content] of [
+    [OUT_FILE, output],
+    [OUT_INSTRUCTIONS_FILE, instructionsOutput],
+  ]) {
+    const tempFile = `${file}.tmp`;
+    await writeFile(tempFile, content, 'utf8');
+    await rename(tempFile, file);
+    // 重新读回磁盘，确认写出的就是刚刚校验过的那份文件。
+    const onDisk = await readFile(file, 'utf8');
+    assert.equal(onDisk, content, `写出的文件与内存内容不一致：${file}`);
+  }
   const reParsed = await readExistingLibrary();
   assert.equal(reParsed.length, EXPECTED_COUNT, '写回后条数不符');
   assert.equal(reParsed[0].name, names[reParsed[0].id], '写回后第一条中文名不符');
+  const writtenInstructions = await readFile(OUT_INSTRUCTIONS_FILE, 'utf8');
+  const instructionsLiteral = writtenInstructions.slice(writtenInstructions.indexOf('= {') + 2).replace(/;\s*$/, '');
+  assert.equal(Object.keys(JSON.parse(instructionsLiteral)).length, EXPECTED_COUNT, '写回后动作说明条数不符');
   console.log(`\n已写入 ${path.relative(ROOT, OUT_FILE).split(path.sep).join('/')}`);
+  console.log(`已写入 ${path.relative(ROOT, OUT_INSTRUCTIONS_FILE).split(path.sep).join('/')}`);
 }
 
 main().catch((error) => {

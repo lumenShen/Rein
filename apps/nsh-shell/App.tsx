@@ -1,6 +1,8 @@
 // Rein 壳的 NSH 入口：声明窗口、持有演示状态、把交互接到壳的视图模型上。
 // 真实实现里状态来自宿主（Rust 领域层 + Host API）；这里用 src/demo 的演示投影让壳跑起来。
 
+// 启动埋点放第一个 import：它先于所有其它模块求值，`module-eval-done` 才涵盖全部模块初始化。
+import { bootPerf } from "./src/lib/bootPerf";
 import { ErrorBoundary, Notifications, Picker, Storage, Text, View, computed, effect, keymap, mount, openUrl, setColorScheme, signal, windowSize } from "nsh";
 import { Window } from "nsh/desktop";
 import { AlertDialog } from "nsh/base";
@@ -25,6 +27,7 @@ import type { FocusPlanMode } from "./src/components/FocusPlanSheet";
 import { UpdateDialog } from "./src/components/UpdateDialog";
 import { ToastOverlay, toastDurationMs, type ToastMessage, type ToastTone } from "./src/components/Toast";
 import { AppCrashView } from "./src/components/AppErrorBoundary";
+import { BootSplash } from "./src/components/BootSplash";
 import { createUpdateWatcher, type UpdateWatcherSnapshot } from "./src/lib/appUpdate";
 import { reconnectDelayMs } from "./src/lib/reconnect";
 import {
@@ -34,6 +37,7 @@ import {
 } from "./src/notify";
 import type { ShellActions } from "./src/app";
 import { RoutesView } from "./src/routes";
+import type { RoutesViewProps, ShellRouteId } from "./src/routes";
 import { PeriodSwitch } from "./src/pages/agenda/PeriodSwitch";
 import { FITNESS_STATS_SCALES } from "./src/pages/FitnessStats";
 import { FitnessSidebarSummary } from "./src/pages/FitnessHome";
@@ -140,7 +144,13 @@ import {
   demoRunTrack,
   type RunSource,
 } from "./src/lib/runSession";
-import { gpsLabel, runBridge, toRunPoint } from "./src/host/run";
+import {
+  RUN_AUTO_PAUSE_DEFAULT,
+  RUN_AUTO_PAUSE_STORAGE_KEY,
+  parseRunAutoPause,
+  serializeRunAutoPause,
+} from "./src/lib/runPrefs";
+import { gpsLabel, runBridge, toRunPoint, type RunMotionDto } from "./src/host/run";
 import { installNativeRunBridge } from "./src/host/runNative";
 import {
   buildLibraryProps,
@@ -200,6 +210,7 @@ import type {
   AiComposerAttachmentView,
   AiDockModelView,
   HistHitView,
+  ShellPageId,
 } from "./src/view";
 import type { AiPart } from "./src/pages/AiPage";
 import { activeModelPair, formatTokenCount } from "./src/lib/aiModel";
@@ -363,6 +374,34 @@ const ensureAiConversation = async (api: HostApi): Promise<string> => {
 // 模块级：`App()` 会被反复调用，连接与版本监听只启动一次。
 let hostBootstrapped = false;
 let updateWatcherBootstrapped = false;
+let appBodyMarked = false;
+
+/**
+ * 把非首屏的启动工作推到后续宏任务里做：先让首帧把可交互界面画出来。
+ *
+ * 不用微任务（Promise.resolve().then）：微任务仍属于同一帧，会在绘制前把整段同步工作
+ * 跑完——那正是「打开后先空白、随后卡住」的成因之一。这里给运行时一个画帧的空隙。
+ */
+function deferTask(task: () => unknown, delayMs = 0): void {
+  setTimeout(() => {
+    try {
+      const result = task();
+      if (
+        result !== null &&
+        typeof result === "object" &&
+        typeof (result as PromiseLike<unknown>).then === "function"
+      ) {
+        void Promise.resolve(result).catch((error: unknown) => {
+          console.warn("延后的启动任务失败：", error);
+        });
+      }
+    } catch (error) {
+      console.warn("延后的启动任务失败：", error);
+    }
+  }, delayMs);
+}
+
+bootPerf.mark("module-eval-done");
 
 // 把 NSH 的键值存储接给本机后端。
 //
@@ -454,6 +493,9 @@ interface CourseEntry {
 let closeGuardWired = false;
 
 function App() {
+  if (!hostBootstrapped) {
+    bootPerf.mark("first-render");
+  }
 
   // 已启用 nshm 时挂上真实定位/引擎；失败/无 dataDir 时 runBridge() 仍为 null，
   // 跑步页自动走回放（带「演示」角标）。
@@ -523,11 +565,33 @@ const TARGET_BY_NAME = new Map<string, string>();
   const runPace = signal<number | null>(null);
   const runAutoPaused = signal(false);
   const runPoints = signal<readonly RunPoint[]>([]);
+  const runAccuracyM = signal<number | null>(null);
+  const runMotion = signal<RunMotionDto | null>(null);
   const runCurrentLocation = signal<RunMapLocation | null>(null);
   const runLocating = signal(false);
   const runGpsText = signal("定位中");
   const runGoal = signal<RunGoalConfig>({ kind: "open" });
-  const runAutoPause = signal(true);
+  const runAutoPause = signal<boolean>(RUN_AUTO_PAUSE_DEFAULT);
+  let runAutoPauseTouched = false;
+  const setRunAutoPause = (enabled: boolean) => {
+    runAutoPauseTouched = true;
+    runAutoPause.set(enabled);
+    void Storage.setItem(RUN_AUTO_PAUSE_STORAGE_KEY, serializeRunAutoPause(enabled)).catch(
+      (error: unknown) => {
+        console.log(`保存自动暂停设置失败（本次仍生效）：${String(error)}`);
+      },
+    );
+  };
+  // 启动时读回上次的自动暂停开关；读不到/存储不可用时保持默认开启。
+  void Storage.getItem(RUN_AUTO_PAUSE_STORAGE_KEY)
+    .then((raw) => {
+      if (!runAutoPauseTouched) {
+        runAutoPause.set(parseRunAutoPause(raw));
+      }
+    })
+    .catch((error: unknown) => {
+      console.log(`读取自动暂停设置失败（本次用默认开启）：${String(error)}`);
+    });
   const runSummary = signal<RunSummary | null>(null);
   const runDemo = signal(false);
   const runError = signal<string | null>(null);
@@ -665,16 +729,16 @@ const TARGET_BY_NAME = new Map<string, string>();
       timetableSelectedWeek.set(sem ? computeCurrentWeek(sem, new Date()).week : 1);
       // 启动生命周期：先按本地文档重投影（状态按时间推进、被删的课次不复活），
       // 需要的话再后台同步一次教务。见 `bootstrapTimetable`。
-      void bootstrapTimetable(parsed).catch((error: unknown) => {
-        console.warn("启动课表生命周期失败：", error);
-      });
+      // 这会写本机库并可能请求教务系统，不在首屏关键路径上：等壳带数据出来后再跑。
+      deferTask(() => bootstrapTimetable(parsed), 800);
     })
     .catch((error: unknown) => {
       console.warn("课表读取失败：", error);
     });
   // 媒体来源：先读 embedding 的覆盖（`__REIN_HOST__.mediaBaseUrl`），再探一次可用性。
+  // 探测会发图片请求，挪到首帧之后，别和本机数据读取抢启动窗口。
   configureExerciseMedia();
-  probeExerciseMedia();
+  deferTask(() => probeExerciseMedia(), 200);
   // 真实日程单独放一个 signal：在异步回调里改 `DemoState` 不会触发重绘，
   // 而这个 signal 在渲染时被读取，更新它就会重跑读取它的表达式。
   const plugins = signal<readonly DemoPlugin[]>([]);
@@ -900,7 +964,7 @@ const TARGET_BY_NAME = new Map<string, string>();
    * 只在「连上宿主」与「打开设置页」时各读一次，不轮询：这些值没有实时性要求，
    * 用户下次打开设置页就会重读。
    */
-  const refreshSettings = async () => {
+  const refreshSettings = async (options: { readonly light?: boolean } = {}) => {
     settingsSyncing.set(true);
     try {
       const api = createHostApi();
@@ -910,31 +974,51 @@ const TARGET_BY_NAME = new Map<string, string>();
         void probeServerUrl(api.baseUrlValue);
       } else {
         serverProbe.set(null);
-        await refreshLocalPending();
+        await refreshLocalPending(true);
       }
 
       // 设备列表：失败必须与「空列表」分开——空列表是「这个账号还没有配对过设备」，
       // 读取失败是「不知道有没有」。后者不能显示成前者。
-      try {
-        const list = await api.listDevices();
-        settingsDevices.set(list.devices);
-        settingsDevicesError.set(false);
-      } catch (error) {
-        settingsDevices.set(null);
-        settingsDevicesError.set(true);
-        console.log(`读取设备列表失败：${String(error)}`);
+      const readDevices = async (): Promise<void> => {
+        try {
+          const list = await api.listDevices();
+          settingsDevices.set(list.devices);
+          settingsDevicesError.set(false);
+        } catch (error) {
+          settingsDevices.set(null);
+          settingsDevicesError.set(true);
+          console.log(`读取设备列表失败：${String(error)}`);
+        }
+      };
+
+      // 启动后的后台预热（light）：只取设备数给外壳账号区用。
+      // 日程游标（一次全量首页读取）、会话游标（最多翻 10 页 × 500 条消息）与计时器
+      // 这些只在设置页被看见：打开设置页时路由监听会触发完整刷新，别在启动后几秒里
+      // 抢网络和主线程。
+      if (options.light === true) {
+        await readDevices();
+        return;
       }
 
       // 三条流各自独立读取：某一条读不到只把该行置为未知（界面显示 —），
       // 不把其它行一起抹成 0，也不把「读不到」说成 0。
-      const agendaCursor = await api
+      // 它们互不依赖，先同时发出（原来逐个 await，弱网下 4 个 RTT 直接相加）。
+      const agendaCursorTask = api
         .listAgenda()
         .then((snapshot) => snapshot.cursor)
         .catch(() => null);
-      const conversations = await api
+      const conversationsTask = api
         .listConversations(20)
         .then((list) => list.conversations)
         .catch(() => null);
+      const timerRevisionTask = api
+        .getTimer()
+        .then((snapshot) => snapshot.revision)
+        .catch(() => null);
+
+      await readDevices();
+      const agendaCursor = await agendaCursorTask;
+      const conversations = await conversationsTask;
       const latest = conversations?.[0] ?? null;
       let conversationCursor: number | null = null;
       let conversationCursorExact = true;
@@ -948,10 +1032,7 @@ const TARGET_BY_NAME = new Map<string, string>();
           conversationCursor = null;
         }
       }
-      const timerRevision = await api
-        .getTimer()
-        .then((snapshot) => snapshot.revision)
-        .catch(() => null);
+      const timerRevision = await timerRevisionTask;
       settingsSync.set({
         agendaCursor,
         conversationId: latest?.conversation_id ?? null,
@@ -1050,12 +1131,29 @@ const TARGET_BY_NAME = new Map<string, string>();
   const localPending = signal<string | null>(null);
   /** 启动链未完成的原因（横幅常驻显示；`null` = 正常）。 */
   const bootError = signal<string | null>(null);
+  /**
+   * 首帧启动占位：本地主数据读完前只渲染 {@link BootSplash}，不先为全空数据建一遍壳。
+   * 本地主数据（日程/计时/专注记录/计划预览）就绪后置 false，壳一次性带数据渲染。
+   * 之后服务器同步在后台进行，只更新已有界面，不再回到占位屏。
+   */
+  const bootSplash = signal(true);
+  const bootSplashLabel = signal("正在读取本机数据…");
   /** 最近一次日程刷新失败的原因（`null` = 正常；保留上一次已显示的数据）。 */
   const agendaLoadError = signal<string | null>(null);
 
-  const refreshLocalPending = async (): Promise<void> => {
+  /**
+   * 刷新「待同步」摘要。`coreOnly`：只读主文档 + 轻量轨迹提示，不触发轨迹 sidecar
+   * 解析（启动后 / 设置页刷新用它，避免首屏之后立刻解析几 MB 轨迹造成卡顿）。
+   */
+  const refreshLocalPending = async (coreOnly = false): Promise<void> => {
     try {
-      localPending.set(pendingSummary(await localStoreInstance().snapshot()));
+      const store = localStoreInstance();
+      if (coreOnly) {
+        const core = await store.coreSnapshot();
+        localPending.set(pendingSummary(core, store.knownPendingTracks()));
+      } else {
+        localPending.set(pendingSummary(await store.snapshot()));
+      }
     } catch {
       localPending.set(null);
     }
@@ -1063,38 +1161,58 @@ const TARGET_BY_NAME = new Map<string, string>();
 
   /** 把当前后端的 AI 会话、最近消息、模型服务商、记忆与自动放行读进界面。 */
   const refreshAiState = async (api: HostApi): Promise<void> => {
-    try {
-      const list = await api.listConversations(20);
+    // 互不依赖的读并行发出（原来 5 个请求逐个等待，弱网下直接累加 RTT）；
+    // 消息依赖会话 id，等会话列表回来再拉。每个请求各自接住失败，不影响其余域。
+    const conversationsTask = api.listConversations(20).then(
+      (value) => ({ ok: true as const, value }),
+      (error: unknown) => ({ ok: false as const, error }),
+    );
+    const providersTask = api.getProviders().then(
+      (value) => ({ ok: true as const, value }),
+      (error: unknown) => ({ ok: false as const, error }),
+    );
+    const memoriesTask = api.listMemories().then(
+      (value) => ({ ok: true as const, value }),
+      (error: unknown) => ({ ok: false as const, error }),
+    );
+    const standingTask = api.listStandingApprovals().then(
+      (value) => ({ ok: true as const, value }),
+      (error: unknown) => ({ ok: false as const, error }),
+    );
+    const conversations = await conversationsTask;
+    if (conversations.ok) {
+      const list = conversations.value;
       aiConversations.set(list.conversations);
       const latest = list.conversations[0];
       if (latest) {
         aiConversation = latest.conversation_id;
-        const page = await api.listMessages(latest.conversation_id, 0, 200);
-        aiMessages.set(page.messages.map(toAiMessage));
+        try {
+          const page = await api.listMessages(latest.conversation_id, 0, 200);
+          aiMessages.set(page.messages.map(toAiMessage));
+        } catch {
+          // 消息恢复失败不影响其余 AI 状态。
+        }
       } else {
         aiConversation = null;
         aiMessages.set([]);
       }
-    } catch {
-      // 历史恢复失败不影响主流程。
     }
-    try {
-      aiProviders.set(await api.getProviders());
+    const providers = await providersTask;
+    if (providers.ok) {
+      aiProviders.set(providers.value);
       aiModelError.set(null);
-    } catch (error) {
-      aiModelError.set(String(error).slice(0, 160));
+    } else {
+      aiModelError.set(String(providers.error).slice(0, 160));
     }
-    try {
-      aiMemories.set(await api.listMemories());
+    const memories = await memoriesTask;
+    if (memories.ok) {
+      aiMemories.set(memories.value);
       aiMemoriesError.set(null);
-    } catch {
-      // 记忆读取失败保留上一次视图。
     }
-    try {
-      aiStanding.set(await api.listStandingApprovals());
+    const standing = await standingTask;
+    if (standing.ok) {
+      aiStanding.set(standing.value);
       aiStandingError.set(null);
-    } catch {
-      // 审批清单失败保留上一次视图。
     }
   };
 
@@ -1106,42 +1224,65 @@ const TARGET_BY_NAME = new Map<string, string>();
    */
   const refreshFromBackend = async (
     api: HostApi,
-    options: { readonly replaceEmpty: boolean },
+    options: { readonly replaceEmpty: boolean; readonly agendaRowsFromLocal?: boolean },
   ): Promise<void> => {
-    // 日程是启动链的主数据，但它的失败不能阻断计时、专注记录、计划、热力图与插件的刷新：
+    const backendLabel = api.baseUrlValue.length === 0 ? "local" : "remote";
+    bootPerf.mark("refresh:start", backendLabel);
+    const settle = <T,>(task: Promise<T>): Promise<{ ok: true; value: T } | { ok: false; error: unknown }> =>
+      task.then(
+        (value) => ({ ok: true as const, value }),
+        (error: unknown) => ({ ok: false as const, error }),
+      );
+    // 日程是启动链的主数据，但它的失败不能阻断计时、专注记录、计划的刷新：
     // 每一域独立降级，读不到就保留已显示的数据并记录可见的错误。
-    try {
-      const rows = await fetchAllAgendaRows(api);
+    // 先把四个互不依赖的读同时发出（原来串行等待，RTT 直接相加），日程优先落地。
+    // `agendaRowsFromLocal`：刚完成同步时本机库已是「服务器 + 本机未推送」的合并结果，
+    // 直接从本机库投影日程，省掉启动时再翻一遍服务器全量分页（每页一次整库写）。
+    const agendaTask = settle(
+      options.agendaRowsFromLocal === true
+        ? fetchAllAgendaRows(localHostApi())
+        : fetchAllAgendaRows(api),
+    );
+    const timerTask = settle(api.getTimer());
+    const focusRecordsTask = settle(loadFocusRecords(api));
+    const focusPlanTask = settle(loadFocusPlan(api));
+    const agendaResult = await agendaTask;
+    if (agendaResult.ok) {
       agendaLoadError.set(null);
-      if (rows.length > 0 || options.replaceEmpty) {
-        setAgendaRows(rows);
+      if (agendaResult.value.length > 0 || options.replaceEmpty) {
+        setAgendaRows(agendaResult.value);
       }
-    } catch (error) {
-      agendaLoadError.set(`日程读取失败：${shortError(error)}`);
-      console.warn(`刷新日程失败（保留当前已显示的数据）：${String(error)}`);
+      bootPerf.mark("refresh:agenda", `${backendLabel} rows=${agendaResult.value.length}`);
+    } else {
+      agendaLoadError.set(`日程读取失败：${shortError(agendaResult.error)}`);
+      console.warn(`刷新日程失败（保留当前已显示的数据）：${String(agendaResult.error)}`);
     }
-    try {
-      timerSnapshot.set(toDemoTimer(await api.getTimer()));
-    } catch (error) {
-      console.log(`计时状态读取失败：${String(error)}`);
+    const timerResult = await timerTask;
+    if (timerResult.ok) {
+      timerSnapshot.set(toDemoTimer(timerResult.value));
+    } else {
+      console.log(`计时状态读取失败：${String(timerResult.error)}`);
     }
-    try {
-      focusRecords.set(await loadFocusRecords(api));
-    } catch (error) {
-      console.log(`专注记录读取失败（今天按「没有记录」显示）：${String(error)}`);
+    const focusRecordsResult = await focusRecordsTask;
+    if (focusRecordsResult.ok) {
+      focusRecords.set(focusRecordsResult.value);
+    } else {
+      console.log(`专注记录读取失败（今天按「没有记录」显示）：${String(focusRecordsResult.error)}`);
     }
-    try {
-      focusPlan.set(await loadFocusPlan(api));
-    } catch (error) {
-      console.log(`专注计划读取失败（这一次不显示计划预览）：${String(error)}`);
+    const focusPlanResult = await focusPlanTask;
+    if (focusPlanResult.ok) {
+      focusPlan.set(focusPlanResult.value);
+    } else {
+      console.log(`专注计划读取失败（这一次不显示计划预览）：${String(focusPlanResult.error)}`);
     }
-    // 抽屉里的「草案」也要排一次。
+    bootPerf.mark("refresh:done", backendLabel);
+    // 抽屉里的「草案」、热力图与插件不必抢在首屏前面：放到后续宏任务里再做。
     //
     // 桌面端那块安排面板是**常驻**的：不排的话，用户一进番茄钟看到的就是
     // 「读不到计划：宿主未连接」——他会以为功能坏了，而不是「还没算」。
-    void refreshPlanDraft();
-    void loadHeatmap();
-    void refreshPlugins();
+    deferTask(() => refreshPlanDraft());
+    deferTask(() => loadHeatmap());
+    deferTask(() => refreshPlugins());
   };
 
   /** 回到本机模式：切换后端、读本机数据、把「待同步几条」算出来。 */
@@ -1152,7 +1293,7 @@ const TARGET_BY_NAME = new Map<string, string>();
     const localApi = localHostApi();
     await refreshFromBackend(localApi, { replaceEmpty: true });
     await refreshAiState(localApi);
-    await refreshLocalPending();
+    await refreshLocalPending(true);
   };
 
   const formatSyncReport = (report: Awaited<ReturnType<typeof syncWithServer>>): string => {
@@ -1200,12 +1341,17 @@ const TARGET_BY_NAME = new Map<string, string>();
     }
     try {
       // 探活：能读出日程才算连上（只 ping 端口不足以证明协议兼容与认证通过）。
+      //
+      // 只读第一页：原来探活就把整份日程翻页拉完，紧接着同步再拉一遍、刷新再拉一遍，
+      // 一次启动对同一份数据翻三遍。探活只负责证明「这一台服务器能说这套协议」，
+      // 全量留给同步阶段一次拉完。
       let rows: Awaited<ReturnType<typeof fetchAllAgendaRows>> = [];
       let lastError: unknown = null;
       const maxAttempts = Math.max(1, options.retries);
       for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
         try {
-          rows = await fetchAllAgendaRows(api);
+          const probe = await api.listAgenda(undefined, undefined, 0);
+          rows = toAgendaRows(probe.items, new Date());
           lastError = null;
           break;
         } catch (error) {
@@ -1218,6 +1364,7 @@ const TARGET_BY_NAME = new Map<string, string>();
       if (lastError !== null) {
         throw lastError;
       }
+      bootPerf.mark("server:probe-ok");
 
       // 连上了：启用写穿透容错包装（在线镜像进本机，中途断网无缝退回本机继续写），
       // 再把本机未推送的改动推上去、把服务器快照拉回来。
@@ -1227,7 +1374,7 @@ const TARGET_BY_NAME = new Map<string, string>();
           activateServerHost(null);
           hostConnected.set(false);
           localMode.set(true);
-          void refreshLocalPending();
+          void refreshLocalPending(true);
           if (wasConnected) {
             showToast("与服务器的连接已中断，已切回本机模式；正在后台尝试重连", "warning");
           }
@@ -1241,6 +1388,7 @@ const TARGET_BY_NAME = new Map<string, string>();
       reconnectAttempt = 0;
 
       let syncNote = "";
+      let syncComplete = false;
       try {
         const report = await syncWithServer({
           store: localStoreInstance(),
@@ -1250,6 +1398,7 @@ const TARGET_BY_NAME = new Map<string, string>();
           now: () => Date.now(),
         });
         await refreshLocalPending();
+        syncComplete = report.complete === true;
         syncNote = formatSyncReport(report);
         if (report.errors.length > 0) {
           console.log(`同步有未完成项：${report.errors.join(" | ")}`);
@@ -1259,11 +1408,16 @@ const TARGET_BY_NAME = new Map<string, string>();
         syncNote = `同步未完成：${String(error)}`;
         console.log(syncNote);
       }
+      bootPerf.mark("server:sync-done", syncComplete ? "complete" : "partial");
 
-      // 同步之后再读一次：这次拿到的才是「服务器视角」的全量数据（含刚推上去的）。
-      await refreshFromBackend(resilient, { replaceEmpty: true });
-      void refreshSettings();
-      await refreshAiState(resilient);
+      // 同步之后刷新界面。同步完整跑完时本机库已经是「服务器视角」的全量合并结果
+      // （`syncWithServer` 步骤 5 刚合并完），日程直接本地投影即可；否则才回退到
+      // 再拉一遍服务器日程。
+      await refreshFromBackend(resilient, { replaceEmpty: true, agendaRowsFromLocal: syncComplete });
+      // 设置页数据、AI 历史/服务商/记忆不是首屏必需：挪到后台，别和首屏抢请求与渲染。
+      // 设置预热只拉设备数（外壳账号区要用）；游标/会话消息等打开设置页时再读（见路由监听）。
+      deferTask(() => refreshSettings({ light: true }), 1500);
+      deferTask(() => refreshAiState(resilient));
       if (!isServerBackend()) {
         // 初始化刷新期间又掉线并自动退回本机：不要报告「连接成功」。
         return false;
@@ -1278,6 +1432,8 @@ const TARGET_BY_NAME = new Map<string, string>();
         console.log(`已连接服务器 ${api.baseUrlValue}：${syncNote}`);
       }
       void rows;
+      bootPerf.mark("boot:done", "online");
+      if (!options.isSwitch) console.log(bootPerf.summary());
       return true;
     } catch (error) {
       // 连不上：若之前在线或用户主动切换服务器，则切回本机模式并重载本机数据；
@@ -1302,6 +1458,8 @@ const TARGET_BY_NAME = new Map<string, string>();
         });
       } else {
         console.log(`服务器未连接，使用本机模式：${String(error)}`);
+        bootPerf.mark("boot:done", "local-only");
+        console.log(bootPerf.summary());
       }
       return false;
     } finally {
@@ -1443,57 +1601,74 @@ const TARGET_BY_NAME = new Map<string, string>();
       return;
     }
     hostBootstrapped = true;
-    void (async () => {
-      // 先让出一次微任务。
-      //
-      // `connectHost()` 是在**渲染过程中**被调用的，而 `fetchAllAgendaRows` /
-      // `refreshFromBackend` 依赖的函数都还是同一次渲染里稍后才初始化的 `const`。
-      // 直接调用会撞上 TDZ（实测：`fetchAllAgendaRows is not initialized`），
-      // 整个启动链就此中断，界面停在空数据上。
-      await Promise.resolve();
-      try {
-        bootError.set(null);
-        // 0) 先把画面档位读出来。它只影响本机怎么画，但晚一步就会先用默认材质闪一帧；
-      //    读失败保持平台默认（`loadGlassPreferences` 内部已经处理）。
-      void loadGlassPreferences()
-        .then(() => {
-          state.update((current) => ({
-            ...current,
-            glassQuality: glassQuality(),
-            glassDivisor: glassDivisor(),
-          }));
-        })
-        .catch((error: unknown) => {
-          console.warn(`读取画面档位失败（保持默认）：${String(error)}`);
-        });
-      // 1) 先把本机全部数据读进来（日程、计时、热力图、插件、本机 AI 历史与服务商）。
-      //    无论有没有服务器，用户第一帧就能完整使用全部功能。
-      const localApi = localHostApi();
-      await refreshFromBackend(localApi, { replaceEmpty: true });
-      await refreshAiState(localApi);
-      await refreshLocalPending();
-      // 2) 读服务器配置；如果用户主动选了「仅本机使用」，不再自动探测服务器。
-      let offlineOnly = false;
-      try {
-        const raw = await Storage.getItem(SERVER_PROFILES_STORAGE_KEY);
-        const restored = parseServerProfiles(raw);
-        serverProfiles.set(restored);
-        offlineOnly = restored.offlineOnly === true && !hasInjectedHostConfig();
-        setActiveHostConfig(profileToHostConfig(activeServerProfile(restored)));
-      } catch {
-        // Storage 不可用时沿用默认本机配置
-      }
-      if (offlineOnly) {
-        return;
-      }
-      // 3) 若配置了服务器且未启用仅本机模式，则在后台尝试连接并同步（失败自动保持本机模式）。
-      await connectWithCurrentHost({ retries: 2, isSwitch: false });
-      } catch (error) {
-        // 任何一步意外抛错都不能让启动链静默中断（界面会停在空数据上且没有解释）。
-        bootError.set(shortError(error));
-        console.error("启动初始化失败：", error);
-      }
-    })();
+    // 不在渲染过程 / 同一帧里开始读数据。
+    //
+    // `connectHost()` 是在**渲染过程中**被调用的：此时本组件里稍后初始化的 `const`
+    // 还没赋值，直接调用会撞上 TDZ（实测：`fetchAllAgendaRows is not initialized`）。
+    // 原来只等一个微任务（`Promise.resolve()`）——微任务仍属于同一帧，数据读取与一
+    // 大串 signal 写入会全部挤在首帧之前，用户看到的是「空白 → 卡住」。这里改成宏任务：
+    // 先让运行时把首帧（启动占位）真正画出来，用户马上看到「正在读取本机数据…」，
+    // 随后本机主数据就绪，壳一次性带数据渲染，再在后台连接服务器。
+    deferTask(() => {
+      void (async () => {
+        try {
+          bootPerf.mark("boot:start");
+          bootError.set(null);
+          // 0) 先把画面档位读出来。它只影响本机怎么画，但晚一步就会先用默认材质闪一帧；
+          //    读失败保持平台默认（`loadGlassPreferences` 内部已经处理）。
+          void loadGlassPreferences()
+            .then(() => {
+              state.update((current) => ({
+                ...current,
+                glassQuality: glassQuality(),
+                glassDivisor: glassDivisor(),
+              }));
+            })
+            .catch((error: unknown) => {
+              console.warn(`读取画面档位失败（保持默认）：${String(error)}`);
+            });
+          // 1) 先读本机主数据（日程 + 计时 + 今日专注 + 计划预览）。
+          //    无论有没有服务器，首屏即可用；非首屏的本机数据（AI 历史/服务商/待同步摘要）
+          //    移到壳渲染之后再读，不挡首屏。
+          const localApi = localHostApi();
+          await refreshFromBackend(localApi, { replaceEmpty: true });
+          bootPerf.mark("local-ready");
+          bootSplashLabel.set("正在准备界面…");
+          // 首屏主数据就绪 → 收起启动占位：这一次渲染直接带真实数据，而不是先画一遍空壳。
+          bootSplash.set(false);
+          bootPerf.mark("shell-visible");
+          // `shell-visible` 只是把信号翻过去；`shell-painted` 放在下一个宏任务里，
+          // 表示运行时已经把带数据的壳渲染/布局完、让出了主线程——两者之差就是首屏建壳成本。
+          deferTask(() => bootPerf.mark("shell-painted"));
+          deferTask(() => refreshAiState(localApi));
+          deferTask(() => refreshLocalPending(true));
+          // 2) 读服务器配置；如果用户主动选了「仅本机使用」，不再自动探测服务器。
+          let offlineOnly = false;
+          try {
+            const raw = await Storage.getItem(SERVER_PROFILES_STORAGE_KEY);
+            const restored = parseServerProfiles(raw);
+            serverProfiles.set(restored);
+            offlineOnly = restored.offlineOnly === true && !hasInjectedHostConfig();
+            setActiveHostConfig(profileToHostConfig(activeServerProfile(restored)));
+          } catch {
+            // Storage 不可用时沿用默认本机配置
+          }
+          if (offlineOnly) {
+            bootPerf.mark("boot:done", "offline");
+            console.log(bootPerf.summary());
+            return;
+          }
+          // 3) 若配置了服务器且未启用仅本机模式，则在后台尝试连接并同步（失败自动保持本机模式）。
+          deferTask(() => connectWithCurrentHost({ retries: 2, isSwitch: false }));
+        } catch (error) {
+          // 任何一步意外抛错都不能让启动链静默中断（界面会停在空数据上且没有解释）。
+          bootError.set(shortError(error));
+          console.error("启动初始化失败：", error);
+          // 启动占位不能永远挂着：出错也要让壳出来，用户才能看到错误横幅。
+          bootSplash.set(false);
+        }
+      })();
+    });
   };
 
   // 直接在函数体调用，靠模块级 `hostBootstrapped` 保证只发一次。
@@ -1519,7 +1694,8 @@ const TARGET_BY_NAME = new Map<string, string>();
   const updateState = signal<UpdateWatcherSnapshot>(updateWatcher.snapshot());
   if (!updateWatcherBootstrapped) {
     updateWatcherBootstrapped = true;
-    void Promise.resolve().then(() => updateWatcher.start());
+    // 版本检查要发外网请求，且结果不在首屏：等启动稳定后再开始，别和本机读取抢资源。
+    deferTask(() => updateWatcher.start(), 1500);
   }
 
   const openUpdateUrl = (url: string, label: string) => {
@@ -3673,6 +3849,8 @@ const TARGET_BY_NAME = new Map<string, string>();
     runPace.set(null);
     runAutoPaused.set(false);
     runPoints.set([]);
+    runAccuracyM.set(null);
+    runMotion.set(null);
     runCurrentLocation.set(null);
     runLocating.set(false);
     runSummary.set(null);
@@ -3785,6 +3963,8 @@ const TARGET_BY_NAME = new Map<string, string>();
       runElapsedMs.set(tick.elapsedMs);
       runDistanceM.set(tick.distanceM);
       runPace.set(tick.paceSPerKm);
+      runAccuracyM.set(tick.accuracyM);
+      runMotion.set(tick.motion);
       runGpsText.set(
         runSource.demo
           ? "演示轨迹"
@@ -3813,6 +3993,8 @@ const TARGET_BY_NAME = new Map<string, string>();
     runError.set(null);
     runSummary.set(null);
     runPoints.set([]);
+    runAccuracyM.set(null);
+    runMotion.set(null);
     let source: RunSource;
     const bridge = runBridge();
     if (bridge === null) {
@@ -3836,6 +4018,42 @@ const TARGET_BY_NAME = new Map<string, string>();
       runError.set(`无法开始跑步：${String(error)}`);
       return;
     }
+    runPhase.set("running");
+    beginHeartRate();
+    runTimer = setInterval(() => {
+      void tickRun();
+    }, 1_000);
+  };
+
+  const startReplayRun = async (track: readonly RunPoint[], name: string) => {
+    if (sessionMounted() || sessionMachine() !== null) {
+      runError.set("先结束当前力量训练，再开始回放。");
+      return;
+    }
+    if (runPhase() !== "ready" || track.length === 0) return;
+    runError.set(null);
+    runSummary.set(null);
+    runPoints.set([]);
+    runAccuracyM.set(null);
+    runMotion.set(null);
+    let source: RunSource;
+    try {
+      source = new ReplayRunSource(track);
+    } catch (error) {
+      runError.set(`无法回放该轨迹：${String(error)}`);
+      return;
+    }
+    runSource = source;
+    runStartedAt.set(Date.now());
+    try {
+      await source.start({ goal: runGoal(), auto_pause: runAutoPause() });
+    } catch (error) {
+      runSource = null;
+      runError.set(`无法开始回放：${String(error)}`);
+      return;
+    }
+    runDemo.set(true);
+    runGpsText.set(`导入轨迹回放 · ${name}`);
     runPhase.set("running");
     beginHeartRate();
     runTimer = setInterval(() => {
@@ -3890,6 +4108,10 @@ const TARGET_BY_NAME = new Map<string, string>();
     const summary = runSummary();
     const api = createHostApi();
     if (summary === null) return false;
+    if (runDemo()) {
+      runError.set("演示 / 导入回放轨迹只用于预览，不会保存为真实训练记录。");
+      return false;
+    }
     if (!api) {
       runError.set("没有连接 Service，无法保存这次跑步。");
       return false;
@@ -5500,7 +5722,9 @@ const TARGET_BY_NAME = new Map<string, string>();
     agendaItems.set(rows);
     plugins.set(derivePlugins(rows));
     if (!isServerBackend()) {
-      void refreshLocalPending();
+      // 只要摘要计数：用核心快照 + 轨迹轻量提示，别为「待同步」把轨迹 sidecar 解析一遍
+      // （这个入口在启动读日程时就会被调用，用完整快照会让延迟加载的轨迹在首屏前被解析）。
+      void refreshLocalPending(true);
     }
   };
 
@@ -5519,7 +5743,14 @@ const TARGET_BY_NAME = new Map<string, string>();
     let offset = 0;
     // 上限只是防御：正常情况下 `has_more` 会在几页内变 false。
     for (let page = 0; page < 100; page += 1) {
-      const snapshot = await api.listAgenda(undefined, undefined, offset);
+      // 第一页不带 `limit`（保持 URL 形状与旧服务端 / 测试桩兼容），后续页放大到
+      // 500 条（服务端上限）：500 条的库从 3 次往返降到 2 次，服务端快照折叠也减半。
+      const snapshot = await api.listAgenda(
+        undefined,
+        undefined,
+        offset,
+        offset > 0 ? 500 : undefined,
+      );
       all.push(...snapshot.items);
       if (!snapshot.has_more || snapshot.items.length === 0) {
         break;
@@ -6226,6 +6457,17 @@ const TARGET_BY_NAME = new Map<string, string>();
    * 只挑「一眼要看到」的：名字、是否配置、上下文大小、有没有配置被忽略；
    * 完整服务商清单交给模型选择 Sheet 与控制中心。
    */
+  /**
+   * 过滤掉被停用插件投影出来的日程条目。
+   *
+   * 用 `computed` 固定结果引用：`projected()` 的按天缓存与浏览窗口缓存都按数组引用
+   * 失效；如果每次渲染都 `filter` 出一个新数组，这两层缓存永远不命中，日历每帧都要
+   * 重新投影全部条目。依赖只有 agendaItems / managedPlugins，切选中、翻页、打字都不失效。
+   */
+  const agendaFilteredItems = computed(() =>
+    filterAgendaItemsByPlugins(agendaItems() ?? state().items, managedPlugins()),
+  );
+
   const aiDockModel = (): AiDockModelView | undefined => {
     const view = aiProviders();
     const error = aiModelError();
@@ -6243,15 +6485,22 @@ const TARGET_BY_NAME = new Map<string, string>();
     };
   };
 
-  const pageProps = () => {
-    const s = state();
-    const isNarrow = narrow();
-    return {
-      agenda: {
+  // ── 页面 props 按页惰性构造（性能管线）──
+  // 原来 pageProps() 每次调用都会把 12 个页面的 props 全部建一遍（各类 demo 投影/过滤/回调对象）；
+  // 启动期十几路 signal 先后更新、或计时每秒跳动时，等于每一路都白白重建全部页面。现在每个页面
+  // 一个独立构造器，只有当前路由页（以及壳显式读取的那一页）才会被求值。
+  const pagePropBuilders: {
+    readonly [K in keyof Omit<RoutesViewProps, "route">]: () => Omit<RoutesViewProps, "route">[K];
+  } = {
+    agenda: () => {
+      const s = state();
+      const isNarrow = narrow();
+      return (
+{
         ...demo.demoAgendaProps(
           {
             ...s,
-            items: filterAgendaItemsByPlugins(agendaItems() ?? s.items, managedPlugins()),
+            items: agendaFilteredItems(),
             agendaView: agendaViewFor(s, isNarrow),
           },
           isNarrow,
@@ -6299,8 +6548,14 @@ const TARGET_BY_NAME = new Map<string, string>();
             selAgenda: null,
             selAgendaDate: null,
           })),
-      },
-      ai: {
+      }
+      );
+    },
+    ai: () => {
+      const s = state();
+      const isNarrow = narrow();
+      return (
+{
         ...demo.demoAiProps(
           aiMessages() ? { ...s, messages: aiMessages() ?? s.messages } : s,
           isNarrow,
@@ -6371,8 +6626,14 @@ const TARGET_BY_NAME = new Map<string, string>();
             active: row.conversation_id === aiConversation,
           })),
         onSelectConversation: (conversationId: string) => void switchConversation(conversationId),
-      },
-      "ai-settings": {
+      }
+      );
+    },
+    "ai-settings": () => {
+      const s = state();
+      const isNarrow = narrow();
+      return (
+{
         activeTab: aiSettingsTab(),
         onSelectTab: (tab: AiSettingsTab) => {
           aiSettingsTab.set(tab);
@@ -6438,8 +6699,14 @@ const TARGET_BY_NAME = new Map<string, string>();
         onPatchConnector: patchAiConnector,
         onRefreshConnectors: refreshAiConnectors,
         narrow: isNarrow,
-      },
-      timer: {
+      }
+      );
+    },
+    timer: () => {
+      const s = state();
+      const isNarrow = narrow();
+      return (
+{
         ...demo.demoTimerProps(
           timerSnapshot() ? { ...s, timer: timerSnapshot() ?? s.timer } : s,
           focusRecords(),
@@ -6454,8 +6721,14 @@ const TARGET_BY_NAME = new Map<string, string>();
         caption: demo.timerCaption(timerSnapshot() ?? s.timer, focusPlan()),
         hint: demo.timerHint(timerSnapshot() ?? s.timer, pauseElapsedMs()),
         onCommand: (command: TimerCommand) => void runTimerCommand(command),
-      },
-      timetable: (() => {
+      }
+      );
+    },
+    timetable: () => {
+      const s = state();
+      const isNarrow = narrow();
+      return (
+(() => {
         const doc = timetableDoc();
         const activeSem = activeSemesterOf(doc);
         const nowDate = new Date();
@@ -6504,8 +6777,14 @@ const TARGET_BY_NAME = new Map<string, string>();
           },
           onDismissNotice: dismissToast,
         };
-      })(),
-      "timetable-settings": (() => {
+      })()
+      );
+    },
+    "timetable-settings": () => {
+      const s = state();
+      const isNarrow = narrow();
+      return (
+(() => {
         const doc = timetableDoc();
         return {
           narrow: isNarrow,
@@ -6545,8 +6824,14 @@ const TARGET_BY_NAME = new Map<string, string>();
             runGuarded("切换学期", () => handleSelectTimetableSemester(semesterId)),
           onDismissNotice: dismissToast,
         };
-      })(),
-      plugins: {
+      })()
+      );
+    },
+    plugins: () => {
+      const s = state();
+      const isNarrow = narrow();
+      return (
+{
         ...demo.demoPluginsProps(
           {
             ...s,
@@ -6576,8 +6861,14 @@ const TARGET_BY_NAME = new Map<string, string>();
         onInstallPlugin: (input: InstallPluginRequestDto) => void handleInstallPlugin(input),
         onUninstallPlugin: (pluginId: string) => void handleUninstallPlugin(pluginId),
         onNavigateRoute: handleNavigatePluginRoute,
-      },
-      "fitness-all": {
+      }
+      );
+    },
+    "fitness-all": () => {
+      const s = state();
+      const isNarrow = narrow();
+      return (
+{
         ...demo.demoCollectionProps(
           agendaItems() ?? s.items,
           demo.FITNESS_CONFIG,
@@ -6589,8 +6880,14 @@ const TARGET_BY_NAME = new Map<string, string>();
         onSaveAsCourse: saveRecordAsCourse,
         resume: sessionResume(),
         onResume: resumeSession,
-      },
-      "fitness-stats": {
+      }
+      );
+    },
+    "fitness-stats": () => {
+      const s = state();
+      const isNarrow = narrow();
+      return (
+{
         ...fitnessStatsContent(),
         onViewChange: (view: "day" | "week" | "month" | "year" | "total") =>
           update((current) => ({ ...current, fitnessStatsView: view })),
@@ -6622,8 +6919,14 @@ const TARGET_BY_NAME = new Map<string, string>();
           const target = (agendaItems() ?? state().items).find((item) => item.id === itemId);
           if (target?.run) void openRunDetail(target.run);
         },
-      },
-      fitness: {
+      }
+      );
+    },
+    fitness: () => {
+      const s = state();
+      const isNarrow = narrow();
+      return (
+{
         // 热力图落在主页里（用户要求）：桌面与窄屏同一份，不再往左二栏塞一份。
         // 左二栏是「清单」，健身没有清单可看——把它塞进左栏等于把主页拆成两半。
         ...demo.fitnessHomeProps(
@@ -6652,14 +6955,26 @@ const TARGET_BY_NAME = new Map<string, string>();
         onStats: () => navigate("fitness-stats"),
         resume: sessionResume(),
         onResume: resumeSession,
-      },
-      nutrition: demo.demoCollectionProps(
+      }
+      );
+    },
+    nutrition: () => {
+      const s = state();
+      const isNarrow = narrow();
+      return (
+demo.demoCollectionProps(
         agendaItems() ?? s.items,
         demo.NUTRITION_CONFIG,
         s.selAgenda ?? undefined,
         narrow(),
-      ),
-      settings: {
+      )
+      );
+    },
+    settings: () => {
+      const s = state();
+      const isNarrow = narrow();
+      return (
+{
         ...demo.demoSettingsProps(s, {
           accountId: configuredAccountId(),
           deviceId: configuredDeviceId(),
@@ -6756,13 +7071,53 @@ const TARGET_BY_NAME = new Map<string, string>();
             theme: id === "light" || id === "dark" ? id : "system",
           }));
         },
-      },
-      pluginError: {
+      }
+      );
+    },
+    pluginError: () => {
+      const s = state();
+      const isNarrow = narrow();
+      return (
+{
         pluginLabel: "未知路由",
         reason: `未注册的壳级路由：${s.page}`,
         retryable: false,
-      },
-    };
+      }
+      );
+    },
+  };
+
+  /**
+   * 按需取某页 props 的惰性视图：每个键是 getter，只有真正读到的键才会构造对应页面。
+   * 不要解构/展开这个对象（例如 <RoutesView {...pageProps()} /> 会触发全部页面）；
+   * 路由渲染请用 `pagePropsFor(page)`。
+   */
+  const pageProps = (): RoutesViewProps => ({
+    route: state().page as ShellRouteId,
+    get agenda() { return pagePropBuilders["agenda"](); },
+    get ai() { return pagePropBuilders["ai"](); },
+    get "ai-settings"() { return pagePropBuilders["ai-settings"](); },
+    get timer() { return pagePropBuilders["timer"](); },
+    get timetable() { return pagePropBuilders["timetable"](); },
+    get "timetable-settings"() { return pagePropBuilders["timetable-settings"](); },
+    get plugins() { return pagePropBuilders["plugins"](); },
+    get "fitness-all"() { return pagePropBuilders["fitness-all"](); },
+    get "fitness-stats"() { return pagePropBuilders["fitness-stats"](); },
+    get fitness() { return pagePropBuilders["fitness"](); },
+    get nutrition() { return pagePropBuilders["nutrition"](); },
+    get settings() { return pagePropBuilders["settings"](); },
+    get pluginError() { return pagePropBuilders["pluginError"](); },
+  });
+
+  /** 只为当前路由页面构造 props（其余页面完全不计算）。 */
+  const pagePropsFor = (
+    page: ShellPageId,
+  ): Partial<RoutesViewProps> & { readonly route: ShellRouteId } => {
+    const key = page as keyof Omit<RoutesViewProps, "route">;
+    return {
+      route: page,
+      [key]: pagePropBuilders[key](),
+    } as Partial<RoutesViewProps> & { readonly route: ShellRouteId };
   };
 
   /**
@@ -6870,6 +7225,8 @@ const TARGET_BY_NAME = new Map<string, string>();
     autoPaused: runAutoPaused(),
     gpsText: runGpsText(),
     points: runPoints(),
+    accuracyM: runAccuracyM(),
+    motion: runMotion(),
     location: runCurrentLocation(),
     locating: runLocating(),
     goal: runGoal(),
@@ -6892,7 +7249,10 @@ const TARGET_BY_NAME = new Map<string, string>();
     },
     hrOpen: runHrOpen(),
     onGoal: (goal: Parameters<typeof runGoal.set>[0]) => runGoal.set(goal),
-    onAutoPause: (enabled: boolean) => runAutoPause.set(enabled),
+    onReplayTrack: (track: readonly RunPoint[], name: string) => {
+      void startReplayRun(track, name);
+    },
+    onAutoPause: setRunAutoPause,
     onStart: () => void startRun(),
     onPause: () => void pauseRun(),
     onResume: () => void resumeRun(),
@@ -7026,7 +7386,7 @@ const TARGET_BY_NAME = new Map<string, string>();
     return {
       browse: demo.browsePeriodOf({
         ...s,
-        items: filterAgendaItemsByPlugins(agendaItems() ?? s.items, managedPlugins()),
+        items: agendaFilteredItems(),
       }),
       query: s.query,
       selectedDateKey: demo.dateKeyForOffset(s.dayOffset),
@@ -7063,7 +7423,8 @@ const TARGET_BY_NAME = new Map<string, string>();
 
   const children = () => {
     const page = state().page;
-    const props = pageProps();
+    // 不再在渲染开头就 `pageProps()`：那会把全部页面 props 建出来（见 pagePropBuilders）。
+    // 只有落到 RoutesView 时才按当前 page 构造这一页的 props。
     if (page === "home") return <HomePlaceholder narrow={narrow()} />;
     if (
       page === "agenda" ||
@@ -7082,7 +7443,7 @@ const TARGET_BY_NAME = new Map<string, string>();
       page === "plugins" ||
       page === "settings"
     ) {
-      return <RoutesView route={page} {...props} />;
+      return <RoutesView {...pagePropsFor(page)} />;
     }
     if (page.startsWith("plugin:")) {
       const pluginId = page.slice("plugin:".length);
@@ -7296,6 +7657,10 @@ const TARGET_BY_NAME = new Map<string, string>();
     Application.on("reopen", () => showMainWindow());
   }
 
+  if (!appBodyMarked) {
+    appBodyMarked = true;
+    bootPerf.mark("app-body-done");
+  }
   return (
     <Window
       id="main"
@@ -7325,6 +7690,12 @@ const TARGET_BY_NAME = new Map<string, string>();
         )}
       >
       <View class="flex-1 flex-col">
+      {/* 启动占位：本地主数据就绪前先画这一屏（条件写在原生 View 的子表达式里，实测放在
+          ErrorBoundary 的 children 顶层时条件翻转不会替换子树，会一直停在占位上）。
+          壳的容器在占位期间 display: none（见下方 style），不参与布局也不绘制。 */}
+      {bootSplash() ? (
+        <BootSplash narrow={narrow()} label={bootSplashLabel()} />
+      ) : null}
       {/* 沉浸浮层是不透明整屏：底下的壳看不见，却照样会被布局与绘制一遍。
           `display: "none"` 让它不参与布局也不绘制（比 `visibility: hidden` 干净：
           后者会把命中测试也搞乱，长按拖动之类的做法会失灵），真机滚动因此从 12 ms
@@ -7332,9 +7703,12 @@ const TARGET_BY_NAME = new Map<string, string>();
       <View
         style={{
           flex: 1,
-          display: sessionMounted() ? "none" : "flex",
+          display: sessionMounted() || bootSplash() ? "none" : "flex",
         }}
       >
+      {/* 占位期间连 AppShell 都不建：首帧只画启动占位（省掉全部页面 props + 整棵壳的构建）。
+          bootSplash 翻 false 时这次表达式重算，直接带本机数据把壳建出来。 */}
+      {bootSplash() ? null : (
       <AppShell
         page={state().page}
         // 二级页（全部记录 / 历史统计）在导航里仍高亮「健身」。
@@ -7400,10 +7774,7 @@ const TARGET_BY_NAME = new Map<string, string>();
         list={demo.demoList(
           {
             ...state(),
-            items:
-              state().page === "agenda"
-                ? filterAgendaItemsByPlugins(agendaItems() ?? state().items, managedPlugins())
-                : agendaItems() ?? state().items,
+            items: state().page === "agenda" ? agendaFilteredItems() : agendaItems() ?? state().items,
             plugins: plugins(),
           },
           focusRecords(),
@@ -7555,19 +7926,51 @@ const TARGET_BY_NAME = new Map<string, string>();
             return undefined;
           }
           if (state().page === "agenda") {
-            const agenda = pageProps().agenda;
+            // 这里只需要视角与翻页回调：不要为底部切换条重建整份日程页 props。
+            // 原来调用 pageProps().agenda 会把 demoAgendaProps（日/周/月/列表的整块投影）
+            // 再算一遍——手机上日程页每次渲染的成本直接翻倍。
+            const s = state();
+            const view = agendaViewFor(s, narrow());
             return (
               <PeriodSwitch
                 variant="floating"
                 items={AGENDA_PERIOD_ITEMS}
-                view={agenda.view}
-                onViewChange={agenda.onViewChange}
-                onNext={() => agenda.onStep(1)}
-                onPrev={() => agenda.onStep(-1)}
-                onToday={agenda.onToday}
+                view={view}
+                onViewChange={(next: AgendaScale) =>
+                  update((current) => ({
+                    ...current,
+                    agendaView: next,
+                    selAgenda: null,
+                    selAgendaDate: null,
+                  }))
+                }
+                onNext={() =>
+                  update((current) => ({
+                    ...current,
+                    dayOffset: demo.stepAgendaOffset(current.agendaView, current.dayOffset, 1),
+                    selAgenda: null,
+                    selAgendaDate: null,
+                  }))
+                }
+                onPrev={() =>
+                  update((current) => ({
+                    ...current,
+                    dayOffset: demo.stepAgendaOffset(current.agendaView, current.dayOffset, -1),
+                    selAgenda: null,
+                    selAgendaDate: null,
+                  }))
+                }
+                onToday={() =>
+                  update((current) => ({
+                    ...current,
+                    dayOffset: 0,
+                    selAgenda: null,
+                    selAgendaDate: null,
+                  }))
+                }
                 // 浏览的前后跳与「今天」在列表自己的时间跳转器里，浮层这一组不再重复。
-                steppable={agenda.view !== "browse"}
-                showToday={agenda.view !== "browse"}
+                steppable={view !== "browse"}
+                showToday={view !== "browse"}
               />
             );
           }
@@ -7591,18 +7994,31 @@ const TARGET_BY_NAME = new Map<string, string>();
           if (state().page === "timetable") {
             // 课表的周次与视图导航：与日程「浏览」页的底部条同款（玻璃胶囊 + 分段），
             // 放在底部第四行。放顶部时拇指够不到，而翻周是课表最高频的动作。
-            const tt = pageProps().timetable;
+            // 只算底部条需要的值，不为它构建整份课表页 props（与日程底部条同一处理）。
+            const doc = timetableDoc();
+            const activeSem = activeSemesterOf(doc);
+            const total = Math.max(1, activeSem?.totalWeeks ?? 18);
+            const weekStatus = activeSem ? computeCurrentWeek(activeSem, new Date()) : null;
+            const exams = timetableActiveExams();
             return (
               <TimetableBottomBar
-                tab={tt.tab}
-                week={tt.selectedWeek}
-                totalWeeks={Math.max(1, tt.activeSemester?.totalWeeks ?? 18)}
-                currentWeek={tt.currentWeek}
-                examCount={tt.exams.filter((exam) => exam.status !== "finished").length}
-                onTabChange={tt.onTabChange}
-                onPrevWeek={() => tt.onStepWeek(-1)}
-                onNextWeek={() => tt.onStepWeek(1)}
-                onCurrentWeek={tt.onGoCurrentWeek}
+                tab={timetableTab()}
+                week={timetableSelectedWeek()}
+                totalWeeks={total}
+                currentWeek={weekStatus?.inTerm ? weekStatus.week : null}
+                examCount={exams.filter((exam) => exam.status !== "finished").length}
+                onTabChange={(tab: TimetableTab) => timetableTab.set(tab)}
+                onPrevWeek={() =>
+                  timetableSelectedWeek.update((w) => Math.max(1, Math.min(total, w - 1)))
+                }
+                onNextWeek={() =>
+                  timetableSelectedWeek.update((w) => Math.max(1, Math.min(total, w + 1)))
+                }
+                onCurrentWeek={() =>
+                  timetableSelectedWeek.set(
+                    activeSem ? computeCurrentWeek(activeSem, new Date()).week : 1,
+                  )
+                }
               />
             );
           }
@@ -7626,24 +8042,35 @@ const TARGET_BY_NAME = new Map<string, string>();
               pointerEvents: "box-none",
             }}
           >
-            <FocusImmersive
-              open={immersiveLevel() !== 0}
-              level={immersiveLevel() === 2 ? 2 : 1}
-              narrow={narrow()}
-              modeLabel={pageProps().timer.modeLabel}
-              caption={pageProps().timer.caption ?? pageProps().timer.modeLabel}
-              reading={pageProps().timer.remainingLabel}
-              status={pageProps().timer.status}
-              nextLabel={focusPlan()?.endsAtLabel === null || focusPlan() === null
-                ? null
-                : `预计 ${focusPlan()?.endsAtLabel ?? ""} 结束`}
-              forced={forcedMode()}
-              forcedSupported={true}
-              onExit={() => immersiveLevel.set(0)}
-              onLevel={(level) => immersiveLevel.set(level)}
-              onForced={(forced) => forcedMode.set(forced)}
-              onCommand={(command) => void runTimerCommand(command)}
-            />
+            {(() => {
+              // 沉浸层收起时连整份番茄钟页 props 都不构造。
+              //
+              // 这个 IIFE 在每一次 timer tick（约每秒）都会被重新求值；原先无论层是否打开都会
+              // 跑一遍 `pageProps().timer`（含今日记录/记录列表投影），在其它页面待着也每秒白算。
+              // `FocusImmersive` 自身无状态（只是一个 `<If when={open}>`），收起时不挂载不丢东西。
+              if (immersiveLevel() === 0) return null;
+              const timer = pageProps().timer;
+              return (
+                <FocusImmersive
+                  open={immersiveLevel() !== 0}
+                  level={immersiveLevel() === 2 ? 2 : 1}
+                  narrow={narrow()}
+                  modeLabel={timer.modeLabel}
+                  caption={timer.caption ?? timer.modeLabel}
+                  reading={timer.remainingLabel}
+                  status={timer.status}
+                  nextLabel={focusPlan()?.endsAtLabel === null || focusPlan() === null
+                    ? null
+                    : `预计 ${focusPlan()?.endsAtLabel ?? ""} 结束`}
+                  forced={forcedMode()}
+                  forcedSupported={true}
+                  onExit={() => immersiveLevel.set(0)}
+                  onLevel={(level) => immersiveLevel.set(level)}
+                  onForced={(forced) => forcedMode.set(forced)}
+                  onCommand={(command) => void runTimerCommand(command)}
+                />
+              );
+            })()}
             <FocusPlanSheet
               open={planSheetOpen()}
               narrow={narrow()}
@@ -7709,6 +8136,7 @@ const TARGET_BY_NAME = new Map<string, string>();
           </View>
         </ErrorBoundary>
       </AppShell>
+      )}
       </View>
       {sessionOverlay()}
       {runOverlay()}

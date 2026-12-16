@@ -463,7 +463,8 @@ impl Surface {
         };
         drop(device);
         let hwnd = self.hwnd.clone();
-        Renderer::open(PixelFormat::Bgra, move |renderer| {
+        let target_luid = crate::gfx::get().ok().and_then(|g| g.adapter_luid());
+        Renderer::open_with_luid(PixelFormat::Bgra, target_luid, move |renderer| {
             if tx.send(renderer).is_err() {
                 return;
             }

@@ -20,12 +20,45 @@ const DAY_PERIODS: readonly (readonly [string, number, number])[] = [
   ["晚上", 18 * 60, 24 * 60],
 ];
 
-/** 把当天的条目投影到指定日期。 */
+/**
+ * 某一天的投影缓存。
+ *
+ * 一次 `demoAgendaProps` 会同时构造前 / 当前 / 后三个周期：日视图每个周期又调
+ * `buildStrip`（再投影 7 天），月视图每个周期 42 格——同一批日期被反复投影。
+ * 600 条日程时这是上万次 `occursOn` 判断，实测把带数据的首屏建壳拖到近一秒。
+ *
+ * 失效条件：条目数组引用变化（刷新/新增/删除）、跨天（`todayKey` 变了）。
+ * 选中条目、开合面板、切视角都沿用同一个条目数组，缓存继续命中。
+ * 上限 260 个日期（约 37 周的周条），满了整表清空——简单、不会无限涨。
+ */
+const projectedCache = new Map<string, readonly ProjectedAgendaItem[]>();
+let projectedCacheItems: readonly AgendaBaseItem[] | null = null;
+let projectedCacheToday = "";
+
+/** 测试或整库切换时清空投影缓存。 */
+export function clearProjectedCache(): void {
+  projectedCache.clear();
+  projectedCacheItems = null;
+  projectedCacheToday = "";
+}
+
+/** 把当天的条目投影到指定日期（按天缓存）。 */
 function projected(
   items: readonly AgendaBaseItem[],
   dateKey: string,
 ): readonly ProjectedAgendaItem[] {
-  return projectDayItems(items, dateKey, todayKey());
+  const today = todayKey();
+  if (items !== projectedCacheItems || today !== projectedCacheToday) {
+    projectedCache.clear();
+    projectedCacheItems = items;
+    projectedCacheToday = today;
+  }
+  const cached = projectedCache.get(dateKey);
+  if (cached !== undefined) return cached;
+  const result = projectDayItems(items, dateKey, today);
+  if (projectedCache.size >= 260) projectedCache.clear();
+  projectedCache.set(dateKey, result);
+  return result;
 }
 
 /** 把投影结果转成视图层要的 `AgendaItemView`。 */

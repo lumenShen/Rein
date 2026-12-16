@@ -6,6 +6,7 @@
 // - 心率效率只在同时有实时心率与有效速度时产出，否则返回 null；
 // - 实时逐公里分段与配速/海拔曲线直接由轨迹点几何推导，用于 HUD 展示，不覆盖落盘摘要。
 
+import type { RunMotionDto } from "../host/run";
 import type { RunGoalConfig, RunPoint, RunSplit, RunSummary } from "./run";
 
 const DEFAULT_WEIGHT_KG = 70;
@@ -148,6 +149,22 @@ export interface LiveRunMetrics {
   readonly charts: ChartSeries;
   readonly goalProjection: GoalProjection | null;
   readonly accuracyM: number | null;
+  /** ── 高精度运动传感器派生指标（原始 IMU 不落盘） ── */
+  readonly placement: "hand" | "pocket" | "waist" | "unknown";
+  readonly placementConfidence: number | null;
+  readonly cadenceSpm: number | null;
+  readonly cadenceConfidence: number | null;
+  readonly strideM: number | null;
+  readonly strideCalibrated: boolean;
+  readonly motionSpeedKmh: number | null;
+  readonly estimatedDistanceM: number | null;
+  readonly speedSource: "gps" | "imu_estimate" | "fused" | "none";
+  readonly verticalOscM: number | null;
+  readonly impactG: number | null;
+  readonly rhythmRegularity: number | null;
+  readonly cadenceStability: number | null;
+  readonly fatigueScore: number | null;
+  readonly motionMoving: boolean;
 }
 
 function validAlt(point: RunPoint): number | null {
@@ -296,6 +313,10 @@ export function computeRunMetrics(input: {
   readonly goal: RunGoalConfig;
   readonly summary: RunSummary | null;
   readonly liveBpm?: number | null;
+  /** 最新实时快照的水平精度（米）；为空时退回最新轨迹点的精度。 */
+  readonly liveAccuracyM?: number | null;
+  /** 运动传感器派生快照；未接入时为 null/undefined。 */
+  readonly motion?: RunMotionDto | null;
 }): LiveRunMetrics {
   const { points, distanceM, elapsedMs, paceSPerKm, goal, summary, liveBpm } = input;
 
@@ -413,11 +434,23 @@ export function computeRunMetrics(input: {
     }
   }
 
+  const liveAccuracy = input.liveAccuracyM;
   const latestPoint = points.length > 0 ? points[points.length - 1] : null;
   const accuracyM =
-    latestPoint?.accM !== undefined && Number.isFinite(latestPoint.accM)
-      ? Math.round(latestPoint.accM)
+    typeof liveAccuracy === "number" && Number.isFinite(liveAccuracy)
+      ? Math.round(liveAccuracy)
+      : latestPoint?.accM !== undefined && Number.isFinite(latestPoint.accM)
+        ? Math.round(latestPoint.accM)
+        : null;
+
+  const motion = input.motion ?? null;
+  const finiteOrNull = (value: number | null | undefined): number | null =>
+    typeof value === "number" && Number.isFinite(value) ? value : null;
+  const motionSpeed =
+    finiteOrNull(motion?.estimated_speed_mps) !== null
+      ? (finiteOrNull(motion?.estimated_speed_mps) as number) * 3.6
       : null;
+  const placement = motion?.placement ?? "unknown";
 
   return {
     avgPaceSPerKm: avgPace,
@@ -434,6 +467,25 @@ export function computeRunMetrics(input: {
     charts: { paces, altitudes },
     goalProjection: computeGoalProjection(goal, distanceM, elapsedMs, activePace),
     accuracyM,
+    placement,
+    placementConfidence: finiteOrNull(motion?.placement_confidence),
+    cadenceSpm: finiteOrNull(motion?.cadence_spm),
+    cadenceConfidence: finiteOrNull(motion?.cadence_confidence),
+    strideM: finiteOrNull(motion?.stride_m),
+    strideCalibrated: motion?.stride_calibrated === true,
+    motionSpeedKmh: motionSpeed,
+    estimatedDistanceM: finiteOrNull(motion?.estimated_distance_m),
+    speedSource: motion?.speed_source ?? "none",
+    verticalOscM: placement === "hand" && (finiteOrNull(motion?.placement_confidence) ?? 0) < 0.6
+      ? null
+      : finiteOrNull(motion?.vertical_osc_m),
+    impactG: placement === "hand" && (finiteOrNull(motion?.placement_confidence) ?? 0) < 0.6
+      ? null
+      : finiteOrNull(motion?.impact_g),
+    rhythmRegularity: finiteOrNull(motion?.rhythm_regularity),
+    cadenceStability: finiteOrNull(motion?.cadence_stability),
+    fatigueScore: finiteOrNull(motion?.fatigue_score),
+    motionMoving: motion?.moving === true,
   };
 }
 
@@ -449,4 +501,32 @@ export function formatGrade(gradeRatio: number | null | undefined): string {
   const pct = gradeRatio * 100;
   const sign = pct > 0.05 ? "+" : "";
   return `${sign}${pct.toFixed(1)}%`;
+}
+
+/** 格式化步频：`178` 或 `—`。 */
+export function formatCadence(spm: number | null | undefined): string {
+  if (spm === null || spm === undefined || !Number.isFinite(spm) || spm <= 0) return "—";
+  return String(Math.round(spm));
+}
+
+/** 格式化步幅：`1.12 m` 或 `—`。 */
+export function formatStride(strideM: number | null | undefined): string {
+  if (strideM === null || strideM === undefined || !Number.isFinite(strideM) || strideM <= 0) return "—";
+  return `${strideM.toFixed(2)} m`;
+}
+
+/** 放置位置中文名。 */
+export function placementLabel(placement: string | null | undefined): string {
+  switch (placement) {
+    case "hand":
+      return "手持";
+    case "pocket":
+      return "口袋";
+    case "waist":
+      return "腰包";
+    case "unknown":
+      return "识别中";
+    default:
+      return "—";
+  }
 }

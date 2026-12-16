@@ -63,7 +63,7 @@ apps/nsh-shell
 
 | 规则 | 值 |
 |---|---|
-| 精度门 | 30 m |
+| 精度门 | 30 m（Windows 桌面无 GNSS，宿主实例放宽到 150 m；仍走跳变/防抖/断档闸门） |
 | 采样窗口 | DT 10 s；最大跳 `max(40, 8×dt)` m |
 | 陈旧/空窗 | 5 s / 10 s |
 | 空窗分类 | slow <1.6667 m/s；fast；drop |
@@ -164,7 +164,7 @@ apps/nsh-shell
 
 - MapLibre 已接，但真实 WebView 的底图/离线未在 Windows/Android 上验收。
 - 轨迹跨设备已实现（PUT/GET + 详情页）；远端 presence/租约、代管关闭还没做，关闭守卫目前只有本地锁。
-- Windows `Geolocator` 已实测（桌面 77m 精度，静止时会被 30m 精度门丢弃）；
-  Android `LocationManager` 已在 `rein_api35` 模拟器用 `geo fix` 出点；
-  前台服务/锁屏长测还未做（目前进程被杀即停）。
+- Windows `Geolocator` 已实测（桌面 69–79m 精度；通过宿主实例的 150m 精度门入账，
+  不再被 30m 手机 GPS 门全部丢弃）；Android `LocationManager` 已在 `rein_api35`
+  模拟器用 `geo fix` 出点；前台服务/锁屏长测还未做（目前进程被杀即停）。
 - 跑步统计页（距离/配速趋势）与历史详情（P6）未做；目前只做了「不污染力量统计」。

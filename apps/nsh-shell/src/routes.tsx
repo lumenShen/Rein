@@ -54,34 +54,39 @@ export interface RoutesViewProps {
  * 壳级路由出口。真实路由参数、深链和多窗口规则由 NSH 适配层在 M0 后提供，
  * 这里只负责把已解析的路由标识映射到页面，不做鉴权或数据加载。
  */
-export function RoutesView(props: RoutesViewProps) {
+/**
+ * 壳级路由出口。props 只需要携带当前 `route` 对应的那一份页面 props（见 App.tsx 的
+ * `pagePropsFor`）；其他页面 props 不会被读取，所以类型放宽为 Partial + 非空断言。
+ * 直接传完整 `RoutesViewProps` 也兼容。
+ */
+export function RoutesView(props: Partial<RoutesViewProps> & { readonly route: ShellRouteId }) {
   switch (props.route) {
     case "agenda":
-      return <AgendaPage {...props.agenda} />;
+      return <AgendaPage {...props.agenda!} />;
     case "fitness":
-      return <FitnessHome {...props.fitness} />;
+      return <FitnessHome {...props.fitness!} />;
     case "fitness-all":
-      return <FitnessPage {...props["fitness-all"]} />;
+      return <FitnessPage {...props["fitness-all"]!} />;
     case "fitness-stats":
-      return <FitnessStatsPage {...props["fitness-stats"]} />;
+      return <FitnessStatsPage {...props["fitness-stats"]!} />;
     case "nutrition":
-      return <FitnessPage {...props.nutrition} />;
+      return <FitnessPage {...props.nutrition!} />;
     case "ai":
-      return <AiPage {...props.ai} />;
+      return <AiPage {...props.ai!} />;
     case "ai-settings":
-      return <AiSettingsPage {...props["ai-settings"]} />;
+      return <AiSettingsPage {...props["ai-settings"]!} />;
     case "timer":
-      return <TimerPage {...props.timer} />;
+      return <TimerPage {...props.timer!} />;
     case "timetable":
-      return <TimetablePage {...props.timetable} />;
+      return <TimetablePage {...props.timetable!} />;
     case "timetable-settings":
-      return <TimetableSettingsPage {...props["timetable-settings"]} />;
+      return <TimetableSettingsPage {...props["timetable-settings"]!} />;
     case "plugins":
-      return <PluginsPage {...props.plugins} />;
+      return <PluginsPage {...props.plugins!} />;
     case "settings":
-      return <SettingsPage {...props.settings} />;
+      return <SettingsPage {...props.settings!} />;
     case "plugin-error":
-      return <PluginErrorView {...props.pluginError} />;
+      return <PluginErrorView {...props.pluginError!} />;
     default: {
       // 未知路由按插件错误视图降级，避免空白页；不在此处猜测目标页面。
       const unknownRoute: never = props.route;

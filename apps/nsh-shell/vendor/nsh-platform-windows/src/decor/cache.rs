@@ -82,6 +82,7 @@ impl FrameGuard {
         });
         if outer {
             FRAME.with(|frame| frame.set(frame.get().wrapping_add(1)));
+            super::layer::begin_frame();
         }
         FrameGuard(())
     }

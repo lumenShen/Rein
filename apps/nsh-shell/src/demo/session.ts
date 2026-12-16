@@ -142,6 +142,19 @@ export function sessionExercisesFromLibrary(ids: readonly string[]): SessionExer
 
 const LIBRARY_BY_ID = new Map(EXERCISE_LIBRARY.map((entry) => [entry.id, entry]));
 
+/**
+ * 懒加载的「动作说明」表（id → 中文步骤）。
+ *
+ * 启动期不加载（见 `src/lib/exerciseInstructions.ts`）：第一次打开动作详情时才动态
+ * import `data/exerciseInstructions.ts` 并注入这里。未加载时详情只是暂时没有步骤。
+ */
+let EXERCISE_INSTRUCTIONS: Readonly<Record<string, readonly string[]>> = {};
+
+/** 注入已加载的动作说明（由 `src/lib/exerciseInstructions.ts` 在 import 完成后调用）。 */
+export function setExerciseInstructions(map: Readonly<Record<string, readonly string[]>>): void {
+  EXERCISE_INSTRUCTIONS = map;
+}
+
 export type DetailContent = Omit<
   ExerciseDetailViewProps,
   "narrow" | "open" | "onOpen" | "onClose" | "mediaReady"
@@ -168,7 +181,7 @@ function detailFromLibrary(entry: LibraryExercise | undefined, fallbackName: str
     meta: `${partLabel(entry.part)} · ${equipmentLabel(entry.equipment)}`,
     target: targetLabel(entry.target),
     secondary: entry.secondary.map(partLabel),
-    instructions: entry.instructions,
+    instructions: EXERCISE_INSTRUCTIONS[entry.id] ?? [],
     hasMedia: entry.gif.length > 0,
     gifUrl: exerciseGifUrl(entry),
   };

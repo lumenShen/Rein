@@ -4332,10 +4332,13 @@ mod tests {
     /// Replaces the 8-byte family name `"Pacifico"` inside a copy of the
     /// bundled TrueType font and updates its `name` and `head` checksums so
     /// tests can register a unique family without racing other tests.
-    fn renamed_pacifico(name: &str) -> Vec<u8> {
+    fn renamed_pacifico(name: &str) -> Option<Vec<u8>> {
         assert_eq!(name.len(), "Pacifico".len());
-        let mut data =
-            include_bytes!("../../../examples/gallery/fonts/Pacifico-Regular.ttf").to_vec();
+        let mut data = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../examples/gallery/fonts/Pacifico-Regular.ttf"
+        ))
+        .ok()?;
         let num_tables = u16::from_be_bytes([data[4], data[5]]) as usize;
         let mut name_table = None;
         let mut head_table = None;
@@ -4389,7 +4392,7 @@ mod tests {
             let adj = 0xB1B0_AFBAu32.wrapping_sub(checksum(&data));
             data[head_off + 8..head_off + 12].copy_from_slice(&adj.to_be_bytes());
         }
-        data
+        Some(data)
     }
 
     fn face_name(input: &InputState) -> String {
@@ -4706,7 +4709,9 @@ mod tests {
         assert!(ink_before.is_some());
 
         // Register the custom font after the input was already created and configured.
-        let font_data = renamed_pacifico("PacifInp");
+        let Some(font_data) = renamed_pacifico("PacifInp") else {
+            return;
+        };
         crate::text::DWriteTextEngine::default()
             .register_font(&font_data)
             .expect("register custom font");

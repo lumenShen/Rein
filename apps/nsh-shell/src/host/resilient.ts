@@ -13,6 +13,7 @@
 import type { ApiInput, ApiResult, HostApi } from "./api";
 import {
   HostApiError,
+  type AgendaItemDto,
   type AgendaItemInput,
   type AgendaSnapshot,
   type AgendaWriteResult,
@@ -44,6 +45,15 @@ export interface ResilientOptions {
   /** 当发生真实网络中断并降级到本机写/主读时触发，用于更新 UI 的在线状态与待同步数。 */
   readonly onNetworkFallback?: (operation: string, error: HostApiError) => void;
   readonly nowMs?: () => number;
+  /**
+   * 全量读结果的「本机镜像」合并窗口（毫秒，默认 60）。
+   *
+   * 为什么不在 `listAgenda` 里直接 await 落盘：一次启动会翻多页，若每页都同步
+   * 整库 `JSON.stringify` + `Storage.setItem`，读路径会被写放大拖慢（真机上就是
+   * 打开后卡住几十秒的一部分）。合并到一个窗口里只写一次；内容没变（revision 相同）
+   * 连这一次也省掉。
+   */
+  readonly mirrorDelayMs?: number;
 }
 
 export function isNetworkError(error: unknown): error is HostApiError {
@@ -61,6 +71,11 @@ export class ResilientHostApi implements HostApi {
   private readonly store: LocalStore;
   private readonly onNetworkFallback: ((operation: string, error: HostApiError) => void) | undefined;
   private readonly nowMs: () => number;
+  private readonly mirrorDelayMs: number;
+  /** 待镜像进本机库的远端日程（按 item_id 去重；一段窗口内的多页合成一次整库写）。 */
+  private readonly pendingAgendaMirror = new Map<string, AgendaItemDto>();
+  private mirrorTimer: ReturnType<typeof setTimeout> | null = null;
+  private mirrorRunning: Promise<void> | null = null;
 
   constructor(
     remote: HostApi,
@@ -73,6 +88,8 @@ export class ResilientHostApi implements HostApi {
     this.store = store;
     this.onNetworkFallback = options.onNetworkFallback;
     this.nowMs = options.nowMs ?? Date.now;
+    const rawDelay = options.mirrorDelayMs ?? 60;
+    this.mirrorDelayMs = Number.isFinite(rawDelay) && rawDelay >= 0 ? Math.floor(rawDelay) : 60;
   }
 
   get baseUrlValue(): string {
@@ -91,29 +108,81 @@ export class ResilientHostApi implements HostApi {
     this.onNetworkFallback?.(operation, error);
   }
 
+  /**
+   * 把一页全量日程结果放进镜像缓冲（不阻塞读路径）。
+   * 同一窗口内的多页会在 {@link flushMirror} 里合并成一次整库写。
+   */
+  private queueAgendaMirror(items: readonly AgendaItemDto[]): void {
+    for (const dto of items) {
+      this.pendingAgendaMirror.set(dto.item_id, dto);
+    }
+    if (this.pendingAgendaMirror.size === 0) return;
+    if (this.mirrorTimer !== null) return;
+    const timer = setTimeout(() => {
+      this.mirrorTimer = null;
+      void this.flushMirror();
+    }, this.mirrorDelayMs);
+    // Node 测试里别让这个合并写把进程吊住；浏览器/NSH 运行时没有 unref 也无妨。
+    (timer as unknown as { unref?: () => void }).unref?.();
+    this.mirrorTimer = timer;
+  }
+
+  /**
+   * 立即把待镜像的日程写进本机库：一次整库写，且没有真正变化时不写。
+   * 公开给测试与需要「先落盘再退出」的调用方。
+   */
+  async flushMirror(): Promise<void> {
+    if (this.mirrorTimer !== null) {
+      clearTimeout(this.mirrorTimer);
+      this.mirrorTimer = null;
+    }
+    // 上一次写还没结束时排队，避免两次整库写交叉覆盖。
+    while (this.mirrorRunning !== null) {
+      try {
+        await this.mirrorRunning;
+      } catch {
+        // 上一次写失败不影响这一次。
+      }
+    }
+    if (this.pendingAgendaMirror.size === 0) return;
+    const batch = [...this.pendingAgendaMirror.values()];
+    this.pendingAgendaMirror.clear();
+    const now = this.nowMs();
+    const run = this.store
+      .mutate((draft) => {
+        const byId = new Map(draft.agenda.map((item) => [item.item_id, item] as const));
+        let changed = false;
+        for (const dto of batch) {
+          const existing = byId.get(dto.item_id);
+          if (existing?.dirty) continue;
+          const nextRevision = Number(dto.revision ?? 0);
+          if (existing !== undefined && existing.revision === nextRevision) continue;
+          const rec = fromDto(dto, now);
+          byId.set(
+            dto.item_id,
+            rec.series_id === null ? rec : { ...rec, recurrence: null, series_id: null },
+          );
+          changed = true;
+        }
+        if (!changed) return draft;
+        return { ...draft, agenda: [...byId.values()], updated_at: now };
+      })
+      .then(() => undefined)
+      .catch(() => undefined);
+    this.mirrorRunning = run;
+    await run;
+    if (this.mirrorRunning === run) this.mirrorRunning = null;
+  }
+
   /* ───────────────────── 日程 ───────────────────── */
 
-  async listAgenda(from?: number, to?: number, offset?: number): Promise<AgendaSnapshot> {
+  async listAgenda(from?: number, to?: number, offset?: number, limit?: number): Promise<AgendaSnapshot> {
     try {
-      const snapshot = await this.remote.listAgenda(from, to, offset);
+      const snapshot = await this.remote.listAgenda(from, to, offset, limit);
       // 非过滤全量首屏读取时，将远端条目平滑缓存进本机（不覆盖本机未推送的 dirty 改动）。
+      // 不在这里 await 整库落盘：先合并缓冲，窗口结束时一次写入（见 flushMirror）。
       if (from === undefined && to === undefined && snapshot.items.length > 0) {
-        const now = this.nowMs();
-        await this.store
-          .mutate((draft) => {
-            const byId = new Map(draft.agenda.map((item) => [item.item_id, item] as const));
-            for (const dto of snapshot.items) {
-              const existing = byId.get(dto.item_id);
-              if (existing?.dirty) continue;
-              const rec = fromDto(dto, now);
-              byId.set(
-                dto.item_id,
-                rec.series_id === null ? rec : { ...rec, recurrence: null, series_id: null },
-              );
-            }
-            return { ...draft, agenda: [...byId.values()], updated_at: now };
-          })
-          .catch(() => undefined);
+        this.queueAgendaMirror(snapshot.items);
       }
       return snapshot;
     } catch (error) {
@@ -121,7 +190,7 @@ export class ResilientHostApi implements HostApi {
       if (from === undefined && to === undefined) {
         this.notifyFallback("listAgenda", error);
       }
-      return await this.local.listAgenda(from, to, offset);
+      return await this.local.listAgenda(from, to, offset, limit);
     }
   }
 
@@ -131,6 +200,8 @@ export class ResilientHostApi implements HostApi {
   ): Promise<AgendaWriteResult> {
     try {
       const result = await this.remote.saveAgendaItem(input, idempotencyKey);
+      // 这一条刚刚写成最新版本：丢掉缓冲里可能排队着的旧远端副本，避免它晚一步覆盖。
+      this.pendingAgendaMirror.delete(result.item_id);
       // 写穿透镜像：标记为已同步（dirty: false），离线重开立即可见。
       const now = this.nowMs();
       await this.store
@@ -163,6 +234,8 @@ export class ResilientHostApi implements HostApi {
   async deleteAgendaItem(itemId: string): Promise<void> {
     try {
       await this.remote.deleteAgendaItem(itemId);
+      // 删除后的条目绝不能再被缓冲里的旧副本镜像回本机库。
+      this.pendingAgendaMirror.delete(itemId);
       const now = this.nowMs();
       await this.store
         .mutate((draft) => {

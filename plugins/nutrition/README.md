@@ -2,6 +2,13 @@
 
 状态：**骨架、未验证**。当前只有清单与目录说明，没有可加载的 UI 包、领域实现、数据模块或原生适配器；清单尚未被真实的 `rein-plugin-host` 解析，字段可能在 M0/M3 调整。
 
+> **2026-12-16 更新**：功能规划、HTML 交互原型与种子数据已交付。
+> - 规划文档：[docs/design/nutrition-system-plan.md](../../docs/design/nutrition-system-plan.md)
+> - 交互原型：[apps/nsh-shell/prototype/nutrition.html](../../apps/nsh-shell/prototype/nutrition.html)（单文件，内嵌 2722 条食物与 22 个食谱模板，用浏览器直接打开）
+> - 种子数据：`data/foods.json`（2722 条，每 100g 可食部，18 项营养指标）、`data/recipe_templates.json`（22 个模板）
+>
+> 下文「四层模型现状」中的 UI Module / Domain Module / Data Module 仍未实现；原型与数据不改变插件的架构边界。
+
 ## 职责边界
 
 **本插件拥有**

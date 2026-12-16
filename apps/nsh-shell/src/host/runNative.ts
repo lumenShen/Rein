@@ -174,6 +174,134 @@ class NativeRunBridge implements RunBridge {
     return toResult(dto);
   }
 
+  async audioMetronomeStart(bpm: number, beatsPerBar: number): Promise<boolean> {
+    try {
+      const trackerAny = this.tracker as unknown as {
+        startMetronome?: (bpm: number, beats: number) => string;
+      };
+      if (typeof trackerAny.startMetronome !== "function") return false;
+      const result = parse<{ ok?: boolean }>(trackerAny.startMetronome(bpm, beatsPerBar));
+      return result.ok === true;
+    } catch {
+      return false;
+    }
+  }
+
+  async audioMetronomeStop(): Promise<void> {
+    try {
+      const trackerAny = this.tracker as unknown as { stopMetronome?: () => string };
+      if (typeof trackerAny.stopMetronome === "function") {
+        parse(trackerAny.stopMetronome());
+      }
+    } catch {
+      // native 不支持/失败时忽略，JS 侧已停止排程。
+    }
+  }
+
+  async audioPlayCue(kind: string, volume: number): Promise<boolean> {
+    try {
+      const trackerAny = this.tracker as unknown as {
+        playCue?: (kind: string, volume: number) => string;
+      };
+      if (typeof trackerAny.playCue !== "function") return false;
+      const result = parse<{ ok?: boolean }>(trackerAny.playCue(kind, volume));
+      return result.ok === true;
+    } catch {
+      return false;
+    }
+  }
+
+  async audioSpeak(text: string): Promise<boolean> {
+    try {
+      const trackerAny = this.tracker as unknown as { speak?: (text: string) => string };
+      if (typeof trackerAny.speak !== "function") return false;
+      const result = parse<{ ok?: boolean }>(trackerAny.speak(text));
+      return result.ok === true;
+    } catch {
+      return false;
+    }
+  }
+
+  async audioScheduleInterval(
+    cues: readonly { readonly atMs: number; readonly kind: string; readonly text?: string }[],
+  ): Promise<boolean> {
+    try {
+      const trackerAny = this.tracker as unknown as {
+        scheduleInterval?: (cuesJson: string) => string;
+      };
+      if (typeof trackerAny.scheduleInterval !== "function") return false;
+      const parsedJson = parse<{ ok?: boolean; scheduled?: number }>(
+        trackerAny.scheduleInterval(
+          JSON.stringify(cues.map((cue) => ({ at_ms: cue.atMs, kind: cue.kind, text: cue.text ?? "" }))),
+        ),
+      );
+      return parsedJson.ok === true;
+    } catch {
+      return false;
+    }
+  }
+
+  async audioCancelInterval(): Promise<void> {
+    try {
+      const trackerAny = this.tracker as unknown as { cancelInterval?: () => string };
+      if (typeof trackerAny.cancelInterval === "function") {
+        parse(trackerAny.cancelInterval());
+      }
+    } catch {
+      // 忽略。
+    }
+  }
+
+  async exportGpx(): Promise<{ readonly path: string | null; readonly error: string | null }> {
+    try {
+      const trackerAny = this.tracker as unknown as { exportGpx?: () => string };
+      if (typeof trackerAny.exportGpx !== "function") {
+        return { path: null, error: "当前构建不支持 GPX 导出" };
+      }
+      const result = parse<{ ok?: boolean; path?: string | null; error?: string | null }>(
+        trackerAny.exportGpx(),
+      );
+      return {
+        path: result.ok === true && typeof result.path === "string" ? result.path : null,
+        error: typeof result.error === "string" ? result.error : result.ok === true ? null : "GPX 导出失败",
+      };
+    } catch (error) {
+      return { path: null, error: String(error) };
+    }
+  }
+
+  /** 回放/测试用：直接灌一条 IMU 样本（线性加速度 + 陀螺）。 */
+  injectImu(
+    tMs: number,
+    ax: number,
+    ay: number,
+    az: number,
+    gx: number,
+    gy: number,
+    gz: number,
+  ): boolean {
+    try {
+      const trackerAny = this.tracker as unknown as {
+        injectImu?: (
+          t: number,
+          ax: number,
+          ay: number,
+          az: number,
+          gx: number,
+          gy: number,
+          gz: number,
+        ) => string;
+      };
+      if (typeof trackerAny.injectImu !== "function") return false;
+      const result = parse<{ ok?: boolean }>(
+        trackerAny.injectImu(tMs, ax, ay, az, gx, gy, gz),
+      );
+      return result.ok === true;
+    } catch {
+      return false;
+    }
+  }
+
   /** 回放/测试用：直接灌一个 fix。 */
   inject(
     tMs: number,

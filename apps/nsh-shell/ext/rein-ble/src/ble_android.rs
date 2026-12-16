@@ -15,6 +15,7 @@ use serde::Deserialize;
 
 use crate::core::hrm::parse_measurement;
 use crate::core::stats::Sample;
+use crate::core::store::Store;
 
 /// 扫描到 / 已连接的心率设备。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +43,10 @@ fn sample_queue() -> &'static Mutex<Vec<Sample>> {
 }
 
 /// Java `BleHeartRateHelper.nativeOnMeasurement(long atMs, byte[] payload)` 的 JNI 回调。
+///
+/// 除了推入队列供 JS 读取外，如果当前有原生记录会话（`HeartRateNative.begin`），
+/// 还会**立即**追加到 native JSONL 文件——这样 App 在后台/锁屏、JS 定时器被暂停时
+/// 心率样本仍然持续落盘，不依赖 JS 轮询。
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_rein_ble_BleHeartRateHelper_nativeOnMeasurement<'local>(
     env: nsh::jni::JNIEnv<'local>,
@@ -56,13 +61,82 @@ pub extern "system" fn Java_dev_rein_ble_BleHeartRateHelper_nativeOnMeasurement<
         return;
     };
     let timestamp = if at_ms > 0 { at_ms } else { now_ms() };
+    let sample = Sample::new(
+        timestamp,
+        measurement.bpm,
+        measurement.contact,
+        measurement.rr_ms,
+    );
     if let Ok(mut queue) = sample_queue().lock() {
-        queue.push(Sample::new(
-            timestamp,
-            measurement.bpm,
-            measurement.contact,
-            measurement.rr_ms,
-        ));
+        queue.push(sample);
+    }
+    background_record_sample(sample);
+}
+
+struct BackgroundHrSession {
+    session_id: String,
+    recording: crate::core::stats::Recording,
+}
+
+static ANDROID_HR_STORE: OnceLock<Mutex<Option<Store>>> = OnceLock::new();
+static ANDROID_HR_SESSION: OnceLock<Mutex<Option<BackgroundHrSession>>> = OnceLock::new();
+
+/// 设置后台心率落盘目录（`HeartRateNative.open` 调用）。
+pub(crate) fn configure_store(dir: &str) {
+    let Ok(store) = Store::open(dir) else {
+        return;
+    };
+    if let Ok(mut slot) = ANDROID_HR_STORE.get_or_init(|| Mutex::new(None)).lock() {
+        *slot = Some(store);
+    }
+}
+
+/// 开始一场原生后台心率记录（`HeartRateNative.begin` 调用）。
+pub(crate) fn begin_background_session(session_id: &str) {
+    if let Ok(mut slot) = ANDROID_HR_SESSION.get_or_init(|| Mutex::new(None)).lock() {
+        *slot = Some(BackgroundHrSession {
+            session_id: session_id.to_owned(),
+            recording: crate::core::stats::Recording::new(),
+        });
+    }
+}
+
+/// 结束原生后台心率记录（disconnect 时调用）。
+pub(crate) fn end_background_session() {
+    if let Ok(mut slot) = ANDROID_HR_SESSION.get_or_init(|| Mutex::new(None)).lock() {
+        *slot = None;
+    }
+}
+
+/// 当前是否由 JNI 回调直接写 Store（避免 `drain` 重复追加同一行）。
+pub(crate) fn background_session_active() -> bool {
+    ANDROID_HR_SESSION
+        .get()
+        .and_then(|slot| slot.lock().ok().map(|guard| guard.is_some()))
+        .unwrap_or(false)
+}
+
+fn background_record_sample(sample: Sample) {
+    let Ok(mut session_guard) = ANDROID_HR_SESSION
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+    else {
+        return;
+    };
+    let Some(session) = session_guard.as_mut() else {
+        return;
+    };
+    if !session.recording.push(sample) {
+        return;
+    }
+    let Ok(store_guard) = ANDROID_HR_STORE
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+    else {
+        return;
+    };
+    if let Some(store) = store_guard.as_ref() {
+        let _ = store.append(&session.session_id, &sample);
     }
 }
 

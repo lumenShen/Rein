@@ -32,4 +32,54 @@ mod tests {
                 .collect::<Vec<_>>()
         );
     }
+
+    #[test]
+    fn accuracy_gate_defaults_to_30_and_can_be_raised_per_platform() {
+        use crate::engine::spec::{ACC_GATE_M, Core, Fix};
+
+        let mut default_engine = Core::new(0, 0, 0, 0.0);
+        assert!((default_engine.accuracy_gate_m() - ACC_GATE_M).abs() < f64::EPSILON);
+        let coarse = Fix {
+            t: 1_700_000_000_000,
+            lat: 0.0,
+            lon: 0.0,
+            acc: 71.0,
+        };
+        assert!(default_engine.on_fix(coarse).dropped);
+
+        let mut desktop_engine = Core::new(0, 0, 0, 0.0);
+        desktop_engine.set_accuracy_gate_m(150.0);
+        assert!((desktop_engine.accuracy_gate_m() - 150.0).abs() < f64::EPSILON);
+        let outcome = desktop_engine.on_fix(coarse);
+        assert!(!outcome.dropped);
+        assert!(outcome.accepted);
+        assert!(desktop_engine.on_fix(Fix { acc: 151.0, ..coarse }).dropped);
+    }
+
+    #[test]
+    fn motion_auto_pause_respects_manual_pause_and_enable_switch() {
+        use crate::engine::spec::Core;
+
+        let mut core = Core::new(600, 540, 0, 0.0);
+        assert!(core.motion_auto_pause(1_000));
+        assert!(core.auto_paused);
+        assert_eq!(core.auto_pause_count, 1);
+        // 重复进入不重复计数
+        assert!(!core.motion_auto_pause(1_500));
+        assert_eq!(core.auto_pause_count, 1);
+        let settled = core.motion_auto_resume(6_000);
+        assert_eq!(settled, 5_000);
+        assert!(!core.auto_paused);
+
+        // 手动暂停优先：传感器不能自动恢复，也不能重新自动暂停
+        core.set_manual_paused(true);
+        assert!(!core.motion_auto_pause(7_000));
+        assert!(!core.auto_paused);
+        core.set_manual_paused(false);
+
+        // 用户关闭自动暂停开关（enter=0）时不生效
+        let mut disabled = Core::new(0, 0, 0, 0.0);
+        assert!(!disabled.motion_auto_pause(1_000));
+        assert!(!disabled.auto_paused);
+    }
 }

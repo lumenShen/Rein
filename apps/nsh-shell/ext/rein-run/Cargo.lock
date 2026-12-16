@@ -3399,6 +3399,7 @@ dependencies = [
  "nsh-platform-android",
  "rein-domain",
  "rein-run-engine",
+ "run-motion",
  "serde",
  "serde_json",
  "windows",
@@ -3515,6 +3516,13 @@ dependencies = [
  "signature",
  "spki",
  "zeroize",
+]
+
+[[package]]
+name = "run-motion"
+version = "0.18.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -5523,7 +5531,3 @@ checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
 dependencies = [
  "zune-core",
 ]
-
-[[patch.unused]]
-name = "nsh-platform-windows"
-version = "0.9.0"

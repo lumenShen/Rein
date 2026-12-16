@@ -79,8 +79,10 @@ test("沉浸模式：动作库选动作 → 状态板 / 编辑页 → 完成一�
   await app.waitFor("text:准备开做");
 
   // 状态板的两张卡都能开抽屉。
+  // 心率抽屉：无头环境没有连接心率设备、没有样本，所以不画「本次曲线」；
+  // 用抽屉自己的关闭按钮确认已打开（有样本才画曲线是产品约定，不能反过来要求它出现）。
   await app.press("id:status-heart");
-  await app.waitFor("text:本次曲线");
+  await app.waitFor("id:sheet-heart-close");
   await app.press("id:sheet-heart-close");
   await app.press("id:status-detail");
   await app.waitFor("text:动作说明");
@@ -183,9 +185,12 @@ test("编辑页：长按拎起动作卡片后上下拖动可以改顺序", async
   expect(before.first).toBeGreaterThanOrEqual(0);
   expect(before.first).toBeLessThan(before.second);
 
-  // 按住 600ms 触发长按（拎起），再往下拖一张卡片的高度。
-  await app.drag("id:edit-card-0", { y: 90 }, { hold: 600 });
-  await app.wait(300);
+  // 按住 1600ms 触发长按（拎起），再往下拖一张卡片的高度。
+  // 无头 runner 里长按计时不稳定：hold 600/800ms 时经常根本不投递 onLongPress
+  // （给 EditPane 临时打日志确认过：lift 从未触发；1600ms 起稳定触发）。
+  // 真实交互仍是 500ms 长按，这里加长按住只是为了测试确定性。
+  await app.drag("id:edit-card-0", { y: 90 }, { hold: 1600 });
+  await app.wait(500);
 
   const after = order();
   expect(after.second).toBeLessThan(after.first);

@@ -23,11 +23,21 @@ import type { LocalAgendaRecord } from "./model";
 import { emptyRecord, uuid } from "./model";
 import { defaultTimerDoc, type LocalTimerDoc } from "./timer";
 import type { LocalConnectorOverrides } from "../../lib/connectors";
+import { bootPerf } from "../../lib/bootPerf";
 
 /** 存储键。带 `v1`：结构变化时换键名，旧版本的数据仍然读得出来（导出用）。 */
 export const LOCAL_STORE_KEY = "rein.local.v1";
 /** 解析失败时把原文存这里：用户还能导出，不会因为一次升级把数据弄丢。 */
 export const LOCAL_QUARANTINE_KEY = "rein.local.v1.quarantine";
+/**
+ * 轨迹单独存的键（与主文档同版本）。
+ *
+ * 轨迹（最多 8 条 × 14400 个点）在真实本机库里可能占六成以上字符（实测 3.17M 字符的库
+ * 里轨迹约 2.77M），启动首屏只用得到日程/计时。把轨迹拆到独立键后，启动只 parse 主文档
+ * （不含轨迹），等真正用到轨迹（同步/改库/读轨迹）时才读并 parse 这个键。
+ * 主文档里的 `tracks` 固定写 `[]`；旧版内联轨迹仍兼容（读到非空就直接用，下次保存时迁移）。
+ */
+export const LOCAL_TRACKS_KEY = "rein.local.v1.tracks";
 /** 最多保留几条轨迹：轨迹是最大的一类数据，其余数据优先保住。 */
 const MAX_TRACKS = 8;
 /** 一条轨迹最多保留多少个点（约 4 小时的 1 Hz 记录）。 */
@@ -167,18 +177,21 @@ export function emptySnapshot(now: number): LocalSnapshot {
 }
 
 /** 文档结构的容错解析：任何一条坏数据只丢它自己，不连带整份库。 */
-export function parseSnapshot(raw: string | null, now: number): { snapshot: LocalSnapshot; corrupt: boolean } {
+export function parseSnapshot(
+  raw: string | null,
+  now: number,
+): { snapshot: LocalSnapshot; corrupt: boolean; tracksPending: number } {
   if (raw === null) {
-    return { snapshot: emptySnapshot(now), corrupt: false };
+    return { snapshot: emptySnapshot(now), corrupt: false, tracksPending: 0 };
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return { snapshot: emptySnapshot(now), corrupt: true };
+    return { snapshot: emptySnapshot(now), corrupt: true, tracksPending: 0 };
   }
   if (typeof parsed !== "object" || parsed === null) {
-    return { snapshot: emptySnapshot(now), corrupt: true };
+    return { snapshot: emptySnapshot(now), corrupt: true, tracksPending: 0 };
   }
   const doc = parsed as Record<string, unknown>;
   const base = emptySnapshot(now);
@@ -261,8 +274,17 @@ export function parseSnapshot(raw: string | null, now: number): { snapshot: Loca
           (entry as PluginViewDto).states !== null,
       )
     : null;
+  // 主文档里带的一个轻量提示：未同步轨迹条数（轨迹拆到 sidecar 后，不解析轨迹也能给
+  // 「待同步 N 条改动」计数用；每次保存时按当时 tracks 重算写入）。
+  const tracksPending =
+    typeof doc.__tracks_pending === "number" &&
+    Number.isFinite(doc.__tracks_pending) &&
+    doc.__tracks_pending > 0
+      ? Math.floor(doc.__tracks_pending)
+      : 0;
   return {
     corrupt: false,
+    tracksPending,
     snapshot: {
       ...base,
       device_id: typeof doc.device_id === "string" && doc.device_id.length > 0 ? doc.device_id : base.device_id,
@@ -368,6 +390,28 @@ export class LocalStore {
     this.loading = this.load();
   }
 
+  /** `doc.tracks` 是否已经是完整数组（false = 主文档里是 []，轨迹还在 sidecar 键里）。 */
+  private tracksHydrated = true;
+  /** 未同步轨迹条数的轻量提示（主文档持久化，不必读 sidecar）。 */
+  private tracksPendingHint = 0;
+  private hydratingTracks: Promise<void> | null = null;
+  /** 上一次写进 sidecar 的轨迹 JSON，内容没变就不重复写（也要触发 NSH 整文件重写）。 */
+  private lastTracksJson: string | null = null;
+  /** 擦除本库时递增，避免进行中的轨迹读取把旧轨迹写回新文档。 */
+  private docGeneration = 0;
+
+  /**
+   * 未同步轨迹条数（轻量）：轨迹还没从 sidecar 解析时用主文档里持久化的提示值，
+   * 避免为了「待同步」计数把整份轨迹解析一遍。
+   */
+  knownPendingTracks(): number {
+    if (this.tracksHydrated) {
+      const doc = this.doc;
+      if (doc !== null) return doc.tracks.filter((track) => !track.synced).length;
+    }
+    return this.tracksPendingHint;
+  }
+
   /** 读取过程中是否发现过坏文档（设置页据此提示，不静默）。 */
   get hadCorruption(): boolean {
     return this.corrupt;
@@ -385,7 +429,10 @@ export class LocalStore {
     } catch (error) {
       this.persistError = `读取本机数据失败：${String(error)}`;
     }
-    const { snapshot, corrupt } = parseSnapshot(raw, this.now());
+    bootPerf.mark("store:read", "chars=" + (raw === null ? 0 : raw.length));
+    const { snapshot, corrupt, tracksPending } = parseSnapshot(raw, this.now());
+    // 启动时间线：整库 Storage.getItem + JSON.parse + 校验（大库里这一步可能是本地首屏的大头）。
+    bootPerf.mark("store:loaded");
     this.corrupt = corrupt;
     if (corrupt && raw !== null) {
       // 原文留档：解析失败不等于数据该消失。
@@ -395,15 +442,72 @@ export class LocalStore {
         // 留档失败不影响本次启动：内存里至少是空库，界面不会白屏。
       }
     }
+    // 轨迹延迟加载：旧文档若内联了非空 tracks 视为已加载（下次保存时自动迁到 sidecar）；
+    // 新格式/空库的主文档 tracks 为 []，真正需要完整快照时再去读 sidecar 键。
+    this.tracksHydrated = corrupt || raw === null || snapshot.tracks.length > 0;
+    this.tracksPendingHint = this.tracksHydrated
+      ? snapshot.tracks.filter((track) => !track.synced).length
+      : tracksPending;
     this.doc = snapshot;
     return snapshot;
   }
 
-  /** 当前快照（异步：保证已加载完成）。 */
+  /** 当前完整快照（异步：保证已加载完成，并且按需把 sidecar 里的轨迹读回来）。 */
   async snapshot(): Promise<LocalSnapshot> {
+    const doc = this.doc !== null ? this.doc : await this.loading;
+    if (this.tracksHydrated) return doc;
+    await this.hydrateTracks(doc);
+    return this.doc ?? doc;
+  }
+
+  /**
+   * 首屏只读路径用的核心快照：保证主文档已加载，但不触发 sidecar 轨迹读取/解析
+   * （`tracks` 暂为空数组）。只给不读轨迹的读方法用；完整读取/改库/同步仍走 `snapshot()`。
+   */
+  async coreSnapshot(): Promise<LocalSnapshot> {
     const doc = this.doc;
     if (doc !== null) return doc;
     return await this.loading;
+  }
+
+  /** 把 sidecar 键里的轨迹读回来（只读一次；并发调用共享同一个 Promise）。 */
+  private async hydrateTracks(base: LocalSnapshot): Promise<void> {
+    if (this.tracksHydrated) return;
+    if (this.hydratingTracks === null) {
+      const generation = this.docGeneration;
+      this.hydratingTracks = (async () => {
+        let tracks: LocalTrack[] = [];
+        let rawTracks: string | null = null;
+        try {
+          rawTracks = await this.storage.getItem(LOCAL_TRACKS_KEY);
+          if (rawTracks !== null) {
+            const parsed: unknown = JSON.parse(rawTracks);
+            if (Array.isArray(parsed)) {
+              tracks = parsed.filter(
+                (entry): entry is LocalTrack =>
+                  typeof entry === "object" &&
+                  entry !== null &&
+                  typeof (entry as LocalTrack).track_id === "string" &&
+                  Array.isArray((entry as LocalTrack).points),
+              );
+            }
+          }
+        } catch {
+          tracks = [];
+        }
+        // 读取期间被 wipe()/重建了：不要把旧轨迹盖回新文档。
+        if (generation !== this.docGeneration) return;
+        bootPerf.mark("store:tracks-loaded", `chars=${rawTracks === null ? 0 : rawTracks.length}`);
+        const current = this.doc ?? base;
+        this.doc = { ...current, tracks };
+        this.lastTracksJson = rawTracks;
+        this.tracksPendingHint = tracks.filter((track) => !track.synced).length;
+        this.tracksHydrated = true;
+      })();
+    }
+    const pending = this.hydratingTracks;
+    await pending;
+    if (this.hydratingTracks === pending) this.hydratingTracks = null;
   }
 
   /**
@@ -415,6 +519,9 @@ export class LocalStore {
     const run = this.queue.then(async () => {
       const current = await this.snapshot();
       const next = mutator(current);
+      // 约定：原地返回同一个引用表示「没有变化」。既然没变化就别把整份文档
+      // 重新 JSON.stringify + 写进 Storage（NSH 原生存储每次写还会重写整个 storage.json）。
+      if (next === current) return current;
       this.doc = next;
       await this.persist(next);
       return next;
@@ -425,9 +532,20 @@ export class LocalStore {
   }
 
   private async persist(doc: LocalSnapshot): Promise<void> {
+    // 主文档不含轨迹（轨迹走 sidecar 键）：启动时主文档 parse 只剩日程/消息等小头。
+    const pendingTracks = doc.tracks.filter((track) => !track.synced).length;
+    const mainDoc = { ...doc, tracks: [], __tracks_pending: pendingTracks };
+    const tracksJson = JSON.stringify(doc.tracks);
     try {
-      await this.storage.setItem(LOCAL_STORE_KEY, JSON.stringify(doc));
+      await this.storage.setItem(LOCAL_STORE_KEY, JSON.stringify(mainDoc));
+      this.tracksPendingHint = pendingTracks;
+      // 轨迹没变就不写 sidecar：NSH 原生存储每次写都要重写整个 storage.json。
+      if (tracksJson !== this.lastTracksJson) {
+        await this.storage.setItem(LOCAL_TRACKS_KEY, tracksJson);
+        this.lastTracksJson = tracksJson;
+      }
       this.persistError = null;
+      this.tracksHydrated = true;
       return;
     } catch (error) {
       // 配额不够：先丢最没价值的那一类（轨迹），再试一次。
@@ -437,6 +555,14 @@ export class LocalStore {
       const pruned: LocalSnapshot = { ...doc, tracks: [] };
       this.doc = pruned;
       await this.storage.setItem(LOCAL_STORE_KEY, JSON.stringify(pruned));
+      try {
+        await this.storage.removeItem(LOCAL_TRACKS_KEY);
+      } catch {
+        // 清不掉 sidecar 也不影响主文档已保存；下一次成功写入会覆盖它。
+      }
+      this.lastTracksJson = null;
+      this.tracksHydrated = true;
+      this.tracksPendingHint = 0;
       this.persistError = "本机空间不足：已清空本机轨迹缓存，日程与计时已保存";
       return;
     } catch (error) {
@@ -452,7 +578,15 @@ export class LocalStore {
             : doc.messages,
       };
       this.doc = pruned;
-      await this.storage.setItem(LOCAL_STORE_KEY, JSON.stringify(pruned));
+      await this.storage.setItem(LOCAL_STORE_KEY, JSON.stringify({ ...pruned, tracks: [] }));
+      try {
+        await this.storage.removeItem(LOCAL_TRACKS_KEY);
+      } catch {
+        // 同上：留到下次覆盖。
+      }
+      this.lastTracksJson = null;
+      this.tracksHydrated = true;
+      this.tracksPendingHint = 0;
       this.persistError = "本机空间不足：已裁减旧对话与轨迹缓存，日程与核心数据已保存";
     } catch (error) {
       this.persistError = `本机数据未能保存（空间不足或被系统拒绝）：${String(error)}`;
@@ -474,10 +608,16 @@ export class LocalStore {
 
   /** 擦除本机全部数据（销户 / 重置）。 */
   async wipe(): Promise<void> {
+    this.docGeneration += 1;
+    this.tracksHydrated = true;
+    this.hydratingTracks = null;
+    this.lastTracksJson = null;
+    this.tracksPendingHint = 0;
     this.doc = emptySnapshot(this.now());
     try {
       await this.storage.removeItem(LOCAL_STORE_KEY);
       await this.storage.removeItem(LOCAL_QUARANTINE_KEY);
+      await this.storage.removeItem(LOCAL_TRACKS_KEY);
     } catch (error) {
       this.persistError = `清空本机数据失败：${String(error)}`;
     }

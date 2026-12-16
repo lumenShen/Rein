@@ -66,6 +66,10 @@ export interface BleHeartRateBridge {
   drain(): Promise<readonly BleHeartRateSampleDto[]>;
   /** 设备电量（0–100）；设备不报时返回 null。 */
   battery?(): Promise<number | null>;
+  /** 开始原生后台落盘会话（Android BLE 回调直接写文件，不依赖 JS 轮询）；可选。 */
+  beginNative?(sessionId: string): Promise<void>;
+  /** 读取原生已落盘的整场样本，用于进程被杀后的恢复补全；可选。 */
+  readNative?(sessionId: string): Promise<readonly BleHeartRateSampleDto[]>;
 }
 
 interface BridgeGlobal {

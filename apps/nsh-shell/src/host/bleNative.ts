@@ -115,6 +115,27 @@ class NativeBleHeartRateBridge implements BleHeartRateBridge {
     const level = this.native.battery();
     return level >= 0 && level <= 100 ? level : null;
   }
+
+  async beginNative(sessionId: string): Promise<void> {
+    try {
+      const native = this.native as unknown as { begin?: (id: string) => string };
+      if (typeof native.begin !== "function") return;
+      parseJson(native.begin(sessionId));
+    } catch {
+      // 原生后台落盘失败不阻塞实时记录；TS 侧 Storage 仍会保存。
+    }
+  }
+
+  async readNative(sessionId: string): Promise<readonly BleHeartRateSampleDto[]> {
+    try {
+      const native = this.native as unknown as { readSession?: (id: string) => string };
+      if (typeof native.readSession !== "function") return [];
+      const rows = parseJson<BleHeartRateSampleDto[]>(native.readSession(sessionId));
+      return Array.isArray(rows) ? rows : [];
+    } catch {
+      return [];
+    }
+  }
 }
 
 let cached: BleHeartRateBridge | null | undefined;

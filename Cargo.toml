@@ -19,6 +19,7 @@ members = [
   # 训练算法（纯函数，从 v2 逐条移植；不读库、不碰平台）
   "crates/training-score",
   "crates/run-engine",
+  "crates/run-motion",
   # 模型接入（OpenAI 兼容；阻塞 HTTP，由服务端放进阻塞任务）
   "crates/model-openai",
   # 迁移工具（离线只读 v2 库，不属于运行时）

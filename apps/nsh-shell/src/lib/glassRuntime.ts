@@ -325,13 +325,20 @@ export function glassRefraction(
   kind: GlassSurfaceKind,
   radius: number,
   opts: GlassOptions = {},
-): { source: string; uniforms: GlassRefractionPlan["uniforms"]; maxSampleOffset: number; frame: GlassSurface } | null {
+): {
+  source: string;
+  uniforms: GlassRefractionPlan["uniforms"];
+  renderScale: number;
+  maxSampleOffset: number;
+  frame: GlassSurface;
+} | null {
   if (!glassRefracts()) return null;
   const refract = refractionFor(kind);
   if (refract <= 0) return null;
   try {
     const divisor = coerceDivisor(glassDivisor());
     const dark = colorScheme() === "dark";
+    const mobile = MOBILE_OS.has(platformKey());
     const colors = glassColors();
     // 模糊半径跟着「表面类型的默认值」走，不是跟着调用方传进来的圆角走。
     const base = GLASS_RADIUS[kind];
@@ -340,6 +347,7 @@ export function glassRefraction(
       kind,
       divisor,
       dark,
+      mobile,
       tint: refractionTint(colors, dark),
       solid: colors.glassSolid,
       press: colors.glassPress,
@@ -357,10 +365,11 @@ export function glassRefraction(
     return {
       source: plan.source,
       uniforms: plan.uniforms,
+      renderScale: plan.renderScale,
       maxSampleOffset: plan.maxSampleOffset,
       frame: {
         // 不设置 `clipPath`：Windows 渲染器里 `clipPath` 会连同外层 `boxShadow` 一起裁掉。
-        // 阴影交给 `<ShaderEffect>` 自身绘制（位于 `take_backdrop` 之后、着色器位图之前），
+        // 阴影交给 `<Shader>` 自身绘制（位于 `take_backdrop` 之后、着色器位图之前），
         // 避免自身阴影被折射采样进去。
         backgroundColor: "transparent",
         boxShadow: shadow,

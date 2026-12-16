@@ -148,6 +148,22 @@ test("高档在深色主题下压暗背景，而不是提亮", () => {
   assert.ok(dark.backdropFilter.includes("brightness(0.94)"), dark.backdropFilter);
 });
 
+test("内容面板（panel）保留半透明与镜面质感，但不叠逐卡 backdropFilter", () => {
+  const panelBlur = material({ tier: "blur", kind: "panel" });
+  assert.equal(panelBlur.backgroundColor, COLORS.glassBg);
+  assert.equal(panelBlur.backdropFilter, undefined);
+
+  const panelLiquid = material({ tier: "liquid", kind: "panel" });
+  assert.equal(panelLiquid.backdropFilter, undefined);
+  assert.ok(typeof panelLiquid.backgroundImage === "string" && panelLiquid.backgroundImage.startsWith("linear-gradient("));
+  assert.ok(panelLiquid.boxShadow.includes("inset 0 0.5px 0"));
+
+  for (const kind of ["key", "bar", "sheet"]) {
+    const floating = material({ tier: "blur", kind });
+    assert.ok(typeof floating.backdropFilter === "string" && floating.backdropFilter.includes("blur("));
+  }
+});
+
 /* ───────── 分辨率除数 ───────── */
 
 test("除数把模糊半径按 1/1、1/2、1/4 缩小", () => {

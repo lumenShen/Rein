@@ -28,7 +28,14 @@ const glass = await import("../src/lib/glass.ts");
 const shader = await import("../src/lib/glassShader.ts");
 
 const { GLASS_RADIUS, glassFilter, isValidGlassFilter, resolveGlassTier } = glass;
-const { GLASS_REFRACTION_WGSL, defaultAberration, glassRefractionPlan, refractionFor, refractionTaps } = shader;
+const {
+  GLASS_REFRACTION_WGSL,
+  defaultAberration,
+  glassRefractionPlan,
+  refractionFor,
+  refractionRenderScale,
+  refractionTaps,
+} = shader;
 
 function baseInput(overrides = {}) {
   return {
@@ -51,11 +58,13 @@ function baseInput(overrides = {}) {
   };
 }
 
-test("WGSL 满足 NSH 入口签名，仅读取 sample_backdrop（不回读子节点 sample_content）", () => {
+test("WGSL 满足 NSH 入口签名，仅读取 sample_backdrop，使用预计算 Vogel 盘与向内折射", () => {
   assert.ok(GLASS_REFRACTION_WGSL.includes("fn shade(uv: vec2f) -> vec4f"));
   assert.ok(GLASS_REFRACTION_WGSL.includes("sample_backdrop("));
   assert.ok(!GLASS_REFRACTION_WGSL.includes("sample_content("));
   assert.ok(GLASS_REFRACTION_WGSL.includes("sdf_round_box_normal("));
+  assert.ok(GLASS_REFRACTION_WGSL.includes("VOGEL_12"));
+  assert.ok(GLASS_REFRACTION_WGSL.includes("-sdf_round_box_normal("));
 });
 
 test("glassRefractionPlan 的 uniform 键与 WGSL struct Uniforms 成员一一对应", () => {
@@ -79,26 +88,33 @@ test("panel 不画折射；key / bar / sheet 的默认折射强度递增", () =>
   assert.ok(refractionFor("sheet") > refractionFor("bar"));
 });
 
-test("采样数与 maxSampleOffset 随除数单调下降且覆盖色散后最大偏移", () => {
-  assert.equal(refractionTaps(1), 24);
-  assert.equal(refractionTaps(2), 16);
-  assert.equal(refractionTaps(4), 10);
+test("采样数与 renderScale 随除数单调下降，且向内折射无需盒外扩框（maxSampleOffset = 0）", () => {
+  assert.equal(refractionTaps(1), 12);
+  assert.equal(refractionTaps(2), 8);
+  assert.equal(refractionTaps(4), 5);
 
   const p1 = glassRefractionPlan(baseInput({ divisor: 1, blur: 0, taps: 0 }));
   const p2 = glassRefractionPlan(baseInput({ divisor: 2, blur: 0, taps: 0 }));
   const p4 = glassRefractionPlan(baseInput({ divisor: 4, blur: 0, taps: 0 }));
 
-  assert.equal(p1.uniforms.taps, 24);
-  assert.equal(p2.uniforms.taps, 16);
-  assert.equal(p4.uniforms.taps, 10);
-  assert.ok(p1.maxSampleOffset > p2.maxSampleOffset);
-  assert.ok(p2.maxSampleOffset > p4.maxSampleOffset);
+  assert.equal(p1.uniforms.taps, 12);
+  assert.equal(p2.uniforms.taps, 8);
+  assert.equal(p4.uniforms.taps, 5);
+  assert.equal(p1.maxSampleOffset, 0);
+  assert.equal(p2.maxSampleOffset, 0);
+  assert.equal(p4.maxSampleOffset, 0);
 
-  for (const plan of [p1, p2, p4]) {
-    const blur = Number(plan.uniforms.blur);
-    const refract = Number(plan.uniforms.refract);
-    const aberration = Number(plan.uniforms.aberration);
-    assert.ok(plan.maxSampleOffset >= (blur + refract) * (1 + aberration));
+  // 桌面与移动端 renderScale 均随除数单调下降，且移动端更省像素。
+  assert.ok(p1.renderScale > p2.renderScale);
+  assert.ok(p2.renderScale > p4.renderScale);
+  assert.ok(refractionRenderScale(1, true) < refractionRenderScale(1, false));
+  assert.ok(refractionRenderScale(2, true) < refractionRenderScale(2, false));
+  assert.ok(refractionRenderScale(4, true) < refractionRenderScale(4, false));
+  for (const mobile of [false, true]) {
+    for (const d of [1, 2, 4]) {
+      const s = refractionRenderScale(d, mobile);
+      assert.ok(s > 0 && s <= 1, `renderScale 越界: ${s}`);
+    }
   }
 });
 

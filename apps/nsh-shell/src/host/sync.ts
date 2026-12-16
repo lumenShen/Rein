@@ -27,7 +27,7 @@ import { pruneTracks, type LocalSnapshot, type LocalStore } from "./local/store"
 export interface SyncServerPort {
   saveAgendaItem(input: AgendaItemInput, idempotencyKey?: string): Promise<{ item_id: string }>;
   deleteAgendaItem(itemId: string): Promise<void>;
-  listAgenda(from?: number, to?: number, offset?: number): Promise<AgendaSnapshot>;
+  listAgenda(from?: number, to?: number, offset?: number, limit?: number): Promise<AgendaSnapshot>;
   createMemory(content: string): Promise<{ memory_id: string }>;
   listMemories(): Promise<{ memories: readonly { memory_id: string; content: string }[] }>;
   uploadRunTrack(
@@ -69,6 +69,12 @@ const EMPTY_REPORT: SyncReport = {
 
 /** 拉取服务器日程时的分页上限：防御服务端 `has_more` 永远为真的坏实现。 */
 const MAX_PAGES = 100;
+/**
+ * 全量拉取时每页请求多少条：与服务端 `MAX_AGENDA_READ_LIMIT`（500）对齐。
+ * 服务端默认每页 200；不显式传的话，500 条的库要翻 3 页、1000 条要翻 5 页，
+ * 每页都会重新读一遍服务端快照（投影/折叠 + 排序），弱网下还多 1-2 个 RTT。
+ */
+const AGENDA_PULL_LIMIT = 500;
 
 /**
  * 拉全部服务器日程。
@@ -80,7 +86,15 @@ export async function pullServerAgenda(server: SyncServerPort): Promise<AgendaIt
   const all: AgendaItemDto[] = [];
   let offset = 0;
   for (let page = 0; page < MAX_PAGES; page += 1) {
-    const snapshot = await server.listAgenda(undefined, undefined, offset);
+    // 第一页不带 `limit` 参数（保持 URL 形状与旧服务端 / 测试桩兼容）：
+    // 服务端默认页 200 条；只有确实还有下一页时才把后续页放大到 500 条，
+    // 500 条的库仍然只要 2 个往返，1000+ 条的库页数减半。
+    const snapshot = await server.listAgenda(
+      undefined,
+      undefined,
+      offset,
+      offset > 0 ? AGENDA_PULL_LIMIT : undefined,
+    );
     all.push(...snapshot.items);
     if (!snapshot.has_more || snapshot.items.length === 0) break;
     offset += snapshot.items.length;
@@ -185,6 +199,34 @@ export function mergeServerItems(input: {
 }
 
 /**
+ * 有限并发的批处理：推送互不依赖的条目时跑满几个并发，而不是一条一条等 RTT。
+ *
+ * 顺序无关紧要（每条带自己的幂等键，失败也各自 catch），并发上限避免把弱网/服务端
+ * 打满；保持 `concurrency` 个 worker 从同一个游标取任务。
+ */
+async function runLimited<T>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  if (items.length === 0) return;
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  let next = 0;
+  const workers = Array.from({ length: limit }, async () => {
+    for (;;) {
+      const index = next;
+      next += 1;
+      if (index >= items.length) return;
+      await worker(items[index]);
+    }
+  });
+  await Promise.all(workers);
+}
+
+/** 同步推送的并发上限：4 条同时推，弱网下也不用把一条条 RTT 相加。 */
+const SYNC_PUSH_CONCURRENCY = 4;
+
+/**
  * 执行一次完整同步。
  *
  * 失败是**分段**的：某一条日程推不上去（例如服务端拒绝了它的字段），其余条目仍然继续；
@@ -224,110 +266,140 @@ export async function syncWithServer(options: {
     : await store.snapshot();
 
   // 1) 推本机日程改动（幂等键来自记录本身，重推不会产生第二条）。
-  for (const record of snapshotBefore.agenda) {
-    if (!record.dirty) continue;
-    try {
-      await server.saveAgendaItem(
-        toAgendaInput(record),
-        record.sync_op_id.length > 0 ? record.sync_op_id : `op_${uuid()}`,
-      );
-      await store.mutate((draft) => ({
-        ...draft,
-        agenda: draft.agenda.map((item) =>
-          item.item_id === record.item_id
-            ? { ...item, dirty: false, origin: "local" as const }
-            : item,
-        ),
-      }));
-      pushed += 1;
-    } catch (error) {
-      note(`日程「${record.title}」未能同步：${String(error)}`);
-    }
+  //
+  // 只在这一阶段结束时整库落盘一次：原来每成功一条就 `store.mutate` 一次，而
+  // `LocalStore` 每次 mutate 都会把整份本机文档 `JSON.stringify` 再写进 Storage
+  // （NSH 的原生存储还会重写整个 storage.json 并 fsync）。启动同步几十条本机改动
+  // 时这就是几十次整库写，是「打开后卡住几十秒」的一大来源。推送本身是幂等的
+  // （sync_op_id），所以延迟到阶段末统一清 dirty 不会造成重复数据。
+  const pushedAgendaIds = new Set<string>();
+  // 原来逐条 await：待同步 N 条就是 N 个串行 RTT（首次从本机模式切到服务器时最明显）。
+  await runLimited(
+    snapshotBefore.agenda.filter((record) => record.dirty),
+    SYNC_PUSH_CONCURRENCY,
+    async (record) => {
+      try {
+        await server.saveAgendaItem(
+          toAgendaInput(record),
+          record.sync_op_id.length > 0 ? record.sync_op_id : `op_${uuid()}`,
+        );
+        pushedAgendaIds.add(record.item_id);
+        pushed += 1;
+      } catch (error) {
+        note(`日程「${record.title}」未能同步：${String(error)}`);
+      }
+    },
+  );
+  if (pushedAgendaIds.size > 0) {
+    await store.mutate((draft) => ({
+      ...draft,
+      agenda: draft.agenda.map((item) =>
+        pushedAgendaIds.has(item.item_id)
+          ? { ...item, dirty: false, origin: "local" as const }
+          : item,
+      ),
+    }));
   }
 
-  // 2) 推删除。
-  for (const stone of snapshotBefore.tombstones) {
-    if (!stone.dirty) continue;
-    try {
-      await server.deleteAgendaItem(stone.item_id);
-      await store.mutate((draft) => ({
-        ...draft,
-        tombstones: draft.tombstones.filter((item) => item.item_id !== stone.item_id),
-      }));
-      deleted += 1;
-    } catch (error) {
-      note(`删除「${stone.item_id}」未能同步：${String(error)}`);
-    }
+  // 2) 推删除（同样在阶段末一次性从本机墓碑里清掉已成功的那些）。
+  const deletedIds = new Set<string>();
+  await runLimited(
+    snapshotBefore.tombstones.filter((stone) => stone.dirty),
+    SYNC_PUSH_CONCURRENCY,
+    async (stone) => {
+      try {
+        await server.deleteAgendaItem(stone.item_id);
+        deletedIds.add(stone.item_id);
+        deleted += 1;
+      } catch (error) {
+        note(`删除「${stone.item_id}」未能同步：${String(error)}`);
+      }
+    },
+  );
+  if (deletedIds.size > 0) {
+    await store.mutate((draft) => ({
+      ...draft,
+      tombstones: draft.tombstones.filter((item) => !deletedIds.has(item.item_id)),
+    }));
   }
 
   // 3) 推本机记忆，并把服务器上的记忆拉回本机副本（按内容去重，确保离线也能读到）。
+  // 整段只落盘一次：推送成功的、本来服务器就有的、从服务器新导入的合并成一次 mutate。
   try {
     const remote = await server.listMemories();
     const known = new Set(remote.memories.map((memory) => memory.content));
+    const cleanMemoryIds = new Set<string>();
+    const toPush = [];
     for (const memory of snapshotBefore.memories) {
-      if (!memory.dirty || known.has(memory.content)) {
-        if (memory.dirty && known.has(memory.content)) {
-          await store.mutate((draft) => ({
-            ...draft,
-            memories: draft.memories.map((item) =>
-              item.memory_id === memory.memory_id ? { ...item, dirty: false } : item,
-            ),
-          }));
-        }
+      if (!memory.dirty) continue;
+      if (known.has(memory.content)) {
+        cleanMemoryIds.add(memory.memory_id);
         continue;
       }
+      toPush.push(memory);
+    }
+    await runLimited(toPush, SYNC_PUSH_CONCURRENCY, async (memory) => {
       try {
         await server.createMemory(memory.content);
-        await store.mutate((draft) => ({
-          ...draft,
-          memories: draft.memories.map((item) =>
-            item.memory_id === memory.memory_id ? { ...item, dirty: false } : item,
-          ),
-        }));
+        cleanMemoryIds.add(memory.memory_id);
         memoriesPushed += 1;
       } catch (error) {
         note(`记忆未能同步：${String(error)}`);
       }
-    }
-    if (remote.memories.length > 0) {
+    });
+    if (cleanMemoryIds.size > 0 || remote.memories.length > 0) {
       await store.mutate((draft) => {
-        const localContents = new Set(draft.memories.map((m) => m.content));
+        let memories = draft.memories.map((item) =>
+          cleanMemoryIds.has(item.memory_id) ? { ...item, dirty: false } : item,
+        );
+        const localContents = new Set(memories.map((m) => m.content));
         const incoming = remote.memories
           .filter((m) => !localContents.has(m.content))
           .map((m) => ({
             memory_id: m.memory_id,
             kind: "fact",
             content: m.content,
-            source: "imported",
+            source: "imported" as const,
             confidence: 0.9,
             created_at: now(),
             dirty: false,
           }));
-        if (incoming.length === 0) return draft;
-        return { ...draft, memories: [...draft.memories, ...incoming], updated_at: now() };
+        if (incoming.length === 0) {
+          if (cleanMemoryIds.size === 0) return draft;
+          return { ...draft, memories, updated_at: now() };
+        }
+        memories = [...memories, ...incoming];
+        return { ...draft, memories, updated_at: now() };
       });
     }
   } catch (error) {
     note(`读取服务器记忆失败：${String(error)}`);
   }
 
-  // 4) 推轨迹。
-  for (const track of snapshotBefore.tracks) {
-    if (track.synced) continue;
-    try {
-      await server.uploadRunTrack(track.track_id, track.points);
-      await store.mutate((draft) => ({
-        ...draft,
-        tracks: pruneTracks(
-          draft.tracks.map((item) =>
-            item.track_id === track.track_id ? { ...item, synced: true } : item,
-          ),
+  // 4) 推轨迹（阶段末一次性标记已同步并裁剪）。
+  const syncedTrackIds = new Set<string>();
+  await runLimited(
+    snapshotBefore.tracks.filter((track) => !track.synced),
+    SYNC_PUSH_CONCURRENCY,
+    async (track) => {
+      try {
+        await server.uploadRunTrack(track.track_id, track.points);
+        syncedTrackIds.add(track.track_id);
+        tracksPushed += 1;
+      } catch (error) {
+        note(`跑步轨迹未能同步：${String(error)}`);
+      }
+    },
+  );
+  if (syncedTrackIds.size > 0) {
+    await store.mutate((draft) => ({
+      ...draft,
+      tracks: pruneTracks(
+        draft.tracks.map((item) =>
+          syncedTrackIds.has(item.track_id) ? { ...item, synced: true } : item,
         ),
-      }));
-      tracksPushed += 1;
-    } catch (error) {
-      note(`跑步轨迹未能同步：${String(error)}`);
-    }
+      ),
+    }));
   }
 
   // 5) 拉服务器快照并合并。
@@ -341,6 +413,8 @@ export async function syncWithServer(options: {
       imported = merged.imported;
       updated = merged.updated;
       removed = merged.removed;
+      // 没有导入 / 覆盖 / 移除就没有变化：别为一次空合并整库落盘。
+      if (merged.imported === 0 && merged.updated === 0 && merged.removed === 0) return draft;
       return { ...merged.draft, updated_at: now() };
     });
     void result;
@@ -363,13 +437,21 @@ export async function syncWithServer(options: {
   };
 }
 
-/** 一条「有 N 条本机改动还没同步」的摘要（界面横幅用）。 */
-export function pendingSummary(snapshot: LocalSnapshot): string | null {
+/**
+ * 一条「有 N 条本机改动还没同步」的摘要（界面横幅用）。
+ *
+ * `pendingTracks`：轨迹拆到 sidecar 后，核心快照里 `tracks` 暂为空；调用方可传
+ * `LocalStore.knownPendingTracks()` 的轻量提示，避免为计数解析整份轨迹。
+ */
+export function pendingSummary(
+  snapshot: LocalSnapshot,
+  pendingTracks?: number,
+): string | null {
   const dirty =
     snapshot.agenda.filter((record) => record.dirty).length +
     snapshot.tombstones.filter((stone) => stone.dirty).length +
     snapshot.memories.filter((memory) => memory.dirty).length +
-    snapshot.tracks.filter((track) => !track.synced).length;
+    (pendingTracks ?? snapshot.tracks.filter((track) => !track.synced).length);
   return dirty === 0 ? null : `本机还有 ${dirty} 条改动未同步`;
 }
 

@@ -2,46 +2,19 @@
 //
 // ## 为什么需要这一层
 //
-// `backdropFilter` 只能模糊，画不出「玻璃把边缘的东西折进来」这件事。以前的「高档」
-// 用一条顶部渐变 + 两条内描边**假装**折射（`glass.ts` 的 `liquidSheen()`），那是高光，
-// 不是折射：背景里的字经过玻璃边缘仍然是直的，只是糊了一层。
+// `backdropFilter` 只能模糊，画不出「玻璃把边缘的东西折进来」这件事。
+// NSH 的 `<Shader>` 可以读取背后的画面（`sample_backdrop(uv)`），且支持原生 `renderScale`
+// 与 Android 零拷贝 `TextureView` 呈现。通过**凸透镜向内折射**（沿 `-sdf_round_box_normal`
+// 向盒内弯曲）并把模糊核采样夹在 `[pad, 1 - pad]` 内，所有采样点严格落在盒子内部：
 //
-// NSH 0.8.1 的着色器可以读**背后的画面**（`sample_backdrop(uv)`），并且允许按
-// `maxSampleOffset` 采到盒子外面。于是可以真的做三件事：
-//
-// 1. **边缘位移**：按到圆角矩形边缘的距离把采样点往外推——玻璃边缘像一片厚透镜，
-//    背景在靠近边缘处被「吸」进来一点。采样点落在盒子外，所以边缘看到的不是自己，
-//    而是旁边的像素。
-// 2. **色散**：R / G / B 三个通道用略微不同的位移采样，边缘会出现一两个像素的彩边。
-//    真实玻璃就是这样，纯模糊永远做不出这个。
-// 3. **镜面与描边**：上缘高光、下缘倒角、顶部渐亮——这三样仍然要画，但它们现在是
-//    **叠加在折射结果上**，而不是替代折射。
-//
-// ## 为什么用空的 `<ShaderEffect>` 背景层，而不是包住子节点
-//
-// 边缘折射需要采样到盒子**外面**，`ShaderEffect` 的 `maxSampleOffset` 会把背后的纹理
-// 扩到盒子外；`<Shader>` 没有该属性，越界采样会变透明。
-//
-// 但如果把子节点直接放进 `<ShaderEffect>` 并调 `sample_content(uv)`，子节点每次光标闪烁、
-// 打字、hover、滚动都要触发整块离屏渲染 + GPU 回读 + 哈希 + 重新上传，还会损失原生文字清晰度
-// 并在切换档位时卸载重建 `<Input>`。改为把**空的 `<ShaderEffect>`** 作为绝对定位背景层铺在
-// 普通 `<View>` 底部、不调 `sample_content`：只读 `sample_backdrop(uv)`，零子节点回读，
-// 文本/输入/滚动/命中测试全部保持原生路径，切换档位或窄宽屏也不卸载子节点。
-//
-// ## 为什么模糊也放在着色器里
-//
-// 同时开 `backdropFilter` 会把背景糊两次（半径叠加），观感像磨砂塑料而不是玻璃，
-// 而且要多付一遍全屏采样。着色器用自己的黄金角螺旋核做多次采样，一次 pass 同时完成
-// 模糊、位移、色散、叠加。所以**折射层不开 `backdropFilter`**——这也是它比中档贵的
-// 地方，代价写在 `taps` 上，由设置页的「分辨率除数」调（12 / 9 / 6 次采样）。
-//
-// ## 与 `glass.ts` / `glassRuntime.ts` 的分工
-//
-// - `glass.ts`：档位 → 底色 / 投影 / 滤镜串（纯函数）；
-// - `glassShader.ts`（本文件）：折射层的 WGSL + uniforms（纯函数，不 import `nsh`，
-//   能被 `node --test` 直接断言）；
-// - `glassRuntime.ts`：能力探测、降级链、把两者接到组件上；
-// - `components/Glass.tsx`：真正渲染 `<Shader>` 的地方。
+// 1. **零越界扩框开销**：不再依赖 `<ShaderEffect maxSampleOffset>`，省去 2×–4.4× 的越界截屏与
+//    弃片像素，并在 Android 上解锁零拷贝 `TextureView`；
+// 2. **预计算 12-tap 黄金角 Vogel 盘**：每像素仅 1 次 `cos/sin` 与多项式径向高斯权重，
+//    循环内零超越函数（消除原先每像素 96 次 `sqrt/cos/sin/exp`）；
+// 3. **解耦双采样色散**：色散仅在玻璃边缘额外做 2 次红/蓝偏移采样（不再把整个模糊循环乘 3×），
+//    把边缘纹理读取从 72 次压到 14 次（2× 档 10 次、4× 档 7 次）；
+// 4. **自适应 `renderScale`**：结合 `divisor` 与端侧 DPI 自动缩放着色器像素网格
+//    （桌面 `1.0 / 0.5 / 0.35`，移动端 `0.5 / 0.35 / 0.25`）。
 //
 // ## 写这个文件的三个硬约束（都来自 NSH 的着色器接口）
 //
@@ -50,12 +23,6 @@
 // 3. `struct Uniforms` 最多 4096 字节，成员只能用 `f32 / i32 / u32 / vec2f /
 //    vec3f / vec4f / array<vec4f, N>`。所以颜色一律走 `vec4f`，开关走 `f32`
 //    （`bool` 不能当 uniform）。
-//
-// ## 降级
-//
-// 着色器不可用（终端、关掉了着色器特性的构建、没有 GPU 的机器）时**不挂**这个层，
-// 由 `glass()` 退回背景模糊或不透明底。纪律是「宁可少一层质感，也不能画一块透明的洞」：
-// 背景取不到 alpha 时，着色器用 `solid` 兜底，绝不返回全透明。
 
 import { GLASS_RADIUS, glassBlurRadius, type GlassDivisor, type GlassSurfaceKind } from "./glass";
 
@@ -63,6 +30,8 @@ export interface GlassRefractionInput {
   readonly kind: GlassSurfaceKind;
   readonly divisor: GlassDivisor;
   readonly dark: boolean;
+  /** 是否移动端（高 DPR 手机使用更激进的 `renderScale`，仍保持 1.5×+ 等效像素密度）。 */
+  readonly mobile?: boolean;
   /** 玻璃色（`glassBg` 压过透明度的版本，带 alpha）。 */
   readonly tint: string;
   /** 取不到背景时压住的实色（`glassSolid`）：绝不画成透明的洞。 */
@@ -82,7 +51,7 @@ export interface GlassRefractionInput {
   readonly refract: number;
   /** 色散强度（采样位移的百分比，0..0.5）。 */
   readonly aberration: number;
-  /** 模糊核的采样数。除数越大越少：这是这个材质唯一的性能旋钮。 */
+  /** 模糊核的采样数。除数越大越少：这是这个材质的核心性能旋钮之一。 */
   readonly taps: number;
 }
 
@@ -91,7 +60,9 @@ export interface GlassRefractionPlan {
   readonly source: string;
   /** 交给 `<Shader uniforms>` 的值，键必须与 `struct Uniforms` 的成员一一对应。 */
   readonly uniforms: Readonly<Record<string, number | string>>;
-  /** 交给 `<Shader maxSampleOffset>`：模糊与位移都要采样到盒子外面。 */
+  /** 交给 `<Shader renderScale>` 的渲染缩放系数（0..1]。 */
+  readonly renderScale: number;
+  /** 向内折射 + UV 夹紧不再需要盒外采样，固定为 0。 */
   readonly maxSampleOffset: number;
 }
 
@@ -99,14 +70,19 @@ export interface GlassRefractionPlan {
 const REFRACT_POINTS: Readonly<Record<GlassSurfaceKind, number>> = {
   key: 7,
   bar: 9,
-  // 内容卡片（`panel`）铺满整列，边缘紧贴布局线，位移会把邻居的内容折进来——
-  // 那不是玻璃，那是错位。所以面板不画折射，只保留模糊层。
+  // 内容卡片（`panel`）铺满整列，边缘紧贴布局线，不画折射。
   panel: 0,
   sheet: 12,
 };
 
-/** 模糊核采样数：1× 24、2× 16、4× 10。因平坦中段不做三通道重复采样，总纹理读取反而低于旧版 12×3。 */
-const TAPS_BY_DIVISOR: Readonly<Record<GlassDivisor, number>> = { 1: 24, 2: 16, 4: 10 };
+/** 预计算 Vogel 盘模糊核采样数：1× 12、2× 8、4× 5（边缘色散解耦为额外 2 次采样）。 */
+const TAPS_BY_DIVISOR: Readonly<Record<GlassDivisor, number>> = { 1: 12, 2: 8, 4: 5 };
+
+/** 桌面端 `<Shader renderScale>`：1× 保持原生发丝锐度，2×/4× 降分辨率成倍减负。 */
+const DESKTOP_RENDER_SCALE: Readonly<Record<GlassDivisor, number>> = { 1: 1.0, 2: 0.5, 4: 0.35 };
+
+/** 移动端（3× DPR 手机）`<Shader renderScale>`：兼顾高刷（120–180 fps）与圆角镜面清晰度。 */
+const MOBILE_RENDER_SCALE: Readonly<Record<GlassDivisor, number>> = { 1: 0.5, 2: 0.35, 4: 0.25 };
 
 /**
  * 色散强度：仅在最外缘（`edge = t²`）生效，约 1px 左右彩边，
@@ -117,30 +93,21 @@ const ABERRATION = 0.1;
 /**
  * 单 pass 螺旋核的有效模糊上限（点）。
  *
- * CSS `backdropFilter` 是双 pass 可分离高斯，半径 30px 也平滑；单 pass 24-tap 螺旋核
- * 半径过大时，高对比文字会分裂成离散重影。按 0.5× 收敛并夹在 `[2, 14]`，同时配合
- * 高斯径向权重，既保持液态玻璃的通透度，又彻底消除文字重影。
+ * 按 0.5× 收敛并夹在 `[2, 14]`，同时配合径向多项式高斯权重与 IGN 相位抖动，
+ * 既保持液态玻璃的通透度，又消除离散重影。
  */
 function shaderBlurRadius(blur: number): number {
   if (!Number.isFinite(blur) || blur <= 0) return 2;
-  return clamp(Math.round(blur * 0.5), 2, 14);
+  return clamp(Math.round(blur * 0.42), 2, 10);
 }
 
 /**
- * 折射层的 WGSL。
+ * 极致优化的液态玻璃折射 WGSL：
  *
- * 结构：先按圆角矩形 SDF 算「到边缘的距离」，再依次做
- * ① 采样背景（螺旋核模糊 + 边缘位移 + 三通道色散）
- * ② 压上玻璃色与实色兜底
- * ③ 叠顶部镜面与上下内描边
- * ④ 叠按下 / 选中色
- * ⑤ 用 SDF 裁出圆角并做一像素抗锯齿。
- *
- * 所有偏移都在**点**上算，再除以 `nsh.size` 换成 uv——这样同一个材质在 1× / 2× /
- * 3× 屏上的观感一致，不会因为像素密度不同而厚薄不一。
- *
- * 采样次数是重点：每个 tap 只调 3 次 `sample_backdrop`（R、G、B 各一次，alpha 取
- * 中间那次），不是 4 次。12 个 tap 就是 36 次采样，除数 4 时降到 18 次。
+ * ① 12 点预计算黄金角 Vogel 盘（循环内零 `sqrt/cos/sin/exp`）
+ * ② 凸透镜向内折射（`-sdf_round_box_normal`）+ 安全 UV 夹紧（零越界透明边、无需 `maxSampleOffset`）
+ * ③ 边缘色散解耦为 2 次独立红/蓝采样（边缘总采样数从 72 降至 14/10/7）
+ * ④ 饱和度提振、实色兜底、玻璃底色、顶部镜面、菲涅尔弧面高光、上下内描边与按压态。
  */
 export const GLASS_REFRACTION_WGSL = `
 struct Uniforms {
@@ -158,6 +125,22 @@ struct Uniforms {
   pressAmount: f32,
   dark: f32,
 }
+
+// 预计算 12 点黄金角 Vogel 盘：(cos(i * golden) * sqrt(i + 0.5), sin(i * golden) * sqrt(i + 0.5), i + 0.5)
+const VOGEL_12 = array<vec3f, 12>(
+  vec3f(0.707107, 0.000000, 0.5),
+  vec3f(-0.903089, 0.827303, 1.5),
+  vec3f(0.138232, -1.575085, 2.5),
+  vec3f(1.138285, 1.484691, 3.5),
+  vec3f(-2.088893, -0.369496, 4.5),
+  vec3f(1.978782, -1.258739, 5.5),
+  vec3f(-0.661864, 2.462100, 6.5),
+  vec3f(-1.262246, -2.430378, 7.5),
+  vec3f(2.738569, 1.000121, 8.5),
+  vec3f(-2.849024, 1.176036, 9.5),
+  vec3f(1.373418, -2.934914, 10.5),
+  vec3f(1.014921, 3.235728, 11.5),
+);
 
 // 圆角矩形的有符号距离：盒内为负，边缘为 0，盒外为正。
 fn sdf_round_box(p: vec2f, ext: vec2f, r: f32) -> f32 {
@@ -182,14 +165,6 @@ fn sdf_round_box_normal(p: vec2f, ext: vec2f, r: f32) -> vec2f {
   return s * m;
 }
 
-// 一束黄金角螺旋核（Vogel disk）：采样数少时比十字核更无方向性条纹。
-fn spiral_offset(i: f32, n: f32, radius: f32, phase: f32) -> vec3f {
-  let angle = i * 2.39996323 + phase;
-  let rn = sqrt((i + 0.5) / max(n, 1.0));
-  let dist = rn * radius;
-  return vec3f(cos(angle) * dist, sin(angle) * dist, rn);
-}
-
 // 轻量交错梯度噪声（IGN）：把有限采样的离散重影打散成均匀柔焦。
 fn ign_phase(pixel: vec2f) -> f32 {
   return fract(52.9829189 * fract(dot(pixel, vec2f(0.06711056, 0.00583715)))) * 6.2831853;
@@ -200,66 +175,89 @@ fn boost_saturation(rgb: vec3f, amount: f32) -> vec3f {
   return clamp(mix(vec3f(luma), rgb, amount), vec3f(0.0), vec3f(1.0));
 }
 
-// 背景采样：高斯加权螺旋核模糊 + 边缘位移 + 色散。返回**直通 alpha** 的平均色。
-// 中段色散为 0 时只采一次（省掉 2/3 纹理读取）；通道采样落在窗口外时回退到中心通道，
-// 避免窗口底边出现暗青色镶边。
-fn sample_glass(center: vec2f, shift_uv: vec2f, blur_points: f32, size: vec2f, dispersion: f32, phase: f32) -> vec4f {
-  let n = clamp(uniforms.taps, 1.0, 32.0);
-  let has_disp = dispersion > 0.001;
-  let shift_r = shift_uv * (1.0 + dispersion);
-  let shift_b = shift_uv * (1.0 - dispersion);
+// 预计算 Vogel 盘模糊 + 凸透镜向内折射 + 边缘解耦双采样色散。返回直通 alpha 的平均色。
+fn sample_glass(
+  center: vec2f,
+  shift_uv: vec2f,
+  blur_points: f32,
+  inv_size: vec2f,
+  uv_min: vec2f,
+  uv_max: vec2f,
+  dispersion: f32,
+  edge: f32,
+  phase: f32,
+) -> vec4f {
+  let count = u32(clamp(uniforms.taps, 1.0, 12.0));
+  let n = f32(count);
+  let inv_n = 1.0 / n;
+  let radius_scale = blur_points * inverseSqrt(n);
+  let cp = cos(phase) * radius_scale;
+  let sp = sin(phase) * radius_scale;
+  let base_uv = clamp(center + shift_uv, uv_min, uv_max);
+
+  var vogel = VOGEL_12;
   var acc = vec4f(0.0);
   var wsum = 0.0;
-  for (var i = 0.0; i < 32.0; i = i + 1.0) {
-    if (i >= n) { break; }
-    let s = spiral_offset(i, n, blur_points, phase);
-    let o = s.xy / size;
-    // 高斯径向权重：中心权重高、外圈平滑衰减，消除硬边缘散景与重影。
-    let w = exp(-2.2 * s.z * s.z);
-    let m = sample_backdrop(center + o + shift_uv);
+  for (var i: u32 = 0u; i < 12u; i = i + 1u) {
+    if (i >= count) { break; }
+    let v = vogel[i];
+    let off = vec2f(v.x * cp - v.y * sp, v.x * sp + v.y * cp) * inv_size;
+    // 多项式径向高斯近似：(1 - 0.65 * r²)²，零 exp 开销且中心聚焦柔和。
+    let wb = 1.0 - 0.65 * (v.z * inv_n);
+    let w = wb * wb;
+    let m = sample_backdrop(clamp(base_uv + off, uv_min, uv_max));
     let wa = w * m.a;
-    if (has_disp) {
-      let rs = sample_backdrop(center + o * (1.0 + dispersion) + shift_r);
-      let bs = sample_backdrop(center + o * (1.0 - dispersion) + shift_b);
-      let rc = select(m.r, rs.r, rs.a > 0.001);
-      let bc = select(m.b, bs.b, bs.a > 0.001);
-      acc = acc + vec4f(rc * wa, m.g * wa, bc * wa, wa);
-    } else {
-      acc = acc + vec4f(m.rgb * wa, wa);
-    }
+    acc = acc + vec4f(m.rgb * wa, wa);
     wsum = wsum + w;
   }
   if (acc.a <= 0.0001 || wsum <= 0.0001) {
     return vec4f(0.0);
   }
-  return vec4f(acc.rgb / acc.a, acc.a / wsum);
+  var rgb = acc.rgb / acc.a;
+  let alpha = acc.a / wsum;
+
+  // 解耦边缘色散：仅在玻璃最外缘多做 2 次红/蓝偏移采样，避免把整个模糊循环乘 3×。
+  if (dispersion > 0.001) {
+    let disp_vec = shift_uv * (dispersion * 1.6);
+    let rs = sample_backdrop(clamp(base_uv + disp_vec, uv_min, uv_max));
+    let bs = sample_backdrop(clamp(base_uv - disp_vec, uv_min, uv_max));
+    let blend = clamp(edge * 0.45, 0.0, 0.45);
+    let rc = select(rgb.r, mix(rgb.r, rs.r, blend), rs.a > 0.001);
+    let bc = select(rgb.b, mix(rgb.b, bs.b, blend), bs.a > 0.001);
+    rgb = vec3f(rc, rgb.g, bc);
+  }
+  return vec4f(rgb, alpha);
 }
 
 fn shade(uv: vec2f) -> vec4f {
   let size = max(nsh.size, vec2f(1.0));
+  let inv_size = vec2f(1.0) / size;
   let ext = size * 0.5;
   let r = clamp(uniforms.radius, 0.0, min(ext.x, ext.y));
   let p = (uv - 0.5) * size;
 
   let d = sdf_round_box(p, ext, r);
 
-  // 圆角外侧与 overflow 区域一律透明，抗锯齿宽度随显示缩放走。
-  let aa = 0.75 / max(nsh.scale, 1.0);
+  // 圆角外侧一律透明，抗锯齿宽度随实际渲染缩放走。
+  let eff_scale = max(nsh.scale, 1.0);
+  let aa = 0.75 / eff_scale;
   let mask = 1.0 - smoothstep(-aa, aa, d);
   if (mask <= 0.0) {
     return vec4f(0.0);
   }
 
-  // 边缘透镜位移：沿 SDF 外法线做平滑二次衰减，内侧斜率为 0，无折痕接缝。
+  // 凸透镜向内折射：沿 SDF 内法线做平滑二次衰减，内侧斜率为 0 无折痕，且采样点严格留在盒内。
   let band = max(uniforms.refract * 2.0, 1.0);
   let t = clamp(1.0 - (-d) / band, 0.0, 1.0);
   let edge = t * t;
-  let outward = sdf_round_box_normal(p, ext, r) * uniforms.refract * edge;
-  let shift = outward / size;
+  let inward = -sdf_round_box_normal(p, ext, r) * uniforms.refract * edge;
+  let shift = inward * inv_size;
   let dispersion = uniforms.aberration * edge;
 
-  let phase = ign_phase(uv * size * max(nsh.scale, 1.0));
-  let behind = sample_glass(uv, shift, uniforms.blur, size, dispersion, phase);
+  let uv_min = vec2f(0.5) / max(size * eff_scale, vec2f(1.0));
+  let uv_max = vec2f(1.0) - uv_min;
+  let phase = ign_phase(uv * size * eff_scale);
+  let behind = sample_glass(uv, shift, uniforms.blur, inv_size, uv_min, uv_max, dispersion, edge, phase);
   let vibrant = boost_saturation(behind.rgb, mix(1.45, 1.25, uniforms.dark));
 
   // 背景取不到（alpha 0，例如超出窗口边缘）时压回实色兜底，绝不画成透明的洞。
@@ -301,16 +299,15 @@ function clamp(value: number, min: number, max: number): number {
 /**
  * 档位 + 表面类型 + 除数 → 一组可直接交给 `<Shader>` 的计划。
  *
- * 纯函数：同样的输入永远给同样的 WGSL 与 uniforms，测试可以逐项断言
- * （`tests/glass-refraction.test.mjs`）。`taps` 与 `maxSampleOffset` 是性能契约：
- * `maxSampleOffset` 必须覆盖「模糊半径 + 折射位移」，否则边缘会采样到图外被当成透明。
+ * 纯函数：同样的输入永远给同样的 WGSL、uniforms 与 `renderScale`，测试可以逐项断言
+ * （`tests/glass-refraction.test.mjs`）。
  */
 export function glassRefractionPlan(input: GlassRefractionInput): GlassRefractionPlan {
   const radius = clamp(input.radius, 0, 64);
   const rawBlur = input.blur > 0 ? input.blur : glassBlurRadius(GLASS_RADIUS[input.kind], input.divisor);
   const blur = shaderBlurRadius(rawBlur);
   const refract = clamp(input.refract, 0, 24);
-  const taps = clamp(input.taps > 0 ? input.taps : refractionTaps(input.divisor), 1, 32);
+  const taps = clamp(input.taps > 0 ? input.taps : refractionTaps(input.divisor), 1, 12);
   const aberration = clamp(input.aberration, 0, 0.5);
   return {
     source: GLASS_REFRACTION_WGSL,
@@ -329,8 +326,8 @@ export function glassRefractionPlan(input: GlassRefractionInput): GlassRefractio
       pressAmount: clamp(input.pressAmount, 0, 1),
       dark: input.dark ? 1 : 0,
     },
-    // 覆盖色散后的模糊半径 + 折射位移，再留 2pt 抗锯齿余量。
-    maxSampleOffset: Math.ceil((blur + refract) * (1 + aberration) + 2),
+    renderScale: refractionRenderScale(input.divisor, input.mobile === true),
+    maxSampleOffset: 0,
   };
 }
 
@@ -341,7 +338,13 @@ export function refractionFor(kind: GlassSurfaceKind): number {
 
 /** 除数 → 采样数。设置页脚注把它写出来，用户可以自己权衡。 */
 export function refractionTaps(divisor: GlassDivisor): number {
-  return TAPS_BY_DIVISOR[divisor] ?? 16;
+  return TAPS_BY_DIVISOR[divisor] ?? 8;
+}
+
+/** 除数 + 端侧 → `<Shader renderScale>`：移动端高 DPR 用更低比例兼顾 120–180 fps 与清晰度。 */
+export function refractionRenderScale(divisor: GlassDivisor, mobile = false): number {
+  const table = mobile ? MOBILE_RENDER_SCALE : DESKTOP_RENDER_SCALE;
+  return table[divisor] ?? (mobile ? 0.35 : 0.5);
 }
 
 /** 色散强度。设置页将来可调时不改测试。 */

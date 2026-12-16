@@ -68,7 +68,7 @@ use nsh_core::{
     geometry::{Size, size},
     shader::{ShaderInput, ShaderLayer, ShaderRole},
 };
-use nsh_engine::shader::{Renderer, ShaderView, SharedTexture};
+use nsh_engine::shader::{Renderer, ShaderView, SharedInputTexture, SharedTexture};
 use windows::{
     Win32::{
         Foundation::{E_POINTER, HANDLE},
@@ -78,13 +78,19 @@ use windows::{
                     D2D_RECT_F, D2D_RECT_U, D2D_SIZE_U, D2D1_ALPHA_MODE_IGNORE,
                     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COMPOSITE_MODE_SOURCE_OVER, D2D1_PIXEL_FORMAT,
                 },
-                D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1, D2D1_INTERPOLATION_MODE_LINEAR,
+                D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1, D2D1_EXTEND_MODE_CLAMP,
+                D2D1_IMAGE_BRUSH_PROPERTIES, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_ROUNDED_RECT,
                 ID2D1Bitmap1, ID2D1DeviceContext, ID2D1Image,
             },
             Direct3D11::{
-                ID3D11Device1, ID3D11Device5, ID3D11DeviceContext4, ID3D11Fence, ID3D11Texture2D,
+                D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BOX,
+                D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, ID3D11Device1, ID3D11Device5,
+                ID3D11DeviceContext4, ID3D11Fence, ID3D11Texture2D,
             },
-            Dxgi::{Common::DXGI_FORMAT_B8G8R8A8_UNORM, IDXGISurface},
+            Dxgi::{
+                Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC},
+                IDXGISurface,
+            },
         },
     },
     core::Interface,
@@ -120,6 +126,8 @@ pub(crate) struct ShaderState {
     /// Its shared textures opened on the window's device, while its frames
     /// go to them.
     opened: RefCell<Option<Opened>>,
+    /// Opened D3D11 handles for zero-copy D3D11 → D3D12 shared backdrop input.
+    opened_input: RefCell<Option<OpenedInput>>,
     /// The view that mounted the layer the root draws (a screen effect's or
     /// transition's).
     owner: Option<NodeId>,
@@ -153,6 +161,15 @@ struct Drawn {
     generation: u64,
 }
 
+struct OpenedSlot {
+    key: usize,
+    bitmap: ID2D1Bitmap1,
+    /// When Direct2D rejects direct binding of a D3D12 NT-shared surface
+    /// (`D2DERR_UNSUPPORTED_OPERATION`), keep the opened D3D11 shared texture alongside
+    /// a local D3D11 default texture wrapped by `bitmap` and do a pure GPU-VRAM `CopyResource`.
+    bridge: Option<(ID3D11Texture2D, ID3D11Texture2D, u64)>,
+}
+
 /// A view's textures shared with the shader's device
 /// ([`ShaderView::surface`]), opened on the window's Direct3D 11
 /// device as Direct2D bitmaps, and the fence that tells the shader's device
@@ -164,19 +181,66 @@ struct Opened {
     generation: u64,
     fence: ID3D11Fence,
     /// The bitmaps by texture handle.
-    bitmaps: Vec<(usize, ID2D1Bitmap1)>,
+    bitmaps: Vec<OpenedSlot>,
+}
+
+/// D3D11 handles opened for a view's zero-copy D3D11 → D3D12 backdrop input set.
+struct OpenedInput {
+    set: u64,
+    generation: u64,
+    fence: ID3D11Fence,
+    textures: Vec<(usize, ID3D11Texture2D)>,
+}
+
+fn open_input(
+    d3d: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
+    opened: &mut Option<OpenedInput>,
+    shared: &SharedInputTexture,
+) -> windows::core::Result<(ID3D11Texture2D, ID3D11Fence)> {
+    let generation = crate::gfx::generation();
+    let current = match opened.take() {
+        Some(o) if o.set == shared.set && o.generation == generation => o,
+        _ => {
+            let device: ID3D11Device5 = d3d.cast()?;
+            let mut fence: Option<ID3D11Fence> = None;
+            // SAFETY: live shared fence handle from nsh-engine on the same adapter.
+            unsafe { device.OpenSharedFence(HANDLE(shared.fence), &mut fence) }?;
+            let fence = fence.ok_or_else(|| windows::core::Error::from(E_POINTER))?;
+            OpenedInput {
+                set: shared.set,
+                generation,
+                fence,
+                textures: Vec::new(),
+            }
+        }
+    };
+    let opened = opened.insert(current);
+    let key = shared.texture as usize;
+    let texture = match opened.textures.iter().find(|(k, _)| *k == key) {
+        Some((_, tex)) => tex.clone(),
+        None => {
+            let device: ID3D11Device1 = d3d.cast()?;
+            // SAFETY: live shared texture handle from nsh-engine on the same adapter.
+            let tex: ID3D11Texture2D =
+                unsafe { device.OpenSharedResource1(HANDLE(shared.texture)) }?;
+            opened.textures.push((key, tex.clone()));
+            tex
+        }
+    };
+    Ok((texture, opened.fence.clone()))
 }
 
 /// `shared`'s texture as a bitmap on `dc`'s device: opened into `opened`
 /// on first use, for a new size and after a device loss. The fence value
 /// is signalled after the frame that draws it ([`signal_drawn`]).
 fn open(
+    d3d: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
     dc: &ID2D1DeviceContext,
     opened: &mut Option<Opened>,
     shared: &SharedTexture,
+    serial: u64,
 ) -> windows::core::Result<ID2D1Bitmap1> {
     let generation = crate::gfx::generation();
-    let d3d = crate::gfx::get()?.d3d.clone();
     let current = match opened.take() {
         Some(o) if o.set == shared.set && o.generation == generation => o,
         _ => {
@@ -196,30 +260,76 @@ fn open(
     };
     let opened = opened.insert(current);
     let key = shared.texture as usize;
-    let bitmap = match opened.bitmaps.iter().find(|(k, _)| *k == key) {
-        Some((_, bitmap)) => bitmap.clone(),
-        None => {
-            let device: ID3D11Device1 = d3d.cast()?;
-            // SAFETY: the view's live texture, by the handle it shared.
-            let texture: ID3D11Texture2D =
-                unsafe { device.OpenSharedResource1(HANDLE(shared.texture)) }?;
-            let surface: IDXGISurface = texture.cast()?;
-            let props = D2D1_BITMAP_PROPERTIES1 {
-                pixelFormat: D2D1_PIXEL_FORMAT {
-                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                },
-                dpiX: 96.0,
-                dpiY: 96.0,
-                bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
-                colorContext: std::mem::ManuallyDrop::new(None),
-            };
-            // SAFETY: a surface of `dc`'s device, with valid properties.
-            let bitmap = unsafe { dc.CreateBitmapFromDxgiSurface(&surface, Some(&props)) }?;
-            opened.bitmaps.push((key, bitmap.clone()));
-            bitmap
-        }
+    let slot = if let Some(pos) = opened.bitmaps.iter().position(|s| s.key == key) {
+        &mut opened.bitmaps[pos]
+    } else {
+        let device: ID3D11Device1 = d3d.cast()?;
+        // SAFETY: the view's live texture, by the handle it shared.
+        let texture: ID3D11Texture2D =
+            unsafe { device.OpenSharedResource1(HANDLE(shared.texture)) }?;
+        let surface: IDXGISurface = texture.cast()?;
+        let props = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
+            colorContext: std::mem::ManuallyDrop::new(None),
+        };
+        // Direct2D may reject D3D12 `ALLOW_SIMULTANEOUS_ACCESS` NT-shared surfaces directly
+        // (`D2DERR_UNSUPPORTED_OPERATION`); fall back to a zero-copy GPU VRAM `CopyResource`
+        // into a local D3D11 texture wrapped by Direct2D.
+        let entry = match unsafe { dc.CreateBitmapFromDxgiSurface(&surface, Some(&props)) } {
+            Ok(bitmap) => OpenedSlot {
+                key,
+                bitmap,
+                bridge: None,
+            },
+            Err(_) => {
+                let desc = D3D11_TEXTURE2D_DESC {
+                    Width: shared.width,
+                    Height: shared.height,
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
+                    Usage: D3D11_USAGE_DEFAULT,
+                    BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
+                    CPUAccessFlags: 0,
+                    MiscFlags: 0,
+                };
+                let mut local_tex: Option<ID3D11Texture2D> = None;
+                // SAFETY: valid default GPU texture descriptor on the live D3D11 device.
+                unsafe { d3d.CreateTexture2D(&desc, None, Some(&mut local_tex)) }?;
+                let local_tex = local_tex.ok_or_else(|| windows::core::Error::from(E_POINTER))?;
+                let local_surface: IDXGISurface = local_tex.cast()?;
+                let bitmap =
+                    unsafe { dc.CreateBitmapFromDxgiSurface(&local_surface, Some(&props)) }?;
+                OpenedSlot {
+                    key,
+                    bitmap,
+                    bridge: Some((texture, local_tex, 0)),
+                }
+            }
+        };
+        opened.bitmaps.push(entry);
+        opened.bitmaps.last_mut().expect("pushed slot")
     };
+    if let Some((ref shared_tex, ref local_tex, ref mut copied_serial)) = slot.bridge {
+        if *copied_serial != serial {
+            // SAFETY: pure GPU-VRAM copy on the live D3D11 immediate context; executes before
+            // D2D's EndDraw flushes DrawBitmap referencing `local_tex`.
+            let ctx = unsafe { d3d.GetImmediateContext() }?;
+            unsafe { ctx.CopyResource(local_tex, shared_tex) };
+            *copied_serial = serial;
+        }
+    }
+    let bitmap = slot.bitmap.clone();
     SIGNALS.with(|s| {
         s.borrow_mut()
             .push((opened.fence.clone(), shared.value, generation))
@@ -232,7 +342,8 @@ fn open(
 /// device renders into them again only after.
 pub(crate) fn signal_drawn(gfx: &Gfx) {
     let signals = SIGNALS.with(|s| std::mem::take(&mut *s.borrow_mut()));
-    if signals.is_empty() {
+    let input_signalled = INPUT_SIGNALLED.with(|f| f.replace(false));
+    if signals.is_empty() && !input_signalled {
         return;
     }
     // SAFETY: a COM call on the live device.
@@ -254,6 +365,10 @@ pub(crate) fn signal_drawn(gfx: &Gfx) {
             log::debug!("shader: cannot signal a shared texture's fence: {e}");
         }
     }
+    // Flush D3D11 once per frame so D3D12 immediately observes all signalled
+    // input/output fences without waiting for Present().
+    // SAFETY: plain immediate-context flush on the live device.
+    unsafe { context.Flush() };
 }
 
 /// `pixels` (`height` rows `stride` bytes apart) as a bitmap on `dc`'s
@@ -333,14 +448,19 @@ impl ShaderState {
     /// The bitmap of the last frame on `dc`'s device (what a transition
     /// started from, until its first frame). A shared texture that cannot
     /// be opened sends view `id` back to reading its frames back.
-    fn bitmap(&self, dc: &ID2D1DeviceContext, id: NodeId) -> Option<ID2D1Bitmap1> {
+    fn bitmap(
+        &self,
+        d3d: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
+        dc: &ID2D1DeviceContext,
+        id: NodeId,
+    ) -> Option<ID2D1Bitmap1> {
         let frame = self.view.frame();
         let mut starting = self.starting();
         if !starting {
             // Each call is a draw: the fence value it takes is signalled
             // once this frame is submitted.
             if let Some(shared) = self.view.surface() {
-                match open(dc, &mut self.opened.borrow_mut(), &shared) {
+                match open(d3d, dc, &mut self.opened.borrow_mut(), &shared, frame.serial) {
                     Ok(bitmap) => return Some(bitmap),
                     Err(e) => {
                         log::debug!(
@@ -459,6 +579,8 @@ thread_local! {
     /// The fences of shared textures drawn, and the values to signal once
     /// the frame that drew them is submitted ([`signal_drawn`]).
     static SIGNALS: RefCell<Vec<(ID3D11Fence, u64, u64)>> = RefCell::default();
+    /// Whether any zero-copy D3D11 → D3D12 backdrop input fence was signalled this frame.
+    static INPUT_SIGNALLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Shader views whose animated uniforms changed while they were not
     /// rendering ([`set_args`]).
     static PENDING: RefCell<Vec<NshView>> = RefCell::default();
@@ -466,6 +588,7 @@ thread_local! {
 
 pub(crate) fn clear_thread_cache() {
     let _ = SIGNALS.try_with(|s| s.borrow_mut().clear());
+    let _ = INPUT_SIGNALLED.try_with(|f| f.set(false));
     let _ = UNSHARED_GEN.try_with(|g| g.set(None));
 }
 
@@ -545,6 +668,7 @@ pub(crate) fn set(surface: &Rc<Surface>, view: &NshView, layer: Option<Arc<Shade
         if layer.is_none() {
             *shader.drawn.get_mut() = None;
             *shader.opened.get_mut() = None;
+            *shader.opened_input.get_mut() = None;
             shader.start = None;
         }
         shader.owner = (screen && layer.is_some()).then(|| view.id());
@@ -1085,11 +1209,54 @@ pub(crate) fn draw(cx: &mut DrawCx<'_>, state: &ViewState) {
     if w <= 0.0 || h <= 0.0 {
         return;
     }
-    let Some(bitmap) = shader.bitmap(cx.dc, state.id) else {
+    let Some(bitmap) = shader.bitmap(&cx.gfx.d3d, cx.dc, state.id) else {
         return;
     };
-    cx.push_clip_rounded_shapes(crate::geom::rect(0.0, 0.0, w, h), state.radii());
-    draw_bitmap(cx, &bitmap, state.frame.size, shader.view.overflow().0);
+    let o = shader.view.overflow().0;
+    let radii = state.radii();
+    let max_r = radii.iter().copied().fold(0.0f32, f32::max);
+    if max_r <= 0.0 && o <= 0.0 {
+        draw_bitmap(cx, &bitmap, state.frame.size, 0.0);
+        return;
+    }
+    let uniform_r = radii.iter().all(|&r| (r - radii[0]).abs() <= 1e-3);
+    if uniform_r && o <= 0.0 {
+        // Fast path: draw directly via `ID2D1ImageBrush` + `FillRoundedRectangle`,
+        // avoiding `PushLayer`/`PopLayer` intermediate render targets.
+        let bm = unsafe { bitmap.GetSize() };
+        if bm.width > 0.0 && bm.height > 0.0 {
+            let props = D2D1_IMAGE_BRUSH_PROPERTIES {
+                sourceRectangle: rect_f(0.0, 0.0, bm.width, bm.height),
+                extendModeX: D2D1_EXTEND_MODE_CLAMP,
+                extendModeY: D2D1_EXTEND_MODE_CLAMP,
+                interpolationMode: D2D1_INTERPOLATION_MODE_LINEAR,
+            };
+            let image: ID2D1Image = bitmap.clone().into();
+            // SAFETY: COM calls on live context and bitmap.
+            if let Ok(brush) = unsafe { cx.dc.CreateImageBrush(&image, &props, None) } {
+                let xform = Matrix3x2 {
+                    M11: w / bm.width,
+                    M12: 0.0,
+                    M21: 0.0,
+                    M22: h / bm.height,
+                    M31: 0.0,
+                    M32: 0.0,
+                };
+                unsafe {
+                    brush.SetTransform(&xform);
+                    let rr = D2D1_ROUNDED_RECT {
+                        rect: rect_f(0.0, 0.0, w, h),
+                        radiusX: radii[0],
+                        radiusY: radii[0],
+                    };
+                    cx.dc.FillRoundedRectangle(&rr, &brush);
+                }
+                return;
+            }
+        }
+    }
+    cx.push_clip_rounded_shapes(crate::geom::rect(0.0, 0.0, w, h), radii);
+    draw_bitmap(cx, &bitmap, state.frame.size, o);
     cx.pop();
 }
 
@@ -1156,7 +1323,7 @@ pub(crate) fn draw_effect(cx: &mut DrawCx<'_>, view: &NshView, world: Mat4) -> b
     let Some(bitmap) = state
         .shader
         .as_ref()
-        .and_then(|s| s.bitmap(cx.dc, view.id()))
+        .and_then(|s| s.bitmap(&cx.gfx.d3d, cx.dc, view.id()))
     else {
         return false;
     };
@@ -1211,6 +1378,49 @@ pub(crate) fn set_capture() {
 pub(crate) fn take_capture() -> Vec<Vec<u8>> {
     CAPTURING.with(|on| on.set(false));
     CAPTURE.with(|captured| std::mem::take(&mut *captured.borrow_mut()))
+}
+
+/// Attaches `renderer` to `view` directly for benchmark/unit tests created outside `Mounter`.
+#[cfg(test)]
+pub(crate) fn attach_renderer_for_test(surface: &Surface, view: &NshView, renderer: &Rc<Renderer>) {
+    renderer_opened(surface, view, renderer);
+}
+
+/// Renders one shader frame immediately for benchmarks/tests and returns `(fresh, serial, wants_frame, pending)`.
+#[cfg(test)]
+pub(crate) fn render_now_for_test(view: &NshView, scale: f32) -> (bool, u64, bool, bool) {
+    let mut state = view.state_mut();
+    let sz = state.frame.size;
+    let Some(shader) = state.shader.as_mut() else {
+        return (false, 0, false, false);
+    };
+    let Some(renderer) = shader.renderer.clone() else {
+        return (false, 0, false, false);
+    };
+    shader.view.update_size(sz, scale);
+    let fresh = shader.view.render(&renderer, Instant::now());
+    let serial = shader.view.frame().serial;
+    let wants = shader.view.wants_frame();
+    let pending = shader.view.pending();
+    (fresh, serial, wants, pending)
+}
+
+/// Returns whether the view has opened zero-copy shared D3D12 textures (without consuming a fence value).
+#[cfg(test)]
+pub(crate) fn uses_shared_surface_for_test(view: &NshView) -> bool {
+    view.state()
+        .shader
+        .as_ref()
+        .is_some_and(|sh| sh.opened.borrow().is_some())
+}
+
+/// Returns whether the view has opened zero-copy shared D3D11 → D3D12 backdrop input textures.
+#[cfg(test)]
+pub(crate) fn uses_shared_input_for_test(view: &NshView) -> bool {
+    view.state()
+        .shader
+        .as_ref()
+        .is_some_and(|sh| sh.opened_input.borrow().is_some())
 }
 
 /// Gives `pixels` to `view`'s shader as `input` when they changed.
@@ -1408,6 +1618,18 @@ pub(crate) fn take_backdrop(cx: &mut DrawCx<'_>, view: &NshView) {
     else {
         return;
     };
+    // Zero-copy GPU-to-GPU D3D11 → D3D12 backdrop path: avoids `Map(READ)` GPU stalls,
+    // CPU memcpy, CPU alpha loop, CPU FxHash, and PCIe re-upload.
+    #[cfg(test)]
+    let capturing = CAPTURING.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    let capturing = false;
+    if !capturing && UNSHARED_GEN.with(|g| g.get() != Some(crate::gfx::generation())) {
+        if take_backdrop_shared(cx, view, (x, y), px) {
+            return;
+        }
+    }
+    // Fallback CPU readback path (used for unit-test pixel capture, WARP, or adapter mismatch).
     // Kept from the last read: no bitmap made and nothing allocated again.
     let Some((mut readback, mut picture)) = view
         .state_mut()
@@ -1479,6 +1701,96 @@ pub(crate) fn take_backdrop(cx: &mut DrawCx<'_>, view: &NshView) {
     if let Some(shader) = view.state_mut().shader.as_mut() {
         shader.backdrop = (readback, picture);
     }
+}
+
+/// Zero-copy GPU-to-GPU D3D11 → D3D12 backdrop capture for `view`.
+/// Returns `true` when the backdrop was copied and committed on the GPU with
+/// zero CPU readback; returns `false` to fall back to the CPU `Readback` path.
+fn take_backdrop_shared(
+    cx: &mut DrawCx<'_>,
+    view: &NshView,
+    (x, y): (f32, f32),
+    px: (u32, u32),
+) -> bool {
+    let (renderer, shared, dst_tex, fence) = {
+        let mut s = view.state_mut();
+        let Some(shader) = s.shader.as_mut() else {
+            return false;
+        };
+        let Some(renderer) = shader.renderer.clone() else {
+            return false;
+        };
+        let Some(shared) = shader.view.acquire_shared_backdrop(&renderer, px.0, px.1) else {
+            return false;
+        };
+        let Ok((dst_tex, fence)) =
+            open_input(&cx.gfx.d3d, &mut shader.opened_input.borrow_mut(), &shared)
+        else {
+            *shader.opened_input.borrow_mut() = None;
+            return false;
+        };
+        (renderer, shared, dst_tex, fence)
+    };
+    let scale = cx.scale;
+    let d3d = cx.gfx.d3d.clone();
+    let copied = cx.flatten(|dc| {
+        // SAFETY: COM calls on live Direct2D/D3D11 devices and shared resources on the same adapter.
+        unsafe {
+            dc.Flush(None, None).ok()?;
+            let target = dc.GetTarget().ok()?.cast::<ID2D1Bitmap1>().ok()?;
+            let src_tex: ID3D11Texture2D = target.GetSurface().ok()?.cast().ok()?;
+            let window = target.GetPixelSize();
+            let (ix, iy) = ((x * scale).round() as i64, (y * scale).round() as i64);
+            let left = ix.clamp(0, window.width as i64);
+            let top = iy.clamp(0, window.height as i64);
+            let right = (ix + px.0 as i64).clamp(0, window.width as i64);
+            let bottom = (iy + px.1 as i64).clamp(0, window.height as i64);
+            let opaque = target.GetPixelFormat().alphaMode == D2D1_ALPHA_MODE_IGNORE;
+            let ctx: ID3D11DeviceContext4 = d3d.GetImmediateContext().ok()?.cast().ok()?;
+            let valid_uv = if right > left && bottom > top {
+                let (dx, dy) = ((left - ix) as u32, (top - iy) as u32);
+                let (cw, ch) = ((right - left) as u32, (bottom - top) as u32);
+                let src_box = D3D11_BOX {
+                    left: left as u32,
+                    top: top as u32,
+                    front: 0,
+                    right: right as u32,
+                    bottom: bottom as u32,
+                    back: 1,
+                };
+                ctx.CopySubresourceRegion(&dst_tex, 0, dx, dy, 0, &src_tex, 0, Some(&src_box));
+                [
+                    dx as f32 / px.0 as f32,
+                    dy as f32 / px.1 as f32,
+                    (dx + cw) as f32 / px.0 as f32,
+                    (dy + ch) as f32 / px.1 as f32,
+                ]
+            } else {
+                [2.0, 2.0, -1.0, -1.0]
+            };
+            ctx.Signal(&fence, shared.value).ok()?;
+            INPUT_SIGNALLED.with(|f| f.set(true));
+            Some((valid_uv, opaque))
+        }
+    });
+    let Some((valid_uv, opaque)) = copied else {
+        return false;
+    };
+    {
+        let mut s = view.state_mut();
+        let Some(shader) = s.shader.as_mut() else {
+            return false;
+        };
+        shader.view.commit_shared_backdrop(
+            &renderer,
+            shared.slot,
+            shared.value,
+            valid_uv,
+            opaque,
+        );
+    }
+    tick(view);
+    true
 }
 
 /// A page's or a dialog's transition through a shader
@@ -1934,7 +2246,7 @@ mod tests {
                 data: bgra.to_vec(),
             });
             let bitmap = shader
-                .bitmap(&gfx.dc, 4)
+                .bitmap(&gfx.d3d, &gfx.dc, 4)
                 .expect("the start picture's bitmap");
             let rect = D2D_RECT_U {
                 left: 0,

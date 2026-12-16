@@ -13,6 +13,7 @@ import type { IconName } from "../icons";
 import { METRICS, palette, sourceColor, withAlpha } from "../theme";
 import { BodyHeatmap } from "../components/BodyHeatmap";
 import type { HeatGroupView } from "../components/BodyHeatmap";
+import { CalculatorBoard } from "../components/fitness/CalculatorBoard";
 import { measureOrigin } from "./session/origin";
 import type { SessionOrigin } from "./session/origin";
 
@@ -706,6 +707,11 @@ export function FitnessHome(props: FitnessHomeProps) {
           />
         </View>
       )}
+
+      {/* ⑤ 纯计算小工具看板 */}
+      <View style={panelCard(narrow)}>
+        <CalculatorBoard narrow={narrow} />
+      </View>
 
       <Text style={{ color: c.label3, fontSize: 11, paddingLeft: 2, paddingRight: 2 }}>
         {props.footnote}

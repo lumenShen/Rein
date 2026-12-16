@@ -47,6 +47,7 @@ import {
 import { LocalAiEngine, maskApiKey } from "./ai";
 import { applyLocalConnectorPatch, resolveLocalConnectors } from "../../lib/connectors";
 import {
+  LOCAL_AGENDA_PAGE_SIZE,
   applyAgendaDelete,
   applyAgendaInput,
   expandRecord,
@@ -68,6 +69,12 @@ import {
   type LocalTimerDoc,
 } from "./timer";
 import { computeLocalAdvice, computeLocalWorkoutScore } from "./training";
+
+/** 本地日期键（缓存按天失效用；不分隔时区字符串，只做相等比较）。 */
+function localDayKey(ms: number): string {
+  const date = new Date(ms);
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
 
 /** 本机模式不支持某项纯远端能力时的统一错误（如撤销远程设备）。 */
 export function localModeError(feature: string): HostApiError {
@@ -117,6 +124,19 @@ export class LocalHostApi implements HostApi {
   private readonly store: LocalStore;
   private readonly nowMs: () => number;
   private readonly ai: LocalAiEngine;
+  /**
+   * 默认（无 from/to）列表的分页缓存。
+   *
+   * 启动时 `fetchAllAgendaRows` 逐个 offset 翻页；原来每页都把全部记录重新展开、全量
+   * 排序、重新映射 DTO。缓存「排好序的全量 DTO」后翻页只是 slice，设置页读游标等
+   * 后续调用也复用同一份。失效条件：记录数组引用（任何写入都会换新数组）或跨天
+   * （默认窗口以 now 为锚）。
+   */
+  private agendaListCache: {
+    readonly records: readonly LocalAgendaRecord[];
+    readonly dayKey: string;
+    readonly items: readonly AgendaItemDto[];
+  } | null = null;
 
   constructor(
     store: LocalStore,
@@ -146,13 +166,40 @@ export class LocalHostApi implements HostApi {
     from?: number,
     to?: number,
     offset?: number,
+    limit?: number,
   ): Promise<AgendaSnapshot> {
-    const snapshot = await this.store.snapshot();
+    const snapshot = await this.store.coreSnapshot();
+    const now = this.nowMs();
+    const offsetN = Math.max(0, Math.trunc(offset ?? 0));
+    const requested =
+      limit !== undefined && Number.isFinite(limit) && limit > 0
+        ? Math.floor(limit)
+        : LOCAL_AGENDA_PAGE_SIZE;
+    if (from === undefined && to === undefined) {
+      const dayKey = localDayKey(now);
+      if (
+        this.agendaListCache === null ||
+        this.agendaListCache.records !== snapshot.agenda ||
+        this.agendaListCache.dayKey !== dayKey
+      ) {
+        const full = listAgendaPage(snapshot.agenda, {
+          now,
+          offset: 0,
+          limit: Number.MAX_SAFE_INTEGER,
+          cursor: snapshot.seq,
+        });
+        this.agendaListCache = { records: snapshot.agenda, dayKey, items: full.items };
+      }
+      const all = this.agendaListCache.items;
+      const page = all.slice(offsetN, offsetN + requested);
+      return { items: page, cursor: snapshot.seq, has_more: offsetN + page.length < all.length };
+    }
     return listAgendaPage(snapshot.agenda, {
       from,
       to,
       offset,
-      now: this.nowMs(),
+      limit,
+      now,
       cursor: snapshot.seq,
     });
   }
@@ -208,12 +255,12 @@ export class LocalHostApi implements HostApi {
   /* ───────────────────── 番茄钟 ───────────────────── */
 
   async getTimer(): Promise<TimerSnapshot> {
-    const snapshot = await this.store.snapshot();
+    const snapshot = await this.store.coreSnapshot();
     return snapshotOf(snapshot.timer, this.nowMs());
   }
 
   async getTimerPlan(query: string): Promise<TimerPlanDto> {
-    const snapshot = await this.store.snapshot();
+    const snapshot = await this.store.coreSnapshot();
     const now = this.nowMs();
     const parsed = parsePlanQuery(query);
     // 智能排程只读前后一天：三天后的一节课不该被当成「下一个安排」。
@@ -380,7 +427,7 @@ export class LocalHostApi implements HostApi {
   /* ───────────────────── 记忆与每日 Reflect：本机可用 ───────────────────── */
 
   async listMemories(): Promise<MemoriesResponse> {
-    const snapshot = await this.store.snapshot();
+    const snapshot = await this.store.coreSnapshot();
     return {
       memories: snapshot.memories.map((memory) => ({
         memory_id: memory.memory_id,
@@ -429,7 +476,7 @@ export class LocalHostApi implements HostApi {
   }
 
   async getProfile(): Promise<ProfileResponse> {
-    const snapshot = await this.store.snapshot();
+    const snapshot = await this.store.coreSnapshot();
     return {
       profile: snapshot.profile,
       config_path: "本机存储（rein.local.v1）",
@@ -465,7 +512,7 @@ export class LocalHostApi implements HostApi {
   }
 
   async listConnectors(): Promise<ConnectorsResponse> {
-    const snapshot = await this.store.snapshot();
+    const snapshot = await this.store.coreSnapshot();
     return {
       connectors: resolveLocalConnectors(snapshot.connectors),
       config_path: "本机存储（rein.local.v1）",
@@ -525,7 +572,7 @@ export class LocalHostApi implements HostApi {
   /* ───────────────────── 设备、账号与数据 ───────────────────── */
 
   async listDevices(): Promise<DeviceList> {
-    const snapshot = await this.store.snapshot();
+    const snapshot = await this.store.coreSnapshot();
     return {
       devices: [
         {
@@ -736,7 +783,7 @@ export class LocalHostApi implements HostApi {
   /* ───────────────────── 插件管理：本机持久化 ───────────────────── */
 
   async listPlugins(platform: "web" | "windows" | "android" = "windows"): Promise<PluginListResponseDto> {
-    const snapshot = await this.store.snapshot();
+    const snapshot = await this.store.coreSnapshot();
     return {
       plugins: resolveLocalPlugins(snapshot),
       config_path: "本机存储（rein.local.v1）",

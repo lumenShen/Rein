@@ -327,6 +327,8 @@ export function listAgendaPage(
     readonly from?: number;
     readonly to?: number;
     readonly offset?: number;
+    /** 每页条数（缺省 `LOCAL_AGENDA_PAGE_SIZE`）；与远端 `limit` 对齐，便于一次翻完大库。 */
+    readonly limit?: number;
     readonly now: number;
     readonly cursor: number;
   },
@@ -350,7 +352,10 @@ export function listAgendaPage(
       left.id.localeCompare(right.id),
   );
   const offset = Math.max(0, Math.trunc(options.offset ?? 0));
-  const page = occurrences.slice(offset, offset + LOCAL_AGENDA_PAGE_SIZE);
+  const requested = options.limit !== undefined && Number.isFinite(options.limit) && options.limit > 0
+    ? Math.floor(options.limit)
+    : LOCAL_AGENDA_PAGE_SIZE;
+  const page = occurrences.slice(offset, offset + requested);
   return {
     items: page.map(toDto),
     cursor: options.cursor,

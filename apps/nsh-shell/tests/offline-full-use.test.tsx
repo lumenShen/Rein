@@ -36,7 +36,9 @@ test("完全离线启动：AI 可直接对话调用本地工具，控制中心�
   await app.waitFor("每日记忆总结（Reflect）");
 
   await app.press("自动放行");
-  await app.waitFor("AI 可用工具清单（6）");
+  // 本机注册工具 7 个：time.now / agenda.list_day / agenda.add_item / focus.list_records /
+  // focus.save_record / notes.save / profile.remember（旧断言停留在接入画像之前的 6 个）。
+  await app.waitFor("AI 可用工具清单（7）");
 });
 
 test("完全离线启动：插件页可本地鉴权探测与安装扩展，无演示模式限制", async () => {

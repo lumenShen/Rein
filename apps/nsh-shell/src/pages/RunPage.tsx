@@ -17,6 +17,7 @@ import { ElevationChart, PaceTrendChart } from "../components/run/RunCharts";
 import { RunDrawer } from "../components/run/RunDrawer";
 import { RunMapLibre } from "../components/run/RunMapLibre";
 import type { RunMapApi, RunMapLocation } from "../components/run/RunMapLibre";
+import { RunToolsSheet } from "../components/run/RunToolsSheet";
 import { HeartRateCard, HeartRateSheet } from "./session/HeartRateView";
 import type { HeartRateViewProps } from "./session/HeartRateView";
 import { floating } from "./session/surface";
@@ -31,10 +32,14 @@ import {
   type RunSplit,
   type RunSummary,
 } from "../lib/run";
+import type { RunMotionDto } from "../host/run";
 import {
   computeRunMetrics,
+  formatCadence,
   formatGrade,
   formatSpeed,
+  formatStride,
+  placementLabel,
 } from "../lib/runMetrics";
 import type { SheetDetent } from "../lib/runSheet";
 import { inputThemeColors, palette } from "../theme";
@@ -52,6 +57,10 @@ export interface RunPageProps {
   readonly points: readonly RunPoint[];
   /** 开跑前/实时当前位置（用于开跑前居中地图与点击「跟随」）。 */
   readonly location?: RunMapLocation | null;
+  /** 实时定位精度（米）；来自最新快照，点流未入账时也能更新面板。 */
+  readonly accuracyM?: number | null;
+  /** 高精度运动传感器派生指标；未接入/无传感器时为空。 */
+  readonly motion?: RunMotionDto | null;
   readonly locating?: boolean;
   readonly goal: RunGoalConfig;
   readonly autoPause: boolean;
@@ -63,6 +72,7 @@ export interface RunPageProps {
   readonly hr: Omit<HeartRateViewProps, "narrow" | "open">;
   readonly hrOpen: boolean;
   readonly onGoal: (goal: RunGoalConfig) => void;
+  readonly onReplayTrack?: (track: readonly RunPoint[], name: string) => void;
   readonly onAutoPause: (enabled: boolean) => void;
   readonly onStart: () => void;
   readonly onPause: () => void;
@@ -408,6 +418,7 @@ export function RunPage(rawProps: RunPageInput) {
   const drawerDetent = signal<SheetDetent>("medium");
   const activeDetent = signal<SheetDetent>("medium");
   const following = signal(true);
+  const toolsOpen = signal(false);
   let localMapApi: RunMapApi | null = null;
 
   let prevPhase: RunPhase = p().phase;
@@ -435,6 +446,8 @@ export function RunPage(rawProps: RunPageInput) {
       goal: p().goal,
       summary: p().summary,
       liveBpm: p().hr.liveBpm ?? null,
+      liveAccuracyM: p().accuracyM ?? null,
+      motion: p().motion ?? null,
     }),
   );
 
@@ -810,6 +823,17 @@ export function RunPage(rawProps: RunPageInput) {
             {p().gpsText}
           </Text>
         </View>
+        <View
+          role="button"
+          testID="run-settings"
+          accessibilityLabel="跑步设置"
+          onPress={() => toolsOpen.set(true)}
+          class="items-center justify-center"
+          style={[floating(), { width: 36, height: 36, borderRadius: 18, flexShrink: 0 }]}
+          hoverStyle={{ backgroundColor: c().fill3 }}
+        >
+          <Icon name="gear" size={17} color={c().label1} />
+        </View>
       </View>
 
       {/* 3. 右上角悬浮地图操作键（跟随 / 全览 + 缩放 ＋/－），始终在抽屉之上不被遮挡 */}
@@ -966,6 +990,7 @@ export function RunPage(rawProps: RunPageInput) {
               <View
                 role="switch"
                 accessibilityLabel="自动暂停"
+                accessibilityState={{ checked: p().autoPause }}
                 onPress={() => p().onAutoPause(!p().autoPause)}
                 style={{
                   width: 40,
@@ -1120,7 +1145,13 @@ export function RunPage(rawProps: RunPageInput) {
                     : "—"
                 }
                 unit={metrics().metersPerBeat !== null ? "m/次" : undefined}
-                sub={metrics().metersPerBeat === null ? "需接入心率" : "每搏前进距离"}
+                sub={
+                  metrics().metersPerBeat !== null
+                    ? "每搏前进距离"
+                    : p().hr.liveBpm !== null && p().hr.liveBpm !== undefined
+                      ? "等待有效配速"
+                      : "需接入心率"
+                }
               />
               <MetricCell
                 label="定位精度"
@@ -1133,6 +1164,93 @@ export function RunPage(rawProps: RunPageInput) {
                 }
               />
             </View>
+          </View>
+
+          {/* 高精度运动传感器卡：步频 / 步幅 / 自动识别位置 / 跑姿代理 */}
+          <View style={[drawerCard(), { gap: 8 }]}>
+            <View class="flex-row items-center">
+              <SectionLabel>运动传感器</SectionLabel>
+              <View style={{ flex: 1 }} />
+              <Text style={{ color: c().label3, fontSize: 10, fontVariant: ["tabular-nums"] }}>
+                {metrics().placement === "unknown"
+                  ? "自动识别中"
+                  : `${placementLabel(metrics().placement)} · ${Math.round((metrics().placementConfidence ?? 0) * 100)}%`}
+              </Text>
+            </View>
+            <View class="flex-row" style={{ gap: 8 }}>
+              <MetricCell
+                label="实时步频"
+                value={formatCadence(metrics().cadenceSpm)}
+                unit={metrics().cadenceSpm !== null ? "spm" : undefined}
+                sub={
+                  metrics().cadenceConfidence !== null
+                    ? `置信 ${Math.round((metrics().cadenceConfidence ?? 0) * 100)}%`
+                    : undefined
+                }
+              />
+              <MetricCell
+                label="步幅"
+                value={formatStride(metrics().strideM)}
+                sub={
+                  metrics().strideM !== null
+                    ? metrics().strideCalibrated
+                      ? "GPS 已校准"
+                      : "估算 · 未校准"
+                    : undefined
+                }
+              />
+            </View>
+            <View class="flex-row" style={{ gap: 8 }}>
+              <MetricCell
+                label="垂直振幅"
+                value={
+                  metrics().verticalOscM !== null
+                    ? ((metrics().verticalOscM as number) * 100).toFixed(1)
+                    : "—"
+                }
+                unit={metrics().verticalOscM !== null ? "cm" : undefined}
+              />
+              <MetricCell
+                label="落地冲击"
+                value={metrics().impactG !== null ? (metrics().impactG as number).toFixed(2) : "—"}
+                unit={metrics().impactG !== null ? "G" : undefined}
+              />
+            </View>
+            <View class="flex-row" style={{ gap: 8 }}>
+              <MetricCell
+                label="节奏稳定"
+                value={
+                  metrics().rhythmRegularity !== null
+                    ? `${Math.round((metrics().rhythmRegularity ?? 0) * 100)}`
+                    : "—"
+                }
+                unit={metrics().rhythmRegularity !== null ? "%" : undefined}
+              />
+              <MetricCell
+                label="疲劳趋势"
+                value={metrics().fatigueScore !== null ? (metrics().fatigueScore as number).toFixed(2) : "—"}
+                sub={metrics().fatigueScore !== null ? "代理指标，仅供参考" : undefined}
+              />
+            </View>
+            <If when={metrics().motionSpeedKmh !== null && metrics().speedSource !== "gps"}>
+              <View class="flex-row" style={{ gap: 8 }}>
+                <MetricCell
+                  label="IMU 估算速度"
+                  value={formatSpeed(metrics().motionSpeedKmh)}
+                  unit={metrics().motionSpeedKmh !== null ? "km/h" : undefined}
+                  sub={
+                    metrics().estimatedDistanceM !== null
+                      ? `累计估算 ${Math.round(metrics().estimatedDistanceM ?? 0)}m`
+                      : "室内/跑步机估算"
+                  }
+                />
+                <MetricCell
+                  label="数据来源"
+                  value={metrics().speedSource === "imu_estimate" ? "IMU" : "融合"}
+                  sub={metrics().strideCalibrated ? "步幅已校准" : "等待 GPS 校准"}
+                />
+              </View>
+            </If>
           </View>
 
           {/* 配速曲线 & 海拔剖面图 */}
@@ -1228,6 +1346,22 @@ export function RunPage(rawProps: RunPageInput) {
         narrow={p().narrow}
         open={p().hrOpen}
         onClose={() => p().onCloseHr()}
+      />
+
+      {/* 6. 跑步页专属设置（z=30，节拍器 / 语音 / 循环器 / 轨迹工具） */}
+      <RunToolsSheet
+        open={toolsOpen()}
+        narrow={p().narrow}
+        phase={phase()}
+        points={p().points}
+        distanceM={p().distanceM}
+        paceSPerKm={p().paceSPerKm ?? null}
+        autoPaused={p().autoPaused}
+        bpm={p().hr.liveBpm}
+        cadenceSpm={metrics().cadenceSpm}
+        onClose={() => toolsOpen.set(false)}
+        onNotice={(text) => p().onNotice?.(text)}
+        onReplayTrack={p().onReplayTrack}
       />
     </View>
   );

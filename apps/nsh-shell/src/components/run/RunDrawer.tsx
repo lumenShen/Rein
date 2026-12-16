@@ -69,7 +69,8 @@ export function RunDrawer(props: RunDrawerProps): JSX.Element {
     const targetY = geom.offsets[target];
     const distance = Math.abs(targetY - currentY);
     currentY = targetY;
-    lastExternalDetent = target;
+    // 不把自己的目标写进 lastExternalDetent：否则 effect 会因为 props.detent
+    // 仍停留在旧值，把用户点/拖出来的档位当成外部变更再弹回去。
     currentDetent.set(target);
     props.onDetentChange?.(target);
     // 用 timing + cubic-out（与 Drawer.tsx / AgendaPager.tsx 一致）：
@@ -111,8 +112,14 @@ export function RunDrawer(props: RunDrawerProps): JSX.Element {
     onPanResponderGrant: () => {
       dragging.set(true);
       didDrag = true;
-      void offset.stop();
       dragOriginY = currentY;
+      // 吸附动画可能还在跑：停下后取真实视觉位置，避免从目标值起拖造成跳变。
+      void offset.stop().then(({ value }) => {
+        if (dragging()) {
+          dragOriginY = value;
+          currentY = value;
+        }
+      });
     },
     onPanResponderMove: (_event, gesture) => {
       const geom = geometry();

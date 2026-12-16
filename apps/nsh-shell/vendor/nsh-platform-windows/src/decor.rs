@@ -274,6 +274,39 @@ pub(crate) fn backdrop_filter_bounds(
     Some((x - o, y - o, bw + 2.0 * o, bh + 2.0 * o))
 }
 
+fn invert_3x2(m: &Matrix3x2) -> Option<Matrix3x2> {
+    let det = m.M11 * m.M22 - m.M12 * m.M21;
+    if det.abs() <= 1e-8 {
+        return None;
+    }
+    let inv = 1.0 / det;
+    let m11 = m.M22 * inv;
+    let m12 = -m.M12 * inv;
+    let m21 = -m.M21 * inv;
+    let m22 = m.M11 * inv;
+    let m31 = -(m.M31 * m11 + m.M32 * m21);
+    let m32 = -(m.M31 * m12 + m.M32 * m22);
+    Some(Matrix3x2 {
+        M11: m11,
+        M12: m12,
+        M21: m21,
+        M22: m22,
+        M31: m31,
+        M32: m32,
+    })
+}
+
+fn mul_3x2(a: &Matrix3x2, b: &Matrix3x2) -> Matrix3x2 {
+    Matrix3x2 {
+        M11: a.M11 * b.M11 + a.M12 * b.M21,
+        M12: a.M11 * b.M12 + a.M12 * b.M22,
+        M21: a.M21 * b.M11 + a.M22 * b.M21,
+        M22: a.M21 * b.M12 + a.M22 * b.M22,
+        M31: a.M31 * b.M11 + a.M32 * b.M21 + b.M31,
+        M32: a.M31 * b.M12 + a.M32 * b.M22 + b.M32,
+    }
+}
+
 /// Draws the view's backdrop filter: what the window drew behind it,
 /// filtered, inside its rounded bounds.
 pub(crate) fn draw_backdrop(cx: &mut DrawCx<'_>, view: &crate::view::NshView, state: &ViewState) {
@@ -302,31 +335,112 @@ pub(crate) fn draw_backdrop(cx: &mut DrawCx<'_>, view: &crate::view::NshView, st
     else {
         return;
     };
-    let Some((back, bx, by)) = layer::backdrop(cx, rx, ry, rw, rh) else {
+    let Some((back, bx, by, pixel_size)) = layer::backdrop_sized(cx, rx, ry, rw, rh) else {
         return;
     };
-    let image = match layer::apply_filters(cx.dc, back, &e.backdrop_filters, &lin, true) {
-        Ok(image) => image,
+    let (image, ds) = match layer::apply_backdrop_filters(
+        cx.dc,
+        back,
+        pixel_size,
+        &e.backdrop_filters,
+        &lin,
+        cx.scale,
+    ) {
+        Ok(result) => result,
         Err(err) => {
             log::debug!("decor: backdrop filter not applied: {err}");
             return;
         }
     };
-    cx.push_clip_rounded_shapes(rect(0.0, 0.0, w, h), state.radii());
-    // SAFETY: COM calls on the live context; the image is in window
-    // coordinates, offset to where it was copied from.
-    unsafe {
-        cx.dc.SetTransform(&Matrix3x2::identity());
-        cx.dc.DrawImage(
-            &image,
-            Some(&Vector2 { X: bx, Y: by }),
-            None,
-            D2D1_INTERPOLATION_MODE_LINEAR,
-            D2D1_COMPOSITE_MODE_SOURCE_OVER,
-        );
+    let radii = state.radii();
+    let kind = fill_kind(radii);
+    // Fast path: draw the filtered backdrop directly through an `ID2D1ImageBrush`
+    // into `FillRectangle` / `FillRoundedRectangle` without `PushLayer`/`PopLayer`
+    // (avoids intermediate render-target switches and geometry mask compositing).
+    let painted_direct = if matches!(kind, FillKind::Rectangle | FillKind::Rounded)
+        && world.is_affine()
+        && let Some(inv_world) = invert_3x2(&world.to_3x2())
+    {
+        let src_w = pixel_size.0 as f32 * ds / cx.scale;
+        let src_h = pixel_size.1 as f32 * ds / cx.scale;
+        let props = D2D1_IMAGE_BRUSH_PROPERTIES {
+            sourceRectangle: rect_f(0.0, 0.0, src_w, src_h),
+            extendModeX: D2D1_EXTEND_MODE_CLAMP,
+            extendModeY: D2D1_EXTEND_MODE_CLAMP,
+            interpolationMode: D2D1_INTERPOLATION_MODE_LINEAR,
+        };
+        let inv_ds = 1.0 / ds;
+        // Map image-brush space (downsampled DIPs from (0,0)) -> window DIPs -> view local DIPs.
+        let img_to_win = Matrix3x2 {
+            M11: inv_ds,
+            M12: 0.0,
+            M21: 0.0,
+            M22: inv_ds,
+            M31: bx,
+            M32: by,
+        };
+        let brush_xform = mul_3x2(&img_to_win, &inv_world);
+        // SAFETY: COM calls on live context and image.
+        unsafe {
+            if let Ok(brush) = cx.dc.CreateImageBrush(&image, &props, None) {
+                brush.SetTransform(&brush_xform);
+                let bounds = rect_f(0.0, 0.0, w, h);
+                match kind {
+                    FillKind::Rectangle => cx.dc.FillRectangle(&bounds, &brush),
+                    FillKind::Rounded => {
+                        let rr = D2D1_ROUNDED_RECT {
+                            rect: bounds,
+                            radiusX: radii[0],
+                            radiusY: radii[0],
+                        };
+                        cx.dc.FillRoundedRectangle(&rr, &brush);
+                    }
+                    FillKind::Geometry => unreachable!(),
+                }
+                true
+            } else {
+                false
+            }
+        }
+    } else {
+        false
+    };
+    if !painted_direct {
+        cx.push_clip_rounded_shapes(rect(0.0, 0.0, w, h), radii);
+        // SAFETY: COM calls on the live context; the image is in window
+        // coordinates, offset to where it was copied from and scaled back by 1/ds.
+        unsafe {
+            if ds < 1.0 {
+                let inv = 1.0 / ds;
+                cx.dc.SetTransform(&Matrix3x2 {
+                    M11: inv,
+                    M12: 0.0,
+                    M21: 0.0,
+                    M22: inv,
+                    M31: bx,
+                    M32: by,
+                });
+                cx.dc.DrawImage(
+                    &image,
+                    None,
+                    None,
+                    D2D1_INTERPOLATION_MODE_LINEAR,
+                    D2D1_COMPOSITE_MODE_SOURCE_OVER,
+                );
+            } else {
+                cx.dc.SetTransform(&Matrix3x2::identity());
+                cx.dc.DrawImage(
+                    &image,
+                    Some(&Vector2 { X: bx, Y: by }),
+                    None,
+                    D2D1_INTERPOLATION_MODE_LINEAR,
+                    D2D1_COMPOSITE_MODE_SOURCE_OVER,
+                );
+            }
+        }
+        cx.set_transform(world);
+        cx.pop();
     }
-    cx.set_transform(world);
-    cx.pop();
 }
 
 /// True when `state` has at least one visible outer `boxShadow`.

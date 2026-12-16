@@ -13,6 +13,28 @@
 
 import type { RunPoint, RunSummary } from "../lib/run";
 
+/** 传感器派生指标（高精度 IMU → 步频/步幅/放置/跑姿代理）；原始 IMU 不上行。 */
+export interface RunMotionDto {
+  /** 自动识别的手机放置位置。 */
+  readonly placement?: "hand" | "pocket" | "waist" | "unknown";
+  readonly placement_confidence?: number;
+  /** 实时步频（步/分钟）；无步态或低置信为 null。 */
+  readonly cadence_spm?: number | null;
+  readonly cadence_confidence?: number;
+  readonly stride_m?: number | null;
+  readonly estimated_speed_mps?: number | null;
+  readonly estimated_distance_m?: number | null;
+  readonly stride_calibrated?: boolean;
+  readonly speed_source?: "gps" | "imu_estimate" | "fused" | "none";
+  readonly vertical_osc_m?: number | null;
+  readonly impact_g?: number | null;
+  readonly rhythm_regularity?: number | null;
+  readonly cadence_stability?: number | null;
+  readonly fatigue_score?: number | null;
+  readonly moving?: boolean;
+  readonly motion_confidence?: number;
+}
+
 /** 实时快照（与 nshm 的 live JSON 对应）。 */
 export interface RunLiveDto {
   readonly phase: "running" | "paused" | "summary";
@@ -35,6 +57,10 @@ export interface RunLiveDto {
   /** 断档统计。 */
   readonly gap_count?: number;
   readonly gap_seconds?: number;
+  /** 传感器派生指标；未接入/无传感器时为 null 或缺失。 */
+  readonly motion?: RunMotionDto | null;
+  /** 后台 native worker 是否存活（用于诊断）。 */
+  readonly worker_active?: boolean;
 }
 
 /** 开始参数。 */
@@ -98,6 +124,20 @@ export interface RunBridge {
   recover?(): Promise<RunRecoveryDto | null>;
   /** 打开系统设置（定位/通知）；可选。 */
   openSettings?(): Promise<void>;
+  /** Android 后台节拍器（native 精确排程）；不支持时返回 false。可选。 */
+  audioMetronomeStart?(bpm: number, beatsPerBar: number): Promise<boolean>;
+  audioMetronomeStop?(): Promise<void>;
+  /** 播放短提示音；返回是否由 native 播放。可选。 */
+  audioPlayCue?(kind: string, volume: number): Promise<boolean>;
+  /** 系统 TTS 语音提醒；返回是否已入队/播放。可选。 */
+  audioSpeak?(text: string): Promise<boolean>;
+  /** 把当前轨迹导出为 GPX 文件；可选。 */
+  exportGpx?(): Promise<{ readonly path: string | null; readonly error: string | null }>;
+  /** 后台循环/热身训练提示排程（绝对时间）；可选。 */
+  audioScheduleInterval?(
+    cues: readonly { readonly atMs: number; readonly kind: string; readonly text?: string }[],
+  ): Promise<boolean>;
+  audioCancelInterval?(): Promise<void>;
 }
 
 interface RunGlobal {
@@ -152,6 +192,55 @@ export function toRunPoint(value: unknown): RunPoint | null {
   };
 }
 
+/** 规范化运动传感器快照；无法识别时返回 null，不伪造步频/步幅。 */
+export function normalizeRunMotion(value: unknown): RunMotionDto | null {
+  if (!isRecord(value)) return null;
+  const num = (key: string): number | null =>
+    typeof value[key] === "number" && Number.isFinite(value[key] as number)
+      ? (value[key] as number)
+      : null;
+  const optionalNum = (key: string): number | undefined => {
+    const parsed = num(key);
+    return parsed === null ? undefined : parsed;
+  };
+  const placementValue = value.placement;
+  const placement: RunMotionDto["placement"] =
+    placementValue === "hand" || placementValue === "pocket" || placementValue === "waist" || placementValue === "unknown"
+      ? placementValue
+      : "unknown";
+  const sourceValue = value.speed_source;
+  const speedSource: RunMotionDto["speed_source"] =
+    sourceValue === "gps" || sourceValue === "imu_estimate" || sourceValue === "fused" || sourceValue === "none"
+      ? sourceValue
+      : "none";
+  const cadence = num("cadence_spm");
+  const hasAny =
+    num("cadence_spm") !== null ||
+    num("stride_m") !== null ||
+    num("estimated_speed_mps") !== null ||
+    num("placement_confidence") !== null ||
+    num("motion_confidence") !== null;
+  if (!hasAny) return null;
+  return {
+    placement,
+    placement_confidence: optionalNum("placement_confidence"),
+    cadence_spm: cadence,
+    cadence_confidence: optionalNum("cadence_confidence"),
+    stride_m: num("stride_m"),
+    estimated_speed_mps: num("estimated_speed_mps"),
+    estimated_distance_m: num("estimated_distance_m"),
+    stride_calibrated: value.stride_calibrated === true,
+    speed_source: speedSource,
+    vertical_osc_m: num("vertical_osc_m"),
+    impact_g: num("impact_g"),
+    rhythm_regularity: num("rhythm_regularity"),
+    cadence_stability: num("cadence_stability"),
+    fatigue_score: num("fatigue_score"),
+    moving: value.moving === true,
+    motion_confidence: optionalNum("motion_confidence"),
+  };
+}
+
 /** 规范化快照；字段缺失按「没有数据」处理。 */
 export function toRunLive(value: unknown): RunLiveDto {
   if (!isRecord(value)) {
@@ -183,6 +272,8 @@ export function toRunLive(value: unknown): RunLiveDto {
     gps_level: number("gps_level") ?? undefined,
     gap_count: number("gap_count") ?? undefined,
     gap_seconds: number("gap_seconds") ?? undefined,
+    motion: normalizeRunMotion(value.motion),
+    worker_active: value.worker_active === true,
   };
 }
 

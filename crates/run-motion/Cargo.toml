@@ -1,0 +1,18 @@
+[package]
+name = "run-motion"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "手机 IMU 跑步算法：放置分类、步频/步幅、自动暂停、GPS/IMU 融合与跑姿代理（纯算法，无 I/O）"
+
+[dependencies]
+# 仅用于状态导出/导入（如步幅校准器、快照）；算法本身不碰 I/O。
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

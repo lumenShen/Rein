@@ -100,7 +100,7 @@ function glassChoiceSections(state: DemoState): SettingsSectionView[] {
       })),
       currentLabel: glassSamplingNote(state.glassDivisor),
       footnote:
-        "除数作用在模糊核（半径 / 除数）与折射采样数（1× 24 / 2× 16 / 4× 10）上，越大越省电、背景越清透。档位为「低」时不画滤镜，除数不生效。",
+        "除数作用在模糊核（半径 / 除数）、折射采样数（1× 12 / 2× 8 / 4× 5）与着色器渲染比例上，越大越省电、背景越清透。档位为「低」时不画滤镜，除数不生效。",
     },
   ];
 }

@@ -829,7 +829,7 @@ export class LocalAiEngine {
   /* ───────── 会话与消息 ───────── */
 
   async listConversations(limit = 200): Promise<ConversationList> {
-    const snapshot = await this.store.snapshot();
+    const snapshot = await this.store.coreSnapshot();
     const sorted = [...snapshot.conversations].sort((a, b) => b.updated_at - a.updated_at);
     const max = Math.max(1, Math.trunc(limit));
     const slice = sorted.slice(0, max);
@@ -878,7 +878,7 @@ export class LocalAiEngine {
   }
 
   async listMessages(conversationId: string, afterSeq: number, limit = 200): Promise<MessagePage> {
-    const snapshot = await this.store.snapshot();
+    const snapshot = await this.store.coreSnapshot();
     const all = snapshot.messages
       .filter((m) => m.conversation_id === conversationId && m.seq > afterSeq)
       .sort((a, b) => a.seq - b.seq);
@@ -901,13 +901,13 @@ export class LocalAiEngine {
     query: string,
     options: { conversationId?: string; limit?: number } = {},
   ): Promise<MessageSearchResult> {
-    return searchLocalMessages(await this.store.snapshot(), query, options);
+    return searchLocalMessages(await this.store.coreSnapshot(), query, options);
   }
 
   /* ───────── 服务商管理 ───────── */
 
   async getProviders(): Promise<ProvidersResponse> {
-    const snapshot = await this.store.snapshot();
+    const snapshot = await this.store.coreSnapshot();
     return buildProvidersResponse(snapshot.providers);
   }
 
@@ -980,14 +980,14 @@ export class LocalAiEngine {
     model_count?: number;
     message: string;
   }> {
-    const snapshot = await this.store.snapshot();
+    const snapshot = await this.store.coreSnapshot();
     return await testLocalProvider(snapshot.providers, id, this.fetchFn);
   }
 
   /* ───────── 审批与自动放行 ───────── */
 
   async listStandingApprovals(): Promise<StandingApprovalsResponse> {
-    const snapshot = await this.store.snapshot();
+    const snapshot = await this.store.coreSnapshot();
     return {
       standing: [...snapshot.standing_approvals],
       tools: [...LOCAL_REGISTERED_TOOLS],
@@ -1055,7 +1055,7 @@ export class LocalAiEngine {
   async runReflect(force = false): Promise<ReflectResponse> {
     const now = this.nowMs();
     const dayStart = startOfDay(now);
-    const snapshot = await this.store.snapshot();
+    const snapshot = await this.store.coreSnapshot();
 
     if (!force && snapshot.reflect_marker !== null && snapshot.reflect_marker.last_day_ms === dayStart) {
       return {
@@ -1351,7 +1351,7 @@ export class LocalAiEngine {
   private async driveRun(run: ActiveLocalRun, prompt: string): Promise<void> {
     const steps: StepRecord[] = [];
     try {
-      const snapshot = await this.store.snapshot();
+      const snapshot = await this.store.coreSnapshot();
       const resolved = resolveActiveProvider(snapshot.providers);
       let finalText = "";
 
@@ -1659,7 +1659,7 @@ export class LocalAiEngine {
     const def = LOCAL_REGISTERED_TOOLS.find((t) => t.name === toolName);
     const title = def?.summary ?? toolName;
     const risk = def?.risk ?? "writes_own_data";
-    const snapshot = await this.store.snapshot();
+    const snapshot = await this.store.coreSnapshot();
     if (!localEnabledTools(snapshot.connectors).has(toolName)) {
       const reason = `工具 ${toolName} 当前未启用（在 AI 连接器里打开后可用）`;
       steps.push({ title, tool: toolName, ok: false });
@@ -1728,7 +1728,7 @@ export class LocalAiEngine {
       const [y, m, d] = dateStr.split("-").map((v) => Number.parseInt(v, 10));
       const dayStart = new Date(y, m - 1, d, 0, 0, 0, 0).getTime();
       const dayEnd = dayStart + 86_400_000;
-      const snapshot = await this.store.snapshot();
+      const snapshot = await this.store.coreSnapshot();
       const items = snapshot.agenda
         .flatMap((record) => expandRecord(record, dayStart, dayEnd))
         .filter((occ) => (occ.override?.status ?? occ.record.status) !== "cancelled")
@@ -1799,7 +1799,7 @@ export class LocalAiEngine {
     if (toolName === "focus.list_records") {
       const dayStart = startOfDay(now);
       const dayEnd = dayStart + 86_400_000;
-      const snapshot = await this.store.snapshot();
+      const snapshot = await this.store.coreSnapshot();
       const records = snapshot.agenda
         .filter((r) => r.source_plugin === "rein.focus" && r.end_at_utc > dayStart && r.start_at_utc < dayEnd)
         .sort((a, b) => a.start_at_utc - b.start_at_utc);

@@ -7,7 +7,7 @@
 // 边界：回放源是**测试/演示**，`demo = true`，界面必须显示「演示」角标；
 // 它不会因为没设备就冒充真实 GPS。
 
-import type { RunBridge, RunStartOptions } from "../host/run";
+import type { RunBridge, RunMotionDto, RunStartOptions } from "../host/run";
 import { toRunLive, toRunPoint } from "../host/run";
 import type { RunPoint, RunSplit, RunSummary } from "./run";
 
@@ -33,6 +33,9 @@ export interface RunTick {
   readonly accuracyM: number | null;
   readonly lastFixMs: number | null;
   readonly locationError: string | null;
+  /** 传感器派生指标（步频/步幅/放置/跑姿）；无传感器为 null。 */
+  readonly motion: RunMotionDto | null;
+  readonly workerActive: boolean;
 }
 
 /** 数据源。 */
@@ -99,6 +102,8 @@ export class BridgeRunSource implements RunSource {
       accuracyM: live.accuracy_m,
       lastFixMs: live.last_fix_ms,
       locationError: live.location_error ?? null,
+      motion: live.motion ?? null,
+      workerActive: live.worker_active === true,
     };
   }
 
@@ -178,6 +183,8 @@ export class ReplayRunSource implements RunSource {
       accuracyM: 4,
       lastFixMs: this.startedAt + this.elapsedMs,
       locationError: null,
+      motion: null,
+      workerActive: false,
     };
   }
 

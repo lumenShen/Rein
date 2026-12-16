@@ -66,24 +66,49 @@ export function projectOffset(velocityPtPerMs: number, decelerationRate = 0.992)
   return ((velocityPerSec / 1_000) * decelerationRate) / (1 - decelerationRate);
 }
 
-/** 根据当前偏移与松手速度，选出目标吸附档位。 */
-export function resolveSnapDetent(
-  currentY: number,
-  velocityPtPerMs: number,
+/** 松手后仍构成「甩动」的速度阈值（pt/ms = 250 pt/s）；低于它只按松手位置吸附。 */
+export const SNAP_FLING_VELOCITY_PT_PER_MS = 0.25;
+
+function nearestDetent(
+  y: number,
   offsets: Readonly<Record<SheetDetent, number>>,
 ): SheetDetent {
-  const projected = currentY + projectOffset(velocityPtPerMs);
   const candidates: readonly SheetDetent[] = ["expanded", "medium", "peek"];
   let best: SheetDetent = "medium";
   let bestDist = Infinity;
   for (const detent of candidates) {
-    const dist = Math.abs(projected - offsets[detent]);
+    const dist = Math.abs(y - offsets[detent]);
     if (dist < bestDist) {
       bestDist = dist;
       best = detent;
     }
   }
   return best;
+}
+
+/**
+ * 根据松手时的最终 y 与速度，选出目标吸附档位。
+ *
+ * 默认按松手位置离哪个档位最近就吸附到哪个；只有速度达到甩动阈值时才用
+ * 动量投影覆盖，并且只允许沿速度方向换到更近速度侧的档位（避免很小的
+ * 残余 vy 把刚拖到目标档位附近的抽屉甩去另一档）。
+ */
+export function resolveSnapDetent(
+  currentY: number,
+  velocityPtPerMs: number,
+  offsets: Readonly<Record<SheetDetent, number>>,
+): SheetDetent {
+  const releaseNearest = nearestDetent(currentY, offsets);
+  if (!Number.isFinite(velocityPtPerMs) || Math.abs(velocityPtPerMs) < SNAP_FLING_VELOCITY_PT_PER_MS) {
+    return releaseNearest;
+  }
+  const projected = currentY + projectOffset(velocityPtPerMs);
+  const projectedNearest = nearestDetent(projected, offsets);
+  const moveY = offsets[projectedNearest] - offsets[releaseNearest];
+  // 速度向下（translateY 增大）只能去更收起的档位；向上只能去更展开的档位。
+  const sameDirection =
+    velocityPtPerMs < 0 ? moveY < 0 : moveY > 0;
+  return sameDirection ? projectedNearest : releaseNearest;
 }
 
 /** 点击把手时循环切换档位：peek → medium → expanded → peek。 */

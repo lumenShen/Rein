@@ -25,10 +25,11 @@
 use std::cell::RefCell;
 
 use nsh_core::{BlendMode, Color, Filter};
+use rustc_hash::FxHashMap;
 use windows::{
     Win32::Graphics::Direct2D::{
         CLSID_D2D1Blend, CLSID_D2D1ColorMatrix, CLSID_D2D1Composite, CLSID_D2D1GaussianBlur,
-        CLSID_D2D1Shadow, CLSID_D2D12DAffineTransform,
+        CLSID_D2D1Scale, CLSID_D2D1Shadow, CLSID_D2D12DAffineTransform,
         Common::{
             D2D_POINT_2U, D2D_RECT_U, D2D_SIZE_U, D2D1_BLEND_MODE, D2D1_BLEND_MODE_COLOR,
             D2D1_BLEND_MODE_COLOR_BURN, D2D1_BLEND_MODE_COLOR_DODGE, D2D1_BLEND_MODE_DARKEN,
@@ -42,22 +43,170 @@ use windows::{
         D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX, D2D1_BITMAP_OPTIONS_NONE,
         D2D1_BITMAP_PROPERTIES1, D2D1_BLEND_PROP_MODE, D2D1_COLORMATRIX_PROP_CLAMP_OUTPUT,
         D2D1_COLORMATRIX_PROP_COLOR_MATRIX, D2D1_COMPOSITE_PROP_MODE,
-        D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_GAUSSIANBLUR_PROP_BORDER_MODE,
+        D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_GAUSSIANBLUR_OPTIMIZATION_SPEED,
+        D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_GAUSSIANBLUR_PROP_OPTIMIZATION,
         D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, D2D1_PROPERTY_TYPE, D2D1_PROPERTY_TYPE_BOOL,
         D2D1_PROPERTY_TYPE_ENUM, D2D1_PROPERTY_TYPE_FLOAT, D2D1_PROPERTY_TYPE_MATRIX_3X2,
-        D2D1_PROPERTY_TYPE_MATRIX_5X4, D2D1_PROPERTY_TYPE_VECTOR4,
+        D2D1_PROPERTY_TYPE_MATRIX_5X4, D2D1_PROPERTY_TYPE_VECTOR2, D2D1_PROPERTY_TYPE_VECTOR4,
+        D2D1_SCALE_INTERPOLATION_MODE_LINEAR, D2D1_SCALE_PROP_BORDER_MODE,
+        D2D1_SCALE_PROP_INTERPOLATION_MODE, D2D1_SCALE_PROP_SCALE,
         D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, D2D1_SHADOW_PROP_COLOR, ID2D1Bitmap1,
         ID2D1CommandList, ID2D1DeviceContext, ID2D1Effect, ID2D1Image,
     },
     core::{GUID, Interface, Result},
 };
-use windows_numerics::Matrix3x2;
+use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::{geom::Mat4, gfx::Gfx, render::DrawCx};
 
 struct Pool {
     generation: u64,
     free: Vec<ID2D1DeviceContext>,
+}
+
+/// Key for reusable backdrop-copy GPU bitmaps (zero per-frame VRAM allocation).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct BackdropBitmapKey {
+    width: u32,
+    height: u32,
+    format: u32,
+    alpha_mode: i32,
+    scale_bits: u32,
+}
+
+struct BackdropBitmapBucket {
+    bitmaps: Vec<ID2D1Bitmap1>,
+    used: usize,
+    last_frame: u64,
+}
+
+struct BackdropScratchPool {
+    generation: u64,
+    frame: u64,
+    buckets: FxHashMap<BackdropBitmapKey, BackdropBitmapBucket>,
+    scales: Vec<ID2D1Effect>,
+    scales_used: usize,
+    color_matrices: Vec<ID2D1Effect>,
+    color_matrices_used: usize,
+    blurs: Vec<ID2D1Effect>,
+    blurs_used: usize,
+}
+
+impl BackdropScratchPool {
+    fn new() -> Self {
+        Self {
+            generation: 0,
+            frame: 0,
+            buckets: FxHashMap::default(),
+            scales: Vec::new(),
+            scales_used: 0,
+            color_matrices: Vec::new(),
+            color_matrices_used: 0,
+            blurs: Vec::new(),
+            blurs_used: 0,
+        }
+    }
+
+    fn reset_device(&mut self, generation: u64) {
+        self.generation = generation;
+        self.buckets.clear();
+        self.scales.clear();
+        self.scales_used = 0;
+        self.color_matrices.clear();
+        self.color_matrices_used = 0;
+        self.blurs.clear();
+        self.blurs_used = 0;
+    }
+
+    fn begin_frame(&mut self) {
+        let generation = crate::gfx::generation();
+        if self.generation != generation {
+            self.reset_device(generation);
+        }
+        self.frame = self.frame.wrapping_add(1);
+        self.scales_used = 0;
+        self.color_matrices_used = 0;
+        self.blurs_used = 0;
+        let frame = self.frame;
+        self.buckets.retain(|_, bucket| {
+            bucket.used = 0;
+            frame.wrapping_sub(bucket.last_frame) <= 120
+        });
+    }
+
+    fn take_bitmap(
+        &mut self,
+        dc: &ID2D1DeviceContext,
+        key: BackdropBitmapKey,
+        props: &D2D1_BITMAP_PROPERTIES1,
+    ) -> Option<ID2D1Bitmap1> {
+        let generation = crate::gfx::generation();
+        if self.generation != generation {
+            self.reset_device(generation);
+        }
+        let frame = self.frame;
+        let bucket = self
+            .buckets
+            .entry(key)
+            .or_insert_with(|| BackdropBitmapBucket {
+                bitmaps: Vec::new(),
+                used: 0,
+                last_frame: frame,
+            });
+        bucket.last_frame = frame;
+        if bucket.used < bucket.bitmaps.len() {
+            let bmp = bucket.bitmaps[bucket.used].clone();
+            bucket.used += 1;
+            return Some(bmp);
+        }
+        // SAFETY: COM call on the live context with validated properties.
+        let bmp = unsafe {
+            dc.CreateBitmap(
+                D2D_SIZE_U {
+                    width: key.width,
+                    height: key.height,
+                },
+                None,
+                0,
+                props,
+            )
+        }
+        .ok()?;
+        // Cap per-bucket retention to avoid unbounded VRAM growth.
+        if bucket.bitmaps.len() < 16 {
+            bucket.bitmaps.push(bmp.clone());
+            bucket.used = bucket.bitmaps.len();
+        }
+        Some(bmp)
+    }
+
+    fn take_effect(
+        &mut self,
+        dc: &ID2D1DeviceContext,
+        kind: u8,
+        clsid: &GUID,
+    ) -> Result<ID2D1Effect> {
+        let generation = crate::gfx::generation();
+        if self.generation != generation {
+            self.reset_device(generation);
+        }
+        let (list, used) = match kind {
+            0 => (&mut self.scales, &mut self.scales_used),
+            1 => (&mut self.color_matrices, &mut self.color_matrices_used),
+            _ => (&mut self.blurs, &mut self.blurs_used),
+        };
+        if *used < list.len() {
+            let e = list[*used].clone();
+            *used += 1;
+            return Ok(e);
+        }
+        let e = effect(dc, clsid)?;
+        if list.len() < 64 {
+            list.push(e.clone());
+            *used = list.len();
+        }
+        Ok(e)
+    }
 }
 
 thread_local! {
@@ -69,15 +218,31 @@ thread_local! {
             free: Vec::new(),
         })
     };
+    /// Reusable GPU backdrop bitmaps and Direct2D effects for zero-alloc frames.
+    static BACKDROP_SCRATCH: RefCell<BackdropScratchPool> =
+        RefCell::new(BackdropScratchPool::new());
 }
 
-/// Releases all pooled offscreen device contexts.
+/// Resets per-frame scratch cursors for pooled backdrop bitmaps and effects.
+pub(crate) fn begin_frame() {
+    BACKDROP_SCRATCH.with(|p| p.borrow_mut().begin_frame());
+}
+
+/// Releases all pooled offscreen device contexts and backdrop scratch resources.
 pub(crate) fn clear() {
     let _ = POOL.try_with(|p| {
         let mut p = p.borrow_mut();
         p.free.clear();
         p.free.shrink_to_fit();
         p.generation = 0;
+    });
+    let _ = BACKDROP_SCRATCH.try_with(|p| {
+        let mut p = p.borrow_mut();
+        p.reset_device(0);
+        p.buckets.shrink_to_fit();
+        p.scales.shrink_to_fit();
+        p.color_matrices.shrink_to_fit();
+        p.blurs.shrink_to_fit();
     });
 }
 
@@ -274,6 +439,171 @@ pub(crate) fn filters_outset(filters: &[Filter]) -> f32 {
             _ => 0.0,
         })
         .sum()
+}
+
+/// A pooled Gaussian blur of deviation `sigma` (points), using `OPTIMIZATION_SPEED`
+/// for backdrop filters (`hard == true`) where smooth downsampled filtering is used.
+fn blur_pooled(
+    dc: &ID2D1DeviceContext,
+    input: &ID2D1Image,
+    sigma: f32,
+    hard: bool,
+    speed: bool,
+) -> Result<ID2D1Image> {
+    let e = BACKDROP_SCRATCH.with(|p| p.borrow_mut().take_effect(dc, 2, &CLSID_D2D1GaussianBlur))?;
+    set(
+        &e,
+        D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0,
+        D2D1_PROPERTY_TYPE_FLOAT,
+        &sigma,
+    )?;
+    if speed {
+        set(
+            &e,
+            D2D1_GAUSSIANBLUR_PROP_OPTIMIZATION.0,
+            D2D1_PROPERTY_TYPE_ENUM,
+            &(D2D1_GAUSSIANBLUR_OPTIMIZATION_SPEED.0 as u32),
+        )?;
+    }
+    let mode = if hard {
+        D2D1_BORDER_MODE_HARD
+    } else {
+        D2D1_BORDER_MODE_SOFT
+    };
+    set(
+        &e,
+        D2D1_GAUSSIANBLUR_PROP_BORDER_MODE.0,
+        D2D1_PROPERTY_TYPE_ENUM,
+        &(mode.0 as u32),
+    )?;
+    output(&e, input)
+}
+
+/// `input` downsampled by `ds` (`0 < ds < 1`) with hardware multi-sample linear filtering.
+fn downscale_pooled(
+    dc: &ID2D1DeviceContext,
+    input: &ID2D1Image,
+    ds: f32,
+) -> Result<ID2D1Image> {
+    let e = BACKDROP_SCRATCH.with(|p| p.borrow_mut().take_effect(dc, 0, &CLSID_D2D1Scale))?;
+    let scale = Vector2 { X: ds, Y: ds };
+    set(&e, D2D1_SCALE_PROP_SCALE.0, D2D1_PROPERTY_TYPE_VECTOR2, &scale)?;
+    set(
+        &e,
+        D2D1_SCALE_PROP_INTERPOLATION_MODE.0,
+        D2D1_PROPERTY_TYPE_ENUM,
+        &(D2D1_SCALE_INTERPOLATION_MODE_LINEAR.0 as u32),
+    )?;
+    set(
+        &e,
+        D2D1_SCALE_PROP_BORDER_MODE.0,
+        D2D1_PROPERTY_TYPE_ENUM,
+        &(D2D1_BORDER_MODE_HARD.0 as u32),
+    )?;
+    output(&e, input)
+}
+
+/// `input` through the 4x5 color matrix `m` using a pooled effect.
+fn color_matrix_pooled(
+    dc: &ID2D1DeviceContext,
+    input: &ID2D1Image,
+    m: &[f32; 20],
+) -> Result<ID2D1Image> {
+    let e =
+        BACKDROP_SCRATCH.with(|p| p.borrow_mut().take_effect(dc, 1, &CLSID_D2D1ColorMatrix))?;
+    set(
+        &e,
+        D2D1_COLORMATRIX_PROP_COLOR_MATRIX.0,
+        D2D1_PROPERTY_TYPE_MATRIX_5X4,
+        &d2d_color_matrix(m),
+    )?;
+    set(
+        &e,
+        D2D1_COLORMATRIX_PROP_CLAMP_OUTPUT.0,
+        D2D1_PROPERTY_TYPE_BOOL,
+        &1i32,
+    )?;
+    output(&e, input)
+}
+
+/// Fast path for `backdropFilter`: chooses a Nyquist-exact power-of-two downscale
+/// factor when `filters` contains a blur with physical pixel sigma >= 5px, runs
+/// color matrices + `OPTIMIZATION_SPEED` Gaussian blur in the downsampled space
+/// with pooled effects, and returns `(filtered_image, downscale_factor)`.
+pub(crate) fn apply_backdrop_filters(
+    dc: &ID2D1DeviceContext,
+    input: ID2D1Image,
+    pixel_size: (u32, u32),
+    filters: &[Filter],
+    lin: &Linear,
+    dpi_scale: f32,
+) -> Result<(ID2D1Image, f32)> {
+    let has_drop_shadow = filters.iter().any(|f| {
+        matches!(
+            *f,
+            Filter::DropShadow { color, .. } if !color.is_transparent()
+        )
+    });
+    let len_scale = length_scale(lin);
+    let max_blur_px = filters.iter().fold(0.0f32, |acc, f| match *f {
+        Filter::Blur(r) if r.0 > 0.0 => acc.max(r.0 * len_scale * dpi_scale),
+        _ => acc,
+    });
+
+    // Nyquist-safe power-of-two downscale (keeps sigma_down >= 2.5 px so
+    // high-frequency error is < 4e-14 — visually identical to full-res Gaussian).
+    let mut ds = if has_drop_shadow || max_blur_px < 5.0 {
+        1.0f32
+    } else if max_blur_px >= 20.0 {
+        0.125
+    } else if max_blur_px >= 10.0 {
+        0.25
+    } else {
+        0.5
+    };
+    let min_side = pixel_size.0.min(pixel_size.1) as f32;
+    while ds < 1.0 && min_side * ds < 4.0 {
+        ds *= 2.0;
+    }
+
+    let mut image = if ds < 1.0 {
+        downscale_pooled(dc, &input, ds)?
+    } else {
+        input
+    };
+
+    let mut i = 0;
+    while i < filters.len() {
+        if filters[i].color_matrix().is_some() {
+            let mut end = i + 1;
+            while end < filters.len() && filters[end].color_matrix().is_some() {
+                end += 1;
+            }
+            if let Some(m) = nsh_core::compose_color_matrices(&filters[i..end])
+                && !is_identity(&m)
+            {
+                image = color_matrix_pooled(dc, &image, &m)?;
+            }
+            i = end;
+            continue;
+        }
+        match filters[i] {
+            Filter::Blur(r) if r.0 > 0.0 => {
+                image = blur_pooled(dc, &image, r.0 * len_scale * ds, true, true)?;
+            }
+            Filter::DropShadow {
+                offset_x,
+                offset_y,
+                blur,
+                color,
+            } if !color.is_transparent() => {
+                image = drop_shadow(dc, &image, offset_x.0, offset_y.0, blur.0, color, lin)?;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    Ok((image, ds))
 }
 
 /// A Gaussian blur of deviation `sigma` (points); `hard` keeps the edges
@@ -480,16 +810,17 @@ pub(crate) fn blend(
 }
 
 /// A copy of what the pass drew so far in the window rectangle `(x, y, w,
-/// h)` (points), with where it lies (points, whole pixels); `None` when
-/// the pass cannot read its target (an offscreen pass) or the rectangle is
-/// outside it.
-pub(crate) fn backdrop(
+/// h)` (points), with where it lies (points, whole pixels) and its pixel size;
+/// `None` when the pass cannot read its target (an offscreen pass) or the
+/// rectangle is outside it. Uses a per-frame pooled GPU bitmap to avoid
+/// per-frame VRAM allocations.
+pub(crate) fn backdrop_sized(
     cx: &mut DrawCx<'_>,
     x: f32,
     y: f32,
     w: f32,
     h: f32,
-) -> Option<(ID2D1Image, f32, f32)> {
+) -> Option<(ID2D1Image, f32, f32, (u32, u32))> {
     if !cx.backdrop {
         return None;
     }
@@ -510,23 +841,24 @@ pub(crate) fn backdrop(
             if right <= left || bottom <= top {
                 return None;
             }
-            let copy = dc
-                .CreateBitmap(
-                    D2D_SIZE_U {
-                        width: right - left,
-                        height: bottom - top,
-                    },
-                    None,
-                    0,
-                    &D2D1_BITMAP_PROPERTIES1 {
-                        pixelFormat: target.GetPixelFormat(),
-                        dpiX: 96.0 * scale,
-                        dpiY: 96.0 * scale,
-                        bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
-                        colorContext: std::mem::ManuallyDrop::new(None),
-                    },
-                )
-                .ok()?;
+            let width = right - left;
+            let height = bottom - top;
+            let pixel_format = target.GetPixelFormat();
+            let props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: pixel_format,
+                dpiX: 96.0 * scale,
+                dpiY: 96.0 * scale,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
+                colorContext: std::mem::ManuallyDrop::new(None),
+            };
+            let key = BackdropBitmapKey {
+                width,
+                height,
+                format: pixel_format.format.0 as u32,
+                alpha_mode: pixel_format.alphaMode.0,
+                scale_bits: scale.to_bits(),
+            };
+            let copy = BACKDROP_SCRATCH.with(|p| p.borrow_mut().take_bitmap(dc, key, &props))?;
             copy.CopyFromBitmap(
                 Some(&D2D_POINT_2U { x: 0, y: 0 }),
                 &target,
@@ -539,9 +871,28 @@ pub(crate) fn backdrop(
             )
             .map_err(|err| log::debug!("decor: backdrop not copied: {err}"))
             .ok()?;
-            Some((copy.cast().ok()?, left as f32 / scale, top as f32 / scale))
+            Some((
+                copy.cast().ok()?,
+                left as f32 / scale,
+                top as f32 / scale,
+                (width, height),
+            ))
         }
     })
+}
+
+/// A copy of what the pass drew so far in the window rectangle `(x, y, w,
+/// h)` (points), with where it lies (points, whole pixels); `None` when
+/// the pass cannot read its target (an offscreen pass) or the rectangle is
+/// outside it.
+pub(crate) fn backdrop(
+    cx: &mut DrawCx<'_>,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+) -> Option<(ID2D1Image, f32, f32)> {
+    backdrop_sized(cx, x, y, w, h).map(|(img, bx, by, _)| (img, bx, by))
 }
 
 #[cfg(test)]

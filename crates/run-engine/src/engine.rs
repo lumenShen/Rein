@@ -197,6 +197,9 @@ pub mod spec {
         enter_sec_per_km: i32,
         exit_sec_per_km: i32,
         enabled: bool,
+        /// 当前实例的精度门（米）。默认 `ACC_GATE_M`；平台定位能力不同时可由
+        /// 宿主调高（v2 测试向量继续使用默认 30 m）。
+        accuracy_gate_m: f64,
         /* 累计量（真源） */
         pub elapsed_ms: i64,
         pub dist_m: f64,
@@ -248,6 +251,7 @@ pub mod spec {
                 enter_sec_per_km,
                 exit_sec_per_km,
                 enabled: enter_sec_per_km > 0,
+                accuracy_gate_m: ACC_GATE_M,
                 elapsed_ms: baseline_elapsed_ms.max(0),
                 dist_m: baseline_dist_m.max(0.0),
                 // 与 dist_m 同一 clamp：恢复续跑时 hero 不闪 0
@@ -285,6 +289,17 @@ pub mod spec {
 
         pub fn enabled(&self) -> bool {
             self.enabled
+        }
+
+        /// 调整本实例的水平精度门（米）。只允许有限正数，避免误传把点全放进来。
+        pub fn set_accuracy_gate_m(&mut self, gate_m: f64) {
+            if gate_m.is_finite() && gate_m > 0.0 {
+                self.accuracy_gate_m = gate_m;
+            }
+        }
+
+        pub fn accuracy_gate_m(&self) -> f64 {
+            self.accuracy_gate_m
         }
 
         fn v_enter(&self) -> f64 {
@@ -511,9 +526,9 @@ pub mod spec {
                 disp_m: self.disp_m,
                 ..Default::default()
             };
-            // 精度门（NaN 也落这里）
+            // 精度门（NaN 也落这里）：默认 30 m，平台可调高（Windows 桌面定位）。
             // 用方法调用表达「不满足 ≤」：与 `!(a <= b)` 语义完全一致（NaN 恒不 ≤，仍落这里）
-            if !f.acc.le(&ACC_GATE_M) {
+            if !f.acc.le(&self.accuracy_gate_m) {
                 out.dropped = true;
                 out.disp_m = self.disp_m;
                 return out;
@@ -835,6 +850,60 @@ pub mod spec {
             if paused {
                 self.seg_anchor = None;
             }
+        }
+
+        /// 传感器（IMU）判定的自动暂停入口：只在启用自动暂停且非手动暂停时生效。
+        /// 仅切换引擎状态/计数，距离与计时口径仍由本引擎唯一维护。
+        pub fn motion_auto_pause(&mut self, now_ms: i64) -> bool {
+            if self.manual_paused || !self.enabled || self.auto_paused {
+                return false;
+            }
+            let t = if now_ms > 0 {
+                now_ms
+            } else {
+                self.last_acc.map(|f| f.t).unwrap_or(0)
+            };
+            let anchor = match self.last_acc {
+                Some(f) => Fix { t, ..f },
+                None => Fix {
+                    t,
+                    lat: 0.0,
+                    lon: 0.0,
+                    acc: 0.0,
+                },
+            };
+            self.auto_paused = true;
+            self.auto_pause_count += 1;
+            self.anchor = Some(anchor);
+            self.pending_d = 0.0;
+            self.pending_t0 = None;
+            self.reset_guard(Some(anchor));
+            self.judge_in.clear();
+            self.judge_out.clear();
+            true
+        }
+
+        /// 传感器判定的自动恢复：返回本次自动暂停时长（ms）；手动暂停时拒绝。
+        pub fn motion_auto_resume(&mut self, now_ms: i64) -> i64 {
+            if self.manual_paused || !self.auto_paused {
+                return 0;
+            }
+            let anchor_t = self.anchor.map(|f| f.t).unwrap_or(now_ms);
+            let settle = (now_ms.max(anchor_t) - anchor_t).max(0);
+            self.auto_pause_ms += settle;
+            self.auto_paused = false;
+            self.anchor = None;
+            self.pending_brk = true;
+            self.judge_in.clear();
+            self.judge_out.clear();
+            self.pending_d = 0.0;
+            self.pending_t0 = None;
+            // 恢复后的首个 fix 重新起算：把上次 fix 时间对齐到 now，避免把暂停间隔当成断档。
+            if let Some(last) = self.last_acc.as_mut() {
+                last.t = now_ms.max(last.t);
+            }
+            self.reset_guard(self.last_acc);
+            settle
         }
 
         /// live 快照用的计数：gapCount = slow+fast+drop

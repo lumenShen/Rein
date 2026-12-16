@@ -52,6 +52,7 @@ import type { ScrollRef, ViewStyle } from "nsh";
 import { Icon } from "../components/Icon";
 import { palette } from "../theme";
 import { homeBarSlot, realTopInset, sideInsets, workoutTopInset } from "../lib/systemBars";
+import { ensureExerciseInstructions } from "../lib/exerciseInstructions";
 import { EditPane } from "./session/EditPane";
 import { ExerciseLibraryView } from "./session/ExerciseLibraryView";
 import type { ExerciseLibraryViewProps } from "./session/ExerciseLibraryView";
@@ -179,6 +180,11 @@ export function SessionPage(props: SessionPageProps) {
   const detailIndex = signal<number | null>(null);
   /** 详情抽屉看的是动作库里的哪一条（动作库视图打开的）；null = 不是从动作库来的。 */
   const detailId = signal<string | null>(null);
+  /**
+   * 动作说明（长段中文步骤）是按需加载的：第一次打开详情时才动态 import。
+   * 加载完成后递增这个信号，让读取它的详情属性表达式（sheetDetail / statusDetail）重算。
+   */
+  const instructionsReady = signal(0);
   /** 训练中动作库是否盖在上面。 */
   const libraryOpen = signal(false);
   const pager = signal<ScrollRef | null>(null);
@@ -431,12 +437,25 @@ export function SessionPage(props: SessionPageProps) {
     onOpen: () => sheet.set("heart"),
     onClose: closeSheet,
   });
+  /**
+   * 动作说明（长段中文步骤）是按需加载的：第一次打开详情时动态 import，加载完成后
+   * 递增 instructionsReady 让详情重算。重复调用共享同一次加载。
+   *
+   * 不做定时预取：480KB 的说明表解析会在训练进行中造成主线程卡顿（实测会让紧接着的
+   * 按压/拖拽丢帧甚至失灵）；只在用户真的点开详情时才加载。
+   */
+  const requestExerciseInstructions = () => {
+    if (instructionsReady() > 0) return;
+    ensureExerciseInstructions(() => instructionsReady.set(instructionsReady() + 1));
+  };
   const openDetail = (index: number | null) => {
+    requestExerciseInstructions();
     detailIndex.set(index);
     detailId.set(null);
     sheet.set("detail");
   };
   const openLibraryDetail = (id: string) => {
+    requestExerciseInstructions();
     detailId.set(id);
     detailIndex.set(null);
     sheet.set("detail");
@@ -452,20 +471,26 @@ export function SessionPage(props: SessionPageProps) {
    * 变一次，`ExerciseDetailCard` 就被当成新组件重建一次，卡片里的演示动画跟着从第一帧
    * 重来（这就是「状态板上的 GIF 播得特别快」的成因：它每秒回到开头）。
    */
-  const statusDetail = (): ExerciseDetailViewProps => ({
-    ...view().detailContent(null),
-    narrow: narrow(),
-    mediaReady: view().library.mediaReady,
-    open: sheet() === "detail",
-    onOpen: () => openDetail(null),
-    onClose: closeSheet,
-  });
+  const statusDetail = (): ExerciseDetailViewProps => {
+    // 读取加载版本：动作说明异步按需加载完成后，这份详情里的步骤要跟着刷新。
+    void instructionsReady();
+    return {
+      ...view().detailContent(null),
+      narrow: narrow(),
+      mediaReady: view().library.mediaReady,
+      open: sheet() === "detail",
+      onOpen: () => openDetail(null),
+      onClose: closeSheet,
+    };
+  };
   const status = (): StatusPaneProps => ({
     ...view().status,
     heartRate: heartRate(),
     detail: statusDetail,
   });
   const sheetDetail = (): ExerciseDetailViewProps => {
+    // 同上：依赖 instructionsReady，按需加载完成后抽屉里的动作步骤立刻出现。
+    void instructionsReady();
     const id = detailId();
     return {
       ...(id === null ? view().detailContent(detailIndex()) : view().detailForId(id)),

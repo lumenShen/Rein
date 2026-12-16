@@ -378,3 +378,127 @@ node scripts/normalize-gif-timing.mjs --check
 # 首屏：进「健身 → 开始训练」，看缩略图出现的时间与滚动时的帧耗时（tools/perf 或 gfxinfo）
 nsh test tests/session-ui.test.tsx     # 动作库 → 状态板 → 编辑页的完整按压链路
 ```
+
+## 15. Backdrop 模糊与液态玻璃折射极致优化（Windows + Mobile）
+
+**目标**：中画质（`backdropFilter` 模糊）与高画质（液态玻璃折射）在桌面端达到 **300–600+ FPS**（单帧 ≤ 1.67–3.33 ms），移动端（Android 120–180 Hz）消除 GPU→CPU 回读并把片元着色器与带宽开销压缩至可稳定 **120–180 FPS** 的量级。
+
+### 怎么测（Windows 确定性 GPU+CPU 基准）
+
+基准位于 `apps/nsh-shell/vendor/nsh-platform-windows/src/render/tests/capture.rs`（`bench_backdrop_perf`），每帧真实滚动列表、真实执行 D2D / D3D11 + D3D12 wgpu 渲染并通过 `D3D11_QUERY_EVENT` 同步等待 GPU 完成：
+
+```powershell
+Set-Location apps/nsh-shell
+$env:NSH_BENCH_FRAMES="120"
+cargo test --manifest-path .nsh\rust\Cargo.toml -p nsh-platform-windows --lib bench_backdrop_perf -- --ignored --nocapture
+```
+
+### Windows 实测对比（AMD Ryzen 9 8945HX + NVIDIA RTX 5060 Laptop GPU）
+
+窄屏布局 `390×844 DIP @ 2x = 780×1688 px`（6 个悬浮玻璃控件 + 14 张滚动卡片，每帧滚动，120 帧）与桌面宽屏 `1280×800 DIP @ 1.5x = 1920×1200 px`（左侧 `Rail` 模糊 + 6 个悬浮玻璃）：
+
+| 场景 | 优化前（mean / FPS） | 优化后（mean / p50 / FPS） | 提升 |
+|---|---|---|---|
+| `low`（不透明，6 悬浮） | 0.232 ms（4314 fps） | 0.20–0.30 ms（3359–4885 fps） | 基线 |
+| `medium`（6 悬浮，1×） | 1.197 ms（836 fps） | **0.767 ms / 0.737 ms（1304 fps）** | **1.56×** |
+| `medium`（原含 14 卡片模糊 → 去冗余 `panel` 模糊） | 3.168 ms（316 fps） | **0.767 ms（1304 fps）** | **4.13×** |
+| `medium`（桌面宽屏 1920×1200，Rail + 6 悬浮，1×） | — | **0.741 ms / 0.714 ms（1350 fps）** | 远超 600 fps |
+| `high`（6 悬浮，1×） | 3.194 ms（313 fps，`shared=false`） | **1.13–1.31 ms / 1.06–1.20 ms（762–884 fps）** | **2.44–2.82×** |
+| `high`（6 悬浮，2×） | 2.670 ms（375 fps，`shared=false`） | **1.08–1.30 ms / 1.05–1.17 ms（766–922 fps）** | **2.05–2.46×** |
+| `high`（6 悬浮，4×） | 2.668 ms（375 fps，`shared=false`） | **1.11–1.15 ms / 1.04–1.09 ms（870–904 fps）** | **2.32–2.41×** |
+| `high`（桌面宽屏 1920×1200，Rail + 6 悬浮，1×） | — | **1.245 ms / 1.144 ms（803 fps）** | 远超 600 fps |
+
+> 关键拆解：`high` 的 `draw_into`（含 6 路背景截取）从 **2.260 ms** 降至 **0.35–0.40 ms**（**~6× 加速**），`shared_out=true` 且 `shared_in=true`，全程零 GPU→CPU `Map(READ)` 停顿。
+
+### 核心优化项
+
+1. **Windows 中画质 `backdropFilter`（`vendor/nsh-platform-windows/src/decor/layer.rs`, `cache.rs`, `decor.rs`）**：
+   - 线程级每帧复用 `BackdropScratchPool`（复用 `ID2D1Bitmap1` 与 `Scale` / `ColorMatrix` / `GaussianBlur` `ID2D1Effect`，消除每帧 COM 分配与销毁）；
+   - Nyquist 安全 2 的幂次 GPU 降采样（`sigma_px ≥ 20 → 0.125×`、`≥ 10 → 0.25×`、`≥ 5 → 0.5×`）+ `D2D1_GAUSSIANBLUR_OPTIMIZATION_SPEED`；
+   - 矩形与等圆角面改用 `ID2D1ImageBrush` + `FillRectangle` / `FillRoundedRectangle` 直接绘制，完全省去 `PushLayer` / `PopLayer` 中间靶面切换。
+2. **Windows 高画质全链路零拷贝 D3D11 ↔ D3D12（`vendor/nsh-engine/src/shader.rs`, `shader_surfaces_windows.rs`, `vendor/nsh-platform-windows/src/gfx.rs`, `surface.rs`, `shader.rs`）**：
+   - **双显卡 LUID 对齐**：`Gfx::adapter_luid()` 传给 `Renderer::open_with_luid`，确保 wgpu D3D12 与 D3D11 打开同一块 GPU（如 RTX 5060），根治双显卡笔记本共享纹理退化为 CPU 回读的问题；
+   - **D3D11 → D3D12 零拷贝背景输入**：`SharedInputs` 双槽 ping-pong 共享纹理 + `CopySubresourceRegion` + `ID3D11DeviceContext4::Signal` + D3D12 `ID3D12CommandQueue::Wait` + 单三角形 alpha/边界 blit（当 `render_scale ≤ 0.6` 时顺带做免费 2×2 硬件双线性预降采样）；每帧末 `signal_drawn` 统一单次 `Flush()`；
+   - **`ShaderRole::Fill` 直接圆角填充**：`shader::draw` 在 `overflow == 0` 且等圆角时同样改走 `ID2D1ImageBrush` + `FillRoundedRectangle`（零 `PushLayer`）。
+3. **WGSL 玻璃折射着色器与组件架构（`src/lib/glassShader.ts`, `glassRuntime.ts`, `glass.ts`, `src/components/GlassSurface.tsx`）**：
+   - **预计算 12-tap 黄金角 Vogel 盘**（`VOGEL_12`）：循环内零 `sqrt`/`cos`/`sin`/`exp`（每像素 96 次超越函数 → 2 次），多项式径向高斯权重 `(1 - 0.65 * r²)²`；
+   - **解耦边缘双采样色散**：仅在玻璃最外缘额外做 2 次红/蓝偏移采样，边缘纹理读取从 **72 → 14**（2× 档 10、4× 档 7）；
+   - **凸透镜向内折射 + `<Shader renderScale>`**：沿 `-sdf_round_box_normal` 向盒内折射并夹紧 UV，`maxSampleOffset = 0`（消除 2.1×–4.4× 越界扩框像素）；切回 `<Shader>`（`ShaderRole::Fill`）后，在 Android 上直接解锁**零拷贝 `TextureView` 呈现**，并通过自适应 `renderScale`（桌面 `1.0 / 0.5 / 0.35`，移动端 `0.5 / 0.35 / 0.25`）把移动端片元着色开销再降 **4×–16×**；
+   - **移除 `panel` 内容卡片冗余 `backdropFilter`**：11 处 `glass("panel")` 卡片落在平滑渐变底上，保留半透明底色与液态镜面/倒角、省去逐卡背景模糊，滚动页实时模糊面从 ~20 压至 3–6 个。
+4. **Android 原生背景输入管线（`vendor/nsh-platform-android/src/shader.rs`）**：
+   - 跨步 64-bit `fast_backdrop_hash` 取代全缓冲区逐字节哈希（UI 线程哈希耗时降 ~16–30×）；
+   - 无分支 SWAR 2×2 RGBA 降采样（复用 `backdrop_scratch`，零堆分配），对 `render_scale ≤ 0.65` 的背景输入将 `write_texture` 上传带宽与移动端 GPU L2 纹理缓存占用直接降为 **1/4**。
+   - 备注：本次优化已完成 `aarch64-linux-android` NDK 交叉编译校验；当前未连接实体 Android 手机，待连机后可用 §13 的 `dumpsys gfxinfo` 命令复测真机 120–180 Hz 实测曲线。
+
+## 16. 启动加载与渲染性能管线（移动端「打开先空白、卡住数十秒」）
+
+**目标**：打开应用后不再先显示空白/空数据，不在启动窗口里占满主线程，本地数据尽快可操作，服务器数据在后台补齐。
+
+### 已确认的成因（代码审查）
+
+1. **没有加载态**：`agendaItems` 初始 `[]`，首帧把「还没加载」画成一整页空数据，只有出错才有横幅。
+2. **启动链在首帧前用微任务连着跑**：`connectHost()` 在渲染中调用，原来只等一个 `Promise.resolve()`，本机读取与十几路 signal 写入都挤在绘制之前。
+3. **串行瀑布 + 重复全量拉取**：`refreshFromBackend` 4 个 `await` 串行、`refreshAiState` 5 个串行；探活 `fetchAllAgendaRows` 把整份日程翻页拉完，`syncWithServer` 又拉一遍，`refreshFromBackend` 再拉一遍（每页 200 条，服务端每页都要重新读/折叠快照）。
+4. **写放大**：`LocalStore` 每次 `mutate` 对整份文档 `JSON.stringify` + `Storage.setItem`（NSH 原生 `FileStorage` 把所有键存进一个 `storage.json`，每次写都整文件重写并 `fsync`）；`syncWithServer` 每推一条日程/删除/记忆/轨迹就 mutate 一次；`ResilientHostApi.listAgenda` 每个分页都 `await store.mutate`。
+5. **非首屏任务抢启动资源**：设置页设备/游标（含最多 10 页消息翻页）、AI 历史/服务商/记忆、课表重投影与教务自动同步、媒体探测、版本检查都在启动瞬间发起。
+6. **渲染**：`pageProps()` 每次为全部页面构造 props（12 个页面），且 `FocusImmersive` 一处 JSX 里调用了 5 次 `pageProps()`；启动期十几路 signal 更新（以及计时每秒跳动）都在反复重建全部页面 props。
+
+### 本轮已落地
+
+- **启动埋点** `src/lib/bootPerf.ts`：输出 `[boot] +<elapsed>ms (+<gap>ms) <name> <detail>`，相邻间隔 ≥80ms 标 `STALL`，结束时一行 `[boot] summary …`。真机用 `adb logcat` 过滤 `[boot]`。
+- **启动占位** `src/components/BootSplash.tsx`：`bootSplash` 为 true 时先在原生 `<View>` 的子表达式里渲染占位；占位期间 **不构建 `AppShell`**（`{bootSplash() ? null : <AppShell …/>}`，省掉首帧全部页面 props 与整棵壳的构建），壳容器同时 `display: none`（不参与布局与绘制）；本机主数据就绪后一次性带数据建壳显示。两条实测约束写在这里：条件切换放在 `ErrorBoundary` 的 children 顶层时不会替换子树（界面会一直停在占位上），必须放在原生 View 内；也不要在壳内容外再包一层 `<View>`（会让窄屏周视图的横向拖拽失效，见 `tests/agenda-ui.test.tsx`），占位与壳保持兄弟节点。启动链改用宏任务 `deferTask` 放到首帧之后开始，意外出错也会收掉占位露出壳与错误横幅。
+- **并行化**：`refreshFromBackend` 的日程/计时/今日专注/计划预览同时发出；`refreshAiState` 的会话/服务商/记忆/自动放行并行；各域失败独立降级。
+- **启动去重**：探活只读第一页（1 个请求）；同步完整结束时日程直接从本机合并结果投影（`agendaRowsFromLocal`），不再第三次全量翻页；`fetchAllAgendaRows` / `pullServerAgenda` 显式 `limit=500`（服务端上限），500 条从 3 页降到 2 页、服务端快照折叠次数同步减少。
+- **非首屏任务延后**：本地/远端 AI 状态、待同步摘要、设置刷新（1500ms）、计划草案/热力图/插件（下一宏任务）、课表生命周期（800ms）、媒体探测（200ms）、版本检查（1500ms）。
+- **写合并与去写放大**：`LocalStore.mutate` 对「返回同一引用」的 mutator 直接跳过整库写；`syncWithServer` 每个阶段（日程/删除/记忆/轨迹/合并）只在阶段末落盘一次（推送本身按 `sync_op_id` 幂等）；`ResilientHostApi.listAgenda` 不再 await 整库写，改为 60ms 合并窗口 + 一次 flush，revision 未变不写；`FocusImmersive` 的 5 次 `pageProps()` 合为 1 次。
+- **页面 props 按页惰性构造**：`App.tsx` 原来的 `pageProps()` 拆成 `pagePropBuilders`（每页一个构造器，共 13 个键），路由渲染改为 `pagePropsFor(page)` 只构造当前页面的 props；`pageProps()` 保留为仅含 getter 的惰性视图（壳的底部导航/沉浸层只读它需要的那一页）。`RoutesView` 的类型改为 `Partial<RoutesViewProps> & { route }` 以接受单页 props。效果：任意一路 signal 更新（启动各域数据、计时每秒、AI 消息等）不再重建其余 11 个页面的 props。
+- **动作库索引与说明拆分（按需加载）**：`src/data/exercises.ts` 原为 820KB 单字面量（1324 条含长段中文 `instructions`）。`scripts/build-exercise-names.mjs` 改为生成两份：索引 `exercises.ts`（328KB，去掉 `instructions`）与 `src/data/exerciseInstructions.ts`（482KB，id→步骤[]），`--check` 两份都校验。新增 `src/lib/exerciseInstructions.ts`：第一次打开动作详情（`SessionPage` 的 `openDetail` / `openLibraryDetail`）才 `import()` 说明表并注入 `src/demo/session.ts` 的详情投影；`instructionsReady` signal 让详情抽屉在加载完成后刷新。已用无头探针验证 NSH 打包器把 `import()` 的模块包成 `__esmMin` 惰性初始化器（启动期不执行字面量求值）。不做定时预取（实测 480KB 解析会在训练交互中造成卡顿）。
+- **回归测试** `tests/startup-perf.test.mjs`：埋点格式与长间隔；无变化不写库；8 条日程 + 1 条记忆同步的整库写 ≤5 次；`setItem` 被闸住时 `listAgenda` 仍立即返回且两页合并成一次镜像写、revision 未变不重写。
+- **动作库测试** `tests/exercise-lazy.test.mjs`（索引不含 instructions、两份 id 一一对应且非空、文件体积约束、加载器按需 import 并只通知一次）与 `tests/exercise-instructions-ui.test.tsx`（真实打开详情抽屉后步骤文字出现）。
+- **渲染：沉浸层收起不白算**：`FocusImmersive` 自身无状态，外层 IIFE 先判断 `immersiveLevel() === 0` 就返回 `null`；否则每秒 timer tick 都会重算整份番茄钟页 props（`pageProps().timer`，含今日记录/记录投影）并重建元素。
+- **设置页刷新并行 + 启动预热减负**：`refreshSettings` 的设备列表 / 日程游标 / 会话列表 / 计时器改为并行发出（原 4 个串行 RTT）；启动后 1500ms 的后台预热改成 `refreshSettings({ light: true })` 只取设备列表，日程首页与「最多 10 页 × 500 条」的会话游标只在打开设置页（路由监听触发完整刷新）或手动刷新时才读。
+- **同步推送有限并发**：`syncWithServer` 的日程/删除/记忆/轨迹推送改为 `runLimited(..., 4, ...)`，待同步条目不再逐条串行等 RTT（新增回归测试断言最大并发 2–4）。
+- **分页 `limit` 兼容性修正**：第一页不再带 `limit=500` 查询参数（保持 URL 形状与旧服务端 / UI 测试桩兼容），仅当 `has_more` 且 `offset > 0` 时放大后续页到 500 条；顺带修复了 `tests/ai-dock-and-mobile-settings.test.tsx` 因 `?limit=500` 桩不匹配导致的失败。
+- **首屏建壳耗时埋点 `shell-painted`**：`bootSplash.set(false)` 之后在下一个宏任务打点，用来区分「信号翻过去」与「运行时真正把带数据的壳渲染/布局完」。无头 runner 实测 `shell-visible` ≈59ms → `shell-painted` ≈90ms（差 ≈30ms，含一个宏任务时隙）。
+- **窄屏日程底部切换条不再重建整页 props**：底部 `PeriodSwitch` 原先把 `pageProps().agenda` 整份 `demoAgendaProps`（日/周/月/列表全部投影）再算一遍，加上 `children()` 里路由那一遍，手机日程页每次渲染成本翻倍；现在直接取 `agendaViewFor(s, narrow())` 并内联同样的翻页/切视角/今天回调，只读所需信号。
+- **课表底部导航同样改为轻量计算**：`TimetableBottomBar` 不再构建整份课表页 props，只从 `timetableDoc()` / `activeSemesterOf` / `computeCurrentWeek` / `timetableActiveExams()` 取底部条需要的周次、考试数与回调。
+- **日程按天投影缓存 + 过滤结果引用稳定（大数据量首屏建壳大提速）**：`demo/agenda.ts` 的 `projected()` 增加按「条目数组引用 + 今天 + 日期」的按天缓存（上限 260 天，跨天/换数组自动失效，导出 `clearProjectedCache()`）；`App.tsx` 把 `filterAgendaItemsByPlugins(agendaItems() ?? state().items, managedPlugins())` 提升为 `computed` 的 `agendaFilteredItems`，固定数组引用，日程页 props、浏览列数据源、左栏列表三处共用，使缓存跨渲染命中。根因：一次 `demoAgendaProps` 同时构造前/当前/后三个周期，日视图周期内还调 `buildStrip` 再投影 7 天、月视图 42 格，同一批日期被反复投影上万次；而原先每次渲染 `filter` 都产新数组，缓存永远不命中。
+- **大数据量启动对照（无头 runner，注入 600 条日程 + 4×6000 轨迹点 + 30 会话/300 消息 + 60 记忆的本机库）**：优化前 `local-ready` 160ms → `shell-visible` 638ms → `shell-painted` 1198ms → `boot:done` 1480ms；优化后 `local-ready` 149ms → `shell-visible` 239ms → `shell-painted` 279ms → `boot:done` 551ms。首屏建壳 478ms → 91ms，到达可绘制 1038ms → 131ms。
+- **本机日程默认列表分页缓存**：`LocalHostApi.listAgenda` 在无 `from/to` 的默认全量读取时，按「记录数组引用（写入即换新数组）+ 本地日期」缓存排好序的全量 DTO，后续页只 `slice`；原来启动 `fetchAllAgendaRows` 每翻一页都把全部记录重新展开、全量排序、重新映射 DTO（600 条 3 页即 3 次），设置页读游标等后续默认读取也复用同一份。显式窗口查询（今日专注记录等）保持原样不缓存；新增 `startup-perf` 回归测试覆盖分页顺序/`has_more`、新增/删除后缓存失效、窗口查询隔离。
+- **本机库读取细分埋点**：`LocalStore.load` 增加 `store:read`（`storage.getItem` 返回）与 `store:loaded`（`JSON.parse` + 校验完成）两个启动埋点，用来把本地首屏耗时分到「存储读 / 解析 / 展开转换与建壳」。
+- **大数据量本机读取分解（3.17M 字符本机库，无头 runner）**：`store:read` 相隔 +17.7ms（异步 Storage 读取）、`store:loaded` 相隔 **+70.8ms（`JSON.parse` + 校验，目前本地首屏最大单项）**、`refresh:agenda` +33.9ms（展开/转换/写入界面）。
+- **负向实验（已回退并改用正确方案）**：曾尝试用 JS 逐字符扫描顶层 JSON 把 `tracks` 原文切出来延迟解析；实测在 NSH 的 JS 运行时里扫描 3.1M 字符要 ~780ms（比整份 `JSON.parse` 慢一个数量级），已回退。
+- **轨迹拆 sidecar Storage 键（持久化层拆库）**：`LocalStore` 现在把主文档（不含轨迹，`tracks: []`）写 `rein.local.v1`，轨迹另写 `rein.local.v1.tracks`；轨迹 JSON 未变时不重写 sidecar（避免 NSH 整文件重写）。旧版内联轨迹完全兼容（读到非空直接用，下次保存自动迁移）；`wipe()` 两个键一起删；配额降级仍先丢轨迹并移除 sidecar。新增 `LocalStore.coreSnapshot()`：不触发 sidecar 读取/解析；`LocalHostApi` 的日程/计时/计划/记忆/画像/连接器/设备/插件读方法与本地 AI 引擎全部改走 `coreSnapshot()`，只有同步、改库、读轨迹等真正需要完整快照时才 `hydrateTracks()`。
+- **大数据量拆库前后对照（无头 runner，同一份 600 日程 + 4×6000 轨迹点 + 30 会话/300 消息 + 60 记忆）**：拆前主文档 3.17M 字符，`store:loaded` 间隔 70.8ms、`local-ready` 149ms、`shell-visible` 239ms、`shell-painted` 279ms；拆后主文档 397.5KB（轨迹 2.77M 字符在 sidecar 延迟加载），`store:loaded` 间隔 **7.3ms**、`local-ready` 77.9ms、`shell-visible` 169ms、`shell-painted` 210ms。首屏解析成本降约 90%；需要完整快照的后台任务（同步/改库/读轨迹）仍会在真正需要时读一次 sidecar。
+- **「待同步」摘要不再触发 sidecar 解析**：主文档持久化一个轻量提示字段 `__tracks_pending`（未同步轨迹条数，每次保存按当时 tracks 重算），`LocalStore.knownPendingTracks()` 在轨迹未解析时直接返回该提示；`pendingSummary(snapshot, pendingTracks?)` 支持传入覆盖值；`refreshLocalPending(coreOnly)` 在启动后、设置页刷新、切回本机/断线回退时走 `coreSnapshot()` + 提示值，不再在首屏之后立刻 `JSON.parse` 2.77M 字符的轨迹 sidecar（本地模式下可整轮启动都不解析轨迹，直到用户真正改库/同步/看轨迹）。回归测试断言强制解析前 `knownPendingTracks()` 与 `pendingSummary` 数值正确、解析后/已同步后归零。
+- **焦点日投影去掉逐条日期解析（`agenda/model.ts` 的 `projectDayItems`）**：原来循环里对每个 item 调 `occursOn`（内部 `parseDateKey`：正则 + `new Date`），`day` 偏移条目还要经 `offsetOfDate` 再解析 3 次日期；600 条日程 × 每个可见日期就是上万次日期解析。现在目标日期与基准日期在循环外只解析一次，dows/daily/workday/day 规则内联（与 `occursOn` 完全一致），`occurrenceId` 也省略了重复的 `normalizeDateKey`。
+- **投影无日期解析优化前后（无头 runner，600 条日程本机库）**：`local-ready` 73.1ms → `shell-visible` 90.1ms（首屏建壳 **17ms**，上一轮同数据集为 91.3ms；更早未做缓存时为 478ms），`shell-painted` 130.6ms。
+- **修掉一个让轨迹延迟加载失效的入口**：`setAgendaRows` 里在非服务器模式下会 `void refreshLocalPending()`（默认走完整 `snapshot()`），而启动读日程就会调用 `setAgendaRows` → 轨迹 sidecar 会在首屏之前被解析，延迟加载白做。改为 `refreshLocalPending(true)`（核心快照 + 轻量提示）。同时 `LocalStore.hydrateTracks` 增加启动埋点 `store:tracks-loaded`（带字符数），真机/探针可直接确认轨迹何时被解析。
+- **sidecar 探针复测（600 条日程主文档 323KB + 2.77M 字符轨迹 sidecar）**：启动全程无 `store:tracks-loaded` 埋点（轨迹在本地模式启动中完全未解析）；`store:read` 9.2ms、`store:loaded` 5.6ms（`JSON.parse` 主文档）、`refresh:agenda` 33.3ms、`local-ready` 73.2ms、`shell-visible` 90.4ms（建壳 17.2ms）、`shell-painted` 130.2ms。
+
+### 验证
+
+- `node --test tests/startup-perf.test.mjs tests/local-mode.test.mjs tests/reconnect.test.mjs tests/server-profiles.test.mjs` 全绿（27 passed）。
+- `tsc -p apps/nsh-shell/tsconfig.json`（pinned TypeScript 7.0.2）0 错误；`nsh build App.tsx` 成功；`nsh test tests/agenda-host-data.test.tsx` 2 passed。
+- 无头 runner（Windows，本机模式、空数据）实测启动时间线（第 4 轮埋点，`bootPerf` 已提到第一个 import，新增 `app-body-done`）：`module-eval-done` ≈6ms、`first-render` ≈6ms、`app-body-done` ≈19–21ms（App 函数体本身约 13–15ms）、`boot:start` ≈24–28ms（首帧之后）、`refresh:agenda` ≈41–45ms、`shell-visible` ≈48–50ms；`boot:done` 的「STALL」是等待服务器连接失败（无响应/超时）的间隔，不是主线程卡顿——它发生在本地界面已可交互之后。
+- UI 回归（第 2 轮补充）：`offline-full-use` 4/4、`agenda-ui` 通过、`left-pane-ui` 5/5、`timer-immersive` 4/4、`fitness-stats-ui` 3/3、`settings-real-data` 15/15、`timetable-ui` 5/5（覆盖 pageProps 惰性化后的日程/计时/统计/课表/设置/AI 页面）。顺带修正 `offline-full-use` 里过期的工具数量断言（6 → 7，本机已注册 `profile.remember`）。
+- `tsc -p tsconfig.json` 0 错误、`nsh build App.tsx` 成功。
+- 第 3 轮：`node --test tests/*.mjs` 418 passed / 0 failed（含新增 `exercise-lazy.test.mjs` 3 项）；`nsh test tests/exercise-instructions-ui.test.tsx` 1 passed、`library-grid-ui.test.tsx` 4 passed；`node scripts/build-exercise-names.mjs --check` 通过。
+- 第 4 轮：`node --test tests/*.mjs` 420 passed / 0 failed（`startup-perf.test.mjs` 新增「同步推送有限并发」断言最大并发 2–4）；`tsc -p tsconfig.json` 0 错误；`nsh build App.tsx` 成功；UI 回归：`timer-immersive` 4/4、`ai-dock-and-mobile-settings` 3/3、`ai-control-center` 3/3、`agenda-sheet` 6/6、`settings-real-data` 15/15、`offline-full-use` 4/4。
+- 第 5 轮：`tests/session-ui.test.tsx` 心率抽屉用例修正后通过（3/4；剩余长按拖拽用例偶发时序失败）；`node --test tests/*.mjs` 420 passed / 0 failed 复跑；`tsc` 0 错误；`nsh build App.tsx` 成功。
+- 第 6 轮：`tsc -p tsconfig.json` 0 错误；`node --test tests/*.mjs` 420 passed / 0 failed；`nsh build App.tsx` 成功；UI 回归：`agenda-ui` 1/1、`agenda-narrow-views` 5/5（覆盖底部切换条的前后翻页与今天）、`exercise-instructions-ui` 1/1（采到 `shell-painted`≈90ms）。
+- 第 7 轮：`tests/session-ui.test.tsx` **4/4 通过**（长按拖拽用例改为 hold 1600ms 后稳定触发）；`tests/timetable-ui.test.tsx` 5/5；`tsc` 0 错误；`node --test tests/*.mjs` 420 passed / 0 failed 复跑；`nsh build App.tsx` 成功。
+- 第 8 轮：`tsc -p tsconfig.json` 0 错误；`node --test tests/*.mjs` 420 passed / 0 failed；`nsh build App.tsx` 成功；`tests/agenda-ui.test.tsx` 通过（日/周/月切换在投影缓存下正确）；大数据量启动对照见上（`shell-painted` 1198ms → 279ms）。
+- 第 9 轮：`tsc -p tsconfig.json` 0 错误；`node --test tests/*.mjs` **421 passed / 0 failed**（新增本机默认列表分页缓存回归测试）；`nsh build App.tsx` 成功；`tests/offline-full-use.test.tsx` 4/4。
+- 第 10 轮：`tsc -p tsconfig.json` 0 错误；`node --test tests/*.mjs` 421 passed / 0 failed；`nsh build App.tsx` 成功；大数据量探针复测确认回退后时间线回到 `store:loaded`≈117ms / `refresh:agenda`≈151ms。
+- 第 11 轮：轨迹 sidecar 拆分落地；`tsc -p tsconfig.json` 0 错误；`node --test tests/*.mjs` **423 passed / 0 failed**（新增 2 个 sidecar 回归测试：核心读取不读轨迹键、重启/写入轨迹不丢、旧内联轨迹迁移、wipe 清理双键）；UI 回归 `offline-full-use` 4/4、`run-app-ui` passed。
+- 第 12 轮：`knownPendingTracks` 轻量提示 + `refreshLocalPending(true)` 落地；`tsc -p tsconfig.json` 0 错误；`node --test tests/*.mjs` 423 passed / 0 failed；`nsh build App.tsx` 成功；`tests/offline-full-use.test.tsx` 4/4。
+- 第 13 轮：`projectDayItems` 日期解析外提；`tsc -p tsconfig.json` 0 错误；`node --test tests/*.mjs` 423 passed / 0 failed；`nsh build App.tsx` 成功；`tests/agenda-ui.test.tsx` 通过（日/周/月视图投影结果一致）；600 条日程建壳 91.3ms → 17ms。
+- 第 14 轮：`setAgendaRows` 改走 `refreshLocalPending(true)` 修正轨迹延迟加载被提前触发的入口；新增 `store:tracks-loaded` 埋点；`tsc` 0 错误；`node --test tests/*.mjs` 423 passed / 0 failed；`nsh build App.tsx` 成功；`tests/offline-full-use.test.tsx` 4/4；sidecar 探针确认启动全程未解析轨迹。
+- `tests/session-ui.test.tsx`：心率抽屉断言已更新（无头环境无心率设备/样本，抽屉不画「本次曲线」，改为等待抽屉关闭按钮 `id:sheet-heart-close`）；「长按拖拽改顺序」用例 root cause 已定位——无头 runner 里 `app.drag(..., { hold })` 的 600/800ms 按住经常不投递 `onLongPress`（临时日志确认 `lift` 从未触发），改为 `hold: 1600` 后稳定触发并完成换位。现在 **4/4 通过**（29.6s）。
+- 真机复测（待连机）：`adb logcat | grep '\[boot\]'` 看各阶段耗时与间隔；目标：启动占位 <300ms、本地主数据可操作 <1.5s、首个可交互窗口内无 ≥100ms 主线程间隔、启动 HTTP 请求显著少于改造前（探活 1 次 + 同步分页 + 同步后本地投影）。
+
+### 仍待做（下一轮）
+
+- 真机测量基线并补进本节（Android 真机当前未连接；Windows 上已有 `nsh` 可跑构建与测试）。
+- 继续找启动/渲染热点（例如左侧列表/工具栏在每次 state 变化时的重算、首次建壳时间）。

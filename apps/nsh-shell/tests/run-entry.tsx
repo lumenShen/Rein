@@ -118,7 +118,7 @@ function Harness() {
         class="items-center justify-center"
         style={{
           position: "absolute",
-          right: 16,
+          left: 16,
           top: 60,
           width: 88,
           height: 32,

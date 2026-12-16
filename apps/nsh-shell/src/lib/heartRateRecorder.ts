@@ -334,6 +334,11 @@ export class HeartRateRecorder {
       workoutItemId: null,
     };
     await this.writeActive();
+    try {
+      await this.bridge.beginNative?.(this.activeMeta.id);
+    } catch {
+      // 原生后台落盘不可用时不阻塞记录。
+    }
     return this.activeMeta;
   }
 
@@ -505,6 +510,31 @@ export class HeartRateRecorder {
         } catch {
           samples = [];
         }
+      }
+      // 原生后台文件可能比 JS Storage 更新（进程在后台被杀时 JS 没机会 flush）：
+      // 合并两边样本，按时间排序，不重复。
+      try {
+        const nativeRows = (await this.bridge?.readNative?.(meta.id)) ?? [];
+        if (nativeRows.length > 0) {
+          const seen = new Set(samples.map((sample) => `${sample.atMs}:${sample.bpm}`));
+          const merged = samples.slice();
+          for (const row of nativeRows) {
+            if (!Number.isFinite(row.at_ms) || row.at_ms <= 0) continue;
+            if (!Number.isFinite(row.bpm)) continue;
+            const key = `${row.at_ms}:${row.bpm}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            merged.push({
+              atMs: row.at_ms,
+              bpm: row.bpm,
+              contact: typeof row.contact === "boolean" ? row.contact : undefined,
+              rrMs: typeof row.rr_ms === "number" ? row.rr_ms : undefined,
+            });
+          }
+          samples = merged.sort((left, right) => left.atMs - right.atMs);
+        }
+      } catch {
+        // 原生读取失败不影响 JS Storage 中的已有样本。
       }
       const summary = summarize(samples, this.maxHr);
       if (summary === null) {

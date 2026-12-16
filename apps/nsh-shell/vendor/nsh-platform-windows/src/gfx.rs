@@ -177,6 +177,16 @@ pub(crate) fn is_cached() -> bool {
 }
 
 impl Gfx {
+    /// Returns the DXGI adapter LUID `(LowPart, HighPart)` of this thread's D3D11 device,
+    /// so the wgpu D3D12 shader renderer can open on the exact same GPU on hybrid laptops.
+    pub(crate) fn adapter_luid(&self) -> Option<(u32, i32)> {
+        let dxgi: IDXGIDevice = self.d3d.cast().ok()?;
+        // SAFETY: read-only DXGI adapter descriptor query on the live device.
+        let adapter = unsafe { dxgi.GetAdapter() }.ok()?;
+        let desc = unsafe { adapter.GetDesc() }.ok()?;
+        Some((desc.AdapterLuid.LowPart, desc.AdapterLuid.HighPart))
+    }
+
     fn new() -> Result<Gfx> {
         let d3d = create_d3d(D3D_DRIVER_TYPE_HARDWARE).or_else(|err| {
             log::warn!("no hardware Direct3D device ({err}); drawing with WARP");

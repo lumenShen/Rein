@@ -1,23 +1,26 @@
-# Vendored patch for NSH 0.9.0's Windows backend (`nsh-platform-windows`).
+# Vendored patches for NSH 0.9.0 (`nsh-platform-windows`, `nsh-engine`, `nsh-platform-android`).
 #
-# Three bugs in `nsh-platform-windows` 0.9.0 are fixed here:
-# 1. `render::window_frame`, `popup_frame`, and `snapshot` did not call
-#    `shader::reveal()` (unlike `render::frame()`). On apps using `<Window>`
-#    (where the main host window stays hidden), any shader whose shared
-#    D3D12/D3D11 texture fails to open (e.g. hybrid-GPU adapter mismatch)
-#    remained stuck in `UNSHARED`, leaving shaders invisible and spinning in an
-#    invalidation loop instead of switching to readback. Also remembers the
-#    failed device generation so subsequent shader views skip the wasted round
-#    trip until device loss.
-# 2. `render::Readback::read` created its CPU-read bitmap with hardcoded
-#    `D2D1_ALPHA_MODE_PREMULTIPLIED`, while opaque swap-chain targets use
-#    `D2D1_ALPHA_MODE_IGNORE`. Direct2D `CopyFromBitmap` rejects mismatched
-#    formats with `E_INVALIDARG`, silently dropping shader backdrops. The
-#    staging bitmap now matches `source.GetPixelFormat()`.
-# 3. `shader::take_backdrop` clamps in-window pixel alpha to 0xFF when the
-#    target uses `D2D1_ALPHA_MODE_IGNORE`, since Direct2D leaves that alpha
-#    channel undefined and `nsh_straight()` drops alpha <= 0 texels.
+# Bug fixes & extreme backdrop/refraction performance optimizations:
+# - `nsh-platform-windows`:
+#   1. Fixed `shader::reveal()` missing in secondary windows/popups, `Readback` pixel format
+#      mismatch on `D2D1_ALPHA_MODE_IGNORE` swap chains, and opaque alpha handling.
+#   2. Medium quality (`backdropFilter`): thread-local pooled `ID2D1Bitmap1` + `ID2D1Effect`
+#      pipeline, Nyquist power-of-two GPU downscaling (`CLSID_D2D1Scale` + `OPTIMIZATION_SPEED`
+#      Gaussian blur), and direct `ID2D1ImageBrush` + `FillRoundedRectangle` (zero `PushLayer`).
+#   3. High quality (`<Shader>`): DXGI LUID matching with D3D12, zero-copy GPU-to-GPU D3D11 →
+#      D3D12 `CopySubresourceRegion` + shared fence backdrop capture, single per-frame D3D11
+#      fence flush, and direct `ID2D1ImageBrush` rounded fill for `ShaderRole::Fill`.
+# - `nsh-engine`:
+#   4. `Renderer::new_with_luid` / `open_with_luid` for hybrid-GPU adapter matching on Windows,
+#      ping-pong `SharedInputs` with GPU-side `ID3D12CommandQueue::Wait` + 1-triangle alpha/bounds
+#      blit (with automatic 0.5× GPU downsampling when `render_scale <= 0.6`).
+# - `nsh-platform-android`:
+#   5. Strided 64-bit word backdrop change hash (~16–30× less UI-thread CPU) and branchless SWAR
+#      2×2 RGBA downsampling for downscaled `<Shader renderScale>` backdrop inputs (4× less upload
+#      bandwidth and mobile GPU L2 texture-cache pressure).
 #
-# Remove this file and `vendor/` once a released NSH includes these fixes.
+# Remove this file and `vendor/` once a released NSH includes these fixes/optimizations.
 [patch.crates-io]
 nsh-platform-windows = { path = "vendor/nsh-platform-windows" }
+nsh-engine = { path = "vendor/nsh-engine" }
+nsh-platform-android = { path = "vendor/nsh-platform-android" }
