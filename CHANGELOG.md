@@ -4,6 +4,30 @@
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-16
+
+### 变更（Apple HIG / Liquid Glass 规范落地）
+
+- **材质与滚动边缘**（`src/lib/glass.ts`、`src/theme.ts`、`src/app.tsx`、`src/components/GlassSurface.tsx`、`docs/design/shell-ui-spec.md` §1.2）：内容层 `glass("panel")` 在 medium / high 档统一改为标准材质（`glassBg` 底 + 常规阴影，去掉镜面渐变与内描边），液态玻璃只保留给 key / bar / sheet 等悬浮控制面；窄屏悬浮顶栏下新增 `NarrowTopEdge` 顶部渐隐（新增 `appBgStart` 令牌），主内容列与列表屏都有 scroll edge effect。
+- **减弱动态效果**（`TaskFloatWindow.tsx`、`Drawer.tsx`、`RunDrawer.tsx`、`Pager.tsx`、`SessionPage.tsx`、`BrowseView.tsx`、`RunMapLibre.tsx`）：任务浮窗入场、抽屉滑出 / 回弹、跑步抽屉档位吸附、周期翻页、运动页缩放、浏览列表跳转、地图相机缓动全部读取 `reduceMotion()`，开启后直接落位；手指拖动跟手保留。
+- **语义色与对比度令牌**（`src/theme.ts`、`src/lib/contrast.ts`、`tests/palette-contrast.test.mjs`）：新增文字专用 `accentText / dangerText / warningText / successText`（浅 / 深两套）并迁移 130 处文字色；新增 `accentContrast / dangerContrast / warningContrast / successContrast` 深墨字用于压语义实底；新增 `readableOn()` 供任意实底二选一；新增 `brandGrad / avatarGrad / onBrand` 与 `mapBg`；深色 `label3` 透明度 0.47 → 0.50，材质表面（含 `glassBg` 半透明合成）纳入 AA 对比度测试。
+- **键盘焦点可见**（`theme.focusRing()`、47 个文件 317 处 `focusVisibleStyle`）：所有自绘 `role="button"` 控件接入 2pt 强调色焦点环（不覆盖玻璃投影），`GlassSurface` 透传 `focusVisibleStyle`。
+- **触控目标与字号**（129 处 `hitSlop`；`TimerPage`、`FocusPlanSheet`、`FocusImmersive`、`CourseListPage`、`CourseEditorPage` 等纯文本按钮补齐 44pt 命中区，步进键 28 → 44；`MonthView` / `WeekGrid` / `TimetableListPane` 8–10.5px 次级文字抬到 10 / 10.5 / 11）：小控件视觉尺寸不变、命中区约 44pt。
+- **逐页一致性**（Agenda / WeekView / MonthView / 课表页 / 课表设置 / ItemSheet / 课表 Sheet / FocusPlanSheet / ModelPickerSheet / RunToolsSheet / RunPage / 插件页 / 设置页 / AI 设置等）：窄屏内容卡片圆角统一 `METRICS.cardRadiusNarrow=16`，桌面 Sheet 宽度统一 `METRICS.sheetWidth=420`，两份周条内边距对齐 5 / 6；Sheet 面板底统一 `sheetBg`、遮罩收进 `sheetScrim` 令牌（浅 0.28 / 深 0.46）；`RunToolsSheet` 接入 `createDrawerDrag + DrawerGrabber` 与统一 `sheetRadius`，`FocusPlanSheet` 加 `Scroll` 与 84% 高度上限，`ModelPickerSheet` 补 `sheetGrabberStyle / homeBarSlot` 与命中区；插件页 `ToggleSwitch` 与 AI 审批胶囊补 `disabled` / `accessibilityState` 与忙碌态文案；`AiSettingsPage` 服务商错误 / 通知横幅移出子视图判断，连接器错误改为 `dangerSoft` 横幅 + 「重试」按钮。
+- **跑步 / 地图 / 长按结束**（`src/components/run/RunMapLibre.tsx`、`RunPage.tsx`、`TimeWheel.tsx`、`RunToolsSheet.tsx`）：MapLibre 地图按 `palette()` + `colorScheme()` 注入主题（`mapBg` 底色、`liberty` / 暗色 `dark` 样式，轨迹 / 点位 / 箭头读主题色）；顶栏关闭键拆为独立 40pt 玻璃圆键；「跟随」激活只改 `accentText` 与 `accessibilityState`，不覆盖玻璃底；`HoldToEnd` 补 `onTouchCancel` / 卸载清理 / `disabled` 保护 / 读屏 `accessibilityActions` 等价操作；`TimeWheel` 选中态改 `accentContrast`。
+- **无障碍与装饰图标**（`src/components/Icon.tsx`、`StatusIcons`、`src/pages/AiPage.tsx`）：`Icon` 与状态栏 Canvas 对无障碍树隐藏，语义交给外层 `accessibilityLabel`；AI 页删除记忆按钮补 `accessibilityLabel` 与 46pt 命中区，9–10px 小字改 `label3`。
+- **设计文档与守门测试**：新增 `docs/design/apple-hig-liquid-glass-review.md`（12 轮审查 / 落地清单 / 未接项与平台能力缺口）、`apps/nsh-shell/tests/apple-hig-adoption.test.mjs`（减弱动态效果、顶部渐隐、焦点环、语义色扫描、命中区、地图主题、度量令牌等守门断言）；`docs/design/shell-ui-spec.md` 补内容层标准材质规则与审查落地说明。
+
+### 变更（营养原型与规划）
+
+- **营养原型手机端导航改为底部**（`apps/nsh-shell/prototype/nutrition.html`、`docs/design/nutrition-system-plan.md` §8–§9）：按壳 TabBar 的几何与材质做 62 高玻璃主胶囊（今日 / 计划 / 食谱 / 食物库 / 历史 5 个 54 高 Tab）+ 62×62 圆键（目标与身体），并补充手机可读性与排版修正（水平边距统一 16px、字号与行高、手机专用趋势图 viewBox、食谱筛选纵向排布）；规划文档记录「页面级底部导航槽」落地约定。
+
+### 验证
+
+- `cd apps/nsh-shell && node --test tests/*.mjs`：**479 passed / 0 failed**（含新增 `apple-hig-adoption.test.mjs` 与扩展的 `palette-contrast.test.mjs`、`glass-material.test.mjs`）。
+- `node scripts/release-version.mjs --check`、`node scripts/build-exercise-names.mjs --check` 通过。
+- 真宿主视觉与 UI 回归记录见 `docs/design/apple-hig-liquid-glass-review.md` §4：`nsh test tests/glass-visual.test.tsx --target windows` 通过并逐张确认 low / medium / high 与 high + dark 三档截图；无头宿主 31 个测试文件与第 7–12 轮定向回归通过；`nsh check -v` 无类型错误（注：既有失败项 `courses-ui`、`run-app-ui`、`task-float-ui` 在未改动 HEAD 上同样复现）。
+
 ## [0.19.0] - 2026-12-16
 
 ### 新增（跑步专业能力与后台可靠性）
