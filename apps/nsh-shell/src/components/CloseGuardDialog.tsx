@@ -11,7 +11,7 @@
 import { Text, View } from "nsh";
 
 import { lockDetail, lockTitle, type CloseLock, type StopResult } from "../lib/closeGuard";
-import { palette } from "../theme";
+import { focusRing, palette } from "../theme";
 
 export interface CloseGuardDialogProps {
   readonly locks: readonly CloseLock[];
@@ -100,20 +100,20 @@ export function CloseGuardDialog(props: CloseGuardDialogProps) {
                     </Text>
                     <View style={{ flex: 1 }} />
                     <If when={lock.scope === "custodial"}>
-                      <Text style={{ color: c().warning, fontSize: 9 }}>远端 · 代管</Text>
+                      <Text style={{ color: c().warningText, fontSize: 9 }}>远端 · 代管</Text>
                     </If>
                     <If when={result !== null && result.ok}>
-                      <Text style={{ color: c().success, fontSize: 10 }}>已停止</Text>
+                      <Text style={{ color: c().successText, fontSize: 10 }}>已停止</Text>
                     </If>
                   </View>
                   <If when={lockDetail(lock).length > 0}>
                     <Text style={{ color: c().label2, fontSize: 11 }}>{lockDetail(lock)}</Text>
                   </If>
                   <If when={result?.ok === false}>
-                    <Text style={{ color: c().danger, fontSize: 10 }}>{result?.error}</Text>
+                    <Text style={{ color: c().dangerText, fontSize: 10 }}>{result?.error}</Text>
                   </If>
                   <View class="flex-row" style={{ gap: 8 }}>
-                    <View
+                    <View hitSlop={5} focusVisibleStyle={focusRing()}
                       role="button"
                       testID={`close-stop-${lock.id}`}
                       accessibilityLabel={`停止并保存 ${lockTitle(lock)}`}
@@ -127,11 +127,11 @@ export function CloseGuardDialog(props: CloseGuardDialogProps) {
                         opacity: props.busyId === lock.id || props.confirming ? 0.6 : 1,
                       }}
                     >
-                      <Text style={{ color: "#fff", fontSize: 12, fontWeight: "600" }}>
+                      <Text style={{ color: c().accentContrast, fontSize: 12, fontWeight: "600" }}>
                         {props.busyId === lock.id ? "正在保存…" : "停止并保存"}
                       </Text>
                     </View>
-                    <View
+                    <View hitSlop={5} focusVisibleStyle={focusRing()}
                       role="button"
                       testID={`close-open-${lock.id}`}
                       accessibilityLabel={`查看 ${lockTitle(lock)}`}
@@ -156,7 +156,7 @@ export function CloseGuardDialog(props: CloseGuardDialogProps) {
         <If when={hasError()}>
           <View class="flex-col" style={{ gap: 4, padding: 10, borderRadius: 8, backgroundColor: c().fill2 }}>
             <Each of={props.errors}>{(message) => (
-              <Text style={{ color: c().danger, fontSize: 10 }}>{message()}</Text>
+              <Text style={{ color: c().dangerText, fontSize: 10 }}>{message()}</Text>
             )}</Each>
             <Text style={{ color: c().label3, fontSize: 10 }}>
               可以重试；强制关闭可能丢失未保存的样本。
@@ -165,7 +165,7 @@ export function CloseGuardDialog(props: CloseGuardDialogProps) {
         </If>
 
         <View class="flex-row items-center" style={{ gap: 10 }}>
-          <View
+          <View focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel="关闭程序"
             onPress={() => props.onConfirm()}
@@ -182,7 +182,7 @@ export function CloseGuardDialog(props: CloseGuardDialogProps) {
               {props.confirming ? "正在停止并保存…" : props.mode === "quit" ? "退出程序" : "关闭程序"}
             </Text>
           </View>
-          <View
+          <View hitSlop={6} focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel="查看情况"
             onPress={() => {
@@ -192,26 +192,26 @@ export function CloseGuardDialog(props: CloseGuardDialogProps) {
             class="items-center justify-center"
             style={{ flex: 1, height: 40, borderRadius: 9, backgroundColor: c().danger }}
           >
-            <Text style={{ color: "#fff", fontSize: 13, fontWeight: "600" }}>查看情况</Text>
+            <Text style={{ color: c().dangerContrast, fontSize: 13, fontWeight: "600" }}>查看情况</Text>
           </View>
         </View>
 
         <If when={hasError()}>
-          <View
+          <View hitSlop={6} focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel="强制关闭"
             onPress={() => props.onForce()}
             class="items-center justify-center"
             style={{ height: 32, borderRadius: 8, backgroundColor: c().fill3 }}
           >
-            <Text style={{ color: c().danger, fontSize: 11, fontWeight: "600" }}>
+            <Text style={{ color: c().dangerText, fontSize: 11, fontWeight: "600" }}>
               强制关闭（可能丢失未保存的样本）
             </Text>
           </View>
         </If>
 
         <If when={props.mode === "close" && props.onHideToTray !== undefined}>
-          <View
+          <View hitSlop={5} focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel="隐藏到托盘继续记录"
             onPress={() => props.onHideToTray?.()}
@@ -224,7 +224,7 @@ export function CloseGuardDialog(props: CloseGuardDialogProps) {
           </View>
         </If>
 
-        <View
+        <View hitSlop={9} focusVisibleStyle={focusRing()}
           role="button"
           accessibilityLabel="取消关闭"
           onPress={() => props.onDismiss()}

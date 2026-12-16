@@ -13,7 +13,7 @@
 // 互相矛盾的统计。口径（只算正式组、容量 = 重量 × 次数）在那一层写一次。
 
 import { Text, View } from "nsh";
-import { palette, sourceColor, withAlpha } from "../theme";
+import { focusRing, palette, sourceColor, withAlpha } from "../theme";
 import { AgendaPager } from "./agenda/Pager";
 import { PeriodSwitch } from "./agenda/PeriodSwitch";
 import { EmptyHint, cardStyle, percent } from "./agenda/shared";
@@ -222,7 +222,7 @@ function Metrics(props: { readonly metrics: readonly FitnessStatsMetric[]; reado
           {metric.delta === null ? null : (
             <Text
               style={{
-                color: metric.delta.tone === "up" ? c().success : c().label3,
+                color: metric.delta.tone === "up" ? c().successText : c().label3,
                 fontSize: 10.5,
               }}
             >
@@ -311,7 +311,7 @@ function WeekGrid(props: {
       </View>
       <View class="flex-row" style={{ gap: 3 }}>
         {props.days.map((day) => (
-          <View
+          <View focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel={`${day.dowLabel} ${day.dayLabel}，${day.sessions} 场，${day.minutes} 分钟`}
             accessibilityState={{ selected: day.selected }}
@@ -400,7 +400,7 @@ function MonthHeat(props: {
       {props.weeks.map((week) => (
         <View class="flex-row" style={{ gap: 2 }}>
           {week.map((cell) => (
-            <View
+            <View focusVisibleStyle={focusRing()}
               role="button"
               accessibilityLabel={`${cell.dateKey}，${cell.sessions} 场，${cell.minutes} 分钟`}
               accessibilityState={{ selected: cell.selected }}
@@ -780,7 +780,7 @@ function RunningSection(props: {
           </View>
           <View class="flex-col" style={{ gap: 6 }}>
             {props.running.runs.map((row) => (
-              <View
+              <View focusVisibleStyle={focusRing()}
                 role="button"
                 accessibilityLabel={`打开跑步详情 ${row.title}`}
                 onPress={() => props.onOpenRun?.(row.id)}

@@ -6,7 +6,7 @@ import { Input } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { Icon } from "./Icon";
 import { GlassSurface } from "./GlassSurface";
-import { METRICS, inputThemeColors, palette } from "../theme";
+import { METRICS, focusRing, inputThemeColors, palette } from "../theme";
 import type { Palette } from "../theme";
 import type {
   ToolbarButtonView,
@@ -93,7 +93,7 @@ function ToolbarButton(props: {
         color: c().accentContrast,
       };
     }
-    if (pressed()) return { ...base, backgroundColor: c().accentSoft, color: c().accent };
+    if (pressed()) return { ...base, backgroundColor: c().accentSoft, color: c().accentText };
     return base;
   };
 
@@ -133,6 +133,7 @@ function ToolbarButton(props: {
         flexShrink: 0,
         opacity: disabled() && !(props.narrow && variant() === "primary") ? 0.4 : 1,
       }}
+      focusVisibleStyle={focusRing()}
       hoverStyle={stateStyle()}
       activeStyle={stateStyle()}
     >
@@ -218,6 +219,7 @@ function ToolbarSegmented(props: {
                     ...(item().pressed ? { boxShadow: c().ctlShadow } : {}),
                   }
             }
+            focusVisibleStyle={focusRing()}
             hoverStyle={{ opacity: 0.85 }}
           >
             <Text
@@ -298,12 +300,13 @@ function ToolbarSearch(props: {
         />
       )}
       {open() ? (
-        <View
+        <View hitSlop={7}
           role="button"
           accessibilityLabel="关闭搜索"
           onPress={props.onClose}
           class="items-center justify-center"
           style={{ width: 30, height: 30, borderRadius: 15 }}
+          focusVisibleStyle={focusRing()}
           hoverStyle={{ backgroundColor: c().iosSel }}
         >
           <Icon name="x" size={15} color={c().label1} />

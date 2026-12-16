@@ -91,7 +91,7 @@ export function FocusImmersive(props: FocusImmersiveProps) {
             role="button"
             accessibilityLabel={paused() ? "继续" : "暂停"}
             onPress={() => props.onCommand(paused() ? "resume" : "pause")}
-            style={{ color: c().label1, fontSize: 14 }}
+            style={{ color: c().label1, fontSize: 14, paddingTop: 12, paddingBottom: 12, paddingLeft: 4, paddingRight: 4 }}
           >
             {paused() ? "继续" : "暂停"}
           </Text>
@@ -99,7 +99,7 @@ export function FocusImmersive(props: FocusImmersiveProps) {
             role="button"
             accessibilityLabel="结束这一段"
             onPress={() => props.onCommand("skip")}
-            style={{ color: c().label1, fontSize: 14 }}
+            style={{ color: c().label1, fontSize: 14, paddingTop: 12, paddingBottom: 12, paddingLeft: 4, paddingRight: 4 }}
           >
             结束这一段
           </Text>
@@ -107,7 +107,7 @@ export function FocusImmersive(props: FocusImmersiveProps) {
             role="button"
             accessibilityLabel="退出专注模式"
             onPress={props.onExit}
-            style={{ color: c().label2, fontSize: 14 }}
+            style={{ color: c().label2, fontSize: 14, paddingTop: 12, paddingBottom: 12, paddingLeft: 4, paddingRight: 4 }}
           >
             退出
           </Text>
@@ -119,7 +119,7 @@ export function FocusImmersive(props: FocusImmersiveProps) {
             role="button"
             accessibilityLabel={props.forced ? "关闭强制模式" : "开启强制模式"}
             onPress={() => props.onForced(!props.forced)}
-            style={{ color: props.forced ? c().accent : c().label2, fontSize: 12 }}
+            style={{ color: props.forced ? c().accentText : c().label2, fontSize: 12, paddingTop: 12, paddingBottom: 12, paddingLeft: 4, paddingRight: 4 }}
           >
             {props.forced ? "🔒 强制模式已开" : "🔒 强制模式已关"}
           </Text>

@@ -3,7 +3,7 @@
 import { Text, View, signal } from "nsh";
 import { Icon } from "../../components/Icon";
 import { examCountdown, type TimetableExam } from "../../lib/timetable";
-import { METRICS, palette, withAlpha } from "../../theme";
+import { focusRing, METRICS, palette, withAlpha } from "../../theme";
 import { TIMETABLE_MONO_FONT, formatShortCnDate } from "./palette";
 
 export interface ExamsViewProps {
@@ -59,7 +59,7 @@ export function ExamsView(props: ExamsViewProps) {
     const venueParts = [exam.campus, exam.building, exam.room].filter(Boolean);
 
     return (
-      <View
+      <View focusVisibleStyle={focusRing()}
         role="button"
         testID={`timetable-exam-${exam.id}`}
         accessibilityLabel={`考试 ${exam.courseName} ${exam.examKind} ${exam.date} ${exam.startTime}到${exam.endTime}`}
@@ -70,11 +70,11 @@ export function ExamsView(props: ExamsViewProps) {
           gap: 12,
           padding: props.narrow ? 12 : 14,
           borderRadius: METRICS.radiusCard,
-          backgroundColor: c().panelBg,
+          // 已结束考试不再整卡降透明度（会把正文压到 AA 以下）：改用填充底色 + 文本层级区分。
+          backgroundColor: done ? c().fill2 : c().panelBg,
           boxShadow: selected
             ? `0 0 0 1.5px ${c().accent}`
             : `0 0 0 0.5px ${c().separator}`,
-          opacity: done ? 0.72 : 1,
         }}
         hoverStyle={selected ? undefined : { backgroundColor: c().fill1 }}
       >
@@ -174,7 +174,7 @@ export function ExamsView(props: ExamsViewProps) {
               {venueParts.length > 0 ? venueParts.join(" · ") : "考场待定"}
             </Text>
             {exam.seatNo ? (
-              <Text style={{ color: c().accent, fontSize: 12, fontWeight: 600 }}>
+              <Text style={{ color: c().accentText, fontSize: 12, fontWeight: 600 }}>
                 {`· 座位 ${exam.seatNo}`}
               </Text>
             ) : null}
@@ -232,7 +232,7 @@ export function ExamsView(props: ExamsViewProps) {
             ).map((seg) => {
               const active = filter() === seg.id;
               return (
-                <View
+                <View hitSlop={8} focusVisibleStyle={focusRing()}
                   role="button"
                   accessibilityLabel={seg.label}
                   accessibilityState={{ selected: active }}
@@ -262,7 +262,7 @@ export function ExamsView(props: ExamsViewProps) {
             })}
           </View>
 
-          <View
+          <View hitSlop={8} focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel="手动添加考试"
             onPress={props.onAddExam}
@@ -300,7 +300,7 @@ export function ExamsView(props: ExamsViewProps) {
             登录教务系统同步课表时会自动拉取并保存期末与期中考试，并同步到日程提醒。
           </Text>
           <View class="flex-row items-center" style={{ gap: 8, marginTop: 4 }}>
-            <View
+            <View hitSlop={6} focusVisibleStyle={focusRing()}
               role="button"
               accessibilityLabel="登录教务同步考试"
               onPress={props.onOpenLogin}
@@ -317,7 +317,7 @@ export function ExamsView(props: ExamsViewProps) {
                 登录教务同步
               </Text>
             </View>
-            <View
+            <View hitSlop={6} focusVisibleStyle={focusRing()}
               role="button"
               accessibilityLabel="手动录入考试"
               onPress={props.onAddExam}

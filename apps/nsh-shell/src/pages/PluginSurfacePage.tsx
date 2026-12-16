@@ -6,7 +6,7 @@ import type { ViewStyle } from "nsh";
 import { Icon } from "../components/Icon";
 import { safePluginIcon, type ManagedPlugin } from "../lib/plugins";
 import { glass } from "../lib/glassRuntime";
-import { METRICS, palette } from "../theme";
+import { focusRing, METRICS, palette } from "../theme";
 
 export interface PluginSurfaceItemView {
   readonly id: string;
@@ -29,14 +29,14 @@ function cardStyle(narrow: boolean): ViewStyle {
   const c = palette();
   return narrow
     ? {
-        padding: 14,
+        padding: METRICS.cardPadNarrow,
         borderRadius: 16,
         ...glass("panel"),
         boxShadow: c.hairlineShadow,
 
       }
     : {
-        padding: 14,
+        padding: METRICS.cardPad,
         borderRadius: METRICS.radiusCard,
         backgroundColor: c.fill1,
         boxShadow: `0 0 0 0.5px ${c.separator}`,
@@ -83,7 +83,7 @@ export function PluginSurfacePage(props: PluginSurfacePageProps) {
               </Text>
             </View>
           </View>
-          <View
+          <View hitSlop={8} focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel="管理此插件"
             onPress={() => props.onOpenPluginSettings(plugin().id)}
@@ -137,7 +137,7 @@ export function PluginSurfacePage(props: PluginSurfacePageProps) {
           </Text>
           <If when={props.onOpenAgenda}>
             {() => (
-              <View
+              <View focusVisibleStyle={focusRing()}
                 role="button"
                 accessibilityLabel="在日程中查看"
                 onPress={() => props.onOpenAgenda?.()}
@@ -150,7 +150,7 @@ export function PluginSurfacePage(props: PluginSurfacePageProps) {
                   backgroundColor: palette().accentSoft,
                 }}
               >
-                <Text style={{ color: palette().accent, fontSize: 11 }}>前往日程 ↗</Text>
+                <Text style={{ color: palette().accentText, fontSize: 11 }}>前往日程 ↗</Text>
               </View>
             )}
           </If>

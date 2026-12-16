@@ -6,7 +6,7 @@
 
 import { Scroll, Text, View, signal } from "nsh";
 import { Icon } from "../../components/Icon";
-import { palette, withAlpha } from "../../theme";
+import { focusRing, palette, withAlpha } from "../../theme";
 import { homeBarSlot, realTopInset, sideInsets } from "../../lib/systemBars";
 
 export interface CourseListRowView {
@@ -57,18 +57,18 @@ export function CourseListPage(props: { readonly view: () => CourseListView }) {
         <Text style={{ color: c().label3, fontSize: 10 }}>{item.hint}</Text>
       </View>
       {item.editable ? (
-        <View
+        <View focusVisibleStyle={focusRing()}
           role="button"
           testID={`course-list-edit-${item.id}`}
           accessibilityLabel={`编辑课程 ${item.name}`}
           onPress={() => view().onEdit(item.id)}
-          style={{ paddingLeft: 6, paddingRight: 6 }}
+          style={{ paddingTop: 12, paddingBottom: 12, paddingLeft: 6, paddingRight: 6 }}
         >
-          <Text style={{ color: c().accent, fontSize: 12 }}>编辑</Text>
+          <Text style={{ color: c().accentText, fontSize: 12 }}>编辑</Text>
         </View>
       ) : null}
       {item.deletable ? (
-        <View
+        <View focusVisibleStyle={focusRing()}
           role="button"
           testID={`course-list-delete-${item.id}`}
           accessibilityLabel={
@@ -82,11 +82,11 @@ export function CourseListPage(props: { readonly view: () => CourseListView }) {
             }
             confirming.set(item.id);
           }}
-          style={{ paddingLeft: 6, paddingRight: 6 }}
+          style={{ paddingTop: 12, paddingBottom: 12, paddingLeft: 6, paddingRight: 6 }}
         >
           <Text
             style={{
-              color: confirming() === item.id ? c().danger : c().label3,
+              color: confirming() === item.id ? c().dangerText : c().label3,
               fontSize: 12,
             }}
           >
@@ -94,7 +94,7 @@ export function CourseListPage(props: { readonly view: () => CourseListView }) {
           </Text>
         </View>
       ) : null}
-      <View
+      <View focusVisibleStyle={focusRing()}
         role="button"
         testID={`course-list-play-${item.id}`}
         accessibilityLabel={`开始课程 ${item.name}`}
@@ -168,7 +168,7 @@ export function CourseListPage(props: { readonly view: () => CourseListView }) {
               首页只放最近练的 3 门，全部在这里
             </Text>
           </View>
-          <View
+          <View hitSlop={7} focusVisibleStyle={focusRing()}
             role="button"
             testID="course-list-create"
             accessibilityLabel="新建课程"
@@ -185,12 +185,12 @@ export function CourseListPage(props: { readonly view: () => CourseListView }) {
           >
             <Text style={{ color: c().label1, fontSize: 12, fontWeight: "600" }}>＋ 新建</Text>
           </View>
-          <View
+          <View focusVisibleStyle={focusRing()}
             role="button"
             testID="course-list-close"
             accessibilityLabel="关闭全部课程"
             onPress={() => view().onClose()}
-            style={{ paddingLeft: 6 }}
+            style={{ paddingTop: 12, paddingBottom: 12, paddingLeft: 6, paddingRight: 6 }}
           >
             <Text style={{ color: c().label2, fontSize: 13 }}>关闭</Text>
           </View>

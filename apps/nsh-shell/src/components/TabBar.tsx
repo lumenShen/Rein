@@ -6,7 +6,7 @@ import { Icon } from "./Icon";
 import { splitTabs, overflowCurrent } from "../nav";
 import type { ShellNavItem } from "../nav";
 import { GlassSurface } from "./GlassSurface";
-import { METRICS, palette } from "../theme";
+import { METRICS, focusRing, palette } from "../theme";
 import { homeBarSlot } from "../lib/systemBars";
 import type { TabBarView } from "../view";
 
@@ -53,6 +53,7 @@ function TabKey(props: {
         borderRadius: METRICS.tabRadius,
         backgroundColor: props.current() ? c().iosSel : "transparent",
       }}
+      focusVisibleStyle={focusRing()}
       hoverStyle={{ backgroundColor: c().iosSel }}
     >
       <Icon
@@ -156,6 +157,7 @@ export function TabBar(props: TabBarProps) {
         role="button"
         accessibilityLabel={props.view.homeLabel}
         accessibilityState={{ selected: props.view.homeActive === true }}
+        focusVisibleStyle={focusRing()}
         onPress={() => props.onNavigate("home")}
       >
         <Icon
@@ -219,6 +221,7 @@ export function MorePanel(props: MorePanelProps) {
                     borderRadius: METRICS.moreRowRadius,
                     backgroundColor: props.activeId === item().id ? c().iosSel : "transparent",
                   }}
+                  focusVisibleStyle={focusRing()}
                   hoverStyle={{ backgroundColor: c().iosSel }}
                 >
                   <Icon name={item().icon} size={METRICS.moreIcon} color={c().label1} />

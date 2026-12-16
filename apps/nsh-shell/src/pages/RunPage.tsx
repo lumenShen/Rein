@@ -42,7 +42,7 @@ import {
   placementLabel,
 } from "../lib/runMetrics";
 import type { SheetDetent } from "../lib/runSheet";
-import { inputThemeColors, palette } from "../theme";
+import { focusRing, inputThemeColors, palette } from "../theme";
 
 export type RunPhase = "ready" | "running" | "paused" | "summary";
 
@@ -161,7 +161,7 @@ function GoalPicker(props: RunPageProps) {
   const c = () => palette();
   const goal = () => props.goal;
   const chip = (key: RunGoalConfig["kind"], label: string) => (
-    <View
+    <View hitSlop={5} focusVisibleStyle={focusRing()}
       role="button"
       accessibilityLabel={label}
       onPress={() => {
@@ -179,7 +179,7 @@ function GoalPicker(props: RunPageProps) {
     >
       <Text
         style={{
-          color: goal().kind === key ? "#fff" : c().label2,
+          color: goal().kind === key ? c().accentContrast : c().label2,
           fontSize: 12,
           fontWeight: "600",
         }}
@@ -205,7 +205,7 @@ function GoalPicker(props: RunPageProps) {
       </View>
       <If when={goal().kind !== "open"}>
         <View class="flex-row items-center" style={{ gap: 12, paddingTop: 4 }}>
-          <View
+          <View focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel="减少目标"
             onPress={() => step(-1)}
@@ -231,7 +231,7 @@ function GoalPicker(props: RunPageProps) {
               {goal().kind === "time" ? "分钟" : "公里"}
             </Text>
           </View>
-          <View
+          <View focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel="增加目标"
             onPress={() => step(1)}
@@ -263,6 +263,10 @@ function HoldToEnd(props: { disabled: boolean; onComplete: () => void }) {
     stop();
     const started = Date.now();
     timer = setInterval(() => {
+      if (props.disabled) {
+        stop();
+        return;
+      }
       const ratio = Math.min(1, (Date.now() - started) / 5_000);
       progress.set(ratio);
       if (ratio >= 1) {
@@ -271,12 +275,24 @@ function HoldToEnd(props: { disabled: boolean; onComplete: () => void }) {
       }
     }, 50);
   };
+  // 卸载时清掉 interval：离开跑步页后计时器不能继续跑并触发结束回调。
+  effect(() => () => stop());
   return (
-    <View
+    <View focusVisibleStyle={focusRing()}
       role="button"
       accessibilityLabel="长按 5 秒结束跑步"
+      accessibilityHint="按住 5 秒结束；读屏用户可用辅助功能操作直接结束"
+      accessibilityState={{ disabled: props.disabled }}
+      accessibilityActions={[{ name: "end", label: "直接结束跑步" }]}
+      onAccessibilityAction={(event) => {
+        if (event.actionName === "end" && !props.disabled) {
+          stop();
+          props.onComplete();
+        }
+      }}
       onTouchStart={start}
       onTouchEnd={stop}
+      onTouchCancel={stop}
       class="items-center justify-center"
       style={{
         flex: 1,
@@ -294,10 +310,10 @@ function HoldToEnd(props: { disabled: boolean; onComplete: () => void }) {
           top: 0,
           bottom: 0,
           width: `${Math.round(progress() * 100)}%`,
-          backgroundColor: "rgba(255,255,255,0.22)",
+          backgroundColor: c().onAccentBadge,
         }}
       />
-      <Text style={{ color: "#fff", fontSize: 14, fontWeight: "600" }}>
+      <Text style={{ color: c().dangerContrast, fontSize: 14, fontWeight: "600" }}>
         {progress() > 0 ? `保持按住 · ${Math.max(0, 5 - Math.ceil(progress() * 5))}` : "长按 5 秒结束"}
       </Text>
     </View>
@@ -348,7 +364,7 @@ function SplitsTable(props: {
               <Text
                 style={{
                   width: 38,
-                  color: split().suspect ? c().warning : isBest() ? c().success : c().label2,
+                  color: split().suspect ? c().warningText : isBest() ? c().successText : c().label2,
                   fontSize: 11,
                   fontWeight: isBest() ? "600" : "400",
                   fontVariant: ["tabular-nums"],
@@ -465,11 +481,11 @@ export function RunPage(rawProps: RunPageInput) {
     if (pace === null) return null;
     switch (intensityOf(pace)) {
       case "high":
-        return { label: "高强度", color: c().danger, bg: c().dangerSoft };
+        return { label: "高强度", color: c().dangerText, bg: c().dangerSoft };
       case "low":
-        return { label: "轻松", color: c().success, bg: c().successSoft };
+        return { label: "轻松", color: c().successText, bg: c().successSoft };
       default:
-        return { label: "中等", color: c().accent, bg: c().accentSoft };
+        return { label: "中等", color: c().accentText, bg: c().accentSoft };
     }
   };
 
@@ -596,7 +612,7 @@ export function RunPage(rawProps: RunPageInput) {
             }}
           >
             <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: c().warning }} />
-            <Text style={{ color: c().warning, fontSize: 11, fontWeight: "600" }}>
+            <Text style={{ color: c().warningText, fontSize: 11, fontWeight: "600" }}>
               {p().autoPaused ? "自动暂停 · 继续移动即自动恢复" : "已暂停 · 计时停止"}
             </Text>
           </View>
@@ -609,7 +625,7 @@ export function RunPage(rawProps: RunPageInput) {
   const drawerFooter = (
     <View class="flex-row" style={{ gap: 10 }}>
       <If when={phase() === "ready"}>
-        <View
+        <View focusVisibleStyle={focusRing()}
           role="button"
           testID="run-start"
           accessibilityLabel="开始跑步"
@@ -618,12 +634,12 @@ export function RunPage(rawProps: RunPageInput) {
           style={{ flex: 1, height: 50, borderRadius: 12, backgroundColor: c().accent }}
           hoverStyle={{ opacity: 0.92 }}
         >
-          <Text style={{ color: "#fff", fontSize: 16, fontWeight: "600" }}>开始跑步</Text>
+          <Text style={{ color: c().accentContrast, fontSize: 16, fontWeight: "600" }}>开始跑步</Text>
         </View>
       </If>
 
       <If when={phase() === "running"}>
-        <View
+        <View focusVisibleStyle={focusRing()}
           role="button"
           testID="run-pause"
           accessibilityLabel="暂停"
@@ -636,7 +652,7 @@ export function RunPage(rawProps: RunPageInput) {
       </If>
 
       <If when={phase() === "paused"}>
-        <View
+        <View focusVisibleStyle={focusRing()}
           role="button"
           testID="run-resume"
           accessibilityLabel="继续"
@@ -644,13 +660,13 @@ export function RunPage(rawProps: RunPageInput) {
           class="items-center justify-center"
           style={{ flex: 1, height: 50, borderRadius: 12, backgroundColor: c().accent }}
         >
-          <Text style={{ color: "#fff", fontSize: 15, fontWeight: "600" }}>继续</Text>
+          <Text style={{ color: c().accentContrast, fontSize: 15, fontWeight: "600" }}>继续</Text>
         </View>
         <HoldToEnd disabled={false} onComplete={() => p().onFinish()} />
       </If>
 
       <If when={phase() === "summary"}>
-        <View
+        <View focusVisibleStyle={focusRing()}
           role="button"
           accessibilityLabel="放弃不保存"
           onPress={() => p().onDiscard()}
@@ -659,7 +675,7 @@ export function RunPage(rawProps: RunPageInput) {
         >
           <Text style={{ color: c().label2, fontSize: 14 }}>放弃不保存</Text>
         </View>
-        <View
+        <View focusVisibleStyle={focusRing()}
           role="button"
           testID="run-save"
           accessibilityLabel="保存训练"
@@ -667,7 +683,7 @@ export function RunPage(rawProps: RunPageInput) {
           class="items-center justify-center"
           style={{ flex: 1.4, height: 50, borderRadius: 12, backgroundColor: c().accent }}
         >
-          <Text style={{ color: "#fff", fontSize: 15, fontWeight: "600" }}>
+          <Text style={{ color: c().accentContrast, fontSize: 15, fontWeight: "600" }}>
             {p().saving ? "正在保存…" : "保存训练"}
           </Text>
         </View>
@@ -727,13 +743,29 @@ export function RunPage(rawProps: RunPageInput) {
           pointerEvents: "box-none",
         }}
       >
+        {/* 关闭键独立成一颗玻璃圆键：同一共享玻璃面只放文字类内容（HIG 工具栏分组：
+            不把纯图标键和标题 / 徽标混在同一个背景上）。 */}
+        <View hitSlop={2} focusVisibleStyle={focusRing()}
+          role="button"
+          testID="run-close"
+          accessibilityLabel="收起跑步"
+          onPress={() => p().onClose()}
+          class="items-center justify-center"
+          style={[
+            floating(),
+            { width: 40, height: 40, borderRadius: 20, flexShrink: 0 },
+          ]}
+          hoverStyle={{ backgroundColor: c().fill4 }}
+        >
+          <Icon name="chevD" size={16} color={c().label1} />
+        </View>
         <View
           class="flex-row items-center"
           style={[
             floating(),
             {
               height: 40,
-              paddingLeft: 4,
+              paddingLeft: 12,
               paddingRight: 12,
               borderRadius: 20,
               gap: 6,
@@ -741,17 +773,6 @@ export function RunPage(rawProps: RunPageInput) {
             },
           ]}
         >
-          <View
-            role="button"
-            testID="run-close"
-            accessibilityLabel="收起跑步"
-            onPress={() => p().onClose()}
-            class="items-center justify-center"
-            style={{ width: 32, height: 32, borderRadius: 16 }}
-            hoverStyle={{ backgroundColor: c().fill4 }}
-          >
-            <Icon name="chevD" size={16} color={c().label1} />
-          </View>
           <Text style={{ color: c().label1, fontSize: 14, fontWeight: "600" }}>户外跑</Text>
           <If when={p().demo}>
             <View
@@ -823,7 +844,7 @@ export function RunPage(rawProps: RunPageInput) {
             {p().gpsText}
           </Text>
         </View>
-        <View
+        <View hitSlop={4} focusVisibleStyle={focusRing()}
           role="button"
           testID="run-settings"
           accessibilityLabel="跑步设置"
@@ -849,10 +870,13 @@ export function RunPage(rawProps: RunPageInput) {
         }}
       >
         <View class="flex-row items-center" style={{ gap: 6 }}>
-          <View
+          <View hitSlop={7} focusVisibleStyle={focusRing()}
             role="button"
             testID="run-map-follow"
             accessibilityLabel="跟随当前位置"
+            accessibilityState={{
+              selected: following() && (p().points.length > 0 || p().location != null),
+            }}
             onPress={() => {
               const pts = p().points;
               const last = pts[pts.length - 1];
@@ -882,17 +906,16 @@ export function RunPage(rawProps: RunPageInput) {
                 paddingRight: 10,
                 height: 30,
                 borderRadius: 15,
-                ...(following() && (p().points.length > 0 || p().location != null)
-                  ? { backgroundColor: c().accentSoft }
-                  : {}),
               },
             ]}
           >
             <Text
               style={{
+                // 激活态不再拿自定义 backgroundColor 盖掉 floating() 玻璃底（压在地图上会失去可读性）；
+                // 靠 accentText + 语义 selected 表达当前跟随。
                 color:
                   following() && (p().points.length > 0 || p().location != null)
-                    ? c().accent
+                    ? c().accentText
                     : c().label1,
                 fontSize: 11,
                 fontWeight: "600",
@@ -901,7 +924,7 @@ export function RunPage(rawProps: RunPageInput) {
               {p().locating ? "定位中…" : "跟随"}
             </Text>
           </View>
-          <View
+          <View hitSlop={7} focusVisibleStyle={focusRing()}
             role="button"
             testID="run-map-fit"
             accessibilityLabel="全览轨迹"
@@ -944,7 +967,7 @@ export function RunPage(rawProps: RunPageInput) {
             },
           ]}
         >
-          <View
+          <View hitSlop={5} focusVisibleStyle={focusRing()}
             role="button"
             testID="run-map-zoom-in"
             accessibilityLabel="放大地图"
@@ -956,7 +979,7 @@ export function RunPage(rawProps: RunPageInput) {
             <Text style={{ color: c().label1, fontSize: 16, fontWeight: "600", lineHeight: 18 }}>＋</Text>
           </View>
           <View style={{ width: 18, height: 0.5, backgroundColor: c().separator }} />
-          <View
+          <View hitSlop={5} focusVisibleStyle={focusRing()}
             role="button"
             testID="run-map-zoom-out"
             accessibilityLabel="缩小地图"
@@ -1328,7 +1351,7 @@ export function RunPage(rawProps: RunPageInput) {
         </If>
 
         <If when={p().error !== null}>
-          <Text style={{ color: c().danger, fontSize: 11 }}>{p().error}</Text>
+          <Text style={{ color: c().dangerText, fontSize: 11 }}>{p().error}</Text>
         </If>
       </RunDrawer>
 

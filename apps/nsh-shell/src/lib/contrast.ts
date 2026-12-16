@@ -75,6 +75,30 @@ export function parseColor(text: string): { rgb: Rgb; alpha: number } | null {
 export const AA_NORMAL_TEXT = 4.5;
 export const AA_LARGE_TEXT = 3;
 
+/** 语义实底上的深墨文字色（与 `Palette.*Contrast` 同值）：浅 / 深两套下对 vivid 填充都 ≥ 4.7:1。 */
+export const INK_ON_FILL = "#05080d";
+
+/**
+ * 在任意不透明实底上二选一：深墨或白，取对比度更高的那个。
+ *
+ * 来源色、渐变、选中的周次 / 来源标签等填充不归语义令牌管，白字压在亮橙、亮绿、
+ * 亮蓝上只有 2.0–4.2:1（HIG 文本对比度）。解析失败或半透明底回退白字，
+ * 让调用方至少保持旧行为而不是拿到一个不可预期色。
+ */
+export function readableOn(background: string): string {
+  const bg = parseColor(background);
+  if (bg === null || bg.alpha !== 1) {
+    return "#ffffff";
+  }
+  const ink = parseColor(INK_ON_FILL);
+  if (ink === null) {
+    return "#ffffff";
+  }
+  return contrastRatio(ink.rgb, bg.rgb) >= contrastRatio([255, 255, 255], bg.rgb)
+    ? INK_ON_FILL
+    : "#ffffff";
+}
+
 /**
  * 一个令牌在给定背景上的对比度；解析失败返回 `null`。
  *

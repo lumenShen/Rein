@@ -25,7 +25,7 @@ import type { InputStyle } from "nsh";
 import { DrawerGrabber, createDrawerDrag, sheetSurface } from "../../components/Drawer";
 import { Icon } from "../../components/Icon";
 import { prefetchExerciseMedia } from "../../lib/exerciseMedia";
-import { inputThemeColors, palette } from "../../theme";
+import { focusRing, inputThemeColors, palette } from "../../theme";
 import { ExerciseMedia } from "./ExerciseMedia";
 
 export interface LibraryCardView {
@@ -205,7 +205,7 @@ function Card(props: CardProps) {
   const c = () => palette();
   const item = () => props.item;
   return (
-    <View
+    <View focusVisibleStyle={focusRing()}
       role="button"
       testID={`library-points-${item().id}`}
       accessibilityLabel={`查看 ${item().name} 的要点`}
@@ -238,17 +238,23 @@ function Card(props: CardProps) {
           ready={props.mediaReady}
           height={MEDIA_H}
         />
-        <Text
+        {/* 压在高对比训练媒体上的标签必须有实底：裸 label3 字在亮 / 绿色帧上读不清。 */}
+        <View
           style={{
             position: "absolute",
             right: 8,
             top: 6,
-            color: c().label3,
-            fontSize: 11,
+            paddingLeft: 7,
+            paddingRight: 7,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 8,
+            backgroundColor: c().glassSolid,
+            boxShadow: c().hairlineShadow,
           }}
         >
-          {item().prescription}
-        </Text>
+          <Text style={{ color: c().label1, fontSize: 11 }}>{item().prescription}</Text>
+        </View>
       </View>
 
       <View class="flex-col" style={{ padding: 10, gap: 8 }}>
@@ -264,7 +270,7 @@ function Card(props: CardProps) {
           </If>
           {/* 靠口语别名搜到的（「面拉」→「绳索站姿后束划船」）：说明为什么它在结果里。 */}
           <If when={(item().matchedAlias ?? "").length > 0}>
-            <Text class="line-clamp-1" style={{ color: c().accent, fontSize: 11 }}>
+            <Text class="line-clamp-1" style={{ color: c().accentText, fontSize: 11 }}>
               {`别名：${item().matchedAlias ?? ""}`}
             </Text>
           </If>
@@ -282,7 +288,7 @@ function Card(props: CardProps) {
             原来按钮本身就是那个 30pt 的圆，拇指按不中就成了「点下去没反应」——这是
             列表里最高频的一个动作，命中区必须比图形大一圈。
           */}
-          <View
+          <View focusVisibleStyle={focusRing()}
             role="button"
             testID={`library-add-${item().id}`}
             accessibilityLabel={
@@ -336,7 +342,7 @@ function SelectedRow(props: SelectedRowProps) {
       class="flex-row items-center"
       style={{ gap: 8, minWidth: 0 }}
     >
-      <View
+      <View focusVisibleStyle={focusRing()}
         role="button"
         testID={`library-featured-open-${item().id}`}
         accessibilityLabel={item().name}
@@ -358,7 +364,7 @@ function SelectedRow(props: SelectedRowProps) {
         </View>
       </View>
       {/* 与卡片上的加号同一套：28pt 的圆，外面 40pt 的按压区。 */}
-      <View
+      <View focusVisibleStyle={focusRing()}
         role="button"
         testID={`library-featured-${item().id}`}
         accessibilityLabel={
@@ -613,7 +619,7 @@ export function ExerciseLibraryView(props: ExerciseLibraryViewComponentProps) {
     >
       {/* 顶栏：关闭 · 搜索 · 标题 */}
       <View class="flex-row items-center" style={{ height: 56, paddingLeft: 12, paddingRight: 16, gap: 10 }}>
-        <View
+        <View hitSlop={4} focusVisibleStyle={focusRing()}
           role="button"
           testID="library-close"
           accessibilityLabel="关闭动作库"
@@ -658,7 +664,7 @@ export function ExerciseLibraryView(props: ExerciseLibraryViewComponentProps) {
           <Each of={v().parts}>
             {(part) => (
               <View class="flex-col">
-                <View
+                <View hitSlop={3} focusVisibleStyle={focusRing()}
                   role="button"
                   testID={`library-part-${part().id}`}
                   accessibilityLabel={`部位 ${part().label}（${part().count}）`}
@@ -696,7 +702,7 @@ export function ExerciseLibraryView(props: ExerciseLibraryViewComponentProps) {
                   <View class="flex-col" style={{ gap: 1, paddingBottom: 4 }}>
                     <Each of={muscleRows(part())}>
                       {(muscle) => (
-                        <View
+                        <View hitSlop={6} focusVisibleStyle={focusRing()}
                           role="button"
                           testID={`library-muscle-${muscle().id ?? "all"}`}
                           accessibilityLabel={`肌群 ${muscle().label}（${muscle().count}）`}
@@ -762,7 +768,7 @@ export function ExerciseLibraryView(props: ExerciseLibraryViewComponentProps) {
           borderTopColor: c().separator,
         }}
       >
-        <View
+        <View focusVisibleStyle={focusRing()}
           role="button"
           testID="library-preview"
           accessibilityLabel={`${v().summaryLabel}，查看已选动作`}
@@ -770,10 +776,10 @@ export function ExerciseLibraryView(props: ExerciseLibraryViewComponentProps) {
           class="flex-row items-center"
           style={{ flex: 1, minWidth: 0, height: 44, gap: 6 }}
         >
-          <Text style={{ color: c().accent, fontSize: 13, fontWeight: "600" }}>{v().summaryLabel}</Text>
+          <Text style={{ color: c().accentText, fontSize: 13, fontWeight: "600" }}>{v().summaryLabel}</Text>
           <Icon name="chevR" size={12} color={c().accent} />
         </View>
-        <View
+        <View focusVisibleStyle={focusRing()}
           role="button"
           testID="library-primary"
           accessibilityLabel={v().primaryLabel}
@@ -806,7 +812,7 @@ export function ExerciseLibraryView(props: ExerciseLibraryViewComponentProps) {
           testID="library-preview-backdrop"
           onPress={closePreview}
           style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0,
-            backgroundColor: "rgba(0,0,0,0.28)", zIndex: 1 }}
+            backgroundColor: c().sheetScrim, zIndex: 1 }}
         />
         <View
           class="flex-col"
@@ -822,7 +828,7 @@ export function ExerciseLibraryView(props: ExerciseLibraryViewComponentProps) {
             <Text style={{ flex: 1, color: c().label1, fontSize: 17, fontWeight: "600" }}>
               {`已选动作（${v().selected.length}）`}
             </Text>
-            <View
+            <View focusVisibleStyle={focusRing()}
               role="button"
               testID="library-preview-close"
               accessibilityLabel="关闭已选动作"

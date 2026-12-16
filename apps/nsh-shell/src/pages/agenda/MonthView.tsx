@@ -2,7 +2,7 @@
 // 四种方式只换格子内部的画法，数据仍然来自同一份 AgendaMonthCellView。
 
 import { Canvas, Text, View } from "nsh";
-import { palette, withAlpha } from "../../theme";
+import { focusRing, METRICS, palette, withAlpha } from "../../theme";
 import type { Palette } from "../../theme";
 import { Icon } from "../../components/Icon";
 import { AgendaChip, EmptyHint, PillButton, SourceDot, percent } from "./shared";
@@ -48,6 +48,8 @@ function TrendLine(props: {
   const c = () => palette();
   return (
     <Canvas
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
       style={{ width: "100%", height: props.height }}
       draw={(cx, size) => {
         const max = Math.max(1, ...props.values);
@@ -103,7 +105,7 @@ function MonthCell(props: {
   };
 
   return (
-    <View
+    <View focusVisibleStyle={focusRing()}
       role="button"
       accessibilityLabel={`${monthDayLabel(cell().dateKey)}，${cell().count} 项`}
       accessibilityState={{ selected: cell().selected }}
@@ -134,7 +136,7 @@ function MonthCell(props: {
       <View class="flex-row items-center" style={{ gap: 4, minWidth: 0 }}>
         <Text
           style={{
-            color: cell().today ? c().accent : cell().inMonth ? c().label1 : c().label3,
+            color: cell().today ? c().accentText : cell().inMonth ? c().label1 : c().label3,
             fontSize: props.narrow ? 11 : 12,
             fontWeight: cell().today ? 700 : 500,
             fontVariant: ["tabular-nums"],
@@ -143,7 +145,7 @@ function MonthCell(props: {
           {cell().day}
         </Text>
         {cell().count > 0 && props.narrow ? (
-          <Text style={{ marginLeft: "auto", color: c().label3, fontSize: 9 }}>{cell().count}</Text>
+          <Text style={{ marginLeft: "auto", color: c().label3, fontSize: 10.5 }}>{cell().count}</Text>
         ) : null}
       </View>
 
@@ -165,7 +167,7 @@ function MonthCell(props: {
                 />
               ))}
             {cell().more > 0 ? (
-              <Text style={{ color: c().label3, fontSize: 8, lineHeight: 8 }}>+</Text>
+              <Text style={{ color: c().label3, fontSize: 10, lineHeight: 10 }}>+</Text>
             ) : null}
           </View>
         ) : (
@@ -186,13 +188,13 @@ function MonthCell(props: {
                   }}
                 >
                   <SourceDot sourceId={item.sourceId} size={4} />
-                  <Text class="truncate" style={{ color: c().label1, fontSize: 9.5, minWidth: 0, flexGrow: 1 }}>
+                  <Text class="truncate" style={{ color: c().label1, fontSize: 10.5, minWidth: 0, flexGrow: 1 }}>
                     {item.title}
                   </Text>
                 </View>
               ))}
             {cell().more > 0 ? (
-              <Text style={{ color: c().label3, fontSize: 9, paddingLeft: 3 }}>{`还有 ${cell().more} 项`}</Text>
+              <Text style={{ color: c().label3, fontSize: 10.5, paddingLeft: 3 }}>{`还有 ${cell().more} 项`}</Text>
             ) : null}
           </View>
         )
@@ -240,7 +242,7 @@ function MonthCell(props: {
           <Text
             style={{
               color: cell().count > 0 ? c().label2 : c().label3,
-              fontSize: props.narrow ? 8 : 9.5,
+              fontSize: props.narrow ? 10 : 10.5,
               fontVariant: ["tabular-nums"],
             }}
           >
@@ -278,7 +280,7 @@ function MonthDayAgenda(props: {
     <View
       class="flex-col"
       style={{
-        borderRadius: 16,
+        borderRadius: METRICS.cardRadiusNarrow,
         backgroundColor: c().panelBg,
         boxShadow: `0 0 0 0.5px ${c().separator}`,
         overflow: "hidden",
@@ -302,7 +304,7 @@ function MonthDayAgenda(props: {
         <Text style={{ color: c().label2, fontSize: 11 }}>
           {`${props.cell.count} 项${props.cell.count > 0 ? ` · 完成 ${props.cell.done}` : ""}`}
         </Text>
-        <View
+        <View hitSlop={10} focusVisibleStyle={focusRing()}
           role="button"
           onPress={() => props.onOpenDay(props.cell.dateKey)}
           class="items-center justify-center"
@@ -315,7 +317,7 @@ function MonthDayAgenda(props: {
             backgroundColor: c().accentSoft,
           }}
         >
-          <Text style={{ color: c().accent, fontSize: 11, fontWeight: 500 }}>查看当天</Text>
+          <Text style={{ color: c().accentText, fontSize: 11, fontWeight: 500 }}>查看当天</Text>
         </View>
       </View>
 
@@ -323,7 +325,7 @@ function MonthDayAgenda(props: {
         <View class="flex-col" style={{ gap: 8, paddingBottom: 10 }}>
           <EmptyHint text="这一天没有安排。" narrow={props.narrow} />
           <If when={props.onCreateAt !== undefined}>
-            <View
+            <View hitSlop={4} focusVisibleStyle={focusRing()}
               role="button"
               accessibilityLabel={`在 ${monthDayLabel(props.cell.dateKey)} 新建日程`}
               onPress={() => props.onCreateAt?.(props.cell.dateKey, 9 * 60)}
@@ -339,7 +341,7 @@ function MonthDayAgenda(props: {
               activeStyle={{ opacity: 0.6 }}
             >
               <Icon name="plus" size={12} color={c().accent} />
-              <Text style={{ color: c().accent, fontSize: 13, fontWeight: 600 }}>在这天新建</Text>
+              <Text style={{ color: c().accentText, fontSize: 13, fontWeight: 600 }}>在这天新建</Text>
             </View>
           </If>
         </View>
@@ -361,7 +363,7 @@ function MonthDayAgenda(props: {
             </View>
           ) : null}
           {timed().map((item) => (
-            <View
+            <View hitSlop={4} focusVisibleStyle={focusRing()}
               role="button"
               onPress={() => props.onSelectItem(item.id, item.dateKey)}
               class="flex-row"
@@ -447,7 +449,7 @@ export function MonthView(props: MonthViewProps) {
 
       <View
         style={{
-          borderRadius: 16,
+          borderRadius: METRICS.cardRadiusNarrow,
           backgroundColor: c().panelBg,
           boxShadow: `0 0 0 0.5px ${c().separator}`,
           overflow: "hidden",

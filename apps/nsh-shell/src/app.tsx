@@ -12,7 +12,7 @@ import { AiDock } from "./components/AiDock";
 import { HistPanel, Inspector } from "./components/Panels";
 import { buildToolbarView } from "./toolbar";
 import type { ToolbarInput } from "./toolbar";
-import { METRICS, NARROW_BREAK, palette } from "./theme";
+import { METRICS, NARROW_BREAK, palette, withAlpha } from "./theme";
 import { FLOAT_STACK_GAP, floatingTaskBottomOffset } from "./lib/taskFloat";
 import {
   homeBarSlot,
@@ -149,11 +149,16 @@ export interface AppShellProps {
   readonly children?: JSX.Element;
 }
 
-/** 手机状态栏右侧的信号 / Wi-Fi / 电量图标（16×11 网格，用 Canvas 画）。 */
+/**
+ * 手机状态栏右侧的信号 / Wi-Fi / 电量图标（16×11 网格，用 Canvas 画）。
+ * 装饰图标：读屏由上方时间文字承担，画布对无障碍树隐藏、不单独播报。
+ */
 function StatusIcons() {
   const c = () => palette();
   return (
     <Canvas
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
       style={{ width: 58, height: 11 }}
       draw={(cx) => {
         cx.fillStyle = c().label1;
@@ -176,6 +181,32 @@ function StatusIcons() {
         cx.strokeRect(41.5, 0.5, 12, 10);
         cx.fillRect(43, 2, 9, 7);
         cx.fillRect(54, 3.5, 1.5, 4);
+      }}
+    />
+  );
+}
+
+/**
+ * 顶部滚动边缘效果（HIG《Adopting Liquid Glass》§ Controls：内容滚到悬浮控件下方时
+ * 要有 scroll edge effect 保住可读性）。窄屏顶栏是脱离文档流的悬浮键，页面从它下面
+ * 滚过；这一层用画布顶色把顶栏占据的那一条渐隐掉，静止时正好落在内容起点之上
+ * （内容 paddingTop = narrowHeadH），不遮内容。主内容列与窄屏列表屏各挂一份；
+ * zIndex 4 让它压住滚动内容、又位于悬浮工具栏（zIndex 5）之下。
+ */
+function NarrowTopEdge() {
+  const c = () => palette();
+  return (
+    <View
+      testID="narrow-top-edge"
+      style={{
+        position: "absolute",
+        left: 0,
+        right: 0,
+        top: 0,
+        height: METRICS.narrowHeadH,
+        zIndex: 4,
+        pointerEvents: "none",
+        backgroundImage: `linear-gradient(180deg, ${c().appBgStart} 0%, ${c().appBgStart} 68%, ${withAlpha(c().appBgStart, 0.92)} 80%, ${withAlpha(c().appBgStart, 0)} 100%)`,
       }}
     />
   );
@@ -293,7 +324,7 @@ export function AppShell(props: AppShellProps) {
             backgroundColor: c().warningSoft,
           }}
         >
-          <Text style={{ color: c().warning, fontSize: 12 }}>{props.offlineBanner}</Text>
+          <Text style={{ color: c().warningText, fontSize: 12 }}>{props.offlineBanner}</Text>
         </View>
       ) : null}
       {props.page === "ai" ? (
@@ -339,6 +370,7 @@ export function AppShell(props: AppShellProps) {
           </View>
         </Scroll>
       )}
+      {narrow() ? <NarrowTopEdge /> : null}
       <HistPanel
         view={props.hist}
         narrow={narrow()}
@@ -433,6 +465,8 @@ export function AppShell(props: AppShellProps) {
           ? showNarrowList()
             ? (
               <View class="flex-col" style={{ flexGrow: 1, minWidth: 0, minHeight: 0 }}>
+                {/* 列表屏的顶栏同样是悬浮键，列表从它下面滚过时需要同一层渐隐。 */}
+                <NarrowTopEdge />
                 <Toolbar
                   view={toolbarView()}
                   availableWidth={windowSize().width}

@@ -17,10 +17,14 @@ export interface IconProps {
   readonly strokeWidth?: number;
 }
 
+// 图标是装饰：语义由外层控件的 `accessibilityLabel` 播报，画布本身对无障碍树隐藏
+// （HIG《Adopting Liquid Glass》§ Menus and toolbars：图标不要单独读出）。
 export function Icon(props: IconProps) {
   const size = props.size ?? 16;
   return (
     <Canvas
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
       style={{ width: size, height: size, flexShrink: 0 }}
       draw={(cx) => {
         cx.scale(size / 24, size / 24);

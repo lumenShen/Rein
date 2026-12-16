@@ -18,7 +18,7 @@ import {
   type ManagedPlugin,
 } from "../lib/plugins";
 import { glass } from "../lib/glassRuntime";
-import { METRICS, inputThemeColors, palette } from "../theme";
+import { focusRing, METRICS, inputThemeColors, palette } from "../theme";
 
 export type PluginStateKey = "installed" | "enabled" | "entitled" | "supported";
 
@@ -66,14 +66,14 @@ function cardStyle(narrow: boolean): ViewStyle {
   const c = palette();
   return narrow
     ? {
-        padding: 14,
+        padding: METRICS.cardPadNarrow,
         borderRadius: 16,
         ...glass("panel"),
         boxShadow: c.hairlineShadow,
 
       }
     : {
-        padding: 14,
+        padding: METRICS.cardPad,
         borderRadius: METRICS.radiusCard,
         backgroundColor: c.fill1,
         boxShadow: `0 0 0 0.5px ${c.separator}`,
@@ -97,7 +97,7 @@ function buttonStyle(narrow: boolean, tone: "default" | "primary" | "danger" = "
 
 function buttonTextColor(tone: "default" | "primary" | "danger" = "default"): string {
   const c = palette();
-  if (tone === "primary") return "#ffffff";
+  if (tone === "primary") return c.accentContrast;
   if (tone === "danger") return c.danger;
   return c.label1;
 }
@@ -111,9 +111,11 @@ function ToggleSwitch(props: {
 }) {
   const c = () => palette();
   return (
-    <View
+    <View hitSlop={10} focusVisibleStyle={focusRing()}
       role="button"
       accessibilityLabel={props.ariaLabel}
+      accessibilityState={{ checked: props.on, disabled: props.disabled === true }}
+      disabled={props.disabled === true}
       onPress={props.disabled ? undefined : props.onToggle}
       class="flex-row items-center"
       style={{
@@ -248,7 +250,7 @@ export function PluginsPage(props: PluginsPageProps) {
               backgroundColor: notice().ok ? palette().successSoft : palette().dangerSoft,
             }}
           >
-            <Text style={{ color: notice().ok ? palette().success : palette().danger, fontSize: 12 }}>
+            <Text style={{ color: notice().ok ? palette().successText : palette().dangerText, fontSize: 12 }}>
               {notice().text}
             </Text>
           </View>
@@ -268,7 +270,7 @@ export function PluginsPage(props: PluginsPageProps) {
                   安装后立即持久化到账号配置，并自动注册导航入口、日程投影与同步流插槽。
                 </Text>
               </View>
-              <View
+              <View focusVisibleStyle={focusRing()}
                 role="button"
                 accessibilityLabel="关闭安装面板"
                 onPress={() => props.onToggleInstall?.()}
@@ -324,9 +326,11 @@ export function PluginsPage(props: PluginsPageProps) {
                           </Text>
                         </View>
                       </View>
-                      <View
+                      <View focusVisibleStyle={focusRing()}
                         role="button"
                         accessibilityLabel={alreadyInstalled() ? `${tpl().name}已安装` : `安装${tpl().name}`}
+                        accessibilityState={{ disabled: alreadyInstalled() || props.busy }}
+                        disabled={alreadyInstalled() || props.busy}
                         onPress={() => {
                           if (alreadyInstalled() || props.busy) return;
                           props.onInstallPlugin?.({
@@ -339,7 +343,7 @@ export function PluginsPage(props: PluginsPageProps) {
                         class="flex-row items-center justify-center"
                         style={{
                           ...buttonStyle(narrow(), alreadyInstalled() ? "default" : "primary"),
-                          opacity: alreadyInstalled() ? 0.6 : 1,
+                          opacity: alreadyInstalled() || props.busy ? 0.6 : 1,
                           flexShrink: 0,
                         }}
                       >
@@ -483,15 +487,17 @@ export function PluginsPage(props: PluginsPageProps) {
               </View>
 
               <View class="flex-row items-center justify-end" style={{ gap: 8, marginTop: 4 }}>
-                <View
+                <View focusVisibleStyle={focusRing()}
                   role="button"
                   accessibilityLabel="注册并安装自定义插件"
+                  accessibilityState={{ disabled: props.busy }}
+                  disabled={props.busy}
                   onPress={props.busy ? undefined : submitCustomInstall}
                   class="flex-row items-center justify-center"
-                  style={buttonStyle(narrow(), "primary")}
+                  style={{ ...buttonStyle(narrow(), "primary"), opacity: props.busy ? 0.5 : 1 }}
                 >
-                  <Icon name="plus" size={14} color="#ffffff" />
-                  <Text style={{ color: "#ffffff", fontSize: 12 }}>注册并安装</Text>
+                  <Icon name="plus" size={14} color={palette().accentContrast} />
+                  <Text style={{ color: palette().accentContrast, fontSize: 12 }}>注册并安装</Text>
                 </View>
               </View>
             </View>
@@ -573,7 +579,7 @@ export function PluginsPage(props: PluginsPageProps) {
                         >
                           <Text
                             style={{
-                              color: current().active ? palette().accent : palette().warning,
+                              color: current().active ? palette().accentText : palette().warningText,
                               fontSize: 10,
                               fontWeight: 600,
                             }}
@@ -636,7 +642,7 @@ export function PluginsPage(props: PluginsPageProps) {
                       >
                         <Text
                           style={{
-                            color: s().on ? palette().success : palette().danger,
+                            color: s().on ? palette().successText : palette().dangerText,
                             fontSize: 11,
                           }}
                         >
@@ -661,7 +667,7 @@ export function PluginsPage(props: PluginsPageProps) {
                         backgroundColor: palette().warningSoft,
                       }}
                     >
-                      <Text style={{ color: palette().warning, fontSize: 11 }}>
+                      <Text style={{ color: palette().warningText, fontSize: 11 }}>
                         {`未激活原因：${current().blockers.join("；")}`}
                       </Text>
                     </View>
@@ -670,16 +676,18 @@ export function PluginsPage(props: PluginsPageProps) {
 
                 {/* 快捷操作行：账号授权、跳转页面、卸载 */}
                 <View class="flex-row items-center" style={{ flexWrap: "wrap", gap: 8, marginTop: 12 }}>
-                  <View
+                  <View focusVisibleStyle={focusRing()}
                     role="button"
                     accessibilityLabel={current().states.entitled ? "撤销账号授权" : "授予账号授权"}
+                    accessibilityState={{ disabled: props.busy }}
+                    disabled={props.busy}
                     onPress={
                       props.busy
                         ? undefined
                         : () => props.onToggleState?.(current().id, "entitled")
                     }
                     class="flex-row items-center justify-center"
-                    style={buttonStyle(narrow())}
+                    style={{ ...buttonStyle(narrow()), opacity: props.busy ? 0.5 : 1 }}
                     hoverStyle={{ backgroundColor: palette().fill2 }}
                   >
                     <Text style={{ color: palette().label1, fontSize: 12 }}>
@@ -689,7 +697,7 @@ export function PluginsPage(props: PluginsPageProps) {
 
                   <If when={primaryNavSlot()}>
                     {(navSlot) => (
-                      <View
+                      <View focusVisibleStyle={focusRing()}
                         role="button"
                         accessibilityLabel={`打开${current().name}页面`}
                         onPress={() => {
@@ -699,7 +707,7 @@ export function PluginsPage(props: PluginsPageProps) {
                         class="flex-row items-center justify-center"
                         style={buttonStyle(narrow(), "primary")}
                       >
-                        <Text style={{ color: "#ffffff", fontSize: 12 }}>
+                        <Text style={{ color: palette().accentContrast, fontSize: 12 }}>
                           {`打开 ${current().name} ↗`}
                         </Text>
                       </View>
@@ -710,7 +718,7 @@ export function PluginsPage(props: PluginsPageProps) {
                     {() => {
                       const confirming = () => confirmUninstallId() === current().id;
                       return (
-                        <View
+                        <View focusVisibleStyle={focusRing()}
                           role="button"
                           accessibilityLabel={confirming() ? "确认卸载插件" : "卸载插件"}
                           onPress={() => {
@@ -725,7 +733,7 @@ export function PluginsPage(props: PluginsPageProps) {
                           class="flex-row items-center justify-center"
                           style={buttonStyle(narrow(), "danger")}
                         >
-                          <Text style={{ color: palette().danger, fontSize: 12 }}>
+                          <Text style={{ color: palette().dangerText, fontSize: 12 }}>
                             {confirming() ? "再点一次确认卸载" : "卸载插件"}
                           </Text>
                         </View>
@@ -759,7 +767,7 @@ export function PluginsPage(props: PluginsPageProps) {
                   >
                     <Text
                       style={{
-                        color: mountedCount() > 0 ? palette().accent : palette().label2,
+                        color: mountedCount() > 0 ? palette().accentText : palette().label2,
                         fontSize: 11,
                       }}
                     >
@@ -820,7 +828,7 @@ export function PluginsPage(props: PluginsPageProps) {
                         <View class="flex-row items-center" style={{ gap: 8, flexShrink: 0 }}>
                           <If when={slot().mounted ? (slot().route ?? null) : null}>
                             {(route) => (
-                              <View
+                              <View hitSlop={10} focusVisibleStyle={focusRing()}
                                 role="button"
                                 accessibilityLabel={`前往${slot().label}`}
                                 onPress={() => props.onNavigateRoute?.(route())}
@@ -833,7 +841,7 @@ export function PluginsPage(props: PluginsPageProps) {
                                   backgroundColor: palette().accentSoft,
                                 }}
                               >
-                                <Text style={{ color: palette().accent, fontSize: 11 }}>查看 ↗</Text>
+                                <Text style={{ color: palette().accentText, fontSize: 11 }}>查看 ↗</Text>
                               </View>
                             )}
                           </If>
@@ -923,7 +931,7 @@ export function PluginsPage(props: PluginsPageProps) {
                                   const max = () => field().max ?? 9999;
                                   return (
                                     <View class="flex-row items-center" style={{ gap: 6, flexShrink: 0 }}>
-                                      <View
+                                      <View hitSlop={9} focusVisibleStyle={focusRing()}
                                         role="button"
                                         accessibilityLabel={`减少${field().label}`}
                                         onPress={() => {
@@ -955,7 +963,7 @@ export function PluginsPage(props: PluginsPageProps) {
                                       >
                                         {`${num()}${field().unit ? ` ${field().unit}` : ""}`}
                                       </Text>
-                                      <View
+                                      <View hitSlop={9} focusVisibleStyle={focusRing()}
                                         role="button"
                                         accessibilityLabel={`增加${field().label}`}
                                         onPress={() => {
@@ -989,7 +997,7 @@ export function PluginsPage(props: PluginsPageProps) {
                                       {(opt) => {
                                         const selected = () => String(rawValue()) === opt().value;
                                         return (
-                                          <View
+                                          <View focusVisibleStyle={focusRing()}
                                             role="button"
                                             accessibilityLabel={opt().label}
                                             onPress={() => {
@@ -1054,7 +1062,7 @@ export function PluginsPage(props: PluginsPageProps) {
                                           fontSize: 12,
                                         }}
                                       />
-                                      <View
+                                      <View focusVisibleStyle={focusRing()}
                                         role="button"
                                         accessibilityLabel={`保存${field().label}`}
                                         onPress={() =>
@@ -1091,18 +1099,20 @@ export function PluginsPage(props: PluginsPageProps) {
                   </View>
                   <If when={anyCapGranted()}>
                     {() => (
-                      <View
+                      <View focusVisibleStyle={focusRing()}
                         role="button"
                         accessibilityLabel="一键撤销全部授权"
+                        accessibilityState={{ disabled: props.busy }}
+                        disabled={props.busy}
                         onPress={
                           props.busy
                             ? undefined
                             : () => props.onRevokeAllCapabilities?.(current().id)
                         }
                         class="flex-row items-center justify-center"
-                        style={buttonStyle(false, "danger")}
+                        style={{ ...buttonStyle(false, "danger"), opacity: props.busy ? 0.5 : 1 }}
                       >
-                        <Text style={{ color: palette().danger, fontSize: 11 }}>撤销全部</Text>
+                        <Text style={{ color: palette().dangerText, fontSize: 11 }}>撤销全部</Text>
                       </View>
                     )}
                   </If>
@@ -1181,7 +1191,7 @@ export function PluginsPage(props: PluginsPageProps) {
                 <View class="flex-row" style={{ flexWrap: "wrap", gap: 6 }}>
                   <Each of={apis()} key={(api) => api.name}>
                     {(api) => (
-                      <View
+                      <View focusVisibleStyle={focusRing()}
                         role="button"
                         accessibilityLabel={`探测 ${api().name}`}
                         onPress={() => props.onHostApiTest?.(current().id, api().name)}

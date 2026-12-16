@@ -1,0 +1,584 @@
+// Apple HIG / Liquid Glass 落地守门（`docs/design/apple-hig-liquid-glass-review.md`）。
+//
+// 这些准则落在**运行时交互与布局**上，`node --test` 没有 NSH 运行时可跑，因此像
+// `palette-contrast.test.mjs` 一样直接读源码守住关键结构：
+//
+// 1. **减弱动态效果**：六处自动动画（任务浮窗、抽屉、跑步抽屉、周期翻页、运动页
+//    缩放与分页滚动、浏览列表跳转）必须读 `reduceMotion()`，否则系统开关形同虚设。
+// 2. **顶部滚动边缘效果**：窄屏悬浮顶栏下沿必须有渐隐层，颜色取自画布顶色
+//    `appBgStart`（且它必须等于 `appBg` 的顶端色标，换底色时一起改）。
+// 3. **装饰图标不单独播报**：`Icon` 与状态栏图标的 Canvas 对无障碍树隐藏。
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
+
+const SRC = resolve(import.meta.dirname, "../src");
+
+function read(path) {
+  return readFileSync(resolve(SRC, path), "utf8");
+}
+
+/* ───────── 1. 减弱动态效果 ───────── */
+
+const MOTION_FILES = [
+  ["components/TaskFloatWindow.tsx", "任务悬浮窗的入场动画"],
+  ["components/Drawer.tsx", "底部抽屉的滑出 / 回弹"],
+  ["components/run/RunDrawer.tsx", "跑步多档位抽屉的吸附动画"],
+  ["pages/agenda/Pager.tsx", "周期翻页的横移 / 回弹"],
+  ["pages/SessionPage.tsx", "运动页的放大 / 收起与分页滚动"],
+  ["pages/agenda/BrowseView.tsx", "浏览列表的跳转滚动"],
+  ["components/run/RunMapLibre.tsx", "地图相机跟随 / 全览 / 缩放"],
+];
+
+for (const [path, what] of MOTION_FILES) {
+  test(`${path}：${what}尊重系统减弱动态效果`, () => {
+    const source = read(path);
+    assert.match(
+      source,
+      /import\s*\{[^}]*\breduceMotion\b[^}]*\}\s*from\s*"nsh"/u,
+      "需要从 nsh import reduceMotion",
+    );
+    assert.ok(source.includes("reduceMotion()"), "只 import 不读不会生效");
+  });
+}
+
+/* ───────── 2. 顶部滚动边缘效果 ───────── */
+
+test("theme：appBgStart 与 appBg 的顶端色标一致（浅 / 深）", () => {
+  const theme = read("theme.ts");
+  for (const mode of ["LIGHT", "DARK"]) {
+    const start = theme.indexOf(`const ${mode}: Palette`);
+    assert.notEqual(start, -1, `找不到 ${mode}`);
+    const end = theme.indexOf("\n};", start);
+    const block = theme.slice(start, end);
+    const grad = /appBg:\s*"linear-gradient\([^"]*?,(#[0-9a-fA-F]{6})/u.exec(block);
+    assert.ok(grad !== null, `${mode}.appBg 解析失败`);
+    const token = /\bappBgStart:\s*"(#[0-9a-fA-F]{6})"/u.exec(block);
+    assert.ok(token !== null, `${mode}.appBgStart 缺失`);
+    assert.equal(token[1].toLowerCase(), grad[1].toLowerCase(), `${mode} 的顶部渐隐色与画布顶端不一致`);
+  }
+});
+
+test("app.tsx：窄屏顶栏下有顶部滚动边缘渐隐层，且主内容与列表屏都挂载", () => {
+  const source = read("app.tsx");
+  const start = source.indexOf("function NarrowTopEdge()");
+  assert.notEqual(start, -1, "缺少 NarrowTopEdge 组件");
+  const layer = source.slice(start, start + 700);
+  assert.ok(layer.includes('testID="narrow-top-edge"'), "缺少顶部渐隐层");
+  assert.ok(layer.includes("appBgStart"), "渐隐颜色应取画布顶色 appBgStart");
+  assert.ok(layer.includes("METRICS.narrowHeadH"), "渐隐高度应覆盖悬浮顶栏");
+  assert.match(layer, /zIndex:\s*4\b/u, "应在工具栏（zIndex 5）之下");
+  // 渲染两次：主内容列（narrow() ? ...）与窄屏列表屏（列表也从悬浮顶栏下滚过）
+  const mounts = source.match(/<NarrowTopEdge \/>/gu) ?? [];
+  assert.equal(mounts.length, 2, "主内容列与窄屏列表屏都应挂载顶部渐隐");
+  assert.ok(source.includes("{narrow() ? <NarrowTopEdge /> : null}"), "主内容列只在窄屏挂载");
+});
+
+/* ───────── 3. 装饰图标不单独播报 ───────── */
+
+test("Icon：Canvas 对无障碍树隐藏，语义交给外层控件的 accessibilityLabel", () => {
+  const source = read("components/Icon.tsx");
+  assert.ok(source.includes("accessibilityElementsHidden"), "图标画布需隐藏");
+  assert.ok(source.includes('importantForAccessibility="no-hide-descendants"'), "图标画布需隐藏后代");
+});
+
+test("状态栏装饰图标：Canvas 对无障碍树隐藏", () => {
+  const source = read("app.tsx");
+  const start = source.indexOf("function StatusIcons()");
+  assert.notEqual(start, -1, "找不到 StatusIcons");
+  const body = source.slice(start, start + 700);
+  assert.ok(body.includes("accessibilityElementsHidden"), "状态栏图标需隐藏");
+  assert.ok(body.includes('importantForAccessibility="no-hide-descendants"'), "状态栏图标需隐藏后代");
+});
+
+/* ───────── 4. 键盘焦点可见（HIG 无障碍） ───────── */
+
+test("theme：导出 focusRing（outline 焦点环，不覆盖控件自身投影）", () => {
+  const theme = read("theme.ts");
+  assert.ok(theme.includes("export function focusRing"), "缺少 focusRing");
+  const start = theme.indexOf("export function focusRing");
+  const body = theme.slice(start, start + 400);
+  assert.ok(body.includes("outlineWidth"), "焦点环要走 outlineWidth");
+  assert.ok(body.includes("outlineColor"), "焦点环要有 outlineColor");
+  assert.ok(body.includes("outlineOffset"), "焦点环要有 outlineOffset");
+  assert.ok(!body.includes("boxShadow"), "焦点环不要用 boxShadow（会盖掉玻璃投影）");
+});
+
+test("核心可交互控件都接入了 focusVisibleStyle={focusRing()}", () => {
+  const files = [
+    ["components/Toolbar.tsx", "工具栏按钮 / 分段 / 关闭搜索"],
+    ["components/TabBar.tsx", "Tab 键 / 主页键 / 更多面板行"],
+    ["components/Rail.tsx", "侧栏折叠 / 导航项 / 账号行"],
+    ["components/ListPane.tsx", "列表行"],
+    ["components/Panels.tsx", "历史搜索行 / 关闭键"],
+    ["components/AiDock.tsx", "输入条按钮 / 模型芯片 / 菜单行"],
+  ];
+  for (const [path, what] of files) {
+    const source = read(path);
+    assert.ok(source.includes("focusVisibleStyle={focusRing()}"), `${path}（${what}）缺少键盘焦点环`);
+    assert.match(source, /import\s*\{[^}]*\bfocusRing\b[^}]*\}\s*from\s*"\.\.\/theme"/u, `${path} 需要从 theme import focusRing`);
+  }
+});
+
+test("GlassSurface：透传 focusVisibleStyle 给底层 View", () => {
+  const source = read("components/GlassSurface.tsx");
+  assert.ok(source.includes('| "focusVisibleStyle"'), "GlassSurfaceProps 的 Pick 里要包含 focusVisibleStyle");
+  assert.ok(source.includes("focusVisibleStyle={props.focusVisibleStyle}"), "GlassSurface 要向 View 转发 focusVisibleStyle");
+});
+
+/* ───────── 5. 第二轮逐页审查落地（HIG 材质 / 颜色 / 可读性） ───────── */
+
+test("Sheet：背景走 sheetBg、遮罩走 sheetScrim，不再裸写 rgba 或拿内容纸色顶替", () => {
+  const theme = read("theme.ts");
+  assert.ok(theme.includes("readonly sheetScrim: string"), "Palette 需要 sheetScrim 令牌");
+  assert.match(theme, /sheetScrim:\s*"rgba\(0,0,0,0\.28\)"/u, "浅色 sheetScrim 应与旧值一致（0.28）");
+  const files = [
+    "pages/agenda/ItemSheet.tsx",
+    "pages/timetable/TimetableSheets.tsx",
+    "components/ModelPickerSheet.tsx",
+    "components/run/RunToolsSheet.tsx",
+    "pages/session/ExerciseLibraryView.tsx",
+  ];
+  for (const path of files) {
+    const source = read(path);
+    assert.ok(source.includes("sheetScrim"), `${path} 的遮罩应走 c().sheetScrim`);
+    assert.ok(!source.includes('"rgba(0,0,0,0.28)"'), `${path} 不应再硬编码 rgba(0,0,0,0.28)`);
+  }
+  for (const path of [
+    "pages/agenda/ItemSheet.tsx",
+    "pages/timetable/TimetableSheets.tsx",
+    "components/ModelPickerSheet.tsx",
+  ]) {
+    const source = read(path);
+    const popup = source.slice(source.indexOf("popupStyle={{"));
+    assert.ok(popup.slice(0, 200).includes("c().sheetBg"), `${path} 的 Sheet 面板底应走 sheetBg（与自定义抽屉一致）`);
+    assert.ok(!popup.slice(0, 200).includes("c().panelBg"), `${path} 的 Sheet 面板底不应拿内容纸色 panelBg 顶替`);
+  }
+});
+
+test("内容层材质兜底：AgendaPage 窄屏时间轴不再裸用 glassBg", () => {
+  const source = read("pages/AgendaPage.tsx");
+  assert.ok(!source.includes("c().glassBg"), "窄屏时间轴应走 glass(\"panel\")，低档自动退到不透明实底");
+  assert.ok(source.includes('glass("panel")'), "应使用内容层标准材质 glass(\"panel\")");
+});
+
+test("ExamView：已结束考试不再整卡 opacity，改用填充底 + 文字层级", () => {
+  const source = read("pages/timetable/ExamsView.tsx");
+  assert.ok(!/opacity:\s*done\s*\?/u.test(source), "整卡降透明度会把正文压到 AA 以下");
+  assert.ok(source.includes("done ? c().fill2 : c().panelBg"), "已结束态改用填充底色区分");
+});
+
+test("MonthView TrendLine：装饰折线 Canvas 对无障碍树隐藏", () => {
+  const source = read("pages/agenda/MonthView.tsx");
+  const body = source.slice(source.indexOf("function TrendLine"), source.indexOf("function TrendLine") + 1200);
+  assert.ok(body.includes("accessibilityElementsHidden"), "TrendLine Canvas 需对无障碍树隐藏");
+  assert.ok(body.includes('importantForAccessibility="no-hide-descendants"'), "TrendLine Canvas 需隐藏后代");
+});
+
+test("训练媒体上的文字有实底（不裸压照片 / 动画帧）", () => {
+  const lib = read("pages/session/ExerciseLibraryView.tsx");
+  const at = lib.indexOf("{item().prescription}");
+  assert.notEqual(at, -1, "找不到处方标签");
+  const context = lib.slice(Math.max(0, at - 700), at);
+  assert.ok(context.includes("backgroundColor: c().glassSolid"), "处方标签应垫不透明标准材质底");
+  assert.ok(context.includes("color: c().label1"), "处方标签文字应走主标签色");
+  const media = read("pages/session/ExerciseMedia.tsx");
+  const hintAt = media.indexOf("加载演示动画…");
+  assert.notEqual(hintAt, -1, "找不到加载提示");
+  const hint = media.slice(Math.max(0, hintAt - 500), hintAt);
+  assert.ok(hint.includes("backgroundColor: c().glassSolid"), "加载提示应垫标准材质底");
+});
+
+test("RunDetail 全屏浮层让出安全区，汇总地图隐藏内置小控件", () => {
+  const source = read("pages/RunDetail.tsx");
+  assert.ok(source.includes("workoutTopInset()"), "顶栏要让出状态栏 / 标题栏安全区");
+  assert.ok(source.includes("homeBarSlot()"), "底部要让出手势条");
+  assert.ok(source.includes("sideInsets()"), "左右要让出横屏安全区");
+  assert.ok(source.includes("hideControls"), "只读汇总地图不显示内置小控件");
+});
+
+test("RunMapLibre：地图相机动画遵守减弱动态效果", () => {
+  const source = read("components/run/RunMapLibre.tsx");
+  assert.ok(source.includes("reduceMotionFlag"), "WebView 侧需要减弱动态标志");
+  assert.ok(source.includes('type: "motion"'), "组件需要把系统开关下发给地图 WebView");
+  for (const duration of ["550", "500", "240"]) {
+    assert.ok(
+      source.includes(`reduceMotionFlag ? 0 : ${duration}`),
+      `相机缓动 ${duration}ms 必须在减弱动态效果下归零`,
+    );
+  }
+});
+
+/* ───────── 6. 第四轮：页面级键盘焦点、AI 记忆、Sheet 把手、卡片度量 ───────── */
+
+/** 返回到 JSX 开标签闭合 `>` 之后的位置（跳过字符串与 `{}` 表达式）。 */
+function findTagEnd(source, from) {
+  let i = from;
+  let depth = 0;
+  let quote = null;
+  for (; i < source.length; i++) {
+    const ch = source[i];
+    if (quote) {
+      if (ch === "\\") {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "/") {
+      const nl = source.indexOf("\n", i);
+      i = nl < 0 ? source.length : nl;
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "*") {
+      const end = source.indexOf("*/", i + 2);
+      i = end < 0 ? source.length : end + 1;
+      continue;
+    }
+    if (ch === "{") depth += 1;
+    else if (ch === "}") depth -= 1;
+    else if (ch === ">" && depth === 0) return i + 1;
+  }
+  return -1;
+}
+
+function listTsx(dir, out = []) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name !== "demo") listTsx(full, out);
+    } else if (entry.name.endsWith(".tsx")) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+test("src 下所有 role=\"button\" 的 View / GlassSurface 都带 focusVisibleStyle={focusRing()}", () => {
+  const missing = [];
+  for (const file of listTsx(SRC)) {
+    const source = readFileSync(file, "utf8");
+    if (!source.includes('role="button"')) continue;
+    const re = /<(View|GlassSurface)\b/gu;
+    let m;
+    while ((m = re.exec(source))) {
+      const nameEnd = m.index + 1 + m[1].length;
+      const end = findTagEnd(source, nameEnd);
+      if (end < 0) continue;
+      const tag = source.slice(m.index, end);
+      if (!/role="button"/u.test(tag)) continue;
+      if (/focusVisibleStyle=/u.test(tag)) continue;
+      const line = source.slice(0, m.index).split("\n").length;
+      missing.push(`${relative(SRC, file)}:${line}`);
+    }
+  }
+  assert.deepEqual(missing, [], `这些 role=button 控件键盘聚焦时看不到焦点环:\n${missing.join("\n")}`);
+});
+
+test("AiPage：小字不再用 label4 当文字色；删除记忆键有标签与扩大命中区", () => {
+  const source = read("pages/AiPage.tsx");
+  assert.ok(!source.includes("c().label4"), "label4 是填充色（约 1.25:1），文字必须用 label3 / label2");
+  const deleteAt = source.indexOf("删除这条记忆");
+  assert.notEqual(deleteAt, -1, "删除记忆键缺少 accessibilityLabel");
+  assert.ok(source.includes("hitSlop={12}"), "22pt 删除键需要 hitSlop 扩到 ≥44pt 命中区");
+});
+
+test("ModelPickerSheet：窄屏底部 Sheet 有可见把手并让出手势条", () => {
+  const source = read("components/ModelPickerSheet.tsx");
+  assert.ok(source.includes("function sheetGrabberStyle"), "把手默认无尺寸无颜色，需要显式样式");
+  assert.ok(source.includes("grabberStyle={narrow() ? sheetGrabberStyle() : undefined}"), "窄屏要传 grabberStyle");
+  assert.ok(source.includes("homeBarSlot()"), "滚动区底边距要让出手势条");
+  assert.ok(source.includes("hitSlop={8}"), "32pt 关闭键需要扩大命中区");
+});
+
+test("卡片内边距走 METRICS.cardPad / cardPadNarrow，不再各页写死 14 / 12", () => {
+  for (const path of [
+    "pages/SettingsPage.tsx",
+    "pages/AiSettingsPage.tsx",
+    "pages/PluginsPage.tsx",
+    "pages/PluginSurfacePage.tsx",
+    "pages/PluginErrorView.tsx",
+  ]) {
+    const source = read(path);
+    const start = source.indexOf("function cardStyle(narrow: boolean): ViewStyle {");
+    assert.notEqual(start, -1, `${path} 找不到 cardStyle`);
+    const block = source.slice(start, source.indexOf("\n}\n", start) + 3);
+    assert.ok(block.includes("METRICS.cardPadNarrow"), `${path} 窄屏卡片内边距要走 METRICS.cardPadNarrow`);
+    assert.ok(block.includes("METRICS.cardPad"), `${path} 桌面卡片内边距要走 METRICS.cardPad`);
+    assert.ok(!/padding:\s*\d+,/u.test(block), `${path} 的 cardStyle 不应再写死数字内边距`);
+  }
+});
+
+/* ───────── 7. 第五轮：语义色文字专用令牌（HIG 文本对比度） ───────── */
+
+test("文字不再直接用填充 / 图标语义色（accent / danger / warning / success）", () => {
+  // 填充与图标保留 vivid 原色；<Text> 的 color / 返回的 fg 一律走 *Text 令牌
+  // （浅色原色压白底 / 自身 Soft 只有 2.06–4.25:1）。
+  const offenders = [];
+  const tokenRe = /\b(?:color|fg):\s*[^,}\n]*(?:c|palette)\(\)\.(accent|danger|warning|success)(?!Text|Contrast|Soft)\b/u;
+  for (const file of listTsx(SRC)) {
+    const source = readFileSync(file, "utf8");
+    const lines = source.split("\n");
+    lines.forEach((line, index) => {
+      if (tokenRe.test(line)) {
+        offenders.push(`${relative(SRC, file)}:${index + 1}: ${line.trim().slice(0, 100)}`);
+      }
+    });
+  }
+  assert.deepEqual(offenders, [], `这些文字色仍在使用填充语义色:\n${offenders.join("\n")}`);
+});
+
+test("来源色等非语义填充上的文字走 readableOn（亮底深墨 / 暗底白）", () => {
+  const files = [
+    ["pages/agenda/shared.tsx", "ItemFlag"],
+    ["pages/agenda/BrowseView.tsx", "建议徽标"],
+    ["pages/agenda/WeekView.tsx", "建议徽标"],
+    ["pages/FitnessHome.tsx", "继续训练胶囊"],
+    ["pages/timetable/WeekGrid.tsx", "考试徽标"],
+  ];
+  for (const [path, what] of files) {
+    const source = read(path);
+    assert.ok(source.includes("readableOn("), `${path}（${what}）的文字色应走 readableOn`);
+    assert.match(source, /import\s*\{[^}]*\breadableOn\b[^}]*\}\s*from\s*"(?:\.\.\/)+lib\/contrast"/u, `${path} 需要 import readableOn`);
+  }
+});
+
+test("theme：对外暴露 *Text / *Contrast / onAccentMuted 令牌并配对", () => {
+  const theme = read("theme.ts");
+  for (const key of ["accentText", "dangerText", "warningText", "successText", "dangerContrast", "warningContrast", "successContrast"]) {
+    assert.ok(theme.includes(`readonly ${key}: string`), `Palette 接口缺 ${key}`);
+    const defs = theme.match(new RegExp(`\\b${key}:\\s*"#[0-9a-fA-F]{6}"`, "gu")) ?? [];
+    assert.equal(defs.length, 2, `${key} 应同时定义在 LIGHT / DARK`);
+  }
+  assert.ok(theme.includes("accentContrast: \"#05080d\""), "accentContrast 改为深墨字（压在 accent 上 4.72:1）");
+  assert.ok(!theme.includes('accentContrast: "#ffffff"'), "accentContrast 不应再是白字（白压 accent 浅 4.25 / 深 2.99）");
+});
+
+/* ───────── 8. 第六轮：触控目标扩命中区、渐变 / 区间条上的文字 ───────── */
+
+test("品牌 / 头像渐变走 theme 令牌，不再硬编码浅天蓝渐变 + 白字", () => {
+  const theme = read("theme.ts");
+  for (const key of ["brandGrad", "avatarGrad", "onBrand"]) {
+    assert.ok(theme.includes(`readonly ${key}: string`), `Palette 接口缺 ${key}`);
+  }
+  const rail = read("components/Rail.tsx");
+  assert.ok(rail.includes("c().brandGrad"), "侧栏品牌块应走 c().brandGrad");
+  assert.ok(rail.includes("c().avatarGrad"), "侧栏头像应走 c().avatarGrad");
+  assert.ok(rail.includes("c().onBrand"), "渐变上的文字应用 c().onBrand");
+  assert.ok(!rail.includes("linear-gradient(160deg,#"), "不应再硬编码渐变");
+  assert.ok(!rail.includes('color: "#ffffff"'), "渐变上的白字应走 onBrand 令牌");
+  const settings = read("pages/SettingsPage.tsx");
+  assert.ok(settings.includes("c().avatarGrad"), "设置头像应走 c().avatarGrad");
+  assert.ok(settings.includes("c().onBrand"), "设置头像文字应用 c().onBrand");
+  assert.ok(!settings.includes("linear-gradient(155deg,#"), "不应再硬编码渐变");
+});
+
+test("心率区间条文字用深墨（vivid 五段填充上白字只有 2.3–4.25:1）", () => {
+  const source = read("components/HeartRateZoneBar.tsx");
+  assert.ok(source.includes("color: c().accentContrast"), "区间名文字应用深墨对比色");
+  assert.ok(!source.includes('color: "#ffffff"'), "区间名不应再是白字");
+  assert.ok(!source.includes("textShadow"), "深墨字不再需要为白字补的阴影");
+});
+
+test("窄屏小触控目标补 hitSlop 扩到 ~44pt 命中区", () => {
+  const checks = [
+    ["components/Panels.tsx", "搜索关闭 30→44", /hitSlop=\{7\}/u],
+    ["components/Toolbar.tsx", "关闭搜索 30→44", /hitSlop=\{7\}/u],
+    ["components/TaskFloatWindow.tsx", "返回键 24→44", /hitSlop=\{10\}/u],
+    ["components/ModelPickerSheet.tsx", "重试键 28→44", /hitSlop=\{8\}/u],
+    ["components/run/RunMapLibre.tsx", "跟随 / 全览 24→44", /hitSlop=\{10\}/u],
+    ["pages/agenda/MonthView.tsx", "查看当天 24→44", /hitSlop=\{10\}/u],
+    ["pages/agenda/PeriodSwitch.tsx", "底栏圆键 36→44", /hitSlop=\{4\}/u],
+    ["pages/timetable/TimetableBottomBar.tsx", "底栏圆键 36→44", /hitSlop=\{4\}/u],
+    ["pages/timetable/TimetableSheets.tsx", "Sheet 关闭 28→44", /hitSlop=\{8\}/u],
+    ["pages/session/EditPane.tsx", "齿轮 / 更多 28→44", /hitSlop=\{8\}/u],
+    ["pages/RunPage.tsx", "地图关闭 40（独立玻璃圆键）+ hitSlop 2→44", /hitSlop=\{2\}/u],
+  ];
+  for (const [path, what, pattern] of checks) {
+    const source = read(path);
+    assert.match(source, pattern, `${path}（${what}）缺少对应 hitSlop`);
+  }
+  const total = listTsx(SRC).reduce(
+    (sum, file) => sum + (readFileSync(file, "utf8").match(/hitSlop=\{/gu)?.length ?? 0),
+    0,
+  );
+  assert.ok(total >= 120, `全 src 的 hitSlop 应覆盖 120+ 处小目标（实际 ${total}）`);
+});
+
+/* ───────── 9. 第七轮：禁用 / 忙碌态语义、AiSettings 错误态 ───────── */
+
+test("禁用 / 忙碌态有 disabled + accessibilityState，不只是清 onPress 或降透明度", () => {
+  const plugins = read("pages/PluginsPage.tsx");
+  assert.ok(plugins.includes("accessibilityState={{ checked: props.on, disabled: props.disabled === true }}"), "ToggleSwitch 需要 checked + disabled 状态");
+  assert.ok(plugins.includes("disabled={props.disabled === true}"), "ToggleSwitch 需要 disabled");
+  assert.ok(plugins.includes("accessibilityState={{ disabled: props.busy }}"), "授权 / 撤销按钮需要 disabled 状态");
+  assert.ok(plugins.includes("disabled={props.busy}"), "授权 / 撤销按钮需要 disabled");
+  const settings = read("pages/SettingsPage.tsx");
+  assert.ok(settings.includes("accessibilityState={{ disabled: u().checking === true }}"), "检查更新需要 disabled 状态");
+  assert.ok(settings.includes("disabled={u().checking === true}"), "检查更新需要 disabled");
+  const ai = read("pages/AiPage.tsx");
+  assert.ok(ai.includes("accessibilityState={{ disabled: props.busy }}"), "审批胶囊需要 disabled 状态");
+  assert.ok(ai.includes("disabled={props.busy}"), "审批胶囊需要 disabled");
+  assert.ok(ai.includes("正在提交…"), "忙碌时审批区应有「正在提交…」文字");
+  assert.ok(ai.includes('{pill("同意这一次", c().accentText'), "审批胶囊文字应走 *Text 令牌");
+  assert.ok(ai.includes('{pill("拒绝", c().dangerText'), "拒绝胶囊文字应走 dangerText");
+});
+
+test("AiSettingsPage：错误 / 通知横幅在子视图判断之外，连接器错误带重试", () => {
+  const source = read("pages/AiSettingsPage.tsx");
+  const errAt = source.indexOf("读取服务商配置失败");
+  const listIfAt = source.indexOf('<If when={subview() === "list"}>');
+  assert.ok(errAt > 0 && listIfAt > 0, "找不到服务商错误横幅或 list 子视图判断");
+  assert.ok(errAt < listIfAt, "服务商错误 / 通知横幅必须在 subview() === \"list\" 之外，否则进入新建 / 编辑 / 详情后消失");
+  const connectorErrAt = source.indexOf("读取连接器列表失败");
+  assert.ok(connectorErrAt > 0, "连接器读取失败应有错误横幅文案");
+  const connectorBlock = source.slice(connectorErrAt, connectorErrAt + 900);
+  assert.ok(connectorBlock.includes("onPress={props.onRefresh}"), "连接器错误横幅要带重试按钮");
+  assert.ok(connectorBlock.includes("重试"), "连接器错误横幅要有「重试」文案");
+});
+
+/* ───────── 10. 第八轮：跑步抽屉 / 专注计划 Sheet / 地图浮键 ───────── */
+
+test("RunToolsSheet：与其它底部抽屉同一套 Sheet 规范（内缩 8 / 圆角 26 / 抓手 + 下拉关闭）", () => {
+  const source = read("components/run/RunToolsSheet.tsx");
+  assert.match(source, /import\s*\{[^}]*\bDrawerGrabber\b[^}]*\bcreateDrawerDrag\b[^}]*\}\s*from\s*"\.\.\/Drawer"/u, "需要引入 DrawerGrabber / createDrawerDrag");
+  assert.ok(source.includes("createDrawerDrag({ onDismiss: closeAll })"), "面板需要下拉关闭");
+  assert.ok(source.includes('<DrawerGrabber drag={drag} testID="run-tools-grabber" />'), "面板顶部要有抓手");
+  assert.ok(source.includes("onLayout={drag.onLayout}") && source.includes("drag.panelStyle()"), "面板需要接入拖动位移");
+  assert.ok(source.includes("right: props.narrow ? 8 : 16"), "窄屏右侧内缩 8，桌面 16");
+  assert.ok(source.includes("left: props.narrow ? 8 : undefined"), "窄屏左侧内缩 8");
+  assert.ok(source.includes("bottom: props.narrow ? 8 : 16"), "底部内缩，不再贴底");
+  assert.ok(source.includes("borderRadius: METRICS.sheetRadius"), "四角统一 26pt 大圆角");
+  assert.ok(!source.includes("borderBottomLeftRadius: props.narrow ? 0"), "不应再有贴底的直角分支");
+});
+
+test("FocusPlanSheet：内容可滚动、有最大高度上限，选中态用 accentContrast", () => {
+  const source = read("components/FocusPlanSheet.tsx");
+  assert.match(source, /import\s*\{[^}]*\bScroll\b[^}]*\}\s*from\s*"nsh"/u, "需要引入 Scroll");
+  assert.ok(source.includes("<Scroll scrollbar={false} style={{ flexShrink: 1, minHeight: 0 }}>"), "内容区要包一层 Scroll");
+  assert.ok(source.includes("</Scroll>"), "Scroll 需要闭合");
+  assert.ok(!source.includes("maxHeight: 720"), "写死 720 在矮屏会被顶出视口");
+  assert.ok((source.match(/maxHeight: "84%" as const/gu) ?? []).length === 2, "窄屏与桌面面板都要有 84% 上限");
+  assert.ok(source.includes("overflow: \"hidden\" as const"), "面板裁到圆角内");
+  assert.ok(!source.includes("props.mode === mode() ? c().winBg"), "选中排法文字走 accentContrast 而不是白字");
+  assert.ok(!source.includes("canStart() ? c().winBg"), "主按钮文字走 accentContrast");
+});
+
+test("RunPage：关闭键独立成玻璃圆键，同一玻璃胶囊不混放纯图标与文字；跟随激活不盖玻璃底", () => {
+  const source = read("pages/RunPage.tsx");
+  const closeAt = source.indexOf('testID="run-close"');
+  assert.ok(closeAt > 0, "找不到 run-close");
+  const closeBlock = source.slice(closeAt - 300, closeAt + 500);
+  assert.ok(closeBlock.includes("width: 40, height: 40"), "关闭键独立 40pt 玻璃圆键（+ hitSlop 2）");
+  const titleAt = source.indexOf("paddingLeft: 12", closeAt);
+  assert.ok(titleAt > 0 && source.slice(closeAt, titleAt).includes("</View>"), "关闭键应在标题胶囊之外闭合");
+  assert.ok(!source.includes("{ backgroundColor: c().accentSoft }"), "跟随激活不能再盖 floating() 的玻璃底");
+  assert.ok(source.includes("accessibilityState={{"), "跟随键需要 selected 状态语义");
+  assert.ok(source.includes("? c().accentText"), "跟随激活文字用 accentText");
+});
+
+test("TimeWheel：accent 实底上的选中文字走 accentContrast（白字浅色仅 4.25）", () => {
+  const source = read("components/TimeWheel.tsx");
+  assert.ok(!source.includes("color: c().winBg"), "确认键 / 今天明天选中态不应再是 winBg 白字");
+  assert.ok(source.includes("color: c().accentContrast"), "应改 accentContrast 深墨字");
+});
+
+/* ───────── 11. 第九轮：长按结束的无障碍路径、小字号、课程编辑滚动边缘 ───────── */
+
+test("长按结束跑步：可取消、卸载清理、读屏有等价操作", () => {
+  const source = read("pages/RunPage.tsx");
+  assert.ok(source.includes("onTouchCancel={stop}"), "触摸被系统手势打断时必须取消长按");
+  assert.ok(source.includes("effect(() => () => stop())"), "离开跑步页要清理 interval");
+  assert.ok(source.includes('accessibilityActions={[{ name: "end", label: "直接结束跑步" }]}'), "读屏用户需要不等长按的等价操作");
+  assert.ok(source.includes('onAccessibilityAction={(event) => {'), "需要处理辅助功能操作");
+  assert.ok(source.includes("accessibilityHint="), "需要说明可用的辅助功能操作");
+  assert.ok(!source.includes('backgroundColor: "rgba(255,255,255,0.22)"'), "进度遮罩应走 onAccentBadge 令牌");
+  assert.ok(source.includes("backgroundColor: c().onAccentBadge"), "进度遮罩用 onAccentBadge");
+});
+
+test("网格 / 课表小字号抬到窄屏可读下限（不再 8 / 8.5 / 9 px 正文）", () => {
+  for (const path of ["pages/agenda/MonthView.tsx", "pages/timetable/WeekGrid.tsx", "pages/timetable/TimetableListPane.tsx"]) {
+    const source = read(path);
+    assert.ok(!/fontSize:\s*(8|8\.5|9)(?![\d.])/u.test(source), `${path} 仍有 8–9px 字号`);
+  }
+  const month = read("pages/agenda/MonthView.tsx");
+  assert.ok(month.includes("fontSize: 10.5"), "月视图次级文字至少 10.5");
+  const week = read("pages/timetable/WeekGrid.tsx");
+  assert.ok(week.includes("props.narrow ? 10 : 10.5"), "周课表时间至少 10");
+});
+
+test("课程编辑页：悬浮「＋ 添加动作」下方有本页滚动边缘渐隐", () => {
+  const source = read("pages/course/CourseEditorPage.tsx");
+  assert.ok(source.includes("height: 96"), "需要 96pt 高的底部渐隐带");
+  assert.ok(source.includes('pointerEvents: "none"'), "渐隐层不能拦截点击");
+  assert.ok(source.includes("withAlpha(c().winBg, 0)"), "渐隐要从透明过渡到页面底色");
+  assert.ok(source.includes("zIndex: 5"), "渐隐层要低于按钮（zIndex 6）");
+});
+
+/* ───────── 12. 第十轮：地图底图 / 轨迹配色跟随调色板与明暗模式 ───────── */
+
+test("纯文本按钮补足 ~44pt 命中区（计时器 / 专注计划 / 沉浸层 / 课程页）", () => {
+  const timer = read("pages/TimerPage.tsx");
+  assert.ok((timer.match(/paddingTop: 12, paddingBottom: 12/gu) ?? []).length >= 2, "「安排」「专注模式」两个文字入口需要 44pt 命中区");
+  const plan = read("components/FocusPlanSheet.tsx");
+  assert.ok(plan.includes("width: 44") && plan.includes("height: 44"), "步进键 28→44");
+  assert.ok(plan.includes("paddingTop: 11") && plan.includes("paddingTop: 12"), "排法药丸 / 快捷时长 / 关闭文字需要补高");
+  const immersive = read("components/FocusImmersive.tsx");
+  assert.ok((immersive.match(/paddingTop: 12/gu) ?? []).length >= 4, "暂停 / 结束 / 退出 / 强制模式四个文字键需要 44pt 命中区");
+  const list = read("pages/course/CourseListPage.tsx");
+  assert.ok((list.match(/paddingTop: 12/gu) ?? []).length >= 3, "编辑 / 删除 / 关闭文字动作需要补高");
+  const editor = read("pages/course/CourseEditorPage.tsx");
+  assert.ok(editor.includes("paddingTop: 12"), "取消文字键需要补高");
+});
+
+test("卡片圆角与 Sheet 宽度收敛到 METRICS（同一层级不再 14 / 16 / 400 / 420 混用）", () => {
+  const theme = read("theme.ts");
+  assert.ok(theme.includes("cardRadiusNarrow: 16"), "METRICS 需要窄屏卡片圆角 16");
+  assert.ok(theme.includes("sheetWidth: 420"), "METRICS 需要桌面 Sheet 宽度 420");
+  for (const [path, token] of [
+    ["pages/AgendaPage.tsx", "METRICS.cardRadiusNarrow"],
+    ["pages/agenda/WeekView.tsx", "METRICS.cardRadiusNarrow"],
+    ["pages/agenda/MonthView.tsx", "METRICS.cardRadiusNarrow"],
+    ["pages/TimetablePage.tsx", "METRICS.cardRadiusNarrow"],
+    ["pages/TimetableSettingsPage.tsx", "METRICS.cardRadiusNarrow"],
+    ["pages/agenda/ItemSheet.tsx", "METRICS.sheetWidth"],
+    ["pages/timetable/TimetableSheets.tsx", "METRICS.sheetWidth"],
+    ["components/FocusPlanSheet.tsx", "METRICS.sheetWidth"],
+    ["components/ModelPickerSheet.tsx", "METRICS.sheetWidth"],
+  ]) {
+    const source = read(path);
+    assert.ok(source.includes(token), `${path} 应使用 ${token}`);
+  }
+  // 周条两份实现同高：容器上下内边距都 6
+  for (const path of ["pages/AgendaPage.tsx", "pages/agenda/WeekView.tsx"]) {
+    const source = read(path);
+    const strip = /function (?:DayWeekStrip|WeekStrip)[\s\S]{0,600}?paddingTop: (\d+),\s*paddingBottom: (\d+),/u.exec(source);
+    assert.ok(strip !== null, `${path} 找不到周条容器内边距`);
+    assert.equal(strip[1], "5", `${path} 周条 paddingTop 应为 5`);
+    assert.equal(strip[2], "6", `${path} 周条 paddingBottom 应为 6（两份实现必须一致）`);
+  }
+});
+
+test("RunMapLibre：底图背景、轨迹、点位与明暗样式都走 palette / colorScheme", () => {
+  const source = read("components/run/RunMapLibre.tsx");
+  for (const literal of ["#0078f0", "#ffffff", "#eef1f4"]) {
+    assert.ok(!source.includes(literal), `地图里不应再写死 ${literal}`);
+  }
+  assert.ok(source.includes("var RUN_THEME = __RUN_MAP_THEME_JSON__;"), "WebView 侧需要主题注入点");
+  assert.ok(source.includes("background:__RUN_MAP_BG__;"), "瓦片加载前的底色也要注入");
+  assert.ok(source.includes("style: RUN_THEME.style"), "底图样式要按明暗选择");
+  for (const key of ["accent", "dotStroke"]) {
+    assert.ok(source.includes(`RUN_THEME.${key}`), `轨迹 / 点位应读 RUN_THEME.${key}`);
+  }
+  assert.ok(source.includes("colorScheme() === \"dark\""), "暗色模式应切 OpenFreeMap dark 样式");
+  assert.ok(source.includes("c().mapBg"), "页面底色应走 palette.mapBg");
+  assert.ok(source.includes("html={mapHtml()}"), "WebView 应使用按调色板生成的 HTML");
+  assert.match(source, /import\s*\{[^}]*\bcolorScheme\b[^}]*\}\s*from\s*"nsh"/u, "需要从 nsh 读 colorScheme");
+});

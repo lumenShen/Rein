@@ -14,7 +14,7 @@ import {
   type MaxHeartRateFormula,
 } from "../../lib/tools/calculators";
 import { formatPace } from "../../lib/run";
-import { inputThemeColors, palette } from "../../theme";
+import { focusRing, inputThemeColors, palette } from "../../theme";
 
 export interface CalculatorBoardProps {
   readonly narrow: boolean;
@@ -134,7 +134,7 @@ export function CalculatorBoard(props: CalculatorBoardProps): JSX.Element {
               />
             </View>
           </View>
-          <Text style={{ color: c().accent, fontSize: 20, fontWeight: "600", fontVariant: ["tabular-nums"] }}>
+          <Text style={{ color: c().accentText, fontSize: 20, fontWeight: "600", fontVariant: ["tabular-nums"] }}>
             {paceResult() === null ? "—" : `${paceResult()?.time ?? "—"} /km`}
           </Text>
           <Text style={{ color: c().label3, fontSize: 10 }}>所需平均配速（按目标时间反推）</Text>
@@ -163,7 +163,7 @@ export function CalculatorBoard(props: CalculatorBoardProps): JSX.Element {
               />
             </View>
           </View>
-          <Text style={{ color: c().accent, fontSize: 20, fontWeight: "600", fontVariant: ["tabular-nums"] }}>
+          <Text style={{ color: c().accentText, fontSize: 20, fontWeight: "600", fontVariant: ["tabular-nums"] }}>
             {gapResult() === null ? "—" : formatPace(gapResult()?.gap ?? 0)}
           </Text>
           <Text style={{ color: c().label3, fontSize: 10 }}>
@@ -187,7 +187,7 @@ export function CalculatorBoard(props: CalculatorBoardProps): JSX.Element {
               />
             </View>
             <View class="flex-row" style={{ gap: 6, alignItems: "flex-end", paddingBottom: 4 }}>
-              <View
+              <View hitSlop={7} focusVisibleStyle={focusRing()}
                 role="button"
                 accessibilityLabel="Tanaka 公式"
                 onPress={() => hrFormula.set("tanaka")}
@@ -200,11 +200,11 @@ export function CalculatorBoard(props: CalculatorBoardProps): JSX.Element {
                   backgroundColor: hrFormula() === "tanaka" ? c().accent : c().fill3,
                 }}
               >
-                <Text style={{ color: hrFormula() === "tanaka" ? "#fff" : c().label2, fontSize: 10.5 }}>
+                <Text style={{ color: hrFormula() === "tanaka" ? c().accentContrast : c().label2, fontSize: 10.5 }}>
                   208-0.7×年龄
                 </Text>
               </View>
-              <View
+              <View hitSlop={7} focusVisibleStyle={focusRing()}
                 role="button"
                 accessibilityLabel="220 减年龄公式"
                 onPress={() => hrFormula.set("classic")}
@@ -217,13 +217,13 @@ export function CalculatorBoard(props: CalculatorBoardProps): JSX.Element {
                   backgroundColor: hrFormula() === "classic" ? c().accent : c().fill3,
                 }}
               >
-                <Text style={{ color: hrFormula() === "classic" ? "#fff" : c().label2, fontSize: 10.5 }}>
+                <Text style={{ color: hrFormula() === "classic" ? c().accentContrast : c().label2, fontSize: 10.5 }}>
                   220-年龄
                 </Text>
               </View>
             </View>
           </View>
-          <Text style={{ color: c().accent, fontSize: 20, fontWeight: "600", fontVariant: ["tabular-nums"] }}>
+          <Text style={{ color: c().accentText, fontSize: 20, fontWeight: "600", fontVariant: ["tabular-nums"] }}>
             {hrResult() === null ? "—" : `${hrResult()?.max} bpm`}
           </Text>
           <If when={hrResult() !== null}>
@@ -275,7 +275,7 @@ export function CalculatorBoard(props: CalculatorBoardProps): JSX.Element {
               />
             </View>
           </View>
-          <Text style={{ color: c().accent, fontSize: 20, fontWeight: "600", fontVariant: ["tabular-nums"] }}>
+          <Text style={{ color: c().accentText, fontSize: 20, fontWeight: "600", fontVariant: ["tabular-nums"] }}>
             {loadResult() === null ? "—" : `${loadResult()?.load} 负荷`}
           </Text>
           <Text style={{ color: c().label3, fontSize: 10 }}>

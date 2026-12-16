@@ -26,7 +26,7 @@ import {
 } from "../../lib/agendaRecurrence";
 import type { AgendaRecurrenceMode } from "../../lib/agendaRecurrence";
 import { homeBarSlot } from "../../lib/systemBars";
-import { inputThemeColors, palette } from "../../theme";
+import { focusRing, inputThemeColors, METRICS, palette } from "../../theme";
 import { AgendaChip, FieldRow, InfoRow, SheetButton, SourceDot, pad2 } from "./shared";
 import type {
   AgendaAttachmentDraft,
@@ -150,7 +150,7 @@ function DetailCard(props: {
         </Text>
         <View style={{ flex: 1 }} />
         {props.action ? (
-          <View
+          <View focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel={props.action.label}
             onPress={props.action.onPress}
@@ -159,7 +159,7 @@ function DetailCard(props: {
             activeStyle={{ backgroundColor: c().fill4 }}
             hoverStyle={{ backgroundColor: c().fill3 }}
           >
-            <Text style={{ color: c().accent, fontSize: 12, fontWeight: 600 }}>
+            <Text style={{ color: c().accentText, fontSize: 12, fontWeight: 600 }}>
               {props.action.label}
             </Text>
           </View>
@@ -196,7 +196,7 @@ function CheckInCard(props: {
       <View class="flex-row items-center" style={{ gap: 8 }}>
         <Text
           style={{
-            color: done() ? c().accent : c().label1,
+            color: done() ? c().accentText : c().label1,
             fontSize: 17,
             fontWeight: 700,
             fontVariant: ["tabular-nums"],
@@ -238,7 +238,7 @@ function AttachmentRows(props: {
   return (
     <View class="flex-col" style={{ gap: 2 }}>
       {props.attachments().map((attachment) => (
-        <View
+        <View focusVisibleStyle={focusRing()}
          
           role="button"
           accessibilityLabel={`打开附件 ${attachment.name}`}
@@ -299,7 +299,7 @@ function BindingCard(props: {
       <If when={binding().links.length > 0}>
         <View class="flex-row" style={{ gap: 8, flexWrap: "wrap" }}>
           {binding().links.map((link) => (
-            <View
+            <View focusVisibleStyle={focusRing()}
              
               role="button"
               accessibilityLabel={link.label}
@@ -314,7 +314,7 @@ function BindingCard(props: {
               }}
               activeStyle={{ opacity: 0.6 }}
             >
-              <Text style={{ color: c().accent, fontSize: 12, fontWeight: 600 }}>{link.label}</Text>
+              <Text style={{ color: c().accentText, fontSize: 12, fontWeight: 600 }}>{link.label}</Text>
             </View>
           ))}
         </View>
@@ -356,7 +356,7 @@ function ToggleButton(props: {
 }) {
   const c = () => palette();
   return (
-    <View
+    <View hitSlop={6} focusVisibleStyle={focusRing()}
       role="button"
       accessibilityState={{ selected: props.active }}
       onPress={props.onPress}
@@ -441,7 +441,7 @@ function ViewBody(props: {
             <AgendaChip chip={() => ({ id: "binding", label: "来自插件" })} narrow={() => true} />
           </If>
           <View style={{ flex: 1 }} />
-          <View
+          <View focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel="关闭"
             onPress={props.onClose}
@@ -550,7 +550,7 @@ function ViewBody(props: {
           <BindingCard binding={() => binding()!} onOpen={props.onOpenSource} />
         </If>
 
-        <View
+        <View focusVisibleStyle={focusRing()}
           role="button"
           accessibilityState={{ expanded: props.more() }}
           onPress={props.onToggleMore}
@@ -558,7 +558,7 @@ function ViewBody(props: {
           style={{ gap: 4, height: 40, alignSelf: "flex-start" }}
           activeStyle={{ opacity: 0.6 }}
         >
-          <Text style={{ color: c().accent, fontSize: 13 }}>
+          <Text style={{ color: c().accentText, fontSize: 13 }}>
             {props.more() ? "收起更多信息" : "更多信息"}
           </Text>
           <View style={{ transform: props.more() ? "rotate(180deg)" : "rotate(0deg)" }}>
@@ -607,7 +607,7 @@ function ViewActions(props: {
       }}
     >
       <If when={(props.error() ?? "").length > 0}>
-        <Text style={{ color: c().danger, fontSize: 13 }}>{props.error()}</Text>
+        <Text style={{ color: c().dangerText, fontSize: 13 }}>{props.error()}</Text>
       </If>
       <If when={proposed()}>
         <View class="flex-row" style={{ gap: 10 }}>
@@ -657,7 +657,7 @@ function EditBody(props: {
   const business = () => draft().businessEditable;
   const annotations = () => draft().annotationsEditable;
   const stepKey = (key: "chevL" | "chevR", label: string, delta: number) => (
-    <View
+    <View focusVisibleStyle={focusRing()}
       role="button"
       accessibilityLabel={label}
       onPress={() => props.onChange({ dateKey: addDays(draft().dateKey, delta) })}
@@ -692,7 +692,7 @@ function EditBody(props: {
     <View class="flex-col" style={{ flex: 1, minHeight: 0 }}>
       {/* 顶栏：取消 / 标题 / 保存。保存键一直在拇指够得到的位置。 */}
       <View class="flex-row items-center" style={{ height: 52, paddingLeft: 8, paddingRight: 8 }}>
-        <View
+        <View focusVisibleStyle={focusRing()}
           role="button"
           accessibilityLabel="取消"
           onPress={props.onCancel}
@@ -705,7 +705,7 @@ function EditBody(props: {
         <Text style={{ color: c().label1, fontSize: 16, fontWeight: 600, flex: 1, textAlign: "center" }}>
           {draft().mode === "create" ? "新建日程" : "编辑日程"}
         </Text>
-        <View
+        <View focusVisibleStyle={focusRing()}
           role="button"
           accessibilityLabel="保存"
           accessibilityState={{ disabled: draft().saving }}
@@ -720,14 +720,14 @@ function EditBody(props: {
           }}
           activeStyle={{ opacity: 0.6 }}
         >
-          <Text style={{ color: c().accent, fontSize: 16, fontWeight: 600 }}>
+          <Text style={{ color: c().accentText, fontSize: 16, fontWeight: 600 }}>
             {draft().saving ? "保存中…" : "保存"}
           </Text>
         </View>
       </View>
 
       <If when={(props.error() ?? "").length > 0}>
-        <Text style={{ color: c().danger, fontSize: 13, paddingLeft: 16, paddingRight: 16, paddingBottom: 8 }}>
+        <Text style={{ color: c().dangerText, fontSize: 13, paddingLeft: 16, paddingRight: 16, paddingBottom: 8 }}>
           {props.error()}
         </Text>
       </If>
@@ -910,7 +910,7 @@ function EditBody(props: {
                   {weekdayOrder.map((day) => {
                     const active = () => draft().recurrence.weekdays.includes(day);
                     return (
-                      <View
+                      <View hitSlop={6} focusVisibleStyle={focusRing()}
                         role="button"
                         accessibilityLabel={`选择${JS_DOW_LABEL[day]}`}
                         accessibilityState={{ selected: active() }}
@@ -930,7 +930,7 @@ function EditBody(props: {
                       >
                         <Text
                           style={{
-                            color: active() ? "#ffffff" : c().label2,
+                            color: active() ? c().accentContrast : c().label2,
                             fontSize: 13,
                             fontWeight: active() ? 600 : 400,
                           }}
@@ -943,7 +943,7 @@ function EditBody(props: {
                 </View>
                 <View class="flex-row items-center" style={{ gap: 8 }}>
                   <Text style={{ color: c().label2, fontSize: 13 }}>间隔</Text>
-                  <View
+                  <View hitSlop={6} focusVisibleStyle={focusRing()}
                     role="button"
                     accessibilityLabel="减少间隔"
                     accessibilityState={{ disabled: draft().recurrence.intervalWeeks <= 1 }}
@@ -957,7 +957,7 @@ function EditBody(props: {
                   <Text style={{ color: c().label1, fontSize: 15, fontWeight: 600, minWidth: 56, textAlign: "center" }}>
                     {`每 ${draft().recurrence.intervalWeeks} 周`}
                   </Text>
-                  <View
+                  <View hitSlop={6} focusVisibleStyle={focusRing()}
                     role="button"
                     accessibilityLabel="增加间隔"
                     onPress={() => intervalStep(1)}
@@ -977,7 +977,7 @@ function EditBody(props: {
             >
               <Text style={{ color: c().label2, fontSize: 13 }}>截止</Text>
               <If when={draft().recurrence.untilKey === null}>
-                <View
+                <View hitSlop={8} focusVisibleStyle={focusRing()}
                   role="button"
                   accessibilityLabel="设置截止日期"
                   onPress={() =>
@@ -989,11 +989,11 @@ function EditBody(props: {
                   style={{ height: 28, paddingLeft: 10, paddingRight: 10, borderRadius: 8, backgroundColor: c().fill4 }}
                   activeStyle={{ opacity: 0.6 }}
                 >
-                  <Text style={{ color: c().accent, fontSize: 12, fontWeight: 600 }}>不设截止</Text>
+                  <Text style={{ color: c().accentText, fontSize: 12, fontWeight: 600 }}>不设截止</Text>
                 </View>
               </If>
               <If when={draft().recurrence.untilKey !== null}>
-                <View
+                <View hitSlop={8} focusVisibleStyle={focusRing()}
                   role="button"
                   accessibilityLabel="提前一天截止"
                   onPress={() =>
@@ -1013,7 +1013,7 @@ function EditBody(props: {
                 <Text style={{ color: c().label1, fontSize: 13, minWidth: 90, textAlign: "center" }}>
                   {shortDateLabel(draft().recurrence.untilKey!)}
                 </Text>
-                <View
+                <View hitSlop={8} focusVisibleStyle={focusRing()}
                   role="button"
                   accessibilityLabel="延后一天截止"
                   onPress={() =>
@@ -1030,7 +1030,7 @@ function EditBody(props: {
                 >
                   <Icon name="chevR" size={12} color={c().label1} />
                 </View>
-                <View
+                <View hitSlop={8} focusVisibleStyle={focusRing()}
                   role="button"
                   accessibilityLabel="清除截止日期"
                   onPress={() =>
@@ -1072,7 +1072,7 @@ function EditBody(props: {
             </FieldRow>
             <If when={draft().checkIn.enabled}>
               <FieldRow label="目标" last>
-                <View
+                <View hitSlop={6} focusVisibleStyle={focusRing()}
                   role="button"
                   accessibilityLabel="减少目标次数"
                   accessibilityState={{ disabled: draft().checkIn.need <= 1 }}
@@ -1093,7 +1093,7 @@ function EditBody(props: {
                 <Text style={{ color: c().label1, fontSize: 15, fontWeight: 600, minWidth: 72, textAlign: "center" }}>
                   {`${draft().checkIn.need} 次`}
                 </Text>
-                <View
+                <View hitSlop={6} focusVisibleStyle={focusRing()}
                   role="button"
                   accessibilityLabel="增加目标次数"
                   onPress={() =>
@@ -1133,7 +1133,7 @@ function EditBody(props: {
                 {`附件 · ${String(draft().attachments.length)}`}
               </Text>
               <View style={{ flex: 1 }} />
-              <View
+              <View hitSlop={8} focusVisibleStyle={focusRing()}
                 role="button"
                 accessibilityLabel="添加附件"
                 onPress={() =>
@@ -1160,7 +1160,7 @@ function EditBody(props: {
                 activeStyle={{ opacity: 0.6 }}
               >
                 <Icon name="plus" size={11} color={c().accent} />
-                <Text style={{ color: c().accent, fontSize: 12, fontWeight: 600 }}>添加</Text>
+                <Text style={{ color: c().accentText, fontSize: 12, fontWeight: 600 }}>添加</Text>
               </View>
             </View>
             {draft().attachments.map((attachment, index) => (
@@ -1193,7 +1193,7 @@ function EditBody(props: {
                       ...inputThemeColors("solid", false),
                     }}
                   />
-                  <View
+                  <View hitSlop={6} focusVisibleStyle={focusRing()}
                     role="button"
                     accessibilityLabel={`删除附件 ${String(index + 1)}`}
                     onPress={() =>
@@ -1270,8 +1270,8 @@ export function AgendaItemSheet(props: AgendaItemSheetProps) {
       onOpenChange={(event) => {
         if (!event.open) props.onClose();
       }}
-      popupStyle={{ backgroundColor: c().panelBg, width: narrow() ? undefined : 420 }}
-      backdropStyle={{ backgroundColor: "rgba(0,0,0,0.28)" }}
+      popupStyle={{ backgroundColor: c().sheetBg, width: narrow() ? undefined : METRICS.sheetWidth }}
+      backdropStyle={{ backgroundColor: c().sheetScrim }}
     >
       <If when={draft() !== null}>
         {/* 桌面右侧面板从窗口顶边开始：先让出标题栏那一行，别和窗口按钮叠在一起。 */}

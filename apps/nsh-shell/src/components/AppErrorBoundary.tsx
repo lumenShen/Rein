@@ -11,7 +11,7 @@
 import { Text, View } from "nsh";
 import type { ViewStyle } from "nsh";
 import { glass } from "../lib/glassRuntime";
-import { METRICS, palette } from "../theme";
+import { focusRing, METRICS, palette } from "../theme";
 
 export interface AppCrashViewProps {
   readonly error: unknown;
@@ -131,7 +131,7 @@ export function AppCrashView(props: AppCrashViewProps) {
 
         <View class="flex-row items-center" style={{ flexWrap: "wrap", gap: 8, marginTop: 12 }}>
           {props.onRetry ? (
-            <View
+            <View focusVisibleStyle={focusRing()}
               role="button"
               testID="crash-retry"
               accessibilityLabel="重试"
@@ -144,7 +144,7 @@ export function AppCrashView(props: AppCrashViewProps) {
             </View>
           ) : null}
           {props.onHome ? (
-            <View
+            <View focusVisibleStyle={focusRing()}
               role="button"
               testID="crash-home"
               accessibilityLabel="回到首页"

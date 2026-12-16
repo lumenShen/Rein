@@ -7,12 +7,13 @@
 // 右下角的时间跳转器按「周」前后跳：`<` / `>` 是上一周 / 下一周，`今天` 回到今天；
 // 标签写出当前可见那一周的日期范围，跨月时才把第二个月的月份也写出来。
 
-import { List, Text, View, computed, effect, signal } from "nsh";
+import { List, Text, View, computed, effect, reduceMotion, signal } from "nsh";
 import type { ListRef, ViewToken } from "nsh";
 import { addDays, startOfWeek } from "../../agenda/model";
 import { GlassSurface } from "../../components/GlassSurface";
 import { Icon } from "../../components/Icon";
-import { METRICS, palette, sourceColor, withAlpha } from "../../theme";
+import { focusRing, METRICS, palette, sourceColor, withAlpha } from "../../theme";
+import { readableOn } from "../../lib/contrast";
 import { glass } from "../../lib/glassRuntime";
 import { MONO_FONT } from "./shared";
 import type {
@@ -62,7 +63,7 @@ function BrowseRow(props: {
   const item = () => props.item();
   const tint = () => sourceColor(item().sourceId, c());
   return (
-    <View
+    <View focusVisibleStyle={focusRing()}
       role="button"
       accessibilityLabel={`${item().title} ${item().startLabel} 到 ${item().endLabel}`}
       onPress={() => props.onPress(item().id, item().dateKey)}
@@ -102,7 +103,7 @@ function BrowseRow(props: {
         </Text>
         {item().status === "proposed" ? (
           <View style={{ paddingLeft: 5, paddingRight: 5, borderRadius: 4, backgroundColor: tint() }}>
-            <Text style={{ color: "#ffffff", fontSize: 9, fontWeight: 600 }}>建议</Text>
+            <Text style={{ color: readableOn(tint()), fontSize: 9, fontWeight: 600 }}>建议</Text>
           </View>
         ) : null}
         <Text style={{ color: c().label2, fontSize: props.narrow ? 10.5 : 10, flexShrink: 0 }}>
@@ -167,7 +168,7 @@ function DayCard(props: {
           {`${day().caption}${day().today ? " · 今天" : ""}`}
         </Text>
         <Text style={{ marginLeft: "auto", color: c().label2, fontSize: 10 }}>{`${day().count} 项`}</Text>
-        <View
+        <View focusVisibleStyle={focusRing()}
           role="button"
           accessibilityLabel={`打开 ${dayTitle(day().dateKey)}`}
           onPress={() => props.onOpenDay(day().dateKey)}
@@ -225,7 +226,7 @@ function JumpKey(props: {
 }) {
   const c = () => palette();
   return (
-    <View
+    <View focusVisibleStyle={focusRing()}
       role="button"
       accessibilityLabel={props.label}
       onPress={props.onPress}
@@ -291,7 +292,7 @@ function JumperBody(props: {
         <JumpKey icon="chevR" label="下一周" onPress={props.onNext} size={height()} />
       </GlassSurface>
 
-      <GlassSurface
+      <GlassSurface focusVisibleStyle={focusRing()}
         kind="bar"
         role="button"
         accessibilityLabel="回到今天"
@@ -450,7 +451,8 @@ export function BrowseView(props: BrowseViewProps) {
     const index = indexForDate(dateKey);
     alignTarget.set(null);
     topIndex.set(index);
-    listRef()?.scrollToIndex({ index, viewPosition: 0, animated: true });
+    // 减弱动态效果：跳转直接落位，不做长距离滚动动画。
+    listRef()?.scrollToIndex({ index, viewPosition: 0, animated: !reduceMotion() });
   };
   const stepWeek = (direction: -1 | 1): void => jumpTo(addDays(weekStartKey(), direction * 7));
 

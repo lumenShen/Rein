@@ -10,7 +10,7 @@ import {
   pickPlatformDownload,
   type AppReleaseInfo,
 } from "../lib/appUpdate";
-import { palette } from "../theme";
+import { focusRing, palette } from "../theme";
 
 const MONO_FONT = '"SF Mono", ui-monospace, "Cascadia Mono", "Noto Sans Mono", monospace';
 
@@ -122,7 +122,7 @@ export function UpdateDialog(props: UpdateDialogProps) {
                 >
                   <Text
                     style={{
-                      color: mandatory() ? c().warning : c().accent,
+                      color: mandatory() ? c().warningText : c().accentText,
                       fontSize: 11,
                       fontWeight: "600",
                     }}
@@ -175,7 +175,7 @@ export function UpdateDialog(props: UpdateDialogProps) {
                     backgroundColor: c().warningSoft,
                   }}
                 >
-                  <Text style={{ color: c().warning, fontSize: 12, lineHeight: 18 }}>
+                  <Text style={{ color: c().warningText, fontSize: 12, lineHeight: 18 }}>
                     {`已使用本次更新唯一的 1 次忽略机会，请更新至 v${release().version} 后继续使用。`}
                   </Text>
                 </View>
@@ -229,7 +229,7 @@ export function UpdateDialog(props: UpdateDialogProps) {
 
               {/* 操作区 */}
               <View class="flex-col" style={{ gap: 8 }}>
-                <View
+                <View focusVisibleStyle={focusRing()}
                   role="button"
                   testID="update-dialog-now"
                   accessibilityLabel="立即更新"
@@ -251,7 +251,7 @@ export function UpdateDialog(props: UpdateDialogProps) {
 
                 <View class="flex-row items-center" style={{ gap: 8 }}>
                   <If when={download().isDirectAsset}>
-                    <View
+                    <View hitSlop={4} focusVisibleStyle={focusRing()}
                       role="button"
                       testID="update-dialog-release-page"
                       accessibilityLabel="查看发布页"
@@ -272,7 +272,7 @@ export function UpdateDialog(props: UpdateDialogProps) {
                   </If>
 
                   <If when={props.canIgnore}>
-                    <View
+                    <View hitSlop={4} focusVisibleStyle={focusRing()}
                       role="button"
                       testID="update-dialog-ignore"
                       accessibilityLabel="忽略本次更新"
@@ -293,7 +293,7 @@ export function UpdateDialog(props: UpdateDialogProps) {
                   </If>
 
                   <If when={mandatory()}>
-                    <View
+                    <View hitSlop={4} focusVisibleStyle={focusRing()}
                       role="button"
                       testID="update-dialog-recheck"
                       accessibilityLabel="重新检查更新"

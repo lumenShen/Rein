@@ -13,7 +13,7 @@ import {
   type TimetableExam,
   type TimetableSemester,
 } from "../lib/timetable";
-import { palette } from "../theme";
+import { focusRing, METRICS, palette } from "../theme";
 import { CoursesView } from "./timetable/CoursesView";
 import { ExamsView } from "./timetable/ExamsView";
 import type { TimetableTab } from "./timetable/palette";
@@ -76,7 +76,7 @@ export function TimetablePage(props: TimetablePageProps) {
     >
       {/* 同步结果通知条 */}
       {props.notice ? (
-        <View
+        <View focusVisibleStyle={focusRing()}
           role="button"
           accessibilityLabel="关闭课表提示"
           onPress={props.onDismissNotice}
@@ -91,7 +91,7 @@ export function TimetablePage(props: TimetablePageProps) {
             backgroundColor: props.notice.ok ? c().successSoft : c().dangerSoft,
           }}
         >
-          <Text style={{ color: props.notice.ok ? c().success : c().danger, fontSize: 12.5, flex: 1 }}>
+          <Text style={{ color: props.notice.ok ? c().successText : c().dangerText, fontSize: 12.5, flex: 1 }}>
             {props.notice.text}
           </Text>
           <Icon name="x" size={12} color={props.notice.ok ? c().success : c().danger} />
@@ -106,7 +106,7 @@ export function TimetablePage(props: TimetablePageProps) {
           style={{
             gap: 16,
             padding: props.narrow ? 20 : 28,
-            borderRadius: 14,
+            borderRadius: METRICS.cardRadiusNarrow,
             backgroundColor: c().panelBg,
             boxShadow: `0 0 0 0.5px ${c().separator}`,
           }}
@@ -135,7 +135,7 @@ export function TimetablePage(props: TimetablePageProps) {
           </View>
 
           <View class="flex-row items-center" style={{ gap: 10, flexWrap: "wrap" }}>
-            <View
+            <View hitSlop={4} focusVisibleStyle={focusRing()}
               role="button"
               testID="timetable-empty-login"
               accessibilityLabel="登录学校教务系统"
@@ -156,7 +156,7 @@ export function TimetablePage(props: TimetablePageProps) {
               </Text>
             </View>
 
-            <View
+            <View hitSlop={4} focusVisibleStyle={focusRing()}
               role="button"
               accessibilityLabel="手动添加课程"
               onPress={() => props.onOpenEditor("course")}
@@ -175,7 +175,7 @@ export function TimetablePage(props: TimetablePageProps) {
               <Text style={{ color: c().label1, fontSize: 13 }}>手动添加课程</Text>
             </View>
 
-            <View
+            <View hitSlop={4} focusVisibleStyle={focusRing()}
               role="button"
               accessibilityLabel="手动添加考试"
               onPress={() => props.onOpenEditor("exam")}
@@ -204,7 +204,7 @@ export function TimetablePage(props: TimetablePageProps) {
               borderTopColor: c().separator,
             }}
           >
-            <View
+            <View focusVisibleStyle={focusRing()}
               role="button"
               accessibilityLabel="打开课表设置"
               onPress={props.onOpenSettings}
@@ -221,7 +221,7 @@ export function TimetablePage(props: TimetablePageProps) {
             </Text>
             <View class="flex-row" style={{ gap: 8, flexWrap: "wrap" }}>
               {listSchoolSystems().map((spec) => (
-                <View
+                <View focusVisibleStyle={focusRing()}
                   role="button"
                   accessibilityLabel={`使用 ${spec.shortName} 适配器登录`}
                   onPress={() => props.onOpenLogin(spec.kind)}

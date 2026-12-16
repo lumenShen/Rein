@@ -2,7 +2,7 @@
 // 日程（日/周/月）与健身历史统计（日/周/月/年）共用这一个组件。
 // 位移阈值与速度阈值由纯模型 pagerTarget 判定；翻页提交后用 200ms 回弹把新页接回中间。
 
-import { View, createAnimatedValue, PanResponder, signal } from "nsh";
+import { View, createAnimatedValue, PanResponder, reduceMotion, signal } from "nsh";
 import type { JSX } from "nsh";
 import { pagerTarget } from "../../agenda/model";
 
@@ -32,6 +32,13 @@ export function AgendaPager<T>(props: AgendaPagerProps<T>) {
     if (busy()) return;
     const w = width();
     if (w <= 0) {
+      dx.set(0);
+      return;
+    }
+    // 系统「减弱动态效果」（HIG § Test with accessibility settings）：翻页不做
+    // 横向滑移动画，直接切到目标周期并回正位置；跟手拖动仍是直接操作，保留。
+    if (reduceMotion()) {
+      if (target !== 0) props.onStep(target);
       dx.set(0);
       return;
     }

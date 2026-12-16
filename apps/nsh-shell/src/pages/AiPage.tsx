@@ -6,7 +6,7 @@ import { Input } from "nsh/base";
 import type { ApprovalRequestView, MemoriesResponse } from "../host/http";
 import type { AiSettingsTab } from "./AiSettingsPage";
 import { glass } from "../lib/glassRuntime";
-import { METRICS, inputThemeColors, palette } from "../theme";
+import { focusRing, METRICS, inputThemeColors, palette } from "../theme";
 
 /**
  * 消息作者。
@@ -172,7 +172,7 @@ function PartView(props: {
             {(part() as { title: string; tool: string }).title ||
               (part() as { title: string; tool: string }).tool}
           </Text>
-          <Text style={{ color: c().label4, fontSize: 10 }}>
+          <Text style={{ color: c().label3, fontSize: 10 }}>
             {(part() as { tool: string }).tool}
           </Text>
         </View>
@@ -255,9 +255,12 @@ function ApprovalCard(props: {
     return "只读";
   };
   const pill = (label: string, tone: string, onPress: () => void) => (
-    <View
+    <View hitSlop={7} focusVisibleStyle={focusRing()}
       role="button"
-      onPress={onPress}
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: props.busy }}
+      disabled={props.busy}
+      onPress={props.busy ? undefined : onPress}
       class="items-center justify-center"
       style={{
         height: 30,
@@ -294,26 +297,28 @@ function ApprovalCard(props: {
         when={props.confirming}
         else={
           <View class="flex-col" style={{ gap: 8 }}>
-            <Text style={{ color: c().warning, fontSize: 11 }}>需要你同意</Text>
+            <Text style={{ color: c().warningText, fontSize: 11 }}>
+              {props.busy ? "正在提交…" : "需要你同意"}
+            </Text>
             <Text style={{ color: c().label1, fontSize: 13 }}>{request().title}</Text>
             <Text style={{ color: c().label3, fontSize: 10 }}>
               {`${request().tool} · ${riskLabel()}`}
             </Text>
             <View class="flex-row" style={{ gap: 8, marginTop: 2 }}>
-              {pill("同意这一次", c().accent, () => props.onDecide("once"))}
+              {pill("同意这一次", c().accentText, () => props.onDecide("once"))}
               {pill("以后都不用问", c().label2, () => props.onDecide("always"))}
-              {pill("拒绝", c().danger, () => props.onDecide("deny"))}
+              {pill("拒绝", c().dangerText, () => props.onDecide("deny"))}
             </View>
           </View>
         }
       >
         <View class="flex-col" style={{ gap: 6 }}>
-          <Text style={{ color: c().warning, fontSize: 12 }}>以后都不用问？</Text>
+          <Text style={{ color: c().warningText, fontSize: 12 }}>以后都不用问？</Text>
           <Text style={{ color: c().label2, fontSize: 11 }}>
             {`「${request().tool}」以后做任何事都不再询问你——包括参数完全不同的时候。这个决定只作用于你的账号，可以随时在设置里撤销。`}
           </Text>
           <View class="flex-row" style={{ gap: 8, marginTop: 2 }}>
-            {pill("我确定", c().warning, () => props.onDecide("always"))}
+            {pill("我确定", c().warningText, () => props.onDecide("always"))}
             {pill("再想想", c().label2, () => props.onCancelConfirm())}
           </View>
         </View>
@@ -337,7 +342,7 @@ function MemoryBadge(props: {
   const c = () => palette();
   const tone = () => (props.corrupt > 0 ? c().warning : c().label2);
   return (
-    <View
+    <View hitSlop={10} focusVisibleStyle={focusRing()}
       role="button"
       onPress={props.onPress}
       class="flex-row items-center"
@@ -354,11 +359,11 @@ function MemoryBadge(props: {
         {`🧠 记忆 ${props.count}`}
       </Text>
       <If when={props.corrupt > 0}>
-        <Text style={{ color: c().warning, fontSize: 10 }}>
+        <Text style={{ color: c().warningText, fontSize: 10 }}>
           {`· ${props.corrupt} 条读不出来`}
         </Text>
       </If>
-      <Text style={{ color: c().label4, fontSize: 10 }}>{props.open ? "收起" : "查看"}</Text>
+      <Text style={{ color: c().label3, fontSize: 10 }}>{props.open ? "收起" : "查看"}</Text>
     </View>
   );
 }
@@ -427,7 +432,7 @@ function MemoryPanel(props: {
             }}
             onChange={({ value }) => quickInput.set(value)}
           />
-          <View
+          <View hitSlop={8} focusVisibleStyle={focusRing()}
             role="button"
             disabled={props.busy || quickInput().trim().length === 0}
             onPress={() => void submitQuick()}
@@ -459,17 +464,19 @@ function MemoryPanel(props: {
             <View class="flex-row items-start" style={{ gap: 8 }}>
               <View class="flex-col" style={{ flex: 1, gap: 2 }}>
                 <Text style={{ color: c().label1, fontSize: 12 }}>{entry.content}</Text>
-                <Text style={{ color: c().label4, fontSize: 9 }}>
+                <Text style={{ color: c().label3, fontSize: 9 }}>
                   {`${label(entry.source)} · 置信度 ${Math.round(entry.confidence * 100)}%`}
                 </Text>
               </View>
-              <View
+              <View focusVisibleStyle={focusRing()}
                 role="button"
+                accessibilityLabel="删除这条记忆"
+                hitSlop={12}
                 onPress={() => props.onDelete(entry.memory_id)}
                 class="items-center justify-center"
                 style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: c().fill3 }}
               >
-                <Text style={{ color: c().label3, fontSize: 12 }}>×</Text>
+                <Text style={{ color: c().label3, fontSize: 13 }}>×</Text>
               </View>
             </View>
           ))}
@@ -477,14 +484,14 @@ function MemoryPanel(props: {
       </If>
 
       <If when={props.notice !== null}>
-        <Text style={{ color: c().warning, fontSize: 10 }}>{props.notice ?? ""}</Text>
+        <Text style={{ color: c().warningText, fontSize: 10 }}>{props.notice ?? ""}</Text>
       </If>
 
       <View class="flex-row items-center justify-between" style={{ gap: 8, flexWrap: "wrap" }}>
-        <Text style={{ color: c().label4, fontSize: 9, flex: 1 }}>{props.view.config_path}</Text>
+        <Text style={{ color: c().label3, fontSize: 9, flex: 1 }}>{props.view.config_path}</Text>
         <View class="flex-row items-center" style={{ gap: 6 }}>
           <If when={props.onRunReflect !== undefined}>
-            <View
+            <View hitSlop={11} focusVisibleStyle={focusRing()}
               role="button"
               disabled={props.reflectBusy}
               onPress={() => props.onRunReflect?.(false)}
@@ -498,13 +505,13 @@ function MemoryPanel(props: {
                 opacity: props.reflectBusy ? 0.5 : 1,
               }}
             >
-              <Text style={{ color: c().accent, fontSize: 10 }}>
+              <Text style={{ color: c().accentText, fontSize: 10 }}>
                 {props.reflectBusy ? "总结中…" : "总结今天"}
               </Text>
             </View>
           </If>
           <If when={props.onManage !== undefined}>
-            <View
+            <View hitSlop={11} focusVisibleStyle={focusRing()}
               role="button"
               onPress={() => props.onManage?.()}
               class="items-center justify-center"
@@ -681,7 +688,7 @@ export function AiPage(props: AiPageProps) {
               }}
             >
               {props.conversations?.map((chip) => (
-                <View
+                <View hitSlop={9} focusVisibleStyle={focusRing()}
                   role="button"
                   onPress={() => props.onSelectConversation?.(chip.id)}
                   class="items-center justify-center"

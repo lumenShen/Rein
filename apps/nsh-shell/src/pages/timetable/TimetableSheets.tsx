@@ -22,7 +22,7 @@ import {
   type TimetableSyncSummary,
 } from "../../lib/timetable";
 import { homeBarSlot } from "../../lib/systemBars";
-import { METRICS, inputThemeColors, palette, withAlpha } from "../../theme";
+import { focusRing, METRICS, inputThemeColors, palette, withAlpha } from "../../theme";
 import { TIMETABLE_MONO_FONT, courseSwatch, formatSyncTime } from "./palette";
 
 /* ───────────────────── 1. 教务登录与账号管理 Sheet ───────────────────── */
@@ -218,15 +218,15 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
         if (!open) props.onClose();
       }}
       popupStyle={{
-        backgroundColor: c().panelBg,
+        backgroundColor: c().sheetBg,
         ...(props.narrow()
           ? {
               borderTopLeftRadius: METRICS.sheetRadius,
               borderTopRightRadius: METRICS.sheetRadius,
             }
-          : { width: 420 }),
+          : { width: METRICS.sheetWidth }),
       }}
-      backdropStyle={{ backgroundColor: "rgba(0,0,0,0.28)" }}
+      backdropStyle={{ backgroundColor: c().sheetScrim }}
     >
       <View
         class="flex-col"
@@ -259,7 +259,7 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
                 : "自动同步本学期课程与考试，并保存至本地与日程"}
             </Text>
           </View>
-          <View
+          <View hitSlop={8} focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel="关闭教务面板"
             onPress={props.onClose}
@@ -290,7 +290,7 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
                     backgroundColor: c().dangerSoft,
                   }}
                 >
-                  <Text style={{ color: c().danger, fontSize: 12 }}>{err()}</Text>
+                  <Text style={{ color: c().dangerText, fontSize: 12 }}>{err()}</Text>
                 </View>
               )}
             </If>
@@ -308,7 +308,7 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
                   }}
                 >
                   <Icon name="sync" size={14} color={c().accent} />
-                  <Text style={{ color: c().accent, fontSize: 12, fontWeight: 500 }}>
+                  <Text style={{ color: c().accentText, fontSize: 12, fontWeight: 500 }}>
                     {label()}
                   </Text>
                 </View>
@@ -346,7 +346,7 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
                             backgroundColor: c().successSoft,
                           }}
                         >
-                          <Text style={{ color: c().success, fontSize: 10.5, fontWeight: 600 }}>
+                          <Text style={{ color: c().successText, fontSize: 10.5, fontWeight: 600 }}>
                             已连接
                           </Text>
                         </View>
@@ -428,7 +428,7 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
                     </View>
 
                     <View class="flex-col" style={{ gap: 8 }}>
-                      <View
+                      <View hitSlop={3} focusVisibleStyle={focusRing()}
                         role="button"
                         testID="timetable-resync-btn"
                         accessibilityLabel="立即同步课程与考试"
@@ -448,7 +448,7 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
                         </Text>
                       </View>
 
-                      <View
+                      <View hitSlop={4} focusVisibleStyle={focusRing()}
                         role="button"
                         accessibilityLabel="重新登录或切换教务账号"
                         onPress={() => switchingAccount.set(true)}
@@ -484,7 +484,7 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
                             onChange={(checked) => clearDataOnLogout.set(checked)}
                           />
                         </View>
-                        <View
+                        <View hitSlop={6} focusVisibleStyle={focusRing()}
                           role="button"
                           accessibilityLabel={confirmLogout() ? "确认退出教务账号" : "退出教务账号"}
                           onPress={() => {
@@ -504,7 +504,7 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
                         >
                           <Text
                             style={{
-                              color: confirmLogout() ? "#ffffff" : c().danger,
+                              color: confirmLogout() ? c().dangerContrast : c().dangerText,
                               fontSize: 12.5,
                               fontWeight: 600,
                             }}
@@ -533,7 +533,7 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
                         {(spec) => {
                           const active = () => spec().kind === selectedKind();
                           return (
-                            <View
+                            <View focusVisibleStyle={focusRing()}
                               role="button"
                               accessibilityLabel={`选择 ${spec().name}`}
                               accessibilityState={{ selected: active() }}
@@ -580,7 +580,7 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
                                 </View>
                                 <Text
                                   style={{
-                                    color: active() ? c().accent : c().label3,
+                                    color: active() ? c().accentText : c().label3,
                                     fontSize: 10.5,
                                     flexShrink: 0,
                                   }}
@@ -627,12 +627,12 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
                     <View class="flex-col" style={{ gap: 4 }}>
                       <View class="flex-row items-center justify-between">
                         <Text style={{ color: c().label2, fontSize: 12, fontWeight: 500 }}>密码</Text>
-                        <View
+                        <View focusVisibleStyle={focusRing()}
                           role="button"
                           accessibilityLabel={showPassword() ? "隐藏密码" : "显示密码"}
                           onPress={() => showPassword.update((v) => !v)}
                         >
-                          <Text style={{ color: c().accent, fontSize: 11.5 }}>
+                          <Text style={{ color: c().accentText, fontSize: 11.5 }}>
                             {showPassword() ? "隐藏" : "显示"}
                           </Text>
                         </View>
@@ -672,7 +672,7 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
                                 style={{ ...fieldInputStyle(props.narrow()), fontFamily: TIMETABLE_MONO_FONT }}
                               />
                             </View>
-                            <View
+                            <View focusVisibleStyle={focusRing()}
                               role="button"
                               accessibilityLabel="刷新验证码"
                               onPress={() => props.onRefreshCaptcha(selectedKind(), baseUrl())}
@@ -781,7 +781,7 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
               flexShrink: 0,
             }}
           >
-            <View
+            <View hitSlop={8} focusVisibleStyle={focusRing()}
               role="button"
               testID="timetable-login-submit"
               accessibilityLabel="登录并同步课表与考试"
@@ -806,7 +806,7 @@ export function TimetableLoginSheet(props: TimetableLoginSheetProps) {
             </View>
 
             <If when={props.account() !== null}>
-              <View
+              <View hitSlop={8} focusVisibleStyle={focusRing()}
                 role="button"
                 accessibilityLabel="返回已绑定账号视图"
                 onPress={() => switchingAccount.set(false)}
@@ -898,7 +898,7 @@ export function TimetableDetailSheet(props: TimetableDetailSheetProps) {
               backgroundColor: c().panelBg,
             }}
           >
-            <View
+            <View hitSlop={3} focusVisibleStyle={focusRing()}
               role="button"
               accessibilityLabel={props.course() ? "在日程页查看课程" : "在日程页查看考试"}
               onPress={props.onOpenAgenda}
@@ -910,12 +910,12 @@ export function TimetableDetailSheet(props: TimetableDetailSheetProps) {
                 backgroundColor: c().accentSoft,
               }}
             >
-              <Text style={{ color: c().accent, fontSize: 13, fontWeight: 600 }}>
+              <Text style={{ color: c().accentText, fontSize: 13, fontWeight: 600 }}>
                 在日程中查看 ↗
               </Text>
             </View>
             <If when={props.course()?.source === "manual" || props.exam()?.source === "manual"}>
-              <View
+              <View hitSlop={3} focusVisibleStyle={focusRing()}
                 role="button"
                 accessibilityLabel={
                   props.course()
@@ -948,7 +948,7 @@ export function TimetableDetailSheet(props: TimetableDetailSheetProps) {
               >
                 <Text
                   style={{
-                    color: confirmDel() ? "#ffffff" : c().danger,
+                    color: confirmDel() ? c().dangerContrast : c().dangerText,
                     fontSize: 13,
                     fontWeight: 600,
                   }}
@@ -965,15 +965,15 @@ export function TimetableDetailSheet(props: TimetableDetailSheetProps) {
         if (!open) props.onClose();
       }}
       popupStyle={{
-        backgroundColor: c().panelBg,
+        backgroundColor: c().sheetBg,
         ...(props.narrow()
           ? {
               borderTopLeftRadius: METRICS.sheetRadius,
               borderTopRightRadius: METRICS.sheetRadius,
             }
-          : { width: 400 }),
+          : { width: METRICS.sheetWidth }),
       }}
-      backdropStyle={{ backgroundColor: "rgba(0,0,0,0.28)" }}
+      backdropStyle={{ backgroundColor: c().sheetScrim }}
     >
       <View
         class="flex-col"
@@ -1043,7 +1043,7 @@ export function TimetableDetailSheet(props: TimetableDetailSheetProps) {
                       ) : null}
                     </View>
                   </View>
-                  <View
+                  <View hitSlop={8} focusVisibleStyle={focusRing()}
                     role="button"
                     accessibilityLabel="关闭课程详情"
                     onPress={props.onClose}
@@ -1147,7 +1147,7 @@ export function TimetableDetailSheet(props: TimetableDetailSheetProps) {
                       </View>
                     </View>
                   </View>
-                  <View
+                  <View hitSlop={8} focusVisibleStyle={focusRing()}
                     role="button"
                     accessibilityLabel="关闭考试详情"
                     onPress={props.onClose}
@@ -1307,15 +1307,15 @@ export function TimetableEditorSheet(props: TimetableEditorSheetProps) {
         if (!open) props.onClose();
       }}
       popupStyle={{
-        backgroundColor: c().panelBg,
+        backgroundColor: c().sheetBg,
         ...(props.narrow()
           ? {
               borderTopLeftRadius: METRICS.sheetRadius,
               borderTopRightRadius: METRICS.sheetRadius,
             }
-          : { width: 400 }),
+          : { width: METRICS.sheetWidth }),
       }}
-      backdropStyle={{ backgroundColor: "rgba(0,0,0,0.28)" }}
+      backdropStyle={{ backgroundColor: c().sheetScrim }}
     >
       <View
         class="flex-col"
@@ -1340,7 +1340,7 @@ export function TimetableEditorSheet(props: TimetableEditorSheetProps) {
           <Text style={{ color: c().label1, fontSize: 16, fontWeight: 600 }}>
             {mode() === "course" ? "添加课程" : "添加考试"}
           </Text>
-          <View
+          <View hitSlop={8} focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel="关闭添加表单"
             onPress={props.onClose}
@@ -1371,7 +1371,7 @@ export function TimetableEditorSheet(props: TimetableEditorSheetProps) {
               ).map((tab) => {
                 const active = mode() === tab.id;
                 return (
-                  <View
+                  <View hitSlop={8} focusVisibleStyle={focusRing()}
                     role="button"
                     accessibilityLabel={`切换到添加${tab.label}`}
                     onPress={() => mode.set(tab.id)}
@@ -1402,7 +1402,7 @@ export function TimetableEditorSheet(props: TimetableEditorSheetProps) {
             <If when={formErr()}>
               {(err) => (
                 <View style={{ padding: 9, borderRadius: 8, backgroundColor: c().dangerSoft }}>
-                  <Text style={{ color: c().danger, fontSize: 12 }}>{err()}</Text>
+                  <Text style={{ color: c().dangerText, fontSize: 12 }}>{err()}</Text>
                 </View>
               )}
             </If>
@@ -1427,7 +1427,7 @@ export function TimetableEditorSheet(props: TimetableEditorSheetProps) {
                       {([1, 2, 3, 4, 5, 6, 7] as const).map((day) => {
                         const active = cWeekday() === day;
                         return (
-                          <View
+                          <View hitSlop={7} focusVisibleStyle={focusRing()}
                             role="button"
                             accessibilityLabel={ISO_WEEKDAY_SHORT[day]}
                             onPress={() => cWeekday.set(day)}
@@ -1616,7 +1616,7 @@ export function TimetableEditorSheet(props: TimetableEditorSheetProps) {
             flexShrink: 0,
           }}
         >
-          <View
+          <View focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel={mode() === "course" ? "保存课程" : "保存考试"}
             onPress={handleSave}

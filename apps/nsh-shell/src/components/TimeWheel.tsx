@@ -178,7 +178,7 @@ function Column(props: ColumnProps) {
                 paddingBottom: 4,
                 borderRadius: 999,
                 fontSize: 11,
-                color: c().winBg,
+                color: c().accentContrast,
                 backgroundColor: c().accent,
               }}
             >
@@ -253,7 +253,7 @@ export function TimeWheel(props: TimeWheelProps) {
                 borderRadius: 999,
                 textAlign: "center",
                 fontSize: 12,
-                color: value().day === day() ? c().winBg : c().label1,
+                color: value().day === day() ? c().accentContrast : c().label1,
                 backgroundColor: value().day === day() ? c().accent : c().fill5,
               }}
             >

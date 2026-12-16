@@ -1,7 +1,7 @@
 // 心率区间条（手表式：等高五段色阶 + 当前区间名 + 底沿上指三角）。
 //
 // 照 v2 的 `HeartRateZoneBar` 搬过来：五段彩条**等高**连成一条，只有首尾两块
-// 外端带圆角，中间衔接是直边；当前所在区间段里写着区间名（白字）；条的底沿
+// 外端带圆角，中间衔接是直边；当前所在区间段里写着区间名（深墨字，vivid 底上过 AA）；条的底沿
 // 按进一枚上指小三角，指着此刻心率的位置（三角周围挖出缺口，像嵌进条里）。
 // 没有实时读数时整条淡成图例，不写区间名、不画三角。
 //
@@ -168,12 +168,13 @@ export function HeartRateZoneBar(props: HeartRateZoneBarProps) {
                   adjustsFontSizeToFit
                   minimumFontScale={0.7}
                   style={{
-                    color: "#ffffff",
+                    // 五段填充都是 vivid（accent / success / warning / danger / hrPeak），
+                    // 白字只有 2.3–4.25:1；深墨字在五种填充、两套明暗上均 ≥ 4.7:1。
+                    color: c().accentContrast,
                     fontSize: 11,
                     fontWeight: "700",
                     lineHeight: 11,
                     numberOfLines: 1,
-                    textShadow: "0 1px 2px rgba(0,0,0,0.35)",
                   }}
                 >
                   {item().label}

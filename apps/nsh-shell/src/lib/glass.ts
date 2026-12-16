@@ -30,6 +30,15 @@
 // 再加一白一暗两条内描边——**只有一白一暗两条边**才看得出玻璃的厚度，
 // 只加白边在浅色底上等于没画（见 `glossTone()` 的注释）。
 //
+// ## 分层：Liquid Glass 只属于功能层
+//
+// Apple HIG《Materials》要求 Liquid Glass 浮在内容之上、只用于控件与导航这类
+// **功能层**；「Don't use Liquid Glass in the content layer」——内容层元素改用
+// **标准材质**（半透明底，不带镜面渐变与倒角高光）。所以表面类型 `panel`
+// （内容卡片、列表行、页面容器）在 `medium` 与 `high` 档一律是标准材质：
+// `glassBg` 底 + 常规投影，不叠逐卡 `backdropFilter`、不画镜面、不画内描边。
+// 只有 `key` / `bar` / `sheet` 这三类悬浮控制面才吃 `high` 的液态玻璃图层。
+//
 // ## 分辨率除数
 //
 // NSH 没有把「离屏采样比例」暴露给壳，`backdropFilter` 只收滤镜串。所以除数
@@ -341,28 +350,35 @@ export function glassSurface(input: GlassMaterialInput): GlassSurface {
       boxShadow: shadow,
     };
   }
-  const base = input.radius ?? GLASS_RADIUS[input.kind];
-  // 内容卡片（`panel`）直接落在平滑渐变窗口底上，不悬浮于滚动内容之上：
-  // 省去其逐卡 `backdropFilter` 可把滚动页的实时模糊面从 ~20 压到 3–6 个，观感不变而帧率成倍提升。
-  const needsBackdropBlur = input.kind !== "panel";
-  if (input.tier === "blur") {
-    const filter = needsBackdropBlur ? glassFilter("blur", base, input.divisor, input.dark) : undefined;
+  // 内容层（`panel`）= 标准材质，不是液态玻璃（HIG《Materials》）。
+  // 半透明 `glassBg` 底 + 常规投影，足够托住内容又保持可读；不画液态玻璃的
+  // 镜面渐变与倒角内描边，也不挂逐卡 `backdropFilter`（卡片直接落在平滑渐变
+  // 窗口底上，不悬浮于滚动内容之上；省去的实时模糊面能把滚动页从 ~20 个压到 3–6 个）。
+  if (input.kind === "panel") {
     return {
       backgroundColor: input.pressed === true ? input.colors.glassPress : input.colors.glassBg,
       boxShadow: shadow,
-      ...(filter === undefined ? {} : { backdropFilter: filter }),
+    };
+  }
+  const base = input.radius ?? GLASS_RADIUS[input.kind];
+  const blurFilter = glassFilter("blur", base, input.divisor, input.dark);
+  if (input.tier === "blur") {
+    return {
+      backgroundColor: input.pressed === true ? input.colors.glassPress : input.colors.glassBg,
+      boxShadow: shadow,
+      ...(blurFilter === undefined ? {} : { backdropFilter: blurFilter }),
     };
   }
   const gloss = glossTone(input.dark, input.tint);
-  const filter = needsBackdropBlur ? glassFilter("liquid", base, input.divisor, input.dark) : undefined;
-  // 注意：`backdropFilter` 在悬浮面上**保留**。有折射层时它被折射层取代（见
+  const liquidFilter = glassFilter("liquid", base, input.divisor, input.dark);
+  // 注意：`backdropFilter` 在悬浮控制面上**保留**。有折射层时它被折射层取代（见
   // `glassRuntime.glassRefraction()`），没有折射层时它就是高档的兜底——
   // 一份 CSS 渐变镜面 + 背景模糊，仍然比不透明底好看，也仍然是「玻璃」。
   return {
     backgroundColor: input.pressed === true ? input.colors.glassPress : liquidBase(input.colors, input.dark),
     backgroundImage: liquidSheen(gloss),
     boxShadow: liquidShadow(input, gloss),
-    ...(filter === undefined ? {} : { backdropFilter: filter }),
+    ...(liquidFilter === undefined ? {} : { backdropFilter: liquidFilter }),
   };
 }
 

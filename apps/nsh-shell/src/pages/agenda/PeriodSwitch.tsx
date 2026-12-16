@@ -11,7 +11,7 @@
 import { Text, View } from "nsh";
 import { Icon } from "../../components/Icon";
 import { GlassSurface } from "../../components/GlassSurface";
-import { palette } from "../../theme";
+import { focusRing, palette } from "../../theme";
 import type { AgendaScale } from "./types";
 
 export interface PeriodSwitchItem<T extends string> {
@@ -63,7 +63,7 @@ function GlassKey(props: {
 }) {
   const c = () => palette();
   return (
-    <GlassSurface
+    <GlassSurface focusVisibleStyle={focusRing()}
       kind="key"
       role="button"
       accessibilityLabel={props.label ?? (props.icon === "chevL" ? "上一段" : "下一段")}
@@ -115,7 +115,7 @@ function InlineSwitch<T extends string>(props: PeriodSwitchProps<T>) {
         {props.items.map((item) => {
           const active = () => props.view === item.id;
           return (
-            <View
+            <View focusVisibleStyle={focusRing()}
               role="button"
               accessibilityLabel={item.label}
               accessibilityState={{ pressed: active() }}
@@ -161,7 +161,7 @@ function RoundKey(props: {
 }) {
   const c = () => palette();
   return (
-    <View
+    <View hitSlop={4} focusVisibleStyle={focusRing()}
       role="button"
       accessibilityLabel={props.label}
       onPress={props.onPress}
@@ -206,7 +206,7 @@ function FloatingSwitch<T extends string>(props: PeriodSwitchProps<T>) {
         {props.items.map((item) => {
           const active = () => props.view === item.id;
           return (
-            <View
+            <View focusVisibleStyle={focusRing()}
               role="button"
               accessibilityLabel={item.label}
               accessibilityState={{ pressed: active() }}
@@ -243,7 +243,7 @@ function FloatingSwitch<T extends string>(props: PeriodSwitchProps<T>) {
       </GlassSurface>
 
       {showToday() ? (
-        <GlassSurface
+        <GlassSurface focusVisibleStyle={focusRing()}
           kind="bar"
           role="button"
           accessibilityLabel="今天"

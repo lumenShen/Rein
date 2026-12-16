@@ -20,7 +20,7 @@ import {
   type TimetableSemester,
   type TimetableSettings,
 } from "../lib/timetable";
-import { palette } from "../theme";
+import { focusRing, METRICS, palette } from "../theme";
 import { formatSyncTime } from "./timetable/palette";
 import type { TimetableNotice } from "./TimetablePage";
 
@@ -63,7 +63,7 @@ function Card(props: {
       style={{
         gap: 10,
         padding: 14,
-        borderRadius: 14,
+        borderRadius: METRICS.cardRadiusNarrow,
         backgroundColor: c().panelBg,
         boxShadow: `0 0 0 0.5px ${c().separator}`,
       }}
@@ -133,7 +133,7 @@ function PillButton(props: {
   const fg = () =>
     props.tone === "accent" ? c().accentContrast : props.tone === "danger" ? c().danger : c().label1;
   return (
-    <View
+    <View hitSlop={5} focusVisibleStyle={focusRing()}
       role="button"
       accessibilityLabel={props.label}
       disabled={props.disabled === true}
@@ -184,7 +184,7 @@ export function TimetableSettingsPage(props: TimetableSettingsPageProps) {
       }}
     >
       {props.notice ? (
-        <View
+        <View focusVisibleStyle={focusRing()}
           role="button"
           accessibilityLabel="关闭课表提示"
           onPress={props.onDismissNotice}
@@ -199,7 +199,7 @@ export function TimetableSettingsPage(props: TimetableSettingsPageProps) {
             backgroundColor: props.notice.ok ? c().successSoft : c().dangerSoft,
           }}
         >
-          <Text style={{ color: props.notice.ok ? c().success : c().danger, fontSize: 12.5, flex: 1 }}>
+          <Text style={{ color: props.notice.ok ? c().successText : c().dangerText, fontSize: 12.5, flex: 1 }}>
             {props.notice.text}
           </Text>
           <Icon name="x" size={12} color={props.notice.ok ? c().success : c().danger} />
@@ -264,7 +264,7 @@ export function TimetableSettingsPage(props: TimetableSettingsPageProps) {
               borderTopColor: c().separator,
             }}
           >
-            <View
+            <View hitSlop={13} focusVisibleStyle={focusRing()}
               role="button"
               accessibilityLabel="退出时同时清除本地同步的课程与考试"
               onPress={() => clearDataOnLogout.set(!clearDataOnLogout())}
@@ -287,7 +287,7 @@ export function TimetableSettingsPage(props: TimetableSettingsPageProps) {
               </View>
               <Text style={{ color: c().label2, fontSize: 11.5 }}>同时清除本地同步的课程与考试</Text>
             </View>
-            <View
+            <View hitSlop={5} focusVisibleStyle={focusRing()}
               role="button"
               accessibilityLabel={confirmLogout() ? "确认退出教务账号" : "退出教务账号"}
               onPress={() => {
@@ -308,7 +308,7 @@ export function TimetableSettingsPage(props: TimetableSettingsPageProps) {
             >
               <Text
                 style={{
-                  color: confirmLogout() ? c().accentContrast : c().danger,
+                  color: confirmLogout() ? c().accentContrast : c().dangerText,
                   fontSize: 12.5,
                   fontWeight: 600,
                 }}
@@ -348,7 +348,7 @@ export function TimetableSettingsPage(props: TimetableSettingsPageProps) {
         <View class="flex-row" style={{ gap: 6, flexWrap: "wrap" }}>
           <Each of={[0, 5, 10, 15, 30]}>
             {(minutes) => (
-              <View
+              <View hitSlop={9} focusVisibleStyle={focusRing()}
                 role="button"
                 accessibilityLabel={minutes() === 0 ? "不校准" : `推迟 ${minutes()} 分钟`}
                 accessibilityState={{ selected: offset() === minutes() }}
@@ -364,7 +364,7 @@ export function TimetableSettingsPage(props: TimetableSettingsPageProps) {
               >
                 <Text
                   style={{
-                    color: offset() === minutes() ? c().accent : c().label2,
+                    color: offset() === minutes() ? c().accentText : c().label2,
                     fontSize: 11.5,
                     fontWeight: offset() === minutes() ? 600 : 400,
                   }}
@@ -394,7 +394,7 @@ export function TimetableSettingsPage(props: TimetableSettingsPageProps) {
           </If>
           <Each of={props.semesters}>
             {(semester) => (
-              <View
+              <View focusVisibleStyle={focusRing()}
                 role="button"
                 accessibilityLabel={`切换到 ${semester().name}`}
                 accessibilityState={{ selected: semester().id === props.activeSemester?.id }}
@@ -416,7 +416,7 @@ export function TimetableSettingsPage(props: TimetableSettingsPageProps) {
                 </Text>
                 <Text
                   style={{
-                    color: semester().id === props.activeSemester?.id ? c().accent : c().label3,
+                    color: semester().id === props.activeSemester?.id ? c().accentText : c().label3,
                     fontSize: 11,
                   }}
                 >

@@ -4,7 +4,8 @@
 import { Text, View } from "nsh";
 import { TIMELINE_DEFAULTS } from "../../timeline";
 import type { TimelineRange } from "../../timeline";
-import { METRICS, palette, sourceColor, withAlpha } from "../../theme";
+import { focusRing, METRICS, palette, sourceColor, withAlpha } from "../../theme";
+import { readableOn } from "../../lib/contrast";
 import { MONO_FONT, SourceDot, percent } from "./shared";
 import type { AgendaItemView, AgendaWeekDayView, AgendaWeekPeriod } from "./types";
 
@@ -39,7 +40,7 @@ function WeekBlock(props: {
   const compact = () => itemHeight(item(), props.range) < 40;
 
   return (
-    <View
+    <View focusVisibleStyle={focusRing()}
       role="button"
       accessibilityLabel={`${item().title} ${item().startLabel} 到 ${item().endLabel}，来源 ${item().sourceLabel}`}
       accessibilityState={{ selected: selected() }}
@@ -111,7 +112,7 @@ function WeekDesktop(props: WeekViewProps) {
       <View class="flex-row" style={{ borderBottomWidth: 1, borderBottomColor: c().separator }}>
         <View style={{ width: METRICS.timeCol, flexShrink: 0 }} />
         {props.week.days.map((day) => (
-          <View
+          <View focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel={`${day.dowLabel} ${day.dayLabel}，${day.count} 项`}
             accessibilityState={{ selected: day.selected }}
@@ -133,7 +134,7 @@ function WeekDesktop(props: WeekViewProps) {
             <Text style={{ color: c().label2, fontSize: 10 }}>{day.dowLabel}</Text>
             <Text
               style={{
-                color: day.today ? c().accent : c().label1,
+                color: day.today ? c().accentText : c().label1,
                 fontSize: 15,
                 fontWeight: 600,
                 fontVariant: ["tabular-nums"],
@@ -168,7 +169,7 @@ function WeekDesktop(props: WeekViewProps) {
               }}
             >
               {day.allDay.map((item) => (
-                <View
+                <View focusVisibleStyle={focusRing()}
                   role="button"
                   accessibilityLabel={`${item.title}，全天，来源 ${item.sourceLabel}`}
                   onPress={() => props.onSelectItem(item.id, item.dateKey)}
@@ -277,9 +278,9 @@ function WeekStrip(props: WeekViewProps) {
       role="group"
       accessibilityLabel="本周"
       style={{
-        borderRadius: 16,
-        paddingTop: 6,
-        paddingBottom: 7,
+        borderRadius: METRICS.cardRadiusNarrow,
+        paddingTop: 5,
+        paddingBottom: 6,
         paddingLeft: 4,
         paddingRight: 4,
         backgroundColor: c().panelBg,
@@ -287,7 +288,7 @@ function WeekStrip(props: WeekViewProps) {
       }}
     >
       {props.week.days.map((day) => (
-        <View
+        <View focusVisibleStyle={focusRing()}
           role="button"
           accessibilityLabel={`${day.dowLabel} ${day.dayLabel}`}
           accessibilityState={{ selected: day.selected }}
@@ -315,7 +316,7 @@ function WeekStrip(props: WeekViewProps) {
           </Text>
           <Text
             style={{
-              color: day.selected ? "#ffffff" : day.today ? c().accent : c().label1,
+              color: day.selected ? c().accentContrast : day.today ? c().accentText : c().label1,
               fontSize: 14,
               fontWeight: 600,
               fontVariant: ["tabular-nums"],
@@ -328,7 +329,7 @@ function WeekStrip(props: WeekViewProps) {
               width: 4,
               height: 4,
               borderRadius: 2,
-              backgroundColor: day.selected ? "#ffffff" : c().accent,
+              backgroundColor: day.selected ? c().accentContrast : c().accent,
               visibility: day.count > 0 ? "visible" : "hidden",
             }}
           />
@@ -346,7 +347,7 @@ function WeekRow(props: {
   const c = () => palette();
   const tint = sourceColor(props.item.sourceId, c());
   return (
-    <View
+    <View hitSlop={4} focusVisibleStyle={focusRing()}
       role="button"
       accessibilityLabel={`${props.item.title} ${props.item.startLabel} 到 ${props.item.endLabel}`}
       onPress={() => props.onPress(props.item.id, props.item.dateKey)}
@@ -382,12 +383,12 @@ function WeekRow(props: {
           </Text>
           {props.item.conflict ? (
             <View style={{ paddingLeft: 5, paddingRight: 5, borderRadius: 4, backgroundColor: c().danger }}>
-              <Text style={{ color: "#ffffff", fontSize: 9, fontWeight: 600 }}>冲突</Text>
+              <Text style={{ color: c().dangerContrast, fontSize: 9, fontWeight: 600 }}>冲突</Text>
             </View>
           ) : null}
           {props.item.status === "proposed" ? (
             <View style={{ paddingLeft: 5, paddingRight: 5, borderRadius: 4, backgroundColor: tint }}>
-              <Text style={{ color: "#ffffff", fontSize: 9, fontWeight: 600 }}>建议</Text>
+              <Text style={{ color: readableOn(tint), fontSize: 9, fontWeight: 600 }}>建议</Text>
             </View>
           ) : null}
         </View>
@@ -409,7 +410,7 @@ function WeekAgenda(props: WeekViewProps) {
           <View
             class="flex-col"
             style={{
-              borderRadius: 16,
+              borderRadius: METRICS.cardRadiusNarrow,
               backgroundColor: c().panelBg,
               boxShadow: `0 0 0 0.5px ${c().separator}`,
               overflow: "hidden",
@@ -440,7 +441,7 @@ function WeekAgenda(props: WeekViewProps) {
               {day.allDay.length > 0 ? (
                 <View class="flex-row flex-wrap" style={{ gap: 5, paddingBottom: 4 }}>
                   {day.allDay.map((item) => (
-                    <View
+                    <View hitSlop={11} focusVisibleStyle={focusRing()}
                       role="button"
                       onPress={() => props.onSelectItem(item.id, item.dateKey)}
                       class="flex-row items-center"

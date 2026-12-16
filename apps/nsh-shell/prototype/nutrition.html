@@ -722,9 +722,9 @@ input[type="range"]::-moz-range-thumb{width:18px;height:18px;border:0;border-rad
    - 字号：列表行名 15 / 副文 13，卡片标题 15，正文 14 */
 .fab{display:none}
 .tabbar{display:none}
-.phone-bar,.phone-tabs,.shell-tabbar{display:none}
+.phone-bar,.phone-nav{display:none}
 .only-phone{display:none}
-.window[data-view="phone"] .only-phone{display:inline}
+.window[data-view="phone"] .only-phone{display:inline-flex;align-items:center}
 .window[data-view="phone"] .ed-item{flex-wrap:wrap}
 .window[data-view="phone"] .ed-item__nm{flex:1 1 110px}
 .window[data-view="phone"] .ed-item__gram{margin-left:34px}
@@ -760,32 +760,30 @@ input[type="range"]::-moz-range-thumb{width:18px;height:18px;border:0;border-rad
   -webkit-backdrop-filter:saturate(180%) blur(24px);backdrop-filter:saturate(180%) blur(24px)}
 .window[data-view="phone"] .toolbar .seg button{height:30px;padding:0 12px;border-radius:15px;font-size:13px;font-weight:400;color:var(--label-1)}
 .window[data-view="phone"] .toolbar .seg button[aria-pressed="true"]{background:var(--ios-sel);font-weight:600;box-shadow:none}
-/* 页内分段：壳的窄屏 ToolbarSegmented（玻璃条 38 / radius 19 / 选中 iosSel） */
-.window[data-view="phone"] .phone-tabs{display:flex;flex:1 1 100%;gap:2px;padding:3px;height:38px;border-radius:19px;background:var(--glass-bg);box-shadow:var(--glass-shadow);overflow-x:auto;scrollbar-width:none;
-  -webkit-backdrop-filter:saturate(180%) blur(24px);backdrop-filter:saturate(180%) blur(24px)}
-.window[data-view="phone"] .phone-tabs::-webkit-scrollbar{display:none}
-.phone-tabs button{flex:1 0 auto;height:30px;padding:0 10px;border-radius:15px;font-size:13px;font-weight:400;color:var(--label-1);display:inline-flex;align-items:center;justify-content:center;white-space:nowrap}
-.phone-tabs button[aria-current="page"]{background:var(--ios-sel);font-weight:600}
 .window[data-view="phone"] .hide-phone{display:none !important}
 .window[data-view="phone"] .btn{height:36px;padding:0 13px;font-size:13.5px;border-radius:10px}
 .window[data-view="phone"] .btn--xs{height:30px;padding:0 10px;font-size:12px;border-radius:8px}
 .window[data-view="phone"] .btn--sm{height:32px;font-size:12.5px}
-.window[data-view="phone"] .content{padding-bottom:100px}
+.window[data-view="phone"] .content{padding-bottom:100px;scrollbar-width:none;-ms-overflow-style:none}
+.window[data-view="phone"] .content::-webkit-scrollbar{display:none;width:0;height:0}
 .window[data-view="phone"].has-pbar .content{padding-bottom:156px}
 .window[data-view="phone"] .main{padding:6px 16px 24px;gap:12px;max-width:none}
 .window[data-view="phone"] .card{padding:14px;border-radius:16px;background:var(--glass-bg);border:0;box-shadow:0 0 0 .5px var(--glass-hairline)}
 .window[data-view="phone"] .fab,.window[data-view="phone"] .tabbar{display:none}
-/* 底栏：壳的 Tab Bar 复刻（主胶囊 62 高 / radius 31 / 5 × 54 高 Tab / 62×62 圆键），禁用态 */
-.window[data-view="phone"] .shell-tabbar{display:flex;position:absolute;left:0;right:0;bottom:0;z-index:26;align-items:center;gap:8px;padding:8px 12px 10px;pointer-events:none}
-.shell-tabbar__main{flex:1 1 auto;min-width:0;display:flex;align-items:center;height:62px;padding:4px 6px;border-radius:31px;background:var(--glass-bg);box-shadow:var(--glass-shadow);pointer-events:auto;
+/* 底栏：按壳 TabBar 的几何与材质做的**营养页导航**（主胶囊 62 高 / radius 31 / 5 × 54 高 Tab / 62×62 圆键；选中 iosSel；
+   栏距 tabMarginX = 16，与正文 main 的 16px 屏幕边距对齐）。五个 Tab = 今日 / 计划 / 食谱 / 食物库 / 历史，圆键 = 目标与身体。 */
+.window[data-view="phone"] .phone-nav{display:flex;position:absolute;left:0;right:0;bottom:0;z-index:26;align-items:center;gap:8px;padding:8px 16px 10px;pointer-events:none}
+.phone-nav__main{flex:1 1 auto;min-width:0;display:flex;align-items:center;height:62px;padding:4px 6px;border-radius:31px;background:var(--glass-bg);box-shadow:var(--glass-shadow);pointer-events:auto;
   -webkit-backdrop-filter:saturate(180%) blur(24px);backdrop-filter:saturate(180%) blur(24px)}
-.shell-tabbar__main button{flex:1 1 0;min-width:0;height:54px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;border-radius:27px;font-size:10px;line-height:1.1;color:var(--label-1);opacity:.92}
-.shell-tabbar__main button svg{width:24px;height:24px}
-.shell-tabbar__main button.tab-cur{background:var(--ios-sel);opacity:1}
-.shell-tabbar__key{flex:none;width:62px;height:62px;display:grid;place-items:center;border-radius:50%;background:var(--glass-bg);box-shadow:var(--glass-key-shadow);color:var(--label-1);pointer-events:auto;
+.phone-nav__tab{flex:1 1 0;min-width:0;height:54px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;border-radius:27px;color:var(--label-1);font-size:10.5px;line-height:1.1;font-weight:500}
+.phone-nav__tab svg{width:24px;height:24px;stroke-width:1.7;flex:none}
+.phone-nav__tab[aria-current="page"]{background:var(--ios-sel);font-weight:600}
+.phone-nav__tab:active{background:var(--ios-sel)}
+.phone-nav__key{flex:none;width:62px;height:62px;display:grid;place-items:center;border-radius:50%;background:var(--glass-bg);box-shadow:var(--glass-key-shadow);color:var(--label-1);pointer-events:auto;
   -webkit-backdrop-filter:saturate(180%) blur(24px);backdrop-filter:saturate(180%) blur(24px)}
-.shell-tabbar__key svg{width:22px;height:22px}
-.shell-tabbar button:disabled{opacity:1;cursor:default}
+.phone-nav__key svg{width:24px;height:24px;stroke-width:1.7}
+.phone-nav__key[aria-current="page"]{color:var(--ios-accent)}
+.phone-nav__key:active{background:var(--ios-sel)}
 .window[data-view="phone"] .homebar{display:block;width:134px;height:5px;border-radius:3px;bottom:4px;background:var(--label-1);opacity:.85}
 /* 手机主操作条：壳的玻璃胶囊（accent 文字），浮在 Tab Bar 上方（bottom = tabbar 80 + 10） */
 .phone-bar{position:absolute;left:16px;right:16px;bottom:90px;z-index:30;align-items:center;gap:8px}
@@ -879,6 +877,146 @@ input[type="range"]::-moz-range-thumb{width:18px;height:18px;border:0;border-rad
 .window[data-view="phone"] .sheet .pick-row{min-height:52px}
 .window[data-view="phone"] .sheet .sheet-label{font-size:12.5px}
 .window[data-view="phone"] .sheet .seg button{font-size:13px}
+/* ================= 手机 · 排版与可读性（第三轮：正文字号 / 防异常截断 / 水平边距统一 16px） ================= */
+.window[data-view="phone"]{font-size:15px;line-height:1.45}
+.window[data-view="phone"] .muted{color:var(--label-2)}
+.window[data-view="phone"] .small{font-size:12.5px}
+.window[data-view="phone"] .list-note{font-size:12.5px;line-height:1.6;color:var(--label-2)}
+.window[data-view="phone"] .pill{height:22px;padding:0 8px;font-size:11.5px}
+.window[data-view="phone"] .card{padding:16px;border-radius:16px}
+.window[data-view="phone"] .card--tight{padding:14px}
+.window[data-view="phone"] .card--flush{padding:0}
+.window[data-view="phone"] .card__h{flex-wrap:wrap;row-gap:4px;column-gap:8px;margin-bottom:10px}
+.window[data-view="phone"] .card__h h2{font-size:16px;font-weight:600;line-height:1.3;white-space:normal;overflow:visible;text-overflow:clip}
+.window[data-view="phone"] .card__h .sub{font-size:13px;line-height:1.35;white-space:normal}
+/* 今日 · 能量卡 */
+.window[data-view="phone"] .ring{width:158px;height:158px}
+.window[data-view="phone"] .ring__center b{font-size:34px}
+.window[data-view="phone"] .ring__center .k{font-size:11.5px}
+.window[data-view="phone"] .ring__center .of{font-size:12px}
+.window[data-view="phone"] .hero-energy{gap:14px}
+.window[data-view="phone"] .hero-energy__main{gap:12px}
+.window[data-view="phone"] .hero-energy__status{font-size:14px;line-height:1.45;flex-wrap:wrap;row-gap:2px}
+.window[data-view="phone"] .macrorow{grid-template-columns:62px minmax(0,1fr) 118px;gap:8px;font-size:13.5px}
+.window[data-view="phone"] .macrorow__label{white-space:nowrap}
+.window[data-view="phone"] .macrorow__val{font-size:12.5px}
+.window[data-view="phone"] .macrorow__val b{font-size:13.5px}
+.window[data-view="phone"] .legend{font-size:12px;line-height:1.5;gap:4px 10px}
+/* 餐次卡与行 */
+.window[data-view="phone"] .meal,.window[data-view="phone"] .pmeal{padding:14px;gap:10px;border-radius:14px}
+.window[data-view="phone"] .meal__head{gap:10px}
+.window[data-view="phone"] .meal__ico{width:38px;height:38px;border-radius:11px;font-size:19px}
+.window[data-view="phone"] .meal__name b{font-size:16px;line-height:1.3;white-space:normal;overflow:visible;text-overflow:clip}
+.window[data-view="phone"] .meal__name span{font-size:12px;line-height:1.35;white-space:normal;overflow:visible;text-overflow:clip}
+.window[data-view="phone"] .meal__kcal{font-size:17px}
+.window[data-view="phone"] .meal__kcal small{font-size:11.5px}
+.window[data-view="phone"] .pitem,.window[data-view="phone"] .litem{min-height:46px;padding:6px 6px;gap:8px;border-radius:10px}
+.window[data-view="phone"] .pitem__main{flex-wrap:wrap;row-gap:2px;column-gap:6px}
+.window[data-view="phone"] .pitem__main .pill{flex:none}
+.window[data-view="phone"] .pitem__main .nm{font-size:14.5px;font-weight:500;white-space:normal;overflow:visible;text-overflow:clip;line-height:1.35}
+.window[data-view="phone"] .pitem__main .qty{font-size:12.5px}
+.window[data-view="phone"] .pitem__main .qty--one{display:none}
+.window[data-view="phone"] .pitem__kcal,.window[data-view="phone"] .litem__kcal{font-size:13px}
+.window[data-view="phone"] .litem__main{gap:1px}
+.window[data-view="phone"] .litem__name{font-size:14.5px;font-weight:500;line-height:1.35;white-space:normal;overflow:visible;text-overflow:clip;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.window[data-view="phone"] .litem__sub{font-size:12.5px;line-height:1.4;white-space:normal;overflow:visible;text-overflow:clip}
+.window[data-view="phone"] .litem .iconbtn,.window[data-view="phone"] .pitem .iconbtn{width:34px;height:34px;flex:none}
+.window[data-view="phone"] .pitem .btn--xs,.window[data-view="phone"] .litem .btn--xs{flex:none}
+.window[data-view="phone"] .meal__empty{font-size:13px;color:var(--label-2);padding:8px 6px 4px}
+.window[data-view="phone"] .meal__foot .txt{font-size:12px;white-space:normal}
+/* 统计块 */
+.window[data-view="phone"] .stat-tile{padding:11px;border-radius:14px}
+.window[data-view="phone"] .stat-tile b{font-size:19px;line-height:1.25;white-space:nowrap}
+.window[data-view="phone"] .stat-tile b small{font-size:11.5px}
+.window[data-view="phone"] .stat-tile span{font-size:12px;line-height:1.4;margin-top:2px;white-space:normal;overflow:visible;text-overflow:clip}
+/* 周日期条 */
+.weekhead{flex-wrap:wrap;row-gap:4px;padding:0}
+.weekhead b{font-size:15.5px}
+.ws-day{min-height:62px;gap:2px;padding:6px 0 5px}
+.ws-day span{font-size:11px}
+.ws-day b{font-size:16px}
+/* 手机 · 计划日视图 */
+.pmeal__h{gap:10px}
+.pmeal__items .plan-item{padding:11px 12px;border-radius:13px;gap:3px}
+.pmeal__items .plan-item__nm{font-size:15px;font-weight:500;line-height:1.35;-webkit-line-clamp:2;white-space:normal}
+.pmeal__items .plan-item__sub{font-size:12.5px;flex-wrap:wrap;row-gap:2px;white-space:normal;line-height:1.35}
+.pmeal__empty{padding:16px 12px;font-size:13.5px;line-height:1.45}
+/* 打卡 / 微量 */
+.window[data-view="phone"] .checks{gap:8px}
+.window[data-view="phone"] .check{padding:10px;gap:6px}
+.window[data-view="phone"] .check__top{gap:4px;padding-right:16px}
+.window[data-view="phone"] .check__emoji{display:none}
+.window[data-view="phone"] .check__label{font-size:13px;white-space:normal;overflow:visible;text-overflow:clip;line-height:1.3}
+.window[data-view="phone"] .check__val{font-size:12px;line-height:1.35}
+.window[data-view="phone"] .check__val b{font-size:13px}
+.window[data-view="phone"] .micro__label{font-size:13.5px}
+.window[data-view="phone"] .micro__label i{font-size:11.5px}
+.window[data-view="phone"] .micro__val{font-size:12px}
+.window[data-view="phone"] .micro__val b{font-size:13px}
+/* 食物库行与详情 */
+.window[data-view="phone"] .frow{padding:8px 6px;gap:10px}
+.window[data-view="phone"] .frow__emoji{width:34px;height:34px;font-size:18px;border-radius:10px}
+.window[data-view="phone"] .frow__name{font-size:15.5px;font-weight:500;white-space:normal;overflow:visible;text-overflow:clip;line-height:1.3}
+.window[data-view="phone"] .frow__sub{font-size:13px;white-space:normal;overflow:visible;text-overflow:clip;line-height:1.35}
+.window[data-view="phone"] .frow__kcal b{font-size:15.5px}
+.window[data-view="phone"] .frow__kcal i{font-size:11px;color:var(--label-2)}
+.window[data-view="phone"] .food-hero__title h1{font-size:24px}
+.window[data-view="phone"] .food-hero__title .meta{font-size:12.5px;line-height:1.4}
+.window[data-view="phone"] .nutri-table th{font-size:12px;padding:6px 4px}
+.window[data-view="phone"] .nutri-table td{font-size:13.5px;padding:9px 4px}
+.window[data-view="phone"] .nutri-table td .muted{font-size:12px}
+.window[data-view="phone"] .serving-out__kcal b{font-size:38px}
+.window[data-view="phone"] .serving-out__macros{font-size:13px}
+/* 食谱卡片 */
+.window[data-view="phone"] .recipe-grid{gap:10px}
+.window[data-view="phone"] .rcard{padding:16px;border-radius:16px;gap:10px}
+.window[data-view="phone"] .rcard__top{flex-wrap:wrap;row-gap:4px}
+.window[data-view="phone"] .rcard__name{font-size:17px;font-weight:600;line-height:1.35;white-space:normal}
+.window[data-view="phone"] .rcard__desc{font-size:13.5px;line-height:1.5;min-height:0;display:block;overflow:visible;-webkit-line-clamp:unset;color:var(--label-2)}
+.window[data-view="phone"] .rcard__macros{font-size:13px;gap:12px}
+.window[data-view="phone"] .rcard__kcal{font-size:16px}
+.window[data-view="phone"] .rcard__kcal small{font-size:11.5px}
+.window[data-view="phone"] .rcard__foot .hint{font-size:12px;color:var(--label-2);white-space:normal}
+.window[data-view="phone"] .rcard--new{min-height:120px}
+/* 食谱详情 */
+.window[data-view="phone"] .rhero h1{font-size:25px;line-height:1.25;font-weight:700;letter-spacing:0;white-space:normal}
+.window[data-view="phone"] .rhero__desc{font-size:14px;line-height:1.55}
+.window[data-view="phone"] .rhero__stat b{font-size:19px}
+.window[data-view="phone"] .rhero__stat span{font-size:12px}
+.window[data-view="phone"] .steps .step{font-size:14px;line-height:1.6}
+.window[data-view="phone"] .side-kv{font-size:13.5px;line-height:1.5}
+/* 历史 / 目标 */
+.window[data-view="phone"] .cal__cell{min-height:46px;padding:4px}
+.window[data-view="phone"] .cal__cell .d{font-size:13px}
+.window[data-view="phone"] .cal__cell .k{font-size:9.5px}
+.window[data-view="phone"] .chart-legend,.window[data-view="phone"] .cal-legend{font-size:12px;line-height:1.5}
+.window[data-view="phone"] .calc-out__top b{font-size:20px}
+.window[data-view="phone"] .calc-out__top span{font-size:12px}
+.window[data-view="phone"] .calc-out__macros{font-size:12.5px;line-height:1.6}
+.window[data-view="phone"] .slider-row{grid-template-columns:72px minmax(0,1fr) 86px;gap:8px;font-size:13px}
+.window[data-view="phone"] .slider-row output b{font-size:14px}
+/* 抽屉内 */
+.window[data-view="phone"] .sheet .sheet-note{font-size:12.5px;line-height:1.55}
+.window[data-view="phone"] .sheet .sheet-picked .main b{font-size:16px}
+.window[data-view="phone"] .sheet .sheet-picked .main span{font-size:12.5px;line-height:1.4;white-space:normal}
+.window[data-view="phone"] .sheet .pick-row .sub{font-size:13px;white-space:normal;line-height:1.35}
+.window[data-view="phone"] .sheet .pick-row .kc{font-size:12px}
+.window[data-view="phone"] .sheet .qpreview__kcal b{font-size:26px}
+.window[data-view="phone"] .sheet .qpreview__macros{font-size:13px;gap:6px 12px}
+/* 列表型页面的页头在手机上省略（顶栏已有居中标题），筛选条改为纵向排布 */
+.window[data-view="phone"] .page-head{display:none}
+.window[data-view="phone"] .filterbar{flex-direction:column;align-items:stretch;gap:10px}
+.window[data-view="phone"] .filterbar .search{width:100%}
+.window[data-view="phone"] .filterbar .chips{flex-wrap:nowrap;overflow-x:auto;gap:8px;padding:2px 1px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.window[data-view="phone"] .filterbar .chips::-webkit-scrollbar{display:none}
+.window[data-view="phone"] .filterbar .chips .chip{flex:none;height:36px;padding:0 14px;font-size:13.5px}
+.window[data-view="phone"] .filterbar .chips > span[style]{display:none}
+.window[data-view="phone"] .filterbar > .sel{width:100%}
+.window[data-view="phone"] .filterbar > .sel select{height:42px;font-size:14.5px}
+.window[data-view="phone"] .restr-banner{flex-wrap:wrap;row-gap:6px;font-size:13px;line-height:1.5;padding:12px 14px}
+.window[data-view="phone"] .restr-banner .btn{flex:none}
+.window[data-view="phone"] .chart-wrap{overflow:visible}
+.window[data-view="phone"] .chart-wrap svg{width:100%;height:auto;display:block}
 /* 手机 · 底部抽屉：按 Drawer.tsx / Panels.tsx（radius 26、grabber 36×5、最高 72%、sheetBg + sheetShadow、scrim） */
 .is-phone .overlay{align-items:flex-end;padding:0;background:rgba(0,0,0,.28);-webkit-backdrop-filter:none;backdrop-filter:none}
 .is-phone .overlay .sheet{width:100%;max-width:none;border-radius:26px 26px 0 0;max-height:72%;animation:sheetUp .2s ease;padding-top:0;background:var(--sheet-bg);box-shadow:var(--sheet-shadow)}
@@ -945,17 +1083,8 @@ input[type="range"]::-moz-range-thumb{width:18px;height:18px;border:0;border-rad
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
     </button>
     <nav class="tabbar" id="tabbar" aria-label="营养导航"></nav>
-    <!-- 壳层复刻：真实程序里手机页始终带着壳的悬浮 Tab Bar（5 槽 + 常驻主圆键）。营养是子模块页，不占 Tab 槽位；这里仅作视觉对齐，全部禁用。 -->
-    <div class="shell-tabbar" role="navigation" aria-label="壳的底部标签栏（复刻）">
-      <div class="shell-tabbar__main">
-        <button type="button" disabled title="日程 · 壳级入口（本原型只演示营养页）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16v14H4zM4 10h16M8 3v5M16 3v5"/></svg><span>日程</span></button>
-        <button type="button" disabled title="AI · 壳级入口"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/></svg><span>AI</span></button>
-        <button type="button" disabled title="番茄 · 壳级入口"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v5l3 2M9 2h6M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16z"/></svg><span>番茄</span></button>
-        <button type="button" disabled title="插件 · 壳级入口"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v4M15 3v4M7 7h10v4a5 5 0 0 1-10 0zM12 16v5"/></svg><span>插件</span></button>
-        <button type="button" disabled title="设置 · 壳级入口"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM12 2.5v2.6M12 18.9v2.6M4.8 4.8l1.8 1.8M17.4 17.4l1.8 1.8M2.5 12h2.6M18.9 12h2.6M4.8 19.2l1.8-1.8M17.4 6.6l1.8-1.8"/></svg><span>设置</span></button>
-      </div>
-      <button type="button" class="shell-tabbar__key" disabled title="主页 · 壳级入口（常驻圆键）" aria-label="主页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.5 12 5l8 6.5V20a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg></button>
-    </div>
+    <!-- 手机底栏：营养页导航（壳 TabBar 的几何 / 材质），由 renderPhoneNav() 填充：5 个 Tab + 62×62 圆键（目标与身体） -->
+    <div class="phone-nav" id="phoneNav" role="navigation" aria-label="营养页面导航"></div>
     <div class="phone-bar" id="phoneBar" hidden></div>
     <div class="homebar"></div>
   </div>
@@ -1822,15 +1951,26 @@ function renderToolbar() {
       break;
     }
   }
-  let phoneTabs = '';
-  if (isPhone()) {
-    const topLevel = !(c.page === 'foods' && c.id) && ['today', 'plan', 'recipes', 'foods', 'history', 'targets'].indexOf(c.page) >= 0;
-    if (topLevel) {
-      const act = activeNavKey();
-      phoneTabs = '<div class="phone-tabs" role="navigation" aria-label="营养导航">' + NAV_MAIN.map((n) => '<button data-act="nav" data-page="' + n.key + '" aria-current="' + (act === n.key ? 'page' : 'false') + '">' + n.label.replace('饮食', '').replace('与身体', '') + '</button>').join('') + '</div>';
-    }
-  }
-  $('#toolbar').innerHTML = '<div class="tbgroup">' + lead + '</div><div class="toolbar__title">' + title + '</div><div class="toolbar__tools">' + tools + '</div>' + phoneTabs;
+  $('#toolbar').innerHTML = '<div class="tbgroup">' + lead + '</div><div class="toolbar__title">' + title + '</div><div class="toolbar__tools">' + tools + '</div>';
+}
+
+/* 手机 · 底部导航（按壳 TabBar 的几何与材质）：5 个 Tab + 1 个圆键（目标与身体） */
+const PHONE_NAV_TABS = [
+  { key:'today', label:'今日', icon:'today', pages:['today'] },
+  { key:'plan', label:'计划', icon:'plan', pages:['plan', 'shopping'] },
+  { key:'recipes', label:'食谱', icon:'book', pages:['recipes', 'recipe', 'recipe-edit'] },
+  { key:'foods', label:'食物库', icon:'bowl', pages:['foods'] },
+  { key:'history', label:'历史', icon:'chart', pages:['history'] },
+];
+const PHONE_NAV_KEY = { key:'targets', label:'目标与身体', icon:'target', pages:['targets'] };
+function renderPhoneNav() {
+  const el = $('#phoneNav'); if (!el) return;
+  if (!isPhone()) { el.innerHTML = ''; return; }
+  const c = cur();
+  const tabs = PHONE_NAV_TABS.map((t) => '<button class="phone-nav__tab" data-act="nav" data-page="' + t.key + '" aria-current="' + (t.pages.indexOf(c.page) >= 0 ? 'page' : 'false') + '" aria-label="' + t.label + '">' + icon(t.icon, 24) + '<span>' + t.label + '</span></button>').join('');
+  const onKey = PHONE_NAV_KEY.pages.indexOf(c.page) >= 0;
+  el.innerHTML = '<div class="phone-nav__main">' + tabs + '</div>' +
+    '<button class="phone-nav__key" data-act="nav" data-page="' + PHONE_NAV_KEY.key + '" aria-current="' + (onKey ? 'page' : 'false') + '" aria-label="' + PHONE_NAV_KEY.label + '" title="' + PHONE_NAV_KEY.label + '">' + icon(PHONE_NAV_KEY.icon, 24) + '</button>';
 }
 
 /* ── 中栏上下文列表 ── */
@@ -2070,7 +2210,7 @@ function renderMain() {
 function planRowHtml(it, date, meal, lk) {
   return '<div class="pitem">' +
     '<button class="pitem__main" data-act="openPlanItem" data-date="' + date + '" data-meal="' + meal + '" data-id="' + it.id + '">' +
-    '<span class="pill pill--orange">计划</span><span class="nm">' + esc(planItemName(it)) + '</span><span class="qty">' + esc(planItemQtyText(it)) + '</span></button>' +
+    '<span class="pill pill--orange">计划</span><span class="nm">' + esc(planItemName(it)) + '</span><span class="qty' + (planItemQtyText(it) === '×1' ? ' qty--one' : '') + '">' + esc(planItemQtyText(it)) + '</span></button>' +
     '<span class="pitem__kcal">' + fmtKcal(planItemNutri(it).kcal) + '</span>' +
     (lk.has(it.id) ? '<span class="pill pill--green">✓ 已记</span>' : '<button class="btn btn--xs btn--soft" data-act="logPlanItem" data-id="' + it.id + '" data-date="' + date + '" data-meal="' + meal + '">记入</button>') +
     '</div>';
@@ -2356,8 +2496,8 @@ function viewRecipes(c) {
   const anyFilter = U.recipeMeal !== 'all' || U.onlyLiked || U.hideRestr || U.recipeQ.trim() !== '' || U.recipeSort !== 'default';
   let html = '<div class="page-head"><div><h1>食谱库</h1><p>推荐食谱照着买、照着做；也可以把自己的拿手菜建成菜谱，营养值自动实算。</p></div></div>';
   html += '<div class="card card--tight"><div class="filterbar">' +
+    (isPhone() ? '<div class="search">' + icon('search', 15) + '<input id="recipeSearchPhone" data-inp="recipeQ" data-chg="recipeSearchCommit" type="text" placeholder="搜索菜谱名称…" value="' + esc(U.recipeQ) + '" autocomplete="off"><button class="search__x" data-act="recipeQClearPhone" aria-label="清空"' + (U.recipeQ ? '' : ' hidden') + '>×</button></div>' : '') +
     '<div class="chips">' +
-    (isPhone() ? '<div class="search" style="flex:1 1 100%">' + icon('search', 14) + '<input id="recipeSearchPhone" data-inp="recipeQ" data-chg="recipeSearchCommit" type="text" placeholder="搜索菜谱…" value="' + esc(U.recipeQ) + '" autocomplete="off"><button class="search__x" data-act="recipeQClearPhone" aria-label="清空"' + (U.recipeQ ? '' : ' hidden') + '>×</button></div>' : '') +
     '<button class="chip" data-act="recipeMeal" data-meal="all" aria-pressed="' + (U.recipeMeal === 'all') + '">全部</button>' +
     MEALS.map((m) => '<button class="chip" data-act="recipeMeal" data-meal="' + m.key + '" aria-pressed="' + (U.recipeMeal === m.key) + '">' + m.emoji + ' ' + m.label + '</button>').join('') +
     '<span style="width:6px"></span>' +
@@ -2683,20 +2823,25 @@ function historyDates() {
   return Array.from({ length: n }, (_, i) => toStr(new Date(y, m, i + 1)));
 }
 function trendChartSvg(dates, map, logged) {
-  const T = S.profile.targets; const W = 720, H = 232, L = 46, R = 12, Tp = 18, B = 36;
+  /* 手机与桌面各用一套 viewBox：手机 300×190（按实际显示宽度 1:1），否则 720 宽缩到 300px 后文字只有 4px */
+  const phone = isPhone();
+  const T = S.profile.targets;
+  const W = phone ? 300 : 720, H = phone ? 190 : 232;
+  const L = phone ? 36 : 46, R = phone ? 4 : 12, Tp = phone ? 22 : 18, B = phone ? 38 : 36;
+  const FY = phone ? 11.5 : 10, FD = phone ? 11 : 10, FL = phone ? 10.5 : 9.5;
   const n = dates.length; const iw = W - L - R, ih = H - Tp - B;
   const vals = dates.map((d) => (d <= TODAY && logged.has(d)) ? map[d].kcal : 0);
   const maxRaw = Math.max(T.kcal * 1.25, Math.max.apply(null, vals.concat([1000])) * 1.05);
   const yMax = Math.ceil(maxRaw / 500) * 500;
-  const slot = iw / n; const bw = Math.min(slot * 0.6, n <= 7 ? 36 : 12);
+  const slot = iw / n; const bw = phone ? Math.min(slot * (n <= 7 ? 0.5 : 0.62), n <= 7 ? 24 : 8) : Math.min(slot * 0.6, n <= 7 ? 36 : 12);
   const y = (v) => Tp + ih - (v / yMax) * ih;
   let s = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="每日热量趋势">';
   [0, 0.5, 1].forEach((f) => { const vy = y(yMax * f);
     s += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + vy + '" y2="' + vy + '" stroke="var(--fill-4)" stroke-width="1"/>' +
-      '<text x="' + (L - 6) + '" y="' + (vy + 3) + '" text-anchor="end" font-size="10" fill="var(--label-3)">' + nf(yMax * f) + '</text>'; });
+      '<text x="' + (L - 5) + '" y="' + (vy + (phone ? 4 : 3)) + '" text-anchor="end" font-size="' + FY + '" fill="var(--label-3)">' + nf(yMax * f) + '</text>'; });
   const ty = y(T.kcal);
   s += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + ty + '" y2="' + ty + '" stroke="var(--brand)" stroke-width="1.3" stroke-dasharray="5 4"/>' +
-    '<text x="' + (W - R) + '" y="' + (ty - 5) + '" text-anchor="end" font-size="10" font-weight="600" fill="var(--brand-strong)">目标 ' + nf(T.kcal) + '</text>';
+    '<text x="' + (W - R) + '" y="' + (ty - 5) + '" text-anchor="end" font-size="' + FY + '" font-weight="600" fill="var(--brand-strong)">目标 ' + nf(T.kcal) + '</text>';
   dates.forEach((d, i) => {
     const cx = L + slot * i + slot / 2; const v = vals[i]; const fut = d > TODAY; const has = v > 0;
     const st = kcalStatus(has ? v : 0, T.kcal);
@@ -2710,8 +2855,8 @@ function trendChartSvg(dates, map, logged) {
       (has
         ? '<rect class="cbar" x="' + (cx - bw / 2).toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(2, bh).toFixed(1) + '" rx="' + Math.min(5, bw / 2).toFixed(1) + '" fill="' + st.color + '" opacity="0.92"/>'
         : '<rect class="cbar" x="' + (cx - bw / 2).toFixed(1) + '" y="' + (Tp + ih - 3).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="3" rx="1.5" fill="' + (fut ? 'var(--fill-3)' : 'var(--fill-5)') + '" opacity="' + (fut ? 0.8 : 0.6) + '"/>') +
-      (l1 ? '<text x="' + cx.toFixed(1) + '" y="' + (n <= 7 ? H - 16 : H - 10) + '" text-anchor="middle" font-size="10" fill="var(--label-2)">' + l1 + '</text>' : '') +
-      (l2 ? '<text x="' + cx.toFixed(1) + '" y="' + (H - 3) + '" text-anchor="middle" font-size="9.5" fill="var(--label-3)">' + l2 + '</text>' : '') +
+      (l1 ? '<text x="' + cx.toFixed(1) + '" y="' + (n <= 7 ? H - (phone ? 20 : 16) : H - 12) + '" text-anchor="middle" font-size="' + FD + '" fill="var(--label-2)">' + l1 + '</text>' : '') +
+      (l2 ? '<text x="' + cx.toFixed(1) + '" y="' + (H - 4) + '" text-anchor="middle" font-size="' + FL + '" fill="var(--label-3)">' + l2 + '</text>' : '') +
       '</g>';
   });
   s += '</svg>';
@@ -2750,7 +2895,7 @@ function viewHistory() {
     '<div class="stat-tile"><b>' + (rec.length ? fmtKcal(avg) : '—') + '<small>千卡/天</small></b><span>平均热量' + (rec.length ? '<em class="' + (diff > T.kcal * 0.1 ? 'up' : diff < -T.kcal * 0.1 ? 'down' : 'ok') + '">' + (diff > 0 ? '+' : '') + nf(Math.round(diff)) + '</em>' : '') + '</span></div>' +
     '<div class="stat-tile"><b>' + rec.length + '<small>/ ' + past.length + ' 天</small></b><span>记录天数</span></div>' +
     '<div class="stat-tile"><b>' + ok + '<small>天</small></b><span>热量达标 · <em class="' + (okPct >= 60 ? 'ok' : '') + '">' + okPct + '%</em></span></div>' +
-    '<div class="stat-tile"><b>' + (rec.length ? Math.round(avgPro) : '—') + '<small>g/天</small></b><span>平均蛋白质 · 目标 ' + T.protein + ' g</span></div></div></section>';
+    '<div class="stat-tile"><b>' + (rec.length ? Math.round(avgPro) : '—') + '<small>g/天</small></b><span>平均蛋白 · 目标 ' + T.protein + 'g</span></div></div></section>';
   html += '<section class="card"><div class="card__h"><h2>每日热量趋势</h2><span class="sub">点柱子回看那一天</span><div class="right"><span class="pill pill--orange">目标 ' + nf(T.kcal) + ' 千卡</span></div></div>' +
     '<div class="chart-wrap">' + trendChartSvg(dates, map, logged) + '</div>' +
     '<div class="chart-legend" style="margin-top:8px"><span><i class="swatch" style="background:var(--chart-under)"></i>偏低 &lt;90%</span><span><i class="swatch" style="background:var(--success)"></i>达标 90–110%</span><span><i class="swatch" style="background:var(--warning)"></i>偏高 110–130%</span><span><i class="swatch" style="background:var(--danger)"></i>过量 &gt;130%</span><span><i class="swatch" style="background:var(--fill-5)"></i>未记录</span></div></section>';
@@ -3331,7 +3476,19 @@ const ACTIONS = {
   resetDemo() { askConfirm('重置演示数据？', '会清空你在原型里新增的记录、自建菜谱、计划与采购勾选，并按今天重新生成 21 天演示数据。', '重置', true, () => { try { localStorage.removeItem(LS_KEY); } catch (e) {} S = seedState(); U = defaultUI(); toast('已重置演示数据'); }); },
 
   /* 导航 */
-  nav(d) { const page = d.page; if (page === 'today') go('today', { date: TODAY }); else if (page === 'plan') go('plan', { date: TODAY }); else if (page === 'foods') go('foods', {}); else go(page, {}); },
+  nav(d) {
+    /* 底部导航（手机）/ rail（桌面）共用：同一 Tab 家族内切换用 replace，避免逐页点 Tab 把返回栈撑大；
+       已经在根页面时只回到「今天 / 顶部」，不重复入栈。 */
+    const page = d.page; const c = cur();
+    const fam = ({ today: ['today'], plan: ['plan', 'shopping'], recipes: ['recipes', 'recipe', 'recipe-edit'], foods: ['foods'], history: ['history'], targets: ['targets'] })[page] || [page];
+    const atRoot = c.page === page && !(page === 'foods' && c.id);
+    if (atRoot) {
+      if (page === 'today' || page === 'plan') { c.date = TODAY; U.navWeek = weekStart(TODAY); if (page === 'plan') U.planPhoneDay = TODAY; }
+      U.contentReset = true; U.sheet = null; render(); return;
+    }
+    const params = (page === 'today' || page === 'plan') ? { date: TODAY } : {};
+    go(page, params, fam.indexOf(c.page) >= 0 ? { replace: true } : undefined);
+  },
   back() { goBack(); },
   closeSheet() { hideSheet(); render(); },
 
@@ -3791,6 +3948,7 @@ function render() {
   renderToolbar();
   renderMain();
   renderTabbar();
+  renderPhoneNav();
   renderPhoneBar();
   if (cEl) cEl.scrollTop = (U.scrollReset || U.contentReset) ? 0 : cScroll;
   if (lEl) lEl.scrollTop = U.scrollReset ? 0 : lScroll;

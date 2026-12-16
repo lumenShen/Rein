@@ -30,7 +30,7 @@
 // 只创建一次（见 `docs/design/workout-immersive.md` §7.1）——放进每秒重跑的
 // getter 里，拖动会在一秒后被打断。
 
-import { PanResponder, View, createAnimatedValue, signal } from "nsh";
+import { PanResponder, View, createAnimatedValue, reduceMotion, signal } from "nsh";
 import type { JSX, TouchProps, ViewStyle } from "nsh";
 import { palette } from "../theme";
 
@@ -81,10 +81,24 @@ export function createDrawerDrag(options: {
   const dragging = signal(false);
   const closing = signal(false);
 
-  /** 关掉：先滑出屏幕，再让外面把抽屉卸载。 */
+  /** 松手后弹回原位；系统开启「减弱动态效果」时直接落位，不做回弹动画。 */
+  const settleBack = (): void => {
+    if (reduceMotion()) {
+      offset.set(0);
+      return;
+    }
+    void offset.timing(0, { duration: SPRING_MS });
+  };
+
+  /** 关掉：先滑出屏幕，再让外面把抽屉卸载（减弱动态效果时直接卸载）。 */
   const dismiss = (): void => {
     if (closing() || options.onDismiss === undefined) {
-      offset.timing(0, { duration: SPRING_MS });
+      settleBack();
+      return;
+    }
+    if (reduceMotion()) {
+      options.onDismiss?.();
+      offset.set(0);
       return;
     }
     closing.set(true);
@@ -120,12 +134,12 @@ export function createDrawerDrag(options: {
         dismiss();
         return;
       }
-      void offset.timing(0, { duration: SPRING_MS });
+      settleBack();
     },
     onPanResponderTerminate: () => {
       dragging.set(false);
       if (!closing()) {
-        void offset.timing(0, { duration: SPRING_MS });
+        settleBack();
       }
     },
     // 手指还在把手上时不要被别人抢走：抢走就等于拖动中途被弹回。

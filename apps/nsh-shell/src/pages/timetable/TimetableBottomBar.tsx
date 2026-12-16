@@ -11,7 +11,7 @@
 import { Text, View } from "nsh";
 import { Icon } from "../../components/Icon";
 import { GlassSurface } from "../../components/GlassSurface";
-import { palette } from "../../theme";
+import { focusRing, palette } from "../../theme";
 import { TIMETABLE_TAB_ITEMS, type TimetableTab } from "./palette";
 
 export interface TimetableBottomBarProps {
@@ -35,7 +35,7 @@ function RoundKey(props: {
 }) {
   const c = () => palette();
   return (
-    <View
+    <View hitSlop={4} focusVisibleStyle={focusRing()}
       role="button"
       accessibilityLabel={props.label}
       onPress={props.onPress}
@@ -67,7 +67,7 @@ function WeekStepper(props: TimetableBottomBarProps) {
       }}
     >
       <RoundKey icon="chevL" label="上一周" onPress={props.onPrevWeek} />
-      <View
+      <View hitSlop={4} focusVisibleStyle={focusRing()}
         role="button"
         accessibilityLabel={isCurrent() ? `第 ${props.week} 周（本周）` : `第 ${props.week} 周，点按回到本周`}
         onPress={props.onCurrentWeek}
@@ -112,7 +112,7 @@ function ViewSegments(props: TimetableBottomBarProps) {
     >
       <Each of={TIMETABLE_TAB_ITEMS}>
         {(item) => (
-          <View
+          <View hitSlop={4} focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel={item().label}
             accessibilityState={{ pressed: props.tab === item().id }}

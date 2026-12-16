@@ -9,7 +9,7 @@ import { Icon } from "../../components/Icon";
 import { DrawerGrabber, createDrawerDrag, sheetSurface } from "../../components/Drawer";
 import { EXERCISE_MEDIA_ATTRIBUTION } from "../../data/exerciseMedia";
 import { prefetchExerciseMedia } from "../../lib/exerciseMedia";
-import { palette } from "../../theme";
+import { focusRing, palette } from "../../theme";
 import { ExerciseMedia } from "./ExerciseMedia";
 import { card } from "./surface";
 
@@ -53,7 +53,7 @@ export function ExerciseDetailCard(props: ExerciseDetailViewProps) {
     }
   });
   return (
-    <View
+    <View focusVisibleStyle={focusRing()}
       role="button"
       testID="status-detail"
       accessibilityLabel={`${props.name} 的演示动画`}
@@ -138,7 +138,7 @@ export function ExerciseDetailSheet(props: ExerciseDetailViewProps) {
             <Text style={{ color: c().label1, fontSize: 17, fontWeight: "600" }}>{props.name}</Text>
             <Text style={{ color: c().label3, fontSize: 11 }}>{props.nameEn}</Text>
           </View>
-          <View
+          <View hitSlop={7} focusVisibleStyle={focusRing()}
             role="button"
             testID="sheet-detail-close"
             accessibilityLabel="关闭动作详情"

@@ -2,7 +2,7 @@
 // 四象限字段属于来源插件/用户编辑器；缺失时归入第四象限，并在页脚说明。
 
 import { Text, View } from "nsh";
-import { palette, withAlpha } from "../../theme";
+import { focusRing, palette, withAlpha } from "../../theme";
 import type { Palette } from "../../theme";
 import { SourceDot } from "./shared";
 import type { AgendaQuadrantPeriod } from "./types";
@@ -58,7 +58,7 @@ function QuadrantCard(props: {
       ) : (
         <View class="flex-col" style={{ gap: 4, minWidth: 0 }}>
           {bucket().items.map((item) => (
-            <View
+            <View focusVisibleStyle={focusRing()}
               role="button"
               accessibilityLabel={`${item.title}，${item.startLabel} 到 ${item.endLabel}`}
               onPress={() => props.onSelectItem(item.id, item.dateKey)}

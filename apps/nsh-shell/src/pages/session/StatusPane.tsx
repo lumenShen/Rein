@@ -19,7 +19,7 @@
 
 import { Text, View } from "nsh";
 import type { ViewStyle } from "nsh";
-import { palette } from "../../theme";
+import { focusRing, palette } from "../../theme";
 import { card, capsule } from "./surface";
 import { ExerciseDetailCard } from "./ExerciseDetailView";
 import { HeartRateCard } from "./HeartRateView";
@@ -223,7 +223,7 @@ function Stepper(props: {
       : capsule(props.narrow);
   return (
     <View class="flex-row items-center" style={{ gap: 10 }}>
-      <View
+      <View focusVisibleStyle={focusRing()}
         role="button"
         accessibilityLabel={`${props.label}减 ${props.stepLabel}`}
         onPress={() => props.onStep?.(-1)}
@@ -244,7 +244,7 @@ function Stepper(props: {
         </Text>
         <Text style={{ color: c().label2, fontSize: 13 }}>{props.unit}</Text>
       </View>
-      <View
+      <View hitSlop={12} focusVisibleStyle={focusRing()}
         role="button"
         accessibilityLabel={`${props.label}加 ${props.stepLabel}`}
         onPress={() => props.onStep?.(1)}
@@ -294,7 +294,7 @@ export function WeightCard(props: WeightCardProps) {
           <View class="flex-row" style={{ gap: 4 }}>
             <Each of={props.weight.basisOptions}>
               {(option) => (
-                <View
+                <View hitSlop={10} focusVisibleStyle={focusRing()}
                   role="button"
                   accessibilityLabel={`按${option().label}记录重量`}
                   onPress={() => props.onSelectBasis?.(option().id)}
@@ -334,7 +334,7 @@ export function WeightCard(props: WeightCardProps) {
       />
       <Text style={{ color: c().label3, fontSize: 11 }}>{props.weight.sub}</Text>
       <If when={props.weight.pendingConfirm}>
-        <Text style={{ color: c().warning, fontSize: 11 }}>
+        <Text style={{ color: c().warningText, fontSize: 11 }}>
           器械形态是推断的：这台机器是插片还是挂片？在上方切换口径。
         </Text>
       </If>

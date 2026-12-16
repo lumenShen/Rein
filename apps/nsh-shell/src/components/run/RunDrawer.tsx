@@ -15,6 +15,7 @@ import {
   View,
   createAnimatedValue,
   effect,
+  reduceMotion,
   signal,
   windowSize,
 } from "nsh";
@@ -27,7 +28,7 @@ import {
   resolveSnapDetent,
   type SheetDetent,
 } from "../../lib/runSheet";
-import { METRICS, palette } from "../../theme";
+import { focusRing, METRICS, palette } from "../../theme";
 
 const DRAG_START_PX = 4;
 
@@ -73,6 +74,12 @@ export function RunDrawer(props: RunDrawerProps): JSX.Element {
     // 仍停留在旧值，把用户点/拖出来的档位当成外部变更再弹回去。
     currentDetent.set(target);
     props.onDetentChange?.(target);
+    // 系统「减弱动态效果」（HIG § Test with accessibility settings）：档位直接落位，
+    // 不做吸附位移；手指拖动仍然是直接操作，不受影响。
+    if (reduceMotion()) {
+      offset.set(targetY);
+      return;
+    }
     // 用 timing + cubic-out（与 Drawer.tsx / AgendaPager.tsx 一致）：
     // 从当前 offset.set(clamped) 所在位置直接平滑落位，不在 Android 上闪回初始原点。
     const speedBoost = Math.min(80, Math.abs(velocityPtPerSec) * 0.04);
@@ -195,7 +202,7 @@ export function RunDrawer(props: RunDrawerProps): JSX.Element {
       >
         {/* 顶部拖动热区：把把手与常驻头部合并到同一个 PanResponder 容器，避免跨子视图丢手势 */}
         <View {...responder.panHandlers} style={{ flexShrink: 0 }}>
-          <View
+          <View focusVisibleStyle={focusRing()}
             role="button"
             testID="run-drawer-grabber"
             accessibilityLabel={`拖动调节抽屉高度，当前${DETENT_HINT[currentDetent()]}`}

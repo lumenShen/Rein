@@ -6,7 +6,7 @@
 
 import { Canvas, Text, View } from "nsh";
 import { glass } from "../lib/glassRuntime";
-import { METRICS, palette } from "../theme";
+import { focusRing, METRICS, palette } from "../theme";
 
 export type TimerStatus = "idle" | "running" | "paused";
 export type TimerCommand = "start" | "pause" | "resume" | "skip" | "reset";
@@ -424,7 +424,7 @@ export function TimerPage(props: TimerPageProps) {
         >
           <Each of={commands()} key={(entry) => entry.command}>
             {(entry) => (
-              <View
+              <View focusVisibleStyle={focusRing()}
                 role="button"
                 accessibilityLabel={entry().label}
                 onPress={() => props.onCommand(entry().command)}
@@ -468,7 +468,7 @@ export function TimerPage(props: TimerPageProps) {
               role="button"
               accessibilityLabel="打开安排"
               onPress={props.onOpenPlan}
-              style={{ color: c().label1, fontSize: 12 }}
+              style={{ color: c().label1, fontSize: 12, paddingTop: 12, paddingBottom: 12, paddingLeft: 4, paddingRight: 4 }}
             >
               安排
             </Text>
@@ -477,7 +477,7 @@ export function TimerPage(props: TimerPageProps) {
             role="button"
             accessibilityLabel="进入专注模式"
             onPress={props.onImmersive}
-            style={{ color: c().label2, fontSize: 12 }}
+            style={{ color: c().label2, fontSize: 12, paddingTop: 12, paddingBottom: 12, paddingLeft: 4, paddingRight: 4 }}
           >
             专注模式
           </Text>
@@ -502,7 +502,7 @@ export function TimerPage(props: TimerPageProps) {
       <If when={props.status === "idle" && plan().roundCount > 0 && props.planInSidebar !== true}>
         {/* 整张卡就是「修改专注安排」的入口：手机上不必先找到「安排」两个字，
             计划本身就在标题里——点它就是改它。 */}
-        <View
+        <View focusVisibleStyle={focusRing()}
           role="button"
           accessibilityLabel="修改专注安排"
           onPress={props.onOpenPlan}
@@ -560,7 +560,7 @@ export function TimerPage(props: TimerPageProps) {
 
       {/* 夜间终点规则挡住：不是「时间不够」，而是「智能不排到夜里」——用户要自己选时间。 */}
       <If when={props.status === "idle" && plan().blocked === "past_night_cutoff" && props.planInSidebar !== true}>
-        <View
+        <View focusVisibleStyle={focusRing()}
           role="button"
           accessibilityLabel="修改专注安排"
           onPress={props.onOpenPlan}

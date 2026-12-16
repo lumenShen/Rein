@@ -5,7 +5,7 @@ import { Scroll, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "./Icon";
 import { glass } from "../lib/glassRuntime";
-import { METRICS, inputThemeColors, palette, sourceColor } from "../theme";
+import { METRICS, focusRing, inputThemeColors, palette, sourceColor } from "../theme";
 import type { ListRowView, ListView } from "../view";
 
 export interface ListPaneProps {
@@ -83,11 +83,10 @@ function ListRow(props: {
               paddingTop: 10,
               paddingBottom: 10,
               borderRadius: METRICS.rowRadiusNarrow,
-              // 主体色进光泽：日程行按来源着色（课表蓝 / 日程紫 / 训练绿…），
-              // 浅色来源会换一条更深的倒角，深色来源会把上缘提亮（见 glossTone）。
-              ...glass("panel", {
-                tint: row().swatchSource ? sourceColor(row().swatchSource!, c()) : null,
-              }),
+              // 行是内容层：用标准材质（HIG《Materials》：液态玻璃只给悬浮控制面）。
+              // 引擎对 panel 在三个档位都给出 `glassBg` 底，不画镜面与倒角，
+              // 所以来源色只由行首色点承担，不再往镜面里掺色相。
+              ...glass("panel"),
               ...(selected() ? { backgroundColor: c().iosSel } : {}),
               // 行是内容层：只保留发丝描边，不拿玻璃的层级投影（长列表上阴影很贵）。
               boxShadow: c().hairlineShadow,
@@ -104,6 +103,7 @@ function ListRow(props: {
               opacity: disabled() ? 0.45 : 1,
             }
       }
+      focusVisibleStyle={focusRing()}
       hoverStyle={{ backgroundColor: selected() ? (narrow() ? c().iosSel : c().accent) : narrow() ? c().iosSel : c().fill3 }}
     >
       {hasLeading() !== null || (narrow() && props.reserveLeading) ? (
@@ -125,7 +125,7 @@ function ListRow(props: {
             <Icon
               name={row().icon!}
               size={narrow() ? 20 : 16}
-              color={selected() && !narrow() ? "#ffffff" : c().accent}
+              color={selected() && !narrow() ? c().accentContrast : c().accent}
             />
           ) : null}
           {row().dotOn === undefined ? null : (
@@ -135,7 +135,7 @@ function ListRow(props: {
                 height: narrow() ? 8 : 7,
                 borderRadius: 4,
                 backgroundColor:
-                  selected() && !narrow() ? "#ffffff" : row().dotOn ? c().success : c().label3,
+                  selected() && !narrow() ? c().accentContrast : row().dotOn ? c().success : c().label3,
               }}
             />
           )}
@@ -146,7 +146,7 @@ function ListRow(props: {
                 height: narrow() ? 8 : 6,
                 borderRadius: 4,
                 backgroundColor:
-                  selected() && !narrow() ? "#ffffff" : sourceColor(row().swatchSource!, c()),
+                  selected() && !narrow() ? c().accentContrast : sourceColor(row().swatchSource!, c()),
               }}
             />
           ) : null}
@@ -176,10 +176,10 @@ function ListRow(props: {
         {(badge) => {
           const tone = () => badgeTone(row(), badge().label, "");
           const colors = () => {
-            if (selected() && !narrow()) return { bg: c().onAccentBadge, fg: "#ffffff" };
-            if (tone() === "danger") return { bg: c().dangerSoft, fg: c().danger };
-            if (tone() === "accent") return { bg: c().accentSoft, fg: c().accent };
-            if (tone() === "warn") return { bg: c().warningSoft, fg: c().warning };
+            if (selected() && !narrow()) return { bg: c().onAccentBadge, fg: c().accentContrast };
+            if (tone() === "danger") return { bg: c().dangerSoft, fg: c().dangerText };
+            if (tone() === "accent") return { bg: c().accentSoft, fg: c().accentText };
+            if (tone() === "warn") return { bg: c().warningSoft, fg: c().warningText };
             return { bg: c().fill4, fg: c().label2 };
           };
           return (

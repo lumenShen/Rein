@@ -5,7 +5,7 @@ import { Scroll, Text, View } from "nsh";
 import { titleBar } from "nsh/desktop";
 import { Icon } from "./Icon";
 import { glassBackdrop } from "../lib/glassRuntime";
-import { METRICS, palette } from "../theme";
+import { METRICS, focusRing, palette } from "../theme";
 import type { RailAccountView, RailGroupView } from "../view";
 
 export interface RailProps {
@@ -43,13 +43,14 @@ export function Rail(props: RailProps) {
         }}
         desktop={{ windowDrag: true }}
       >
-        <View
+        <View hitSlop={7}
           role="button"
           accessibilityLabel="折叠或展开侧栏"
           tooltip="折叠 / 展开侧栏（Ctrl+B）"
           onPress={props.onToggleCollapsed}
           class="items-center justify-center"
           style={{ width: 30, height: 30, borderRadius: METRICS.radiusCtl }}
+          focusVisibleStyle={focusRing()}
           hoverStyle={{ backgroundColor: c().fill3 }}
           activeStyle={{ backgroundColor: c().fill4 }}
         >
@@ -77,11 +78,11 @@ export function Rail(props: RailProps) {
                 width: 22,
                 height: 22,
                 borderRadius: 6,
-                backgroundImage: "linear-gradient(160deg,#4aa3ff,#0078f0)",
+                backgroundImage: c().brandGrad,
                 boxShadow: "0 1px 2px rgba(0,0,0,0.2)",
               }}
             >
-              <Text style={{ color: "#ffffff", fontSize: 12, fontWeight: 700 }}>R</Text>
+              <Text style={{ color: c().onBrand, fontSize: 12, fontWeight: 700 }}>R</Text>
             </View>
             {collapsed ? null : (
               <Text style={{ color: c().label1, fontSize: 15, fontWeight: 600 }}>Rein</Text>
@@ -124,6 +125,7 @@ export function Rail(props: RailProps) {
                             borderRadius: METRICS.radiusRow,
                             backgroundColor: active() ? c().fillSel : "transparent",
                           }}
+                          focusVisibleStyle={focusRing()}
                           hoverStyle={{ backgroundColor: active() ? c().fillSel : c().fill3 }}
                         >
                           <Icon name={item().icon} size={18} color={c().accent} />
@@ -163,7 +165,7 @@ export function Rail(props: RailProps) {
             </Each>
           </View>
 
-          <View
+          <View hitSlop={8}
             role="button"
             accessibilityLabel="我的账号与服务器"
             accessibilityState={{ selected: props.activeId === "settings" }}
@@ -181,6 +183,7 @@ export function Rail(props: RailProps) {
               borderRadius: METRICS.radiusRow,
               backgroundColor: props.activeId === "settings" ? c().fillSel : "transparent",
             }}
+            focusVisibleStyle={focusRing()}
             hoverStyle={{ backgroundColor: props.activeId === "settings" ? c().fillSel : c().fill3 }}
             activeStyle={{ backgroundColor: c().fill4 }}
           >
@@ -191,10 +194,10 @@ export function Rail(props: RailProps) {
                   width: 28,
                   height: 28,
                   borderRadius: 14,
-                  backgroundImage: "linear-gradient(160deg,#8fb8ff,#0078f0)",
+                  backgroundImage: c().avatarGrad,
                 }}
               >
-                <Text style={{ color: "#ffffff", fontSize: 11, fontWeight: 600 }}>
+                <Text style={{ color: c().onBrand, fontSize: 11, fontWeight: 600 }}>
                   {props.account.avatarLabel}
                 </Text>
               </View>

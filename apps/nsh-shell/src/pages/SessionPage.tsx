@@ -45,12 +45,13 @@ import {
   computed,
   createAnimatedValue,
   effect,
+  reduceMotion,
   signal,
   windowSize,
 } from "nsh";
 import type { ScrollRef, ViewStyle } from "nsh";
 import { Icon } from "../components/Icon";
-import { palette } from "../theme";
+import { focusRing, palette } from "../theme";
 import { homeBarSlot, realTopInset, sideInsets, workoutTopInset } from "../lib/systemBars";
 import { ensureExerciseInstructions } from "../lib/exerciseInstructions";
 import { EditPane } from "./session/EditPane";
@@ -170,8 +171,14 @@ export function SessionPage(props: SessionPageProps) {
   const origin = () => view().origin;
   const mode = () => view().mode;
 
+  /**
+   * 系统「减弱动态效果」（HIG《Adopting Liquid Glass》无障碍设置）：运动页的
+   * 放大 / 缩小动画与分段滑动直接落位。读一次就定下本页挂载期间的策略——
+   * 没人在训练进行中改这项系统开关。
+   */
+  const reduced = reduceMotion();
   /** 0 = 起点矩形，1 = 全屏。没有起点（深链 / 自选动作）时直接是全屏。 */
-  const progress = createAnimatedValue(origin() === null ? 1 : 0);
+  const progress = createAnimatedValue(origin() === null || reduced ? 1 : 0);
   const closing = signal(false);
   const moreOpen = signal(false);
   /** 打开的抽屉：心率 / 动作详情 / 无。 */
@@ -209,7 +216,7 @@ export function SessionPage(props: SessionPageProps) {
   /** 单栏（竖屏 / 窄窗口）。 */
   const stacked = () => !wide();
 
-  if (origin() !== null) {
+  if (origin() !== null && !reduced) {
     void progress.timing(1, { duration: ZOOM_MS, easing: ZOOM_EASING });
   }
 
@@ -226,7 +233,7 @@ export function SessionPage(props: SessionPageProps) {
       return;
     }
     scrolledPage.set(next);
-    node.scrollTo({ x: next === "edit" ? size().width : 0, animated: true });
+    node.scrollTo({ x: next === "edit" ? size().width : 0, animated: !reduced });
   });
 
   const minimize = async () => {
@@ -234,7 +241,7 @@ export function SessionPage(props: SessionPageProps) {
       return;
     }
     closing.set(true);
-    if (origin() !== null) {
+    if (origin() !== null && !reduced) {
       await progress.timing(0, { duration: ZOOM_MS, easing: ZOOM_EASING });
     }
     view().onMinimize?.();
@@ -262,7 +269,7 @@ export function SessionPage(props: SessionPageProps) {
 
   /** 收起：缩回起点卡片。 */
   const minimizeButton = () => (
-    <View
+    <View focusVisibleStyle={focusRing()}
       role="button"
       testID="dock-minimize"
       accessibilityLabel="收起运动模式"
@@ -277,14 +284,14 @@ export function SessionPage(props: SessionPageProps) {
 
   /** 结束训练：红字，永远是右上角那一颗。 */
   const finishButton = () => (
-    <View
+    <View focusVisibleStyle={focusRing()}
       role="button"
       testID="dock-finish"
       accessibilityLabel="结束训练"
       onPress={() => view().onFinish?.()}
       style={capsule(narrow())}
     >
-      <Text style={{ color: c().danger, fontSize: 12, fontWeight: "600" }}>结束</Text>
+      <Text style={{ color: c().dangerText, fontSize: 12, fontWeight: "600" }}>结束</Text>
     </View>
   );
 
@@ -334,7 +341,7 @@ export function SessionPage(props: SessionPageProps) {
     >
       <Text
         style={{
-          color: view().stage.kind === "due" ? c().warning : c().label1,
+          color: view().stage.kind === "due" ? c().warningText : c().label1,
           fontSize: compact ? 13 : 14,
           fontWeight: "600",
           fontVariant: ["tabular-nums"],
@@ -354,7 +361,7 @@ export function SessionPage(props: SessionPageProps) {
   /** 更多 · 跳过 · 下一步：竖屏浮在底部，宽屏压在操控区最下面。 */
   const actionRow = () => (
     <View class="flex-row items-center" style={{ gap: 10 }}>
-      <View
+      <View focusVisibleStyle={focusRing()}
         role="button"
         testID="dock-more"
         accessibilityLabel="更多操作"
@@ -365,7 +372,7 @@ export function SessionPage(props: SessionPageProps) {
         <Icon name="more" size={18} color={c().label1} strokeWidth={2.4} />
       </View>
       <If when={view().skipLabel !== null}>
-        <View
+        <View focusVisibleStyle={focusRing()}
           role="button"
           testID="dock-skip"
           accessibilityLabel={view().skipLabel ?? "跳过"}
@@ -378,7 +385,7 @@ export function SessionPage(props: SessionPageProps) {
           </Text>
         </View>
       </If>
-      <View
+      <View focusVisibleStyle={focusRing()}
         role="button"
         testID="dock-primary"
         accessibilityLabel={view().primaryLabel}
@@ -403,7 +410,7 @@ export function SessionPage(props: SessionPageProps) {
     <View class="flex-row" style={[floating(), { height: SEGMENT_H, padding: 3, borderRadius: 22, gap: 3 }]}>
       <Each of={["status", "edit"] as const}>
         {(id) => (
-          <View
+          <View focusVisibleStyle={focusRing()}
             role="button"
             testID={id() === "status" ? "dock-page-status" : "dock-page-edit"}
             accessibilityLabel={id() === "status" ? "状态板" : "编辑页"}
@@ -539,7 +546,7 @@ export function SessionPage(props: SessionPageProps) {
   // 编辑页右下角的加号：从动作库往这一场里补动作（单栏那一版）。
   const addButton = (
     <If when={mode() !== "pick" && view().page === "edit" && !libraryOpen()}>
-      <View
+      <View focusVisibleStyle={focusRing()}
         role="button"
         testID="edit-open-library"
         accessibilityLabel="从动作库添加动作"
@@ -756,7 +763,7 @@ export function SessionPage(props: SessionPageProps) {
     // 分栏里的加号：浮在信息区右下角、分段按钮之上。
     const addSplit = (
       <If when={view().page === "edit" && !libraryOpen()}>
-        <View
+        <View focusVisibleStyle={focusRing()}
           role="button"
           testID="edit-open-library"
           accessibilityLabel="从动作库添加动作"
@@ -923,7 +930,7 @@ export function SessionPage(props: SessionPageProps) {
         >
           <Each of={view().moreItems}>
             {(item) => (
-              <View
+              <View focusVisibleStyle={focusRing()}
                 role="button"
                 accessibilityLabel={item().label}
                 disabled={item().disabled === true}
@@ -943,7 +950,7 @@ export function SessionPage(props: SessionPageProps) {
               >
                 <Text
                   style={{
-                    color: item().danger === true ? c().danger : c().label1,
+                    color: item().danger === true ? c().dangerText : c().label1,
                     fontSize: 14,
                     fontWeight: "500",
                   }}

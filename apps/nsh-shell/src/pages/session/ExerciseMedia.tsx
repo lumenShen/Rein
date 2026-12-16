@@ -183,7 +183,18 @@ export function ExerciseMedia(props: ExerciseMediaProps) {
           class="items-center justify-center"
           style={{ position: "absolute", left: 0, right: 0, bottom: 6 }}
         >
-          <Text style={{ color: c().label3, fontSize: 9 }}>加载演示动画…</Text>
+          <View
+            style={{
+              paddingLeft: 7,
+              paddingRight: 7,
+              paddingTop: 2,
+              paddingBottom: 2,
+              borderRadius: 8,
+              backgroundColor: c().glassSolid,
+            }}
+          >
+            <Text style={{ color: c().label1, fontSize: 10.5 }}>加载演示动画…</Text>
+          </View>
         </View>
       </If>
     </View>

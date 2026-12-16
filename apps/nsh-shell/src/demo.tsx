@@ -109,7 +109,7 @@ import type { AgendaItemDto, DeviceDto } from "./host/http";
 import type { TimerCommand, TimerPageProps, TimerStatus } from "./pages/TimerPage";
 import type { ShellNavItem } from "./nav";
 import type { ToolbarInput } from "./toolbar";
-import { SOURCE_LABEL, palette } from "./theme";
+import { focusRing, SOURCE_LABEL, palette } from "./theme";
 import type { AgendaSheetItem } from "./pages/agenda/types";
 import type {
   AiDockView,
@@ -800,7 +800,7 @@ function ToggleRow(props: {
 }) {
   const c = () => palette();
   return (
-    <View
+    <View focusVisibleStyle={focusRing()}
       role="button"
       accessibilityState={{ checked: props.on }}
       onPress={props.onPress}

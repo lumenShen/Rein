@@ -11,7 +11,7 @@ import { PanResponder, Text, View, createAnimatedValue, effect, signal } from "n
 import type { InputStyle, ViewRef } from "nsh";
 import { GlassSurface } from "../../components/GlassSurface";
 import { Icon } from "../../components/Icon";
-import { inputThemeColors, palette } from "../../theme";
+import { focusRing, inputThemeColors, palette } from "../../theme";
 import { ExerciseMedia } from "./ExerciseMedia";
 import { card } from "./surface";
 
@@ -309,7 +309,7 @@ export function EditPane(props: EditPaneProps) {
             ]}
           >
             {/* 卡片头：点一下展开 / 收起。 */}
-            <View
+            <View focusVisibleStyle={focusRing()}
               role="button"
               testID={`edit-card-${exercise().index}`}
               accessibilityLabel={`${exercise().name}，${exercise().setCount} 组，${
@@ -355,7 +355,7 @@ export function EditPane(props: EditPaneProps) {
                 {exercise().summary}
               </Text>
               <View style={{ width: 1, height: 14, backgroundColor: c().separator }} />
-              <View
+              <View hitSlop={8} focusVisibleStyle={focusRing()}
                 role="button"
                 testID={`edit-detail-${exercise().index}`}
                 accessibilityLabel={`${exercise().name} 的动作详情`}
@@ -443,7 +443,7 @@ export function EditPane(props: EditPaneProps) {
                           }
                         />
                         {/* 课程编辑页没有「做没做」，这一颗不画：画出来就是点了没反应的死控件。 */}
-                        <View
+                        <View hitSlop={5} focusVisibleStyle={focusRing()}
                           role="button"
                           accessibilityLabel={`第 ${set().label} 组${
                             set().state === "done" ? "取消完成" : "标记完成"
@@ -471,7 +471,7 @@ export function EditPane(props: EditPaneProps) {
                             color={set().state === "done" ? c().success : c().label3}
                           />
                         </View>
-                        <View
+                        <View hitSlop={8} focusVisibleStyle={focusRing()}
                           role="button"
                           testID={`edit-set-more-${exercise().index}-${set().index}`}
                           accessibilityLabel={`第 ${set().label} 组的更多操作`}
@@ -492,7 +492,7 @@ export function EditPane(props: EditPaneProps) {
 
                       <View class="flex-row items-center" style={{ gap: 8, paddingLeft: 42 }}>
                         <If when={set().kind === "warmup"}>
-                          <Text style={{ color: c().warning, fontSize: 10 }}>热身组</Text>
+                          <Text style={{ color: c().warningText, fontSize: 10 }}>热身组</Text>
                         </If>
                         <If when={set().state === "skipped"}>
                           <Text style={{ color: c().label3, fontSize: 10 }}>已跳过</Text>
@@ -517,7 +517,7 @@ export function EditPane(props: EditPaneProps) {
                             zIndex: 5,
                           }}
                         >
-                          <View
+                          <View hitSlop={4} focusVisibleStyle={focusRing()}
                             role="button"
                             testID={`edit-kind-warmup-${exercise().index}-${set().index}`}
                             accessibilityLabel={`把第 ${set().label} 组标记为热身组`}
@@ -531,7 +531,7 @@ export function EditPane(props: EditPaneProps) {
                           >
                             <Text style={{ color: c().label1, fontSize: 13 }}>标记为热身组</Text>
                           </View>
-                          <View
+                          <View hitSlop={4} focusVisibleStyle={focusRing()}
                             role="button"
                             accessibilityLabel={`把第 ${set().label} 组标记为正式组`}
                             onPress={() => {
@@ -561,7 +561,7 @@ export function EditPane(props: EditPaneProps) {
                 >
                   <Each of={DIFFICULTY}>
                     {(option) => (
-                      <View
+                      <View hitSlop={13} focusVisibleStyle={focusRing()}
                         role="button"
                         accessibilityLabel={`本组难度：${option().label}`}
                         onPress={() =>
@@ -615,7 +615,7 @@ export function EditPane(props: EditPaneProps) {
                 <View
                   style={{ display: props.onRemoveExercise === undefined ? "none" : "flex" }}
                 >
-                  <View
+                  <View focusVisibleStyle={focusRing()}
                     role="button"
                     testID={`edit-remove-exercise-${exercise().index}`}
                     accessibilityLabel={`把 ${exercise().name} 移出课程`}
@@ -623,13 +623,13 @@ export function EditPane(props: EditPaneProps) {
                     class="items-center justify-center"
                     style={{ height: 40, borderRadius: 12, backgroundColor: c().fill3 }}
                   >
-                    <Text style={{ color: c().danger, fontSize: 13, fontWeight: "600" }}>
+                    <Text style={{ color: c().dangerText, fontSize: 13, fontWeight: "600" }}>
                       移出课程
                     </Text>
                   </View>
                 </View>
 
-                <View
+                <View focusVisibleStyle={focusRing()}
                   role="button"
                   testID={`edit-add-set-${exercise().index}`}
                   accessibilityLabel={`给 ${exercise().name} 新增一组`}

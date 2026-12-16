@@ -29,7 +29,7 @@ import {
   type HeartRateSummary,
 } from "../../lib/heartRate";
 import type { BleHeartRateState } from "../../host/ble";
-import { palette } from "../../theme";
+import { focusRing, palette } from "../../theme";
 import { card } from "./surface";
 
 export interface HeartRateViewProps {
@@ -198,7 +198,7 @@ export function HeartRateCard(props: HeartRateViewProps) {
   const line = () => statusLine(props);
   const device = () => props.deviceName ?? null;
   return (
-    <View
+    <View focusVisibleStyle={focusRing()}
       role="button"
       testID="status-heart"
       accessibilityLabel={
@@ -370,7 +370,7 @@ export function HeartRateSheet(props: HeartRateViewProps) {
             <Spinner size={12} color={c().accent} testID="heart-spinner" />
           </If>
           <Text style={{ color: c().label3, fontSize: 11 }}>{stateLabel(props.state)}</Text>
-          <View
+          <View hitSlop={7} focusVisibleStyle={focusRing()}
             role="button"
             testID="sheet-heart-close"
             accessibilityLabel="关闭心率详情"
@@ -482,7 +482,7 @@ export function HeartRateSheet(props: HeartRateViewProps) {
                 <Text style={{ color: c().label1, fontSize: 12 }}>{device() ?? ""}</Text>
               </If>
             </View>
-            <View
+            <View hitSlop={4} focusVisibleStyle={focusRing()}
               role="button"
               testID="heart-connect"
               accessibilityLabel={connected() ? "断开心率带" : "连接最近的心率设备"}

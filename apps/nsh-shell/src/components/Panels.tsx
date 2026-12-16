@@ -7,7 +7,7 @@ import { Icon } from "./Icon";
 import { DrawerGrabber, createDrawerDrag, sheetSurface } from "./Drawer";
 import { splitHighlight } from "../highlight";
 import { glassBackdrop } from "../lib/glassRuntime";
-import { METRICS, inputThemeColors, palette } from "../theme";
+import { METRICS, focusRing, inputThemeColors, palette } from "../theme";
 import type { HistPanelView, InspectorView } from "../view";
 
 export interface HistPanelProps {
@@ -72,12 +72,13 @@ export function HistPanel(props: HistPanelProps) {
             autoFocus
             onChange={({ value }) => props.onQueryChange(value)}
           />
-          <View
+          <View hitSlop={7}
             role="button"
             accessibilityLabel="关闭搜索"
             onPress={props.onClose}
             class="items-center justify-center"
             style={{ width: 30, height: 30, borderRadius: METRICS.radiusCtl }}
+            focusVisibleStyle={focusRing()}
             hoverStyle={{ backgroundColor: c().fill4 }}
           >
             <Icon name="x" size={15} color={c().label1} />
@@ -118,6 +119,7 @@ export function HistPanel(props: HistPanelProps) {
                       paddingBottom: narrow() ? 10 : 8,
                       borderRadius: narrow() ? 14 : 8,
                     }}
+                    focusVisibleStyle={focusRing()}
                     hoverStyle={{ backgroundColor: c().fill3 }}
                   >
                     <View class="flex-row items-center" style={{ gap: 8 }}>
@@ -133,7 +135,7 @@ export function HistPanel(props: HistPanelProps) {
                       >
                         <Text
                           style={{
-                            color: hit().role === "user" ? c().accent : c().label2,
+                            color: hit().role === "user" ? c().accentText : c().label2,
                             fontSize: 10,
                           }}
                         >
@@ -232,12 +234,13 @@ export function Inspector(props: InspectorProps) {
               <Text style={{ color: c().label2, fontSize: 11 }}>{props.view.sub}</Text>
             ) : null}
           </View>
-          <View
+          <View hitSlop={7}
             role="button"
             accessibilityLabel="关闭"
             onPress={props.onClose}
             class="items-center justify-center"
             style={{ width: 30, height: 30, borderRadius: METRICS.radiusCtl }}
+            focusVisibleStyle={focusRing()}
             hoverStyle={{ backgroundColor: c().fill4 }}
           >
             <Icon name="x" size={15} color={c().label1} />

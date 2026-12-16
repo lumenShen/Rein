@@ -8,11 +8,11 @@
 // 失败策略：主 CDN（jsdelivr）失败时自动回退 unpkg；脚本/样式/瓦片整体不可用或
 // 10 秒内未 ready 时切到 Canvas（网格 + 轨迹），跑步记录本身不受影响。
 
-import { Text, View, WebView, effect, signal } from "nsh";
+import { Text, View, WebView, colorScheme, effect, reduceMotion, signal } from "nsh";
 import type { WebViewRef } from "nsh";
 
 import type { RunPoint } from "../../lib/run";
-import { palette } from "../../theme";
+import { focusRing, palette } from "../../theme";
 import { RunMap } from "./RunMap";
 
 export interface RunMapLocation {
@@ -30,6 +30,8 @@ export interface RunMapApi {
   zoomIn(): void;
   zoomOut(): void;
   requestBrowserLocate(): void;
+  /** 系统「减弱动态效果」：地图相机平移 / 缩放直接落位。 */
+  setReduceMotion(reduced: boolean): void;
 }
 
 export interface RunMapLibreProps {
@@ -83,7 +85,7 @@ const MAP_HTML = `<!doctype html>
   html,body,#map{
     margin:0;padding:0;height:100%;width:100%;
     overflow:hidden;
-    background:#eef1f4;
+    background:__RUN_MAP_BG__;
     touch-action:none;
     -ms-touch-action:none;
     overscroll-behavior:none;
@@ -105,7 +107,9 @@ const MAP_HTML = `<!doctype html>
   var follow = true;
   var map = null;
   var bottomPad = 28;
+  var reduceMotionFlag = false;
   var pendingFollow = null;
+  var RUN_THEME = __RUN_MAP_THEME_JSON__;
   var EARTH_R = 6371000;
 
   function send(obj) {
@@ -269,7 +273,7 @@ const MAP_HTML = `<!doctype html>
     var opts = {
       center: [lon, lat],
       padding: { top: 72, bottom: Math.max(28, bottomPad), left: 24, right: 24 },
-      duration: 550,
+      duration: reduceMotionFlag ? 0 : 550,
       essential: true
     };
     if (ensureZoom && map.getZoom() < 15.5) {
@@ -306,7 +310,7 @@ const MAP_HTML = `<!doctype html>
     for (var i = 0; i < points.length; i += 1) bounds.extend([points[i].lon, points[i].lat]);
     map.fitBounds(bounds, {
       padding: { top: 72, bottom: Math.max(28, bottomPad), left: 28, right: 28 },
-      duration: 500,
+      duration: reduceMotionFlag ? 0 : 500,
       maxZoom: 17
     });
   }
@@ -315,7 +319,7 @@ const MAP_HTML = `<!doctype html>
     try {
       map = new maplibregl.Map({
         container: 'map',
-        style: 'https://tiles.openfreemap.org/styles/liberty',
+        style: RUN_THEME.style,
         center: currentLoc ? [currentLoc.lon, currentLoc.lat] : [121.4737, 31.2304],
         zoom: 15,
         minZoom: 3,
@@ -349,7 +353,7 @@ const MAP_HTML = `<!doctype html>
             type: 'line',
             source: 'track',
             layout: { 'line-cap': 'round', 'line-join': 'round' },
-            paint: { 'line-color': '#0078f0', 'line-width': 4, 'line-opacity': 0.92 }
+            paint: { 'line-color': RUN_THEME.accent, 'line-width': 4, 'line-opacity': 0.92 }
           });
         }
         if (!map.getSource('ends')) {
@@ -358,8 +362,8 @@ const MAP_HTML = `<!doctype html>
             id: 'ends-dot', type: 'circle', source: 'ends',
             paint: {
               'circle-radius': ['case', ['==', ['get', 'role'], 'start'], 6, 5],
-              'circle-color': ['case', ['==', ['get', 'role'], 'start'], '#ffffff', '#0078f0'],
-              'circle-stroke-color': '#0078f0',
+              'circle-color': ['case', ['==', ['get', 'role'], 'start'], RUN_THEME.dotStroke, RUN_THEME.accent],
+              'circle-stroke-color': RUN_THEME.accent,
               'circle-stroke-width': 2
             }
           });
@@ -374,7 +378,7 @@ const MAP_HTML = `<!doctype html>
             source: 'user-loc',
             paint: {
               'circle-radius': 18,
-              'circle-color': '#0078f0',
+              'circle-color': RUN_THEME.accent,
               'circle-opacity': 0.18
             }
           });
@@ -393,8 +397,8 @@ const MAP_HTML = `<!doctype html>
               arrowCtx.lineTo(0, 13);
               arrowCtx.lineTo(-19, 23);
               arrowCtx.closePath();
-              arrowCtx.fillStyle = '#0078f0';
-              arrowCtx.strokeStyle = '#ffffff';
+              arrowCtx.fillStyle = RUN_THEME.accent;
+              arrowCtx.strokeStyle = RUN_THEME.dotStroke;
               arrowCtx.lineWidth = 5;
               arrowCtx.lineJoin = 'round';
               arrowCtx.fill();
@@ -425,8 +429,8 @@ const MAP_HTML = `<!doctype html>
             source: 'user-loc',
             paint: {
               'circle-radius': 6.5,
-              'circle-color': '#0078f0',
-              'circle-stroke-color': '#ffffff',
+              'circle-color': RUN_THEME.accent,
+              'circle-stroke-color': RUN_THEME.dotStroke,
               'circle-stroke-width': 2.5
             }
           });
@@ -507,12 +511,14 @@ const MAP_HTML = `<!doctype html>
     } else if (message.type === 'zoom' && typeof message.delta === 'number') {
       if (map) {
         var nextZoom = Math.max(3, Math.min(19, map.getZoom() + message.delta));
-        map.easeTo({ zoom: nextZoom, duration: 240, essential: true });
+        map.easeTo({ zoom: nextZoom, duration: reduceMotionFlag ? 0 : 240, essential: true });
       }
     } else if (message.type === 'locate') {
       browserLocate();
     } else if (message.type === 'padding' && typeof message.bottom === 'number') {
       bottomPad = Math.max(28, message.bottom);
+    } else if (message.type === 'motion') {
+      reduceMotionFlag = message.reduced === true;
     } else if (message.type === 'ready') {
       send({ type: 'ready' });
     }
@@ -556,6 +562,15 @@ export function RunMapLibre(props: RunMapLibreProps) {
       const shouldCenter = !centeredInitialLoc && props.points.length === 0;
       centeredInitialLoc = true;
       mapApi()?.setLocation(loc.lat, loc.lon, loc.accM ?? null, shouldCenter);
+    }
+  });
+
+  // 减弱动态效果（HIG 无障碍）：地图的跟随 / 全览 / 缩放直接落位，不做缓动平移。
+  effect(() => {
+    const ready = mapReady();
+    const reduced = reduceMotion();
+    if (ready) {
+      mapApi()?.setReduceMotion(reduced);
     }
   });
 
@@ -608,7 +623,28 @@ export function RunMapLibre(props: RunMapLibreProps) {
         syncPadding();
         node.postMessage(JSON.stringify({ type: "locate" }));
       },
+      setReduceMotion: (reduced) => {
+        node.postMessage(JSON.stringify({ type: "motion", reduced }));
+      },
     };
+  };
+
+  // 按当前调色板生成 WebView HTML：底图配色、背景与明暗样式都跟 palette / colorScheme 走，
+  // 不再写死浅色十六进制与 liberty（深色模式打开暗色样式）。
+  const mapHtml = () => {
+    const theme = {
+      background: c().mapBg,
+      accent: c().accent,
+      dotStroke: c().winBg,
+      style:
+        colorScheme() === "dark"
+          ? "https://tiles.openfreemap.org/styles/dark"
+          : "https://tiles.openfreemap.org/styles/liberty",
+    };
+    return MAP_HTML.replace("__RUN_MAP_BG__", theme.background).replace(
+      "__RUN_MAP_THEME_JSON__",
+      JSON.stringify(theme),
+    );
   };
 
   return (
@@ -639,7 +675,7 @@ export function RunMapLibre(props: RunMapLibreProps) {
               if (props.onReady) props.onReady(next);
             }
           }}
-          html={MAP_HTML}
+          html={mapHtml()}
           baseUrl="https://tiles.openfreemap.org/"
           style={{ flex: 1, backgroundColor: c().fill1 }}
           scrollable={false}
@@ -713,7 +749,7 @@ export function RunMapLibre(props: RunMapLibreProps) {
           class="flex-row items-center"
           style={{ position: "absolute", right: 8, bottom: 6, gap: 6 }}
         >
-          <View
+          <View hitSlop={10} focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel="跟随"
             onPress={() => {
@@ -736,7 +772,7 @@ export function RunMapLibre(props: RunMapLibreProps) {
           >
             <Text style={{ color: c().label2, fontSize: 10 }}>跟随</Text>
           </View>
-          <View
+          <View hitSlop={10} focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel="全览"
             onPress={() => mapApi()?.fit()}

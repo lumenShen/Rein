@@ -4,7 +4,8 @@ import { Text, View } from "nsh";
 import type { JSX } from "nsh";
 import type { AgendaChipView } from "./types";
 import { glass } from "../../lib/glassRuntime";
-import { METRICS, palette, sourceColor } from "../../theme";
+import { focusRing, METRICS, palette, sourceColor } from "../../theme";
+import { readableOn } from "../../lib/contrast";
 
 export const MONO_FONT = "SF Mono, Cascadia Mono, Consolas, monospace";
 
@@ -56,7 +57,9 @@ export function ItemFlag(props: {
         backgroundColor: props.tone === "danger" ? c().danger : props.color(),
       }}
     >
-      <Text style={{ color: "#ffffff", fontSize: 9, fontWeight: 600 }}>{props.label}</Text>
+      <Text style={{ color: props.tone === "danger" ? c().dangerContrast : readableOn(props.color()), fontSize: 9, fontWeight: 600 }}>
+        {props.label}
+      </Text>
     </View>
   );
 }
@@ -72,9 +75,9 @@ export function AgendaChip(props: {
   const chip = () => props.chip();
   const colors = () => {
     const tone = chip().tone;
-    if (tone === "danger") return { bg: c().dangerSoft, fg: c().danger };
-    if (tone === "accent") return { bg: c().accentSoft, fg: c().accent };
-    if (tone === "warn") return { bg: c().warningSoft, fg: c().warning };
+    if (tone === "danger") return { bg: c().dangerSoft, fg: c().dangerText };
+    if (tone === "accent") return { bg: c().accentSoft, fg: c().accentText };
+    if (tone === "warn") return { bg: c().warningSoft, fg: c().warningText };
     return { bg: c().fill4, fg: c().label2 };
   };
   return (
@@ -159,7 +162,7 @@ export function PillButton(props: {
 }) {
   const c = () => palette();
   return (
-    <View
+    <View focusVisibleStyle={focusRing()}
       role="button"
       accessibilityState={{ pressed: props.active }}
       onPress={props.onPress}
@@ -204,11 +207,11 @@ export function SheetButton(props: {
   const c = () => palette();
   const colors = () => {
     if (props.tone === "primary") return { bg: c().accent, fg: c().accentContrast };
-    if (props.tone === "danger") return { bg: c().dangerSoft, fg: c().danger };
-    return { bg: c().accentSoft, fg: c().accent };
+    if (props.tone === "danger") return { bg: c().dangerSoft, fg: c().dangerText };
+    return { bg: c().accentSoft, fg: c().accentText };
   };
   return (
-    <View
+    <View focusVisibleStyle={focusRing()}
       role="button"
       accessibilityState={{ disabled: props.disabled === true }}
       onPress={props.disabled === true ? undefined : props.onPress}

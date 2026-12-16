@@ -6,7 +6,7 @@
 // - 浅/深色下都保持高对比度与柔和层级投影，语义状态通过轻巧色点区分。
 
 import { Text, View, colorScheme } from "nsh";
-import { palette } from "../theme";
+import { focusRing, palette } from "../theme";
 
 export type ToastTone = "info" | "success" | "warning" | "error";
 
@@ -65,7 +65,7 @@ export function ToastOverlay(props: ToastOverlayProps) {
               zIndex: 60,
             }}
           >
-            <View
+            <View hitSlop={3} focusVisibleStyle={focusRing()}
               testID="app-toast"
               role="button"
               accessibilityLabel={toast().text}

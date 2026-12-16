@@ -16,7 +16,7 @@
 //    「跑的计划」是同一份，不存在抽屉写 3 颗、执行跑 2 颗。
 // 4. 排不出计划时**不给一个假的「开始」**：底栏写「时间不足 / 至少留 10 分钟」。
 
-import { Text, View } from "nsh";
+import { Scroll, Text, View } from "nsh";
 
 import type { TimerPlanView, TimerStatus } from "../pages/TimerPage";
 import { TimeWheel } from "./TimeWheel";
@@ -132,10 +132,10 @@ function Stepper(props: StepperProps) {
   const buttonStyle = () => ({
     color: c().label1,
     fontSize: 16,
-    width: 28,
-    height: 28,
+    width: 44,
+    height: 44,
     textAlign: "center" as const,
-    borderRadius: 14,
+    borderRadius: 22,
     backgroundColor: c().fill5,
   });
   return (
@@ -247,7 +247,8 @@ export function FocusPlanSheet(props: FocusPlanSheetProps) {
           right: 8,
           bottom: 8,
           zIndex: 6,
-          maxHeight: 720,
+          maxHeight: "84%" as const,
+          overflow: "hidden" as const,
           paddingLeft: 16,
           paddingRight: 16,
           paddingTop: 8,
@@ -259,7 +260,9 @@ export function FocusPlanSheet(props: FocusPlanSheetProps) {
           right: 16,
           bottom: 16,
           zIndex: 6,
-          width: 400,
+          width: METRICS.sheetWidth,
+          maxHeight: "84%" as const,
+          overflow: "hidden" as const,
           padding: 16,
           borderRadius: 12,
           backgroundColor: c().winBg,
@@ -288,12 +291,17 @@ export function FocusPlanSheet(props: FocusPlanSheetProps) {
               color: c().label2,
               fontSize: 13,
               opacity: isColumn() ? 0 : 1,
+              paddingTop: 12,
+              paddingBottom: 12,
+              paddingLeft: 8,
             }}
           >
             关闭
           </Text>
         </View>
 
+        {/* 内容可滚：矮屏 / 展开「到点」时间轮时不被顶出视口（HIG Sheet 内容可达）。 */}
+        <Scroll scrollbar={false} style={{ flexShrink: 1, minHeight: 0 }}>
         {/* 四种排法 —— 一排切换，不做二级菜单。 */}
         <View class="flex-row" style={{ gap: 6 }}>
           <Each of={MODES}>
@@ -305,12 +313,12 @@ export function FocusPlanSheet(props: FocusPlanSheetProps) {
                 style={{
                   flexGrow: 1,
                   flexBasis: 0,
-                  paddingTop: 7,
-                  paddingBottom: 7,
+                  paddingTop: 11,
+                  paddingBottom: 11,
                   borderRadius: 999,
                   textAlign: "center",
                   fontSize: 12,
-                  color: props.mode === mode() ? c().winBg : c().label1,
+                  color: props.mode === mode() ? c().accentContrast : c().label1,
                   backgroundColor: props.mode === mode() ? c().accent : c().fill4,
                 }}
               >
@@ -461,8 +469,8 @@ export function FocusPlanSheet(props: FocusPlanSheetProps) {
                     style={{
                       flexGrow: 1,
                       flexBasis: 0,
-                      paddingTop: 6,
-                      paddingBottom: 6,
+                      paddingTop: 12,
+                      paddingBottom: 12,
                       borderRadius: 999,
                       textAlign: "center",
                       fontSize: 12,
@@ -581,7 +589,7 @@ export function FocusPlanSheet(props: FocusPlanSheetProps) {
               textAlign: "center",
               fontSize: 15,
               fontWeight: "600",
-              color: canStart() ? c().winBg : c().label2,
+              color: canStart() ? c().accentContrast : c().label2,
               backgroundColor: canStart() ? c().accent : c().fill4,
             }}
           >
@@ -594,6 +602,7 @@ export function FocusPlanSheet(props: FocusPlanSheetProps) {
                   : "开始专注"}
           </Text>
         </View>
+        </Scroll>
       </GlassSurface>
     </If>
   );

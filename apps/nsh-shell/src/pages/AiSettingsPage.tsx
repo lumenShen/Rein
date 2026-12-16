@@ -28,7 +28,7 @@ import {
   providerInitial,
   providerIsUsable,
 } from "../lib/aiModel";
-import { METRICS, inputThemeColors, palette } from "../theme";
+import { focusRing, METRICS, inputThemeColors, palette } from "../theme";
 
 export type AiSettingsTab = "providers" | "memory" | "approvals" | "connectors";
 
@@ -140,13 +140,13 @@ function cardStyle(narrow: boolean): ViewStyle {
   const c = palette();
   return narrow
     ? {
-        padding: 14,
+        padding: METRICS.cardPadNarrow,
         borderRadius: 16,
         ...glass("panel"),
         boxShadow: c.hairlineShadow,
       }
     : {
-        padding: 14,
+        padding: METRICS.cardPad,
         borderRadius: 12,
         backgroundColor: c.fill1,
         boxShadow: `0 0 0 0.5px ${c.separator}`,
@@ -448,7 +448,7 @@ function ProvidersTab(props: {
 
   return (
     <View class="flex-col" style={{ gap: 12 }}>
-      <If when={subview() === "list"}>
+      {/* 错误与通知放在子视图判断之外：进入新建 / 编辑 / 详情后，读取失败提示与保存通知仍然可见。 */}
       <If when={props.error !== null && props.error !== undefined}>
         <View
           class="flex-row items-center justify-between"
@@ -459,10 +459,10 @@ function ProvidersTab(props: {
             backgroundColor: c().dangerSoft,
           }}
         >
-          <Text style={{ color: c().danger, fontSize: 12, flex: 1 }}>
+          <Text style={{ color: c().dangerText, fontSize: 12, flex: 1 }}>
             {`读取服务商配置失败：${props.error ?? ""}`}
           </Text>
-          <View
+          <View hitSlop={8} focusVisibleStyle={focusRing()}
             role="button"
             onPress={props.onRefresh}
             class="items-center justify-center"
@@ -476,6 +476,8 @@ function ProvidersTab(props: {
       <If when={props.notice !== null && props.notice !== undefined}>
         <NoticeBanner notice={props.notice!} />
       </If>
+
+      <If when={subview() === "list"}>
 
       {/* 页首摘要：渠道数与真正的可用数；与下方的当前模型卡一起回答"现在是什么状态" */}
       <Text style={{ color: c().label2, fontSize: 12, paddingLeft: 4 }}>
@@ -504,7 +506,7 @@ function ProvidersTab(props: {
               </View>
             }
           >
-            <View
+            <View focusVisibleStyle={focusRing()}
               role="button"
               disabled={props.onOpenModelPicker === undefined}
               onPress={() => props.onOpenModelPicker?.()}
@@ -573,7 +575,7 @@ function ProvidersTab(props: {
                     backgroundColor: cap === "fc" ? c().accentSoft : c().fill3,
                   }}
                 >
-                  <Text style={{ color: cap === "fc" ? c().accent : c().label2, fontSize: 11 }}>
+                  <Text style={{ color: cap === "fc" ? c().accentText : c().label2, fontSize: 11 }}>
                     {capabilityLabel(cap)}
                   </Text>
                 </View>
@@ -593,7 +595,7 @@ function ProvidersTab(props: {
               backgroundColor: c().warningSoft,
             }}
           >
-            <Text style={{ color: c().warning, fontSize: 12 }}>
+            <Text style={{ color: c().warningText, fontSize: 12 }}>
               {`你指定的模型 ${view()?.active?.requested_missing ?? ""} 不在可用清单中，系统已退回使用 ${activeModel()?.display_name || view()?.active?.model || ""}。`}
             </Text>
           </View>
@@ -609,7 +611,7 @@ function ProvidersTab(props: {
               backgroundColor: c().warningSoft,
             }}
           >
-            <Text style={{ color: c().warning, fontSize: 12, fontWeight: 600 }}>
+            <Text style={{ color: c().warningText, fontSize: 12, fontWeight: 600 }}>
               {`以下 ${view()?.warnings.length ?? 0} 条配置被忽略`}
             </Text>
             {(view()?.warnings ?? []).map((warning) => (
@@ -645,7 +647,7 @@ function ProvidersTab(props: {
               const active = () => view()?.active?.provider === provider.id;
               const usable = () => providerIsUsable(provider);
               return (
-                <View
+                <View focusVisibleStyle={focusRing()}
                   role="button"
                   accessibilityLabel={`服务商 ${provider.name || provider.id}`}
                   onPress={() => openDetail(provider)}
@@ -686,7 +688,7 @@ function ProvidersTab(props: {
                             flexShrink: 0,
                           }}
                         >
-                          <Text style={{ color: c().success, fontSize: 9.5 }}>使用中</Text>
+                          <Text style={{ color: c().successText, fontSize: 9.5 }}>使用中</Text>
                         </View>
                       </If>
                     </View>
@@ -712,7 +714,7 @@ function ProvidersTab(props: {
             })}
           </View>
         </If>
-        <View
+        <View focusVisibleStyle={focusRing()}
           role="button"
           onPress={openCreateForm}
           class="flex-row items-center"
@@ -738,7 +740,7 @@ function ProvidersTab(props: {
           >
             <Icon name="plus" size={16} color={c().accent} />
           </View>
-          <Text style={{ color: c().accent, fontSize: narrow() ? 14 : 13, fontWeight: 500 }}>
+          <Text style={{ color: c().accentText, fontSize: narrow() ? 14 : 13, fontWeight: 500 }}>
             添加服务商
           </Text>
         </View>
@@ -761,7 +763,7 @@ function ProvidersTab(props: {
           class="flex-row items-center"
           style={{ gap: 10 }}
         >
-          <View
+          <View focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel={detailOpen() ? "返回服务商列表" : "返回"}
             onPress={detailOpen() ? returnToList : cancelForm}
@@ -819,7 +821,7 @@ function ProvidersTab(props: {
             </View>
           </If>
           <If when={detailOpen()}>
-            <View
+            <View focusVisibleStyle={focusRing()}
               role="button"
               accessibilityLabel="编辑服务商"
               onPress={() => {
@@ -862,7 +864,7 @@ function ProvidersTab(props: {
                 连接
               </Text>
               <View style={{ ...groupStyle(narrow()) }}>
-                <View
+                <View focusVisibleStyle={focusRing()}
                   role="button"
                   onPress={() => {
                     const provider = selectedProvider();
@@ -886,7 +888,7 @@ function ProvidersTab(props: {
                   </View>
                   <Icon name="chevR" size={14} color={c().label3} />
                 </View>
-                <View
+                <View focusVisibleStyle={focusRing()}
                   role="button"
                   onPress={() => {
                     const provider = selectedProvider();
@@ -912,7 +914,7 @@ function ProvidersTab(props: {
                   </View>
                   <Icon name="chevR" size={14} color={c().label3} />
                 </View>
-                <View
+                <View focusVisibleStyle={focusRing()}
                   role="button"
                   disabled={props.busy}
                   onPress={() => {
@@ -962,7 +964,7 @@ function ProvidersTab(props: {
                       view()?.active?.provider === selectedProvider()?.id &&
                       view()?.active?.model === model.id;
                     return (
-                      <View
+                      <View hitSlop={7} focusVisibleStyle={focusRing()}
                         role="button"
                         disabled={props.busy}
                         onPress={() => props.onSelectModel(model.id)}
@@ -998,7 +1000,7 @@ function ProvidersTab(props: {
                           <Text
                             class="truncate"
                             style={{
-                              color: selected() ? c().accent : c().label1,
+                              color: selected() ? c().accentText : c().label1,
                               fontSize: 13.5,
                               fontWeight: 600,
                             }}
@@ -1024,7 +1026,7 @@ function ProvidersTab(props: {
                               flexShrink: 0,
                             }}
                           >
-                            <Text style={{ color: c().accent, fontSize: 9.5 }}>使用中</Text>
+                            <Text style={{ color: c().accentText, fontSize: 9.5 }}>使用中</Text>
                           </View>
                         </If>
                         <Icon name="chevR" size={14} color={c().label3} />
@@ -1038,7 +1040,7 @@ function ProvidersTab(props: {
                 <If
                   when={confirmDelete()}
                   else={
-                    <View
+                    <View focusVisibleStyle={focusRing()}
                       role="button"
                       onPress={() => confirmDelete.set(true)}
                       class="items-center justify-center"
@@ -1048,7 +1050,7 @@ function ProvidersTab(props: {
                         backgroundColor: c().dangerSoft,
                       }}
                     >
-                      <Text style={{ color: c().danger, fontSize: 13, fontWeight: 600 }}>
+                      <Text style={{ color: c().dangerText, fontSize: 13, fontWeight: 600 }}>
                         删除服务商
                       </Text>
                     </View>
@@ -1058,7 +1060,7 @@ function ProvidersTab(props: {
                     {`删除后这个渠道的密钥与模型清单会从配置里移除，不能撤销。`}
                   </Text>
                   <View class="flex-row" style={{ gap: 8 }}>
-                    <View
+                    <View focusVisibleStyle={focusRing()}
                       role="button"
                       onPress={deleteSelected}
                       class="items-center justify-center"
@@ -1069,11 +1071,11 @@ function ProvidersTab(props: {
                         backgroundColor: c().danger,
                       }}
                     >
-                      <Text style={{ color: "#ffffff", fontSize: 13, fontWeight: 600 }}>
+                      <Text style={{ color: c().dangerContrast, fontSize: 13, fontWeight: 600 }}>
                         确认删除
                       </Text>
                     </View>
-                    <View
+                    <View focusVisibleStyle={focusRing()}
                       role="button"
                       onPress={() => confirmDelete.set(false)}
                       class="items-center justify-center"
@@ -1094,7 +1096,7 @@ function ProvidersTab(props: {
                   </Text>
                   <View class="flex-row flex-wrap" style={{ gap: 6 }}>
                     {PROVIDER_PRESETS.map((preset) => (
-                      <View
+                      <View focusVisibleStyle={focusRing()}
                         role="button"
                         onPress={() => applyPreset(preset)}
                         class="items-center justify-center"
@@ -1106,7 +1108,7 @@ function ProvidersTab(props: {
                           backgroundColor: c().fill2,
                         }}
                       >
-                        <Text style={{ color: c().accent, fontSize: 12 }}>{preset.label}</Text>
+                        <Text style={{ color: c().accentText, fontSize: 12 }}>{preset.label}</Text>
                       </View>
                     ))}
                   </View>
@@ -1116,7 +1118,7 @@ function ProvidersTab(props: {
               <Text style={{ color: c().label2, fontSize: 12, fontWeight: 600, paddingLeft: 4 }}>
                 连接
               </Text>
-              <View style={{ ...groupStyle(narrow()), padding: 14, gap: 12 }}>
+              <View style={{ ...groupStyle(narrow()), padding: narrow() ? METRICS.cardPadNarrow : METRICS.cardPad, gap: 12 }}>
                 <View class="flex-col" style={{ gap: 4 }}>
                   <Text style={{ color: c().label2, fontSize: 11 }}>
                     服务商标识（小写字母、数字、- 或 _）
@@ -1176,7 +1178,7 @@ function ProvidersTab(props: {
               <Text style={{ color: c().label2, fontSize: 12, fontWeight: 600, paddingLeft: 4 }}>
                 模型
               </Text>
-              <View style={{ ...groupStyle(narrow()), padding: 14, gap: 8 }}>
+              <View style={{ ...groupStyle(narrow()), padding: narrow() ? METRICS.cardPadNarrow : METRICS.cardPad, gap: 8 }}>
                 <Input
                   value={draftModelList()}
                   placeholder="-all,+deepseek-v4.1-flash=DeepSeek V4 Flash<1048576:fc:reasoning>"
@@ -1190,11 +1192,11 @@ function ProvidersTab(props: {
               </View>
 
               <If when={formError() !== null}>
-                <Text style={{ color: c().danger, fontSize: 12 }}>{formError() ?? ""}</Text>
+                <Text style={{ color: c().dangerText, fontSize: 12 }}>{formError() ?? ""}</Text>
               </If>
 
               <View class="flex-row items-center" style={{ gap: 8, marginTop: 2 }}>
-                <View
+                <View focusVisibleStyle={focusRing()}
                   role="button"
                   accessibilityLabel="保存服务商"
                   disabled={props.busy}
@@ -1211,7 +1213,7 @@ function ProvidersTab(props: {
                     {props.busy ? "保存中…" : "保存并生效"}
                   </Text>
                 </View>
-                <View
+                <View focusVisibleStyle={focusRing()}
                   role="button"
                   onPress={cancelForm}
                   class="flex-row items-center justify-center"
@@ -1341,7 +1343,7 @@ function MemoryTab(props: {
               </Text>
             </View>
             <View class="flex-row items-center" style={{ gap: 8, flexWrap: "wrap" }}>
-              <View
+              <View focusVisibleStyle={focusRing()}
                 role="button"
                 accessibilityLabel="编辑用户画像"
                 onPress={beginProfileEdit}
@@ -1381,7 +1383,7 @@ function MemoryTab(props: {
               onChange={({ value }) => profileDraft.set(value)}
             />
             <View class="flex-row items-center" style={{ gap: 8, flexWrap: "wrap" }}>
-              <View
+              <View focusVisibleStyle={focusRing()}
                 role="button"
                 accessibilityLabel="保存用户画像"
                 onPress={() => void saveProfileEdit()}
@@ -1395,7 +1397,7 @@ function MemoryTab(props: {
                   {props.profileBusy ? "保存中…" : "保存画像"}
                 </Text>
               </View>
-              <View
+              <View focusVisibleStyle={focusRing()}
                 role="button"
                 accessibilityLabel="取消编辑用户画像"
                 onPress={() => editingProfile.set(false)}
@@ -1412,7 +1414,7 @@ function MemoryTab(props: {
           <NoticeBanner notice={props.profileNotice!} />
         </If>
         <If when={(props.profileError ?? "") !== ""}>
-          <Text style={{ color: c().danger, fontSize: 11.5 }}>{props.profileError}</Text>
+          <Text style={{ color: c().dangerText, fontSize: 11.5 }}>{props.profileError}</Text>
         </If>
       </View>
 
@@ -1430,7 +1432,7 @@ function MemoryTab(props: {
         </View>
 
         <View class="flex-row items-center" style={{ gap: 8, flexWrap: "wrap" }}>
-          <View
+          <View focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel="立即总结今天"
             disabled={props.reflectBusy}
@@ -1443,7 +1445,7 @@ function MemoryTab(props: {
               {props.reflectBusy ? "总结中…" : "立即总结今天"}
             </Text>
           </View>
-          <View
+          <View focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel="强制重跑今日总结"
             disabled={props.reflectBusy}
@@ -1484,7 +1486,7 @@ function MemoryTab(props: {
             style={inputStyle(narrow())}
             onChange={({ value }) => draftMemory.set(value)}
           />
-          <View
+          <View focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel="记住这条"
             disabled={props.busy || draftMemory().trim().length === 0}
@@ -1517,7 +1519,7 @@ function MemoryTab(props: {
                 { id: "model_candidate", label: "AI 总结的" },
               ] as const
             ).map((opt) => (
-              <View
+              <View hitSlop={10} focusVisibleStyle={focusRing()}
                 role="button"
                 onPress={() => sourceFilter.set(opt.id)}
                 class="items-center justify-center"
@@ -1531,7 +1533,7 @@ function MemoryTab(props: {
               >
                 <Text
                   style={{
-                    color: sourceFilter() === opt.id ? c().accent : c().label2,
+                    color: sourceFilter() === opt.id ? c().accentText : c().label2,
                     fontSize: 11,
                   }}
                 >
@@ -1550,14 +1552,14 @@ function MemoryTab(props: {
               backgroundColor: c().warningSoft,
             }}
           >
-            <Text style={{ color: c().warning, fontSize: 12 }}>
+            <Text style={{ color: c().warningText, fontSize: 12 }}>
               {`记忆文件中有 ${props.view?.corrupt_lines ?? 0} 行损坏无法解析，请检查下方文件位置。`}
             </Text>
           </View>
         </If>
 
         <If when={props.error}>
-          <Text style={{ color: c().danger, fontSize: 12 }}>
+          <Text style={{ color: c().dangerText, fontSize: 12 }}>
             {`读取记忆失败：${props.error ?? ""}`}
           </Text>
         </If>
@@ -1597,7 +1599,7 @@ function MemoryTab(props: {
                     </If>
                   </View>
                 </View>
-                <View
+                <View hitSlop={9} focusVisibleStyle={focusRing()}
                   role="button"
                   accessibilityLabel={`删除记忆 ${entry.content}`}
                   disabled={props.busy}
@@ -1612,7 +1614,7 @@ function MemoryTab(props: {
                     opacity: props.busy ? 0.5 : 1,
                   }}
                 >
-                  <Text style={{ color: c().danger, fontSize: 11 }}>删除</Text>
+                  <Text style={{ color: c().dangerText, fontSize: 11 }}>删除</Text>
                 </View>
               </View>
             ))}
@@ -1658,10 +1660,10 @@ function ApprovalsTab(props: {
             backgroundColor: c().dangerSoft,
           }}
         >
-          <Text style={{ color: c().danger, fontSize: 12, flex: 1 }}>
+          <Text style={{ color: c().dangerText, fontSize: 12, flex: 1 }}>
             {`读取自动放行列表失败：${props.error ?? ""}`}
           </Text>
-          <View
+          <View focusVisibleStyle={focusRing()}
             role="button"
             onPress={props.onRefresh}
             class="items-center justify-center"
@@ -1731,7 +1733,7 @@ function ApprovalsTab(props: {
                       {`${item.tool}${item.created_at_ms > 0 ? ` · 放行于 ${formatDate(item.created_at_ms)}` : ""}`}
                     </Text>
                   </View>
-                  <View
+                  <View focusVisibleStyle={focusRing()}
                     role="button"
                     accessibilityLabel={`撤销 ${item.tool} 自动放行`}
                     disabled={props.busy}
@@ -1739,7 +1741,7 @@ function ApprovalsTab(props: {
                     class="items-center justify-center"
                     style={{ ...buttonStyle(narrow()), opacity: props.busy ? 0.5 : 1 }}
                   >
-                    <Text style={{ color: c().danger, fontSize: 12 }}>撤销放行</Text>
+                    <Text style={{ color: c().dangerText, fontSize: 12 }}>撤销放行</Text>
                   </View>
                 </View>
               );
@@ -1794,7 +1796,7 @@ function ApprovalsTab(props: {
                           backgroundColor: c().accentSoft,
                         }}
                       >
-                        <Text style={{ color: c().accent, fontSize: 10 }}>已自动放行</Text>
+                        <Text style={{ color: c().accentText, fontSize: 10 }}>已自动放行</Text>
                       </View>
                     </If>
                     <View
@@ -1876,11 +1878,11 @@ function ConnectorsTab(props: {
               backgroundColor: c().accentSoft,
             }}
           >
-            <Text style={{ color: c().accent, fontSize: 11 }}>
+            <Text style={{ color: c().accentText, fontSize: 11 }}>
               {`已启用 ${enabledCount()} · 已导入 ${installedCount()}`}
             </Text>
           </View>
-          <View
+          <View focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel="刷新连接器"
             onPress={() => props.onRefresh()}
@@ -1899,8 +1901,29 @@ function ConnectorsTab(props: {
       <If when={props.notice !== null && props.notice !== undefined}>
         <NoticeBanner notice={props.notice!} />
       </If>
+      {/* 连接器读取失败与自动放行列表同一套错误横幅 + 重试入口。 */}
       <If when={(props.error ?? "") !== ""}>
-        <Text style={{ color: c().danger, fontSize: 12 }}>{props.error}</Text>
+        <View
+          class="flex-row items-center justify-between"
+          style={{
+            gap: 10,
+            padding: 12,
+            borderRadius: 12,
+            backgroundColor: c().dangerSoft,
+          }}
+        >
+          <Text style={{ color: c().dangerText, fontSize: 12, flex: 1 }}>
+            {`读取连接器列表失败：${props.error ?? ""}`}
+          </Text>
+          <View hitSlop={8} focusVisibleStyle={focusRing()}
+            role="button"
+            onPress={props.onRefresh}
+            class="items-center justify-center"
+            style={buttonStyle(narrow())}
+          >
+            <Text style={{ color: c().label1, fontSize: 12 }}>重试</Text>
+          </View>
+        </View>
       </If>
 
       <If
@@ -1955,7 +1978,7 @@ function ConnectorsTab(props: {
                             backgroundColor: c().accentSoft,
                           }}
                         >
-                          <Text style={{ color: c().accent, fontSize: 9.5 }}>loop</Text>
+                          <Text style={{ color: c().accentText, fontSize: 9.5 }}>loop</Text>
                         </View>
                       </If>
                     </View>
@@ -1964,7 +1987,7 @@ function ConnectorsTab(props: {
                     </Text>
                   </View>
                   <If when={!connector.installed}>
-                    <View
+                    <View hitSlop={10} focusVisibleStyle={focusRing()}
                       role="button"
                       accessibilityLabel={`从连接器库导入${connector.name}`}
                       onPress={() => void patch(connector.id, { installed: true })}
@@ -1982,7 +2005,7 @@ function ConnectorsTab(props: {
                     </View>
                   </If>
                   <If when={connector.installed}>
-                    <View
+                    <View hitSlop={10} focusVisibleStyle={focusRing()}
                       role="button"
                       accessibilityLabel={`${connector.name}连接器开关`}
                       accessibilityState={{ checked: active }}
@@ -2050,7 +2073,7 @@ function ConnectorsTab(props: {
                     <Text style={{ color: c().label3, fontSize: 10.5 }}>
                       {active ? "已启用，模型可以使用这些工具" : "已导入但已关闭，模型看不到这些工具"}
                     </Text>
-                    <View
+                    <View focusVisibleStyle={focusRing()}
                       role="button"
                       accessibilityLabel={`移除${connector.name}连接器`}
                       onPress={() => void patch(connector.id, { installed: false })}
@@ -2094,7 +2117,7 @@ export function AiSettingsPage(props: AiSettingsPageProps) {
       <View class="flex-row items-center justify-between" style={{ gap: 10, flexWrap: "wrap" }}>
         <View class="flex-row items-center" style={{ gap: 8 }}>
           <If when={!narrow()}>
-            <View
+            <View focusVisibleStyle={focusRing()}
               role="button"
               accessibilityLabel="返回 AI 对话"
               onPress={props.onBackToAi}
@@ -2127,7 +2150,7 @@ export function AiSettingsPage(props: AiSettingsPageProps) {
           {TABS.map((tab) => {
             const active = () => props.activeTab === tab.id;
             return (
-              <View
+              <View focusVisibleStyle={focusRing()}
                 role="button"
                 accessibilityState={{ pressed: active() }}
                 onPress={() => props.onSelectTab(tab.id)}

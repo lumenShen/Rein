@@ -17,7 +17,8 @@ import {
   timelineHeight,
 } from "../timeline";
 import type { TimelineRange } from "../timeline";
-import { METRICS, palette, sourceColor, withAlpha } from "../theme";
+import { focusRing, METRICS, palette, sourceColor, withAlpha } from "../theme";
+import { glass } from "../lib/glassRuntime";
 import { BrowseView } from "./agenda/BrowseView";
 import { MonthView } from "./agenda/MonthView";
 import { AgendaPager } from "./agenda/Pager";
@@ -107,7 +108,7 @@ function DayWeekStrip(props: {
       role="group"
       accessibilityLabel="本周"
       style={{
-        borderRadius: 16,
+        borderRadius: METRICS.cardRadiusNarrow,
         paddingTop: 5,
         paddingBottom: 6,
         paddingLeft: 4,
@@ -117,7 +118,7 @@ function DayWeekStrip(props: {
       }}
     >
       {props.days.map((day) => (
-        <View
+        <View focusVisibleStyle={focusRing()}
           role="button"
           accessibilityLabel={`${day.dowLabel} ${day.dayLabel}`}
           accessibilityState={{ selected: day.selected }}
@@ -140,7 +141,7 @@ function DayWeekStrip(props: {
           </Text>
           <Text
             style={{
-              color: day.selected ? "#ffffff" : day.today ? c().accent : c().label1,
+              color: day.selected ? c().accentContrast : day.today ? c().accentText : c().label1,
               fontSize: 14,
               fontWeight: 600,
               fontVariant: ["tabular-nums"],
@@ -153,7 +154,7 @@ function DayWeekStrip(props: {
               width: 4,
               height: 4,
               borderRadius: 2,
-              backgroundColor: day.selected ? "#ffffff" : c().accent,
+              backgroundColor: day.selected ? c().accentContrast : c().accent,
               visibility: day.hasItems ? "visible" : "hidden",
             }}
           />
@@ -214,7 +215,7 @@ function TimelineItem(props: {
         pointerEvents: "none",
       }}
     >
-      <View
+      <View focusVisibleStyle={focusRing()}
         role="button"
         accessibilityLabel={`${item().title} ${item().startLabel} 到 ${item().endLabel}，来源 ${item().sourceLabel}${prioritySuffix(item().priority)}`}
         accessibilityState={{ selected: selected() }}
@@ -360,8 +361,9 @@ function Timeline(props: {
       class="flex-row"
       style={{
         paddingTop: 10,
-        borderRadius: props.narrow() ? 16 : METRICS.radiusCard,
-        backgroundColor: props.narrow() ? c().glassBg : c().panelBg,
+        borderRadius: props.narrow() ? METRICS.cardRadiusNarrow : METRICS.radiusCard,
+        // 窄屏用内容层标准材质（低档自动退到不透明实底）；不再裸用 glassBg。
+        ...(props.narrow() ? glass("panel") : { backgroundColor: c().panelBg }),
         boxShadow: `0 0 0 0.5px ${c().separator}`,
         overflow: "hidden",
       }}
@@ -497,7 +499,7 @@ function AllDayRow(props: {
         全天
       </Text>
       {props.items.map((item) => (
-        <View
+        <View focusVisibleStyle={focusRing()}
           role="button"
           accessibilityLabel={`${item.title}，全天，来源 ${item.sourceLabel}${prioritySuffix(item.priority)}`}
           accessibilityState={{ selected: item.selected }}
@@ -736,7 +738,7 @@ export function AgendaPage(props: AgendaPageProps) {
             backgroundColor: c().warningSoft,
           }}
         >
-          <Text style={{ color: c().warning, fontSize: 12 }}>{props.staleLabel}</Text>
+          <Text style={{ color: c().warningText, fontSize: 12 }}>{props.staleLabel}</Text>
         </View>
       ) : null}
 

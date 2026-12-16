@@ -11,13 +11,28 @@ import { Scroll, Text, View, signal } from "nsh";
 import { Sheet } from "nsh/base";
 import type { ProvidersResponse } from "../host/http";
 import { Icon } from "./Icon";
-import { METRICS, palette } from "../theme";
+import { focusRing, METRICS, palette } from "../theme";
+import { homeBarSlot } from "../lib/systemBars";
 import {
   activeModelPair,
   modelMeta,
   providerCountLabel,
   providerIsUsable,
 } from "../lib/aiModel";
+
+/** 底部 Sheet 顶部把手：`Sheet.grabber` 默认无尺寸无颜色，必须显式给样式。 */
+function sheetGrabberStyle() {
+  const c = palette();
+  return {
+    width: 36,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: c.sheetGrabber,
+    alignSelf: "center" as const,
+    marginTop: 8,
+    marginBottom: 4,
+  };
+}
 
 export interface ModelPickerSheetProps {
   readonly open: boolean;
@@ -61,9 +76,10 @@ export function ModelPickerSheet(props: ModelPickerSheetProps) {
   };
 
   const closeButton = (
-    <View
+    <View focusVisibleStyle={focusRing()}
       role="button"
       accessibilityLabel="关闭模型选择"
+      hitSlop={8}
       onPress={close}
       class="items-center justify-center"
       style={{
@@ -85,21 +101,22 @@ export function ModelPickerSheet(props: ModelPickerSheetProps) {
       side={narrow() ? "bottom" : "right"}
       detents={narrow() ? ["medium", "large"] : undefined}
       grabber={narrow()}
+      grabberStyle={narrow() ? sheetGrabberStyle() : undefined}
       closeOnSwipe={narrow()}
       accessibilityLabel="选择模型"
       onOpenChange={({ open }) => {
         if (!open) close();
       }}
       popupStyle={{
-        backgroundColor: c().panelBg,
+        backgroundColor: c().sheetBg,
         ...(narrow()
           ? {
               borderTopLeftRadius: METRICS.sheetRadius,
               borderTopRightRadius: METRICS.sheetRadius,
             }
-          : { width: 420 }),
+          : { width: METRICS.sheetWidth }),
       }}
-      backdropStyle={{ backgroundColor: "rgba(0,0,0,0.28)" }}
+      backdropStyle={{ backgroundColor: c().sheetScrim }}
     >
       <View
         class="flex-col"
@@ -139,7 +156,7 @@ export function ModelPickerSheet(props: ModelPickerSheetProps) {
             paddingLeft: 14,
             paddingRight: 14,
             paddingTop: 4,
-            paddingBottom: 18,
+            paddingBottom: narrow() ? homeBarSlot() + 18 : 18,
             gap: 12,
           }}
         >
@@ -153,11 +170,11 @@ export function ModelPickerSheet(props: ModelPickerSheetProps) {
                 backgroundColor: c().dangerSoft,
               }}
             >
-              <Text style={{ color: c().danger, fontSize: 12 }}>
+              <Text style={{ color: c().dangerText, fontSize: 12 }}>
                 {`读取服务商失败：${props.error ?? ""}`}
               </Text>
               <If when={props.onRefresh !== undefined}>
-                <View
+                <View hitSlop={8} focusVisibleStyle={focusRing()}
                   role="button"
                   onPress={() => props.onRefresh?.()}
                   class="items-center justify-center"
@@ -170,7 +187,7 @@ export function ModelPickerSheet(props: ModelPickerSheetProps) {
                     backgroundColor: c().danger,
                   }}
                 >
-                  <Text style={{ color: "#ffffff", fontSize: 11, fontWeight: 600 }}>重试</Text>
+                  <Text style={{ color: c().dangerContrast, fontSize: 11, fontWeight: 600 }}>重试</Text>
                 </View>
               </If>
             </View>
@@ -194,7 +211,7 @@ export function ModelPickerSheet(props: ModelPickerSheetProps) {
                   </View>
                 </If>
                 <If when={view() !== undefined}>
-                  <View
+                  <View hitSlop={5} focusVisibleStyle={focusRing()}
                     role="button"
                     onPress={manage}
                     class="items-center justify-center"
@@ -217,7 +234,7 @@ export function ModelPickerSheet(props: ModelPickerSheetProps) {
                 {providers().map((provider) => {
                   const selected = () => shownProvider()?.id === provider.id;
                   return (
-                    <View
+                    <View hitSlop={5} focusVisibleStyle={focusRing()}
                       role="button"
                       accessibilityState={{ selected: selected() }}
                       onPress={() => pickedProviderId.set(provider.id)}
@@ -244,7 +261,7 @@ export function ModelPickerSheet(props: ModelPickerSheetProps) {
                       />
                       <Text
                         style={{
-                          color: selected() ? c().accent : c().label1,
+                          color: selected() ? c().accentText : c().label1,
                           fontSize: 12,
                           fontWeight: selected() ? 600 : 400,
                         }}
@@ -267,7 +284,7 @@ export function ModelPickerSheet(props: ModelPickerSheetProps) {
                   backgroundColor: c().warningSoft,
                 }}
               >
-                <Text style={{ color: c().warning, fontSize: 11, fontWeight: 600 }}>
+                <Text style={{ color: c().warningText, fontSize: 11, fontWeight: 600 }}>
                   {`${view()?.warnings.length ?? 0} 条配置被忽略`}
                 </Text>
                 {(view()?.warnings ?? []).map((warning) => (
@@ -277,7 +294,7 @@ export function ModelPickerSheet(props: ModelPickerSheetProps) {
             </If>
 
             <If when={view()?.active?.requested_missing !== null && view()?.active?.requested_missing !== undefined}>
-              <Text style={{ color: c().warning, fontSize: 11 }}>
+              <Text style={{ color: c().warningText, fontSize: 11 }}>
                 {`你指定的模型 ${view()?.active?.requested_missing ?? ""} 不存在，当前退回使用 ${activeModelPair(view()).model?.display_name || view()?.active?.model || ""}`}
               </Text>
             </If>
@@ -298,7 +315,7 @@ export function ModelPickerSheet(props: ModelPickerSheetProps) {
                   {(shownProvider()?.models ?? []).map((model) => {
                     const active = () => isActive(shownProvider()?.id ?? "", model.id);
                     return (
-                      <View
+                      <View focusVisibleStyle={focusRing()}
                         role="button"
                         accessibilityState={{ selected: active() }}
                         disabled={props.busy === true}
@@ -341,7 +358,7 @@ export function ModelPickerSheet(props: ModelPickerSheetProps) {
                           <Text
                             class="truncate"
                             style={{
-                              color: active() ? c().accent : c().label1,
+                              color: active() ? c().accentText : c().label1,
                               fontSize: 13.5,
                               fontWeight: 600,
                             }}
@@ -378,7 +395,7 @@ export function ModelPickerSheet(props: ModelPickerSheetProps) {
               </If>
             </View>
 
-            <View
+            <View focusVisibleStyle={focusRing()}
               role="button"
               onPress={manage}
               class="flex-row items-center justify-center"
@@ -389,7 +406,7 @@ export function ModelPickerSheet(props: ModelPickerSheetProps) {
                 backgroundColor: c().fill1,
               }}
             >
-              <Text style={{ color: c().accent, fontSize: 13, fontWeight: 600 }}>
+              <Text style={{ color: c().accentText, fontSize: 13, fontWeight: 600 }}>
                 管理服务商
               </Text>
               <Icon name="chevR" size={13} color={c().accent} />

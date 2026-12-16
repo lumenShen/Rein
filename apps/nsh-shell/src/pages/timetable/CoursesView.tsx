@@ -8,7 +8,7 @@ import {
   groupCoursesByCourse,
   type TimetableCourseSession,
 } from "../../lib/timetable";
-import { METRICS, inputThemeColors, palette } from "../../theme";
+import { focusRing, METRICS, inputThemeColors, palette } from "../../theme";
 import { TIMETABLE_MONO_FONT, courseSwatch } from "./palette";
 
 export interface CoursesViewProps {
@@ -81,7 +81,7 @@ export function CoursesView(props: CoursesViewProps) {
               fontSize: 12,
             }}
           />
-          <View
+          <View hitSlop={8} focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel="手动添加课程"
             onPress={props.onAddCourse}
@@ -211,7 +211,7 @@ export function CoursesView(props: CoursesViewProps) {
                 {/* 各上课时段芯片 */}
                 <View class="flex-row" style={{ gap: 6, flexWrap: "wrap" }}>
                   {group.sessions.map((session) => (
-                    <View
+                    <View focusVisibleStyle={focusRing()}
                       role="button"
                       accessibilityLabel={`${session.courseName} ${ISO_WEEKDAY_SHORT[session.weekday]} 第${session.startUnit}到${session.endUnit}节`}
                       onPress={() => props.onSelectCourse(session.id)}

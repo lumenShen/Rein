@@ -148,19 +148,33 @@ test("高档在深色主题下压暗背景，而不是提亮", () => {
   assert.ok(dark.backdropFilter.includes("brightness(0.94)"), dark.backdropFilter);
 });
 
-test("内容面板（panel）保留半透明与镜面质感，但不叠逐卡 backdropFilter", () => {
+test("内容面板（panel）用标准材质：不叠液态玻璃的镜面与内描边，也不挂 backdropFilter", () => {
+  // Apple HIG《Materials》：Liquid Glass 只属于浮在内容之上的功能层，
+  // 内容层（卡片 / 列表行 / 页面容器）一律用标准材质——半透明底 + 常规投影。
   const panelBlur = material({ tier: "blur", kind: "panel" });
   assert.equal(panelBlur.backgroundColor, COLORS.glassBg);
   assert.equal(panelBlur.backdropFilter, undefined);
 
   const panelLiquid = material({ tier: "liquid", kind: "panel" });
   assert.equal(panelLiquid.backdropFilter, undefined);
-  assert.ok(typeof panelLiquid.backgroundImage === "string" && panelLiquid.backgroundImage.startsWith("linear-gradient("));
-  assert.ok(panelLiquid.boxShadow.includes("inset 0 0.5px 0"));
+  assert.equal(panelLiquid.backgroundColor, COLORS.glassBg, "内容层不能跟着高档降到液态玻璃的低透明度底");
+  assert.equal(panelLiquid.backgroundImage, undefined, "内容层不该出现液态玻璃的镜面渐变");
+  assert.ok(!panelLiquid.boxShadow.includes("inset"), "内容层不该出现液态玻璃的倒角内描边");
+  assert.equal(panelLiquid.boxShadow, panelBlur.boxShadow);
 
+  // 按下态仍然在 panel 上生效
+  assert.equal(material({ tier: "liquid", kind: "panel", pressed: true }).backgroundColor, COLORS.glassPress);
+
+  // 功能层（悬浮控制面）才吃液态玻璃图层，并且 background 模糊只挂在它们身上
   for (const kind of ["key", "bar", "sheet"]) {
-    const floating = material({ tier: "blur", kind });
-    assert.ok(typeof floating.backdropFilter === "string" && floating.backdropFilter.includes("blur("));
+    const floatingBlur = material({ tier: "blur", kind });
+    assert.ok(typeof floatingBlur.backdropFilter === "string" && floatingBlur.backdropFilter.includes("blur("));
+    const floatingLiquid = material({ tier: "liquid", kind });
+    assert.ok(
+      typeof floatingLiquid.backgroundImage === "string" && floatingLiquid.backgroundImage.startsWith("linear-gradient("),
+      `${kind} 在高档应该拿到液态玻璃的镜面渐变`,
+    );
+    assert.ok(floatingLiquid.boxShadow.includes("inset 0 0.5px 0"), `${kind} 在高档应该拿到倒角内描边`);
   }
 });
 

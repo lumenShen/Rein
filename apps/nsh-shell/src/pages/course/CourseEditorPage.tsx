@@ -20,7 +20,7 @@
 
 import { Scroll, Text, View } from "nsh";
 import type { ViewStyle } from "nsh";
-import { palette } from "../../theme";
+import { focusRing, palette, withAlpha } from "../../theme";
 import { homeBarSlot, realTopInset, sideInsets, workoutTopInset } from "../../lib/systemBars";
 import { EditPane } from "../session/EditPane";
 import type { EditPaneProps } from "../session/EditPane";
@@ -64,12 +64,12 @@ export function CourseEditorPage(props: { readonly view: () => CourseEditorView 
   /** 顶栏：取消 · 标题 · 保存。 */
   const topBar = () => (
     <View class="flex-row items-center" style={chrome(view().narrow)}>
-      <View
+      <View hitSlop={6} focusVisibleStyle={focusRing()}
         role="button"
         testID="course-editor-cancel"
         accessibilityLabel="取消课程编辑"
         onPress={() => view().onCancel()}
-        style={{ paddingRight: 10 }}
+        style={{ paddingTop: 12, paddingBottom: 12, paddingRight: 10 }}
       >
         <Text style={{ color: c().label2, fontSize: 14 }}>取消</Text>
       </View>
@@ -79,7 +79,7 @@ export function CourseEditorPage(props: { readonly view: () => CourseEditorView 
         </Text>
         <Text style={{ color: c().label3, fontSize: 11 }}>标题与每组处方都能直接改</Text>
       </View>
-      <View
+      <View hitSlop={6} focusVisibleStyle={focusRing()}
         role="button"
         testID="course-editor-save"
         accessibilityLabel={view().saveLabel}
@@ -111,7 +111,7 @@ export function CourseEditorPage(props: { readonly view: () => CourseEditorView 
 
   /** 底部：加动作（动作库是整屏的另一棵树，收起它才看得见这一颗）。 */
   const addButton = () => (
-    <View
+    <View focusVisibleStyle={focusRing()}
       role="button"
       testID="course-editor-add"
       accessibilityLabel="添加动作"
@@ -168,6 +168,20 @@ export function CourseEditorPage(props: { readonly view: () => CourseEditorView 
           />
         </View>
       </Scroll>
+      {/* 底部滚动边缘：内容从悬浮「＋ 添加动作」下方滚过时有渐隐，不与按钮文字直接叠在一起
+          （HIG scroll edge effect）。层级低于按钮（按钮 zIndex 6）。 */}
+      <View
+        style={{
+          position: "absolute",
+          left: 0,
+          right: 0,
+          bottom: 0,
+          height: 96,
+          zIndex: 5,
+          pointerEvents: "none",
+          backgroundImage: `linear-gradient(180deg, ${withAlpha(c().winBg, 0)} 0%, ${withAlpha(c().winBg, 0.92)} 62%, ${c().winBg} 100%)`,
+        }}
+      />
       {addButton()}
     </View>
   );

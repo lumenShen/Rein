@@ -20,7 +20,8 @@ import {
   type TimetableExam,
   type TimetableSemester,
 } from "../../lib/timetable";
-import { METRICS, palette, withAlpha } from "../../theme";
+import { focusRing, METRICS, palette, withAlpha } from "../../theme";
+import { readableOn } from "../../lib/contrast";
 import { TIMETABLE_MONO_FONT, courseSwatch } from "./palette";
 
 export interface WeekGridProps {
@@ -130,7 +131,7 @@ export function WeekGrid(props: WeekGridProps) {
                 backgroundColor: c().accentSoft,
               }}
             >
-              <Text style={{ color: c().accent, fontSize: 10.5, fontWeight: 600 }}>当前教学周</Text>
+              <Text style={{ color: c().accentText, fontSize: 10.5, fontWeight: 600 }}>当前教学周</Text>
             </View>
           ) : null}
           {weekExams().length > 0 ? (
@@ -144,7 +145,7 @@ export function WeekGrid(props: WeekGridProps) {
                 backgroundColor: c().warningSoft,
               }}
             >
-              <Text style={{ color: c().warning, fontSize: 10.5, fontWeight: 600 }}>
+              <Text style={{ color: c().warningText, fontSize: 10.5, fontWeight: 600 }}>
                 {`本周 ${weekExams().length} 场考试`}
               </Text>
             </View>
@@ -152,7 +153,7 @@ export function WeekGrid(props: WeekGridProps) {
         </View>
 
         <View class="flex-row items-center" style={{ gap: 6 }}>
-          <View
+          <View hitSlop={10} focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel={props.showNonCurrentWeek ? "隐藏非本周课程" : "显示非本周课程"}
             accessibilityState={{ selected: props.showNonCurrentWeek }}
@@ -169,7 +170,7 @@ export function WeekGrid(props: WeekGridProps) {
           >
             <Text
               style={{
-                color: props.showNonCurrentWeek ? c().accent : c().label2,
+                color: props.showNonCurrentWeek ? c().accentText : c().label2,
                 fontSize: 11,
                 fontWeight: props.showNonCurrentWeek ? 600 : 400,
               }}
@@ -178,7 +179,7 @@ export function WeekGrid(props: WeekGridProps) {
             </Text>
           </View>
           {!hasWeekendCourses() ? (
-            <View
+            <View hitSlop={10} focusVisibleStyle={focusRing()}
               role="button"
               accessibilityLabel={props.showWeekend ? "隐藏周末列" : "显示周末列"}
               accessibilityState={{ selected: props.showWeekend }}
@@ -195,7 +196,7 @@ export function WeekGrid(props: WeekGridProps) {
             >
               <Text
                 style={{
-                  color: props.showWeekend ? c().accent : c().label2,
+                  color: props.showWeekend ? c().accentText : c().label2,
                   fontSize: 11,
                   fontWeight: props.showWeekend ? 600 : 400,
                 }}
@@ -267,7 +268,7 @@ export function WeekGrid(props: WeekGridProps) {
             >
               <Text
                 style={{
-                  color: col.isToday ? c().accent : c().label2,
+                  color: col.isToday ? c().accentText : c().label2,
                   fontSize: props.narrow ? 10 : 11,
                   fontWeight: col.isToday ? 600 : 500,
                 }}
@@ -329,7 +330,7 @@ export function WeekGrid(props: WeekGridProps) {
                         borderBottomColor: c().gridLineStrong,
                       }}
                     >
-                      <Text style={{ color: c().label3, fontSize: 9.5, fontWeight: 600 }}>
+                      <Text style={{ color: c().label3, fontSize: 10.5, fontWeight: 600 }}>
                         {slot.sectionBreakBefore}
                       </Text>
                     </View>
@@ -358,7 +359,7 @@ export function WeekGrid(props: WeekGridProps) {
                       <Text
                         style={{
                           color: c().label3,
-                          fontSize: props.narrow ? 8.5 : 9.5,
+                          fontSize: props.narrow ? 10 : 10.5,
                           fontFamily: TIMETABLE_MONO_FONT,
                           fontVariant: ["tabular-nums"],
                         }}
@@ -370,7 +371,7 @@ export function WeekGrid(props: WeekGridProps) {
                       <Text
                         style={{
                           color: c().label3,
-                          fontSize: 9,
+                          fontSize: 10.5,
                           fontFamily: TIMETABLE_MONO_FONT,
                           fontVariant: ["tabular-nums"],
                         }}
@@ -474,7 +475,7 @@ export function WeekGrid(props: WeekGridProps) {
                   const endY = (topMap.get(session.endUnit) ?? startY) + slotH();
                   const height = Math.max(26, endY - startY - 4);
                   return (
-                    <View
+                    <View focusVisibleStyle={focusRing()}
                       role="button"
                       accessibilityLabel={`非本周课程 ${session.courseName} ${session.weeksStr}周`}
                       onPress={() => props.onSelectCourse(session.id)}
@@ -545,7 +546,7 @@ export function WeekGrid(props: WeekGridProps) {
                           boxSizing: "border-box",
                         }}
                       >
-                        <View
+                        <View focusVisibleStyle={focusRing()}
                           role="button"
                           testID={`timetable-exam-${exam.id}`}
                           accessibilityLabel={`考试 ${exam.courseName} ${exam.date} ${exam.startTime}${exam.room ? ` 考场 ${exam.room}` : ""}`}
@@ -584,10 +585,10 @@ export function WeekGrid(props: WeekGridProps) {
                             >
                               <Text
                                 style={{
-                                  color: isDone ? c().label2 : "#ffffff",
-                                  fontSize: props.narrow ? 8.5 : 9.5,
+                                  color: isDone ? c().label2 : readableOn(stripe),
+                                  fontSize: props.narrow ? 9.5 : 10.5,
                                   fontWeight: 700,
-                                  lineHeight: props.narrow ? 10 : 11,
+                                  lineHeight: props.narrow ? 11 : 12,
                                 }}
                               >
                                 {exam.examKind || "考试"}
@@ -598,7 +599,7 @@ export function WeekGrid(props: WeekGridProps) {
                                 class="truncate"
                                 style={{
                                   color: isDone ? c().label3 : stripe,
-                                  fontSize: props.narrow ? 9 : 10,
+                                  fontSize: props.narrow ? 10.5 : 11,
                                   fontWeight: 700,
                                   numberOfLines: 1,
                                 }}
@@ -671,7 +672,7 @@ export function WeekGrid(props: WeekGridProps) {
                         boxSizing: "border-box",
                       }}
                     >
-                      <View
+                      <View focusVisibleStyle={focusRing()}
                         role="button"
                         testID={`timetable-course-${session.id}`}
                         accessibilityLabel={`${session.courseName} ${session.startTime}到${session.endTime}${session.room ? ` 教室 ${session.room}` : ""}`}
@@ -736,7 +737,7 @@ export function WeekGrid(props: WeekGridProps) {
                         ) : null}
 
                         {overlap ? (
-                          <Text style={{ color: c().danger, fontSize: 9.5, fontWeight: 600 }}>
+                          <Text style={{ color: c().dangerText, fontSize: 9.5, fontWeight: 600 }}>
                             冲突
                           </Text>
                         ) : null}

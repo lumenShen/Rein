@@ -8,7 +8,8 @@ import { Text, View } from "nsh";
 import { RunMapLibre } from "../components/run/RunMapLibre";
 import { formatKm, formatPace, formatRunTime, intensityOf, type RunSummary } from "../lib/run";
 import type { RunPoint } from "../lib/run";
-import { palette } from "../theme";
+import { focusRing, METRICS, palette } from "../theme";
+import { homeBarSlot, sideInsets, workoutTopInset } from "../lib/systemBars";
 
 export interface RunDetailProps {
   readonly run: RunSummary;
@@ -45,13 +46,19 @@ export function RunDetail(props: RunDetailProps) {
         bottom: 0,
         zIndex: 26,
         backgroundColor: c().winBg,
+        // 根级全屏浮层：自己让出状态栏 / 标题栏、手势条与横屏安全区（与沉浸页一致）。
+        paddingTop: Math.max(workoutTopInset(), METRICS.statusBarH),
+        paddingBottom: homeBarSlot(),
+        paddingLeft: sideInsets().left,
+        paddingRight: sideInsets().right,
+        boxSizing: "border-box",
       }}
     >
       <View
         class="flex-row items-center"
         style={{ height: 52, paddingLeft: 16, paddingRight: 12, gap: 8 }}
       >
-        <View
+        <View hitSlop={6} focusVisibleStyle={focusRing()}
           role="button"
           testID="run-detail-close"
           accessibilityLabel="关闭跑步详情"
@@ -85,6 +92,7 @@ export function RunDetail(props: RunDetailProps) {
             points={props.points}
             height={props.narrow ? 210 : 280}
             mode="summary"
+            hideControls
           />
         </View>
 
@@ -138,9 +146,9 @@ export function RunDetail(props: RunDetailProps) {
         </If>
         <If when={props.error !== null}>
           <View class="flex-row items-center" style={{ gap: 8 }}>
-            <Text style={{ flex: 1, color: c().warning, fontSize: 11 }}>{props.error}</Text>
+            <Text style={{ flex: 1, color: c().warningText, fontSize: 11 }}>{props.error}</Text>
             <If when={props.onRetry !== undefined}>
-              <View
+              <View hitSlop={9} focusVisibleStyle={focusRing()}
                 role="button"
                 accessibilityLabel="重试拉取轨迹"
                 onPress={() => props.onRetry?.()}
@@ -174,7 +182,7 @@ export function RunDetail(props: RunDetailProps) {
                   <Text
                     style={{
                       flex: 1,
-                      color: split().suspect ? c().warning : c().label1,
+                      color: split().suspect ? c().warningText : c().label1,
                       fontSize: 12,
                     }}
                   >

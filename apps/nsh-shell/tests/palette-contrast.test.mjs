@@ -29,7 +29,15 @@ registerHooks({
   },
 });
 
-const { AA_NORMAL_TEXT, contrastRatio, parseColor, tokenContrast } = await import("../src/lib/contrast.ts");
+const {
+  AA_NORMAL_TEXT,
+  INK_ON_FILL,
+  blendOver,
+  contrastRatio,
+  parseColor,
+  readableOn,
+  tokenContrast,
+} = await import("../src/lib/contrast.ts");
 
 const source = readFileSync(resolve(import.meta.dirname, "../src/theme.ts"), "utf8");
 
@@ -72,6 +80,130 @@ for (const mode of ["LIGHT", "DARK"]) {
     const [first, second, third] = [read("label1"), read("label2"), read("label3")];
     assert.ok(first > second, `label1(${first.toFixed(2)}) 应高于 label2(${second.toFixed(2)})`);
     assert.ok(second > third, `label2(${second.toFixed(2)}) 应高于 label3(${third.toFixed(2)})`);
+  });
+}
+
+/** 半透明前景叠在「半透明材质叠在不透明底」上的对比度（HIG《Materials》：材质上的文字也要可读）。 */
+function contrastOver(fg, glass, base) {
+  const f = parseColor(fg);
+  const g = parseColor(glass);
+  const b = parseColor(base);
+  if (f === null || g === null || b === null) return null;
+  const surface = blendOver(g.rgb, g.alpha, b.rgb);
+  return contrastRatio(blendOver(f.rgb, f.alpha, surface), surface);
+}
+
+for (const mode of ["LIGHT", "DARK"]) {
+  test(`${mode}：label2 / label3 在高一档材质表面（glassSolid / sheetBg / ctlBg）上仍达 AA`, () => {
+    // 以前只测了 winBg；深色 label3 在 #1e1e1e 上 4.70:1 过关，但压在玻璃实底 /
+    // 抽屉底 / 控件底上只有 4.32–4.43:1。材质上的文字必须和内容区一样可读。
+    for (const surface of ["glassSolid", "sheetBg", "ctlBg"]) {
+      for (const label of ["label2", "label3"]) {
+        const ratio = tokenContrast(token(mode, label), token(mode, surface));
+        assert.ok(ratio !== null, `${mode}.${label} 在 ${surface} 上无法计算`);
+        assert.ok(
+          ratio >= AA_NORMAL_TEXT,
+          `${mode}.${label} 在 ${surface}(${token(mode, surface)}) 上只有 ${ratio.toFixed(2)}:1，低于 ${AA_NORMAL_TEXT}:1`,
+        );
+      }
+    }
+  });
+
+  test(`${mode}：label3 在 glassBg 叠画布渐变两端上仍达 AA`, () => {
+    const grad = /appBg:\s*"([^"]+)"/u.exec(block(mode));
+    assert.ok(grad !== null, `${mode}.appBg 未找到`);
+    const stops = [...grad[1].matchAll(/#[0-9a-fA-F]{6}/gu)].map((match) => match[0]);
+    assert.ok(stops.length >= 2, `${mode}.appBg 至少要有起止两个色标`);
+    for (const base of [stops[0], stops[stops.length - 1]]) {
+      const ratio = contrastOver(token(mode, "label3"), token(mode, "glassBg"), base);
+      assert.ok(ratio !== null, `${mode} glassBg 叠 ${base} 无法计算`);
+      assert.ok(
+        ratio >= AA_NORMAL_TEXT,
+        `${mode}.label3 在 glassBg 叠 ${base} 上只有 ${ratio.toFixed(2)}:1，低于 ${AA_NORMAL_TEXT}:1`,
+      );
+    }
+  });
+}
+
+/* ───────── 语义色：填充 / 图标色与文字色分开，各自守对比度 ───────── */
+
+const SEMANTIC_KEYS = ["accent", "danger", "warning", "success"];
+const SURFACE_KEYS = ["winBg", "glassSolid", "sheetBg", "ctlBg"];
+
+for (const mode of ["LIGHT", "DARK"]) {
+  test(`${mode}：文字专用语义色 *Text 在页面表面与自身 *Soft 上均达 AA`, () => {
+    const surfaces = SURFACE_KEYS.map((key) => ({ key, color: token(mode, key) }));
+    for (const key of SEMANTIC_KEYS) {
+      const fg = token(mode, `${key}Text`);
+      for (const { key: surfaceKey, color: surface } of surfaces) {
+        const ratio = tokenContrast(fg, surface);
+        assert.ok(ratio !== null, `${mode}.${key}Text 在 ${surfaceKey} 上无法解析`);
+        assert.ok(
+          ratio >= AA_NORMAL_TEXT,
+          `${mode}.${key}Text(${fg}) 在 ${surfaceKey}(${surface}) 上只有 ${ratio.toFixed(2)}:1，低于 ${AA_NORMAL_TEXT}:1`,
+        );
+      }
+      const soft = token(mode, `${key}Soft`);
+      for (const { key: surfaceKey, color: surface } of surfaces) {
+        const ratio = contrastOver(fg, soft, surface);
+        assert.ok(ratio !== null, `${mode}.${key}Text 在 ${key}Soft 叠 ${surfaceKey} 上无法计算`);
+        assert.ok(
+          ratio >= AA_NORMAL_TEXT,
+          `${mode}.${key}Text(${fg}) 在 ${key}Soft 叠 ${surfaceKey}(${surface}) 上只有 ${ratio.toFixed(2)}:1，低于 ${AA_NORMAL_TEXT}:1`,
+        );
+      }
+    }
+  });
+
+  test(`${mode}：*Contrast / accentContrast 压在对应语义实底上均达 AA`, () => {
+    for (const key of SEMANTIC_KEYS) {
+      const tokenKey = key === "accent" ? "accentContrast" : `${key}Contrast`;
+      const fg = token(mode, tokenKey);
+      const fill = token(mode, key);
+      const ratio = tokenContrast(fg, fill);
+      assert.ok(ratio !== null, `${mode}.${tokenKey} on ${key} 无法解析`);
+      assert.ok(
+        ratio >= AA_NORMAL_TEXT,
+        `${mode}.${tokenKey}(${fg}) 压在 ${key}(${fill}) 上只有 ${ratio.toFixed(2)}:1，低于 ${AA_NORMAL_TEXT}:1`,
+      );
+    }
+  });
+
+  test(`${mode}：选中行次级文字 onAccentMuted 压在 accent 上达 AA`, () => {
+    const ratio = tokenContrast(token(mode, "onAccentMuted"), token(mode, "accent"));
+    assert.ok(ratio !== null, `${mode}.onAccentMuted on accent 无法解析`);
+    assert.ok(
+      ratio >= AA_NORMAL_TEXT,
+      `${mode}.onAccentMuted(${token(mode, "onAccentMuted")}) 压在 accent(${token(mode, "accent")}) 上只有 ${ratio.toFixed(2)}:1，低于 ${AA_NORMAL_TEXT}:1`,
+    );
+  });
+}
+
+test("readableOn：亮色实底选深墨、暗底选白，并取两者中对比度更高的那个", () => {
+  for (const bright of ["#0078f0", "#ff8d28", "#26bf4d", "#f52f32"]) {
+    assert.equal(readableOn(bright), INK_ON_FILL, `${bright} 应选深墨字`);
+    const ratio = contrastRatio(parseColor(readableOn(bright)).rgb, parseColor(bright).rgb);
+    assert.ok(ratio > AA_NORMAL_TEXT, `${bright} 上深墨字只有 ${ratio.toFixed(2)}:1`);
+  }
+  assert.equal(readableOn("#102030"), "#ffffff", "深底应选白字");
+  assert.equal(readableOn("rgba(0,0,0,0.5)"), "#ffffff", "半透明底无法判断时回退白字");
+});
+
+for (const mode of ["LIGHT", "DARK"]) {
+  test(`${mode}：品牌 / 头像渐变两端与 onBrand 文字均达 AA（渐变不再写浅天蓝 + 白字）`, () => {
+    for (const key of ["brandGrad", "avatarGrad"]) {
+      const grad = token(mode, key);
+      const stops = [...grad.matchAll(/#[0-9a-fA-F]{6}/gu)].map((match) => match[0]);
+      assert.ok(stops.length >= 2, `${mode}.${key} 至少要有两个色标：${grad}`);
+      for (const stop of stops) {
+        const ratio = tokenContrast(token(mode, "onBrand"), stop);
+        assert.ok(ratio !== null, `${mode}.${key} 色标 ${stop} 无法解析`);
+        assert.ok(
+          ratio >= AA_NORMAL_TEXT,
+          `${mode}.${key} 色标 ${stop} 上 onBrand 只有 ${ratio.toFixed(2)}:1，低于 ${AA_NORMAL_TEXT}:1`,
+        );
+      }
+    }
   });
 }
 

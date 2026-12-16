@@ -3,7 +3,7 @@
 import { Text, View } from "nsh";
 import type { ViewStyle } from "nsh";
 import { glass } from "../lib/glassRuntime";
-import { METRICS, palette } from "../theme";
+import { focusRing, METRICS, palette } from "../theme";
 
 export interface PluginErrorViewProps {
   readonly pluginLabel: string;
@@ -24,14 +24,14 @@ function cardStyle(narrow: boolean): ViewStyle {
   const c = palette();
   return narrow
     ? {
-        padding: 14,
+        padding: METRICS.cardPadNarrow,
         borderRadius: 16,
         ...glass("panel"),
         boxShadow: c.hairlineShadow,
 
       }
     : {
-        padding: 12,
+        padding: METRICS.cardPad,
         borderRadius: METRICS.radiusCard,
         backgroundColor: c.fill1,
         boxShadow: `0 0 0 0.5px ${c.separator}`,
@@ -126,7 +126,7 @@ export function PluginErrorView(props: PluginErrorViewProps) {
         </If>
 
         <View class="flex-row" style={{ flexWrap: "wrap", gap: 8 }}>
-          <View
+          <View focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel="重试"
             accessibilityState={{ disabled: !canRetry() }}

@@ -3,6 +3,7 @@
 // 颜色按 colorScheme() 切换浅/深，不依赖 CSS 变量。
 
 import { colorScheme } from "nsh";
+import type { ViewStyle } from "nsh";
 
 export interface Palette {
   readonly label1: string;
@@ -16,7 +17,9 @@ export interface Palette {
   readonly fill5: string;
   readonly fillSel: string;
   readonly separator: string;
+  /** 语义色：可作填充 / 图标 / 描边（图示非文本对比度 ≥ 3:1）。 */
   readonly accent: string;
+  /** 压在对应语义实底上的**文字色**（深墨字；四种填充 + 两套明暗上均 ≥ 4.7:1）。 */
   readonly accentContrast: string;
   readonly accentSoft: string;
   readonly danger: string;
@@ -25,6 +28,28 @@ export interface Palette {
   readonly dangerSoft: string;
   readonly warningSoft: string;
   readonly successSoft: string;
+  /**
+   * **文字专用**语义色：在 winBg / glassSolid / sheetBg / ctlBg 与自身 `*Soft` 底上
+   * 都 ≥ 4.5:1（`tests/palette-contrast.test.mjs` 守门）。`<Text style={{ color }}>` 用它们；
+   * 填充 / 图标 / 描边继续用上面的 `accent / danger / warning / success`。
+   * 浅色下原色当小字只有 2.06–4.25:1，深色下 `danger` on `dangerSoft` 3.95、`accent` on
+   * `accentSoft` 4.15——所以文字必须走这一组更深 / 更亮的值。
+   */
+  readonly accentText: string;
+  readonly dangerText: string;
+  readonly warningText: string;
+  readonly successText: string;
+  /** 品牌 / 头像渐变：两端都深到白字 ≥ 4.8:1（浅 / 深同策略，不再硬编码浅天蓝渐变）。 */
+  readonly brandGrad: string;
+  readonly avatarGrad: string;
+  /** 压在品牌 / 头像渐变上的文字色（两套渐变下白字均 ≥ 4.8:1）。 */
+  readonly onBrand: string;
+  /** 地图瓦片加载前的页面底色（与 OpenFreeMap liberty / dark 样式底接近，避免白闪）。 */
+  readonly mapBg: string;
+  /** 压在 `danger / warning / success` 实底上的文字色（同 `accentContrast` 的深墨字）。 */
+  readonly dangerContrast: string;
+  readonly warningContrast: string;
+  readonly successContrast: string;
   readonly winBg: string;
   readonly sidebarBg: string;
   readonly listBg: string;
@@ -67,7 +92,11 @@ export interface Palette {
   readonly sheetShadow: string;
   /** 抽屉顶部拖动条的把手色。 */
   readonly sheetGrabber: string;
+  /** Sheet / 弹层背后的遮罩色：随浅 / 深色走（以前各处硬编码 rgba(0,0,0,0.28)）。 */
+  readonly sheetScrim: string;
   readonly appBg: string;
+  /** `appBg` 渐变的顶端色标：窄屏顶部滚动边缘效果（悬浮顶栏下沿的渐隐）取这个值。 */
+  readonly appBgStart: string;
   readonly appBgEnd: string;
   /**
    * 桌面窗口底：手机那套渐变的桌面版。
@@ -111,7 +140,7 @@ const LIGHT: Palette = {
   fillSel: "rgba(0,0,0,0.11)",
   separator: "rgba(0,0,0,0.10)",
   accent: "#0078f0",
-  accentContrast: "#ffffff",
+  accentContrast: "#05080d",
   accentSoft: "rgba(0,120,240,0.12)",
   danger: "#f52f32",
   warning: "#ff8d28",
@@ -119,6 +148,17 @@ const LIGHT: Palette = {
   dangerSoft: "rgba(245,47,50,0.12)",
   warningSoft: "rgba(255,141,40,0.14)",
   successSoft: "rgba(38,191,77,0.14)",
+  accentText: "#0059b8",
+  dangerText: "#b31317",
+  warningText: "#8f4a00",
+  successText: "#0d6e2d",
+  dangerContrast: "#05080d",
+  warningContrast: "#05080d",
+  successContrast: "#05080d",
+  brandGrad: "linear-gradient(160deg,#0062c8 0%,#00448f 100%)",
+  avatarGrad: "linear-gradient(160deg,#0066d6 0%,#004a98 100%)",
+  onBrand: "#ffffff",
+  mapBg: "#eef1f4",
   winBg: "#ffffff",
   sidebarBg: "rgba(250,250,250,0.80)",
   listBg: "rgba(246,246,246,0.86)",
@@ -143,7 +183,10 @@ const LIGHT: Palette = {
   sheetBg: "#f2f2f4",
   sheetShadow: "0 0 0 0.5px rgba(0,0,0,0.06), 0 10px 30px rgba(0,0,0,0.16), 0 2px 6px rgba(0,0,0,0.06)",
   sheetGrabber: "rgba(0,0,0,0.20)",
+  sheetScrim: "rgba(0,0,0,0.28)",
   appBg: "linear-gradient(180deg,#eaf3ff 0%,#f4f6fb 38%,#fbf5ef 100%)",
+  /** 窄屏背景的顶端色标：悬浮顶栏下沿的内容渐隐从这里起（与 `appBg` 顶色一致）。 */
+  appBgStart: "#eaf3ff",
   /** 窄屏背景的最后一个色标：底部渐隐用它收口，否则玻璃条底下会露出内容。 */
   appBgEnd: "#fbf5ef",
   deskBg: "linear-gradient(180deg,#e8f3ff 0%,#f8fbfd 52%,#fdf8f1 100%)",
@@ -160,16 +203,18 @@ const LIGHT: Palette = {
   composerFocusShadow: "0 0 0 1.5px #0078f0, 0 10px 26px rgba(0,0,0,0.16)",
   inspectorShadow: "0 0 0 0.5px rgba(0,0,0,0.18), 0 14px 38px rgba(0,0,0,0.26)",
   hitMark: "rgba(255,141,40,0.40)",
-  onAccentMuted: "rgba(255,255,255,0.82)",
+  // 墨字 96%：在 light accent 上 4.6:1、dark accent 上 6.5:1（白 82% 只有 ~3.5 / ~2.5）。
+  onAccentMuted: "rgba(5,8,13,0.96)",
   onAccentBadge: "rgba(255,255,255,0.22)",
 };
 
 const DARK: Palette = {
   label1: "rgba(255,255,255,0.96)",
   label2: "rgba(255,255,255,0.55)",
-  // 白 25% 在 #1e1e1e 上只有 2.28:1；47% 是 5.01:1（AA 门槛 4.5）。
-  // 45% 实测 4.41:1 —— 刚好差 0.09，所以取 47%。
-  label3: "rgba(255,255,255,0.47)",
+  // 提升到 0.50：0.47 只在 winBg #1e1e1e（4.70:1）上过 AA，压在高一档的深色材质上
+  // 会掉到 4.5 以下——glassSolid #2b2b2f 4.37、sheetBg #28282c 4.43、ctlBg #2c2c2c 4.32、
+  // glassBg 叠画布渐变 4.43–4.44。0.50 在全部深色表面上 ≥ 4.72:1（tests/palette-contrast 守）。
+  label3: "rgba(255,255,255,0.50)",
   label4: "rgba(255,255,255,0.10)",
   fill1: "rgba(255,255,255,0.02)",
   fill2: "rgba(255,255,255,0.03)",
@@ -179,7 +224,7 @@ const DARK: Palette = {
   fillSel: "rgba(255,255,255,0.11)",
   separator: "rgba(255,255,255,0.10)",
   accent: "#0a99ff",
-  accentContrast: "#ffffff",
+  accentContrast: "#05080d",
   accentSoft: "rgba(10,153,255,0.20)",
   danger: "#ff4245",
   warning: "#ff9230",
@@ -187,6 +232,17 @@ const DARK: Palette = {
   dangerSoft: "rgba(255,66,69,0.18)",
   warningSoft: "rgba(255,146,48,0.18)",
   successSoft: "rgba(48,209,88,0.18)",
+  accentText: "#5cb8ff",
+  dangerText: "#ff8588",
+  warningText: "#ffa24a",
+  successText: "#40d866",
+  dangerContrast: "#05080d",
+  warningContrast: "#05080d",
+  successContrast: "#05080d",
+  brandGrad: "linear-gradient(160deg,#0070dd 0%,#004a98 100%)",
+  avatarGrad: "linear-gradient(160deg,#0070dd 0%,#004c9e 100%)",
+  onBrand: "#ffffff",
+  mapBg: "#20242b",
   winBg: "#1e1e1e",
   sidebarBg: "rgba(12,12,12,0.85)",
   listBg: "rgba(22,22,22,0.86)",
@@ -211,7 +267,9 @@ const DARK: Palette = {
   sheetBg: "#28282c",
   sheetShadow: "0 0 0 0.5px rgba(255,255,255,0.10), 0 10px 30px rgba(0,0,0,0.60), 0 2px 6px rgba(0,0,0,0.40)",
   sheetGrabber: "rgba(255,255,255,0.26)",
+  sheetScrim: "rgba(0,0,0,0.46)",
   appBg: "linear-gradient(180deg,#16233b 0%,#1a1d27 40%,#231f1c 100%)",
+  appBgStart: "#16233b",
   appBgEnd: "#231f1c",
   deskBg: "linear-gradient(180deg,#161f2c 0%,#1a1a1c 52%,#201d19 100%)",
   contentBg: "rgba(30,30,30,0.20)",
@@ -220,7 +278,8 @@ const DARK: Palette = {
   composerFocusShadow: "0 0 0 1.5px #0a99ff, 0 10px 26px rgba(0,0,0,0.55)",
   inspectorShadow: "0 0 0 0.5px rgba(255,255,255,0.14), 0 14px 38px rgba(0,0,0,0.55)",
   hitMark: "rgba(255,146,48,0.40)",
-  onAccentMuted: "rgba(255,255,255,0.82)",
+  // 墨字 96%：在 light accent 上 4.6:1、dark accent 上 6.5:1（白 82% 只有 ~3.5 / ~2.5）。
+  onAccentMuted: "rgba(5,8,13,0.96)",
   onAccentBadge: "rgba(255,255,255,0.22)",
 };
 
@@ -242,6 +301,25 @@ export function inputThemeColors(surface: "solid" | "glass" = "solid", narrow = 
     caretColor: narrow ? c.iosAccent : c.accent,
     selectionColor: c.accentSoft,
   } as const;
+}
+
+/**
+ * 键盘焦点环（HIG 无障碍：用键盘 / 辅助技术导航时，当前焦点必须看得见）。
+ *
+ * 走 `outline` 而不是 `boxShadow`：不覆盖控件自己的投影与玻璃层级投影，
+ * 2pt 实线 + 2pt 间距，在浅 / 深与玻璃面上都用强调色保持对比度。
+ * 用法：可交互的 `<View role="button">` / `<GlassSurface>` 传
+ * `focusVisibleStyle={focusRing()}`——只在键盘把焦点移上来时出现，
+ * 指针点击不会留下一个环。
+ */
+export function focusRing(): ViewStyle {
+  const c = palette();
+  return {
+    outlineWidth: 2,
+    outlineColor: c.accent,
+    outlineStyle: "solid",
+    outlineOffset: 2,
+  };
 }
 
 /** 窗口窄于该宽度切到手机悬浮式布局（原型的 @container shell 断点）。 */
@@ -267,6 +345,8 @@ export const METRICS = {
   radiusCtl: 6,
   radiusWin: 12,
   radiusCard: 10,
+  /** 窄屏内容卡片圆角（Agenda 周条 / 月格 / 时间轴等）。 */
+  cardRadiusNarrow: 16,
   hourH: 56,
   timeCol: 64,
   timeColNarrow: 52,
@@ -337,6 +417,8 @@ export const METRICS = {
   tabBarH: 80,
   rowMinHNarrow: 52,
   rowRadiusNarrow: 16,
+  /** 桌面 Sheet 面板宽度（ItemSheet / 课表 / 模型选择 / 专注计划统一）。 */
+  sheetWidth: 420,
   sheetRadius: 26,
   msgRadius: 18,
   msgRadiusNarrow: 20,

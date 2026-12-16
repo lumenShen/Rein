@@ -5,7 +5,7 @@
 // 视图模型以访问器 `view()` 传入，配合布尔 `computed`，每秒 tick 只更新属性，
 // 不重建组件子树，也不会重置当前选中项。
 
-import { Easing, Text, View, colorScheme, computed, createAnimatedValue, signal } from "nsh";
+import { Easing, Text, View, colorScheme, computed, createAnimatedValue, reduceMotion, signal } from "nsh";
 import type { JSX } from "nsh";
 
 import { GlassSurface } from "./GlassSurface";
@@ -16,7 +16,7 @@ import {
   type FloatingTaskSpec,
   type FloatingTaskTone,
 } from "../lib/taskFloat";
-import { METRICS, palette, withAlpha } from "../theme";
+import { focusRing, METRICS, palette, withAlpha } from "../theme";
 
 export interface FloatingTaskItem extends FloatingTaskSpec {
   readonly onOpen: () => void;
@@ -95,8 +95,13 @@ export function TaskFloatWindow(props: TaskFloatWindowProps): JSX.Element {
   );
   const hasSwitcher = computed(() => secondaryTask() !== undefined);
 
-  const enter = createAnimatedValue(0);
-  void enter.timing(1, { duration: ENTER_MS, easing: Easing.out(Easing.cubic) });
+  // HIG《Adopting Liquid Glass》：尊重系统的减弱动态效果。开启时不做上滑淡入，
+  // 直接以终值出现（`reduceMotion()` 是 NSH 的响应式 accessor）。
+  const reduced = reduceMotion();
+  const enter = createAnimatedValue(reduced ? 1 : 0);
+  if (!reduced) {
+    void enter.timing(1, { duration: ENTER_MS, easing: Easing.out(Easing.cubic) });
+  }
 
   const activeTone = () => toneColorsOf(active()?.tone ?? "fitness");
   const secondaryTone = () => toneColorsOf(secondaryTask()?.tone ?? "focus");
@@ -170,7 +175,7 @@ export function TaskFloatWindow(props: TaskFloatWindowProps): JSX.Element {
           </If>
 
           {/* 信息区与右侧快捷按钮为兄弟节点，避免按压事件冒泡误打开全屏。 */}
-          <View
+          <View focusVisibleStyle={focusRing()}
             testID="task-float-open"
             role="button"
             accessibilityLabel={active()?.openLabel ?? "返回任务"}
@@ -276,7 +281,7 @@ export function TaskFloatWindow(props: TaskFloatWindowProps): JSX.Element {
           </View>
 
           <If when={hasPrimary()}>
-            <View
+            <View focusVisibleStyle={focusRing()}
               testID="task-float-primary"
               role="button"
               accessibilityLabel={active()?.primary?.accessibilityLabel ?? ""}
@@ -308,7 +313,7 @@ export function TaskFloatWindow(props: TaskFloatWindowProps): JSX.Element {
           </If>
 
           <If when={hasSecondary()}>
-            <View
+            <View hitSlop={10} focusVisibleStyle={focusRing()}
               testID="task-float-secondary"
               role="button"
               accessibilityLabel={active()?.secondary?.accessibilityLabel ?? ""}
@@ -338,7 +343,7 @@ export function TaskFloatWindow(props: TaskFloatWindowProps): JSX.Element {
             </View>
           </If>
 
-          <View
+          <View hitSlop={10} focusVisibleStyle={focusRing()}
             testID="task-float-return"
             role="button"
             accessibilityLabel="进入任务页"
@@ -359,7 +364,7 @@ export function TaskFloatWindow(props: TaskFloatWindowProps): JSX.Element {
         </GlassSurface>
 
         <If when={hasSwitcher()}>
-          <GlassSurface
+          <GlassSurface focusVisibleStyle={focusRing()}
             testID={`task-float-switch-${secondaryTask()?.id ?? "other"}`}
             kind="key"
             tint={secondaryTone().fg}

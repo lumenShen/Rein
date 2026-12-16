@@ -28,6 +28,7 @@ export interface GlassSurfaceProps
     | "hoverStyle"
     | "activeStyle"
     | "focusWithinStyle"
+    | "focusVisibleStyle"
     | "disabled"
     | "tooltip"
     | "accessibilityState"
@@ -77,6 +78,7 @@ export function GlassSurface(props: GlassSurfaceProps): JSX.Element {
       hoverStyle={props.hoverStyle}
       activeStyle={props.activeStyle}
       focusWithinStyle={props.focusWithinStyle}
+      focusVisibleStyle={props.focusVisibleStyle}
       disabled={props.disabled}
       tooltip={props.tooltip}
       accessibilityState={props.accessibilityState}

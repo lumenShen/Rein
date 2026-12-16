@@ -10,7 +10,8 @@ import { Text, View, colorScheme } from "nsh";
 import type { ViewRef, ViewStyle } from "nsh";
 import { Icon } from "../components/Icon";
 import type { IconName } from "../icons";
-import { METRICS, palette, sourceColor, withAlpha } from "../theme";
+import { focusRing, METRICS, palette, sourceColor, withAlpha } from "../theme";
+import { readableOn } from "../lib/contrast";
 import { BodyHeatmap } from "../components/BodyHeatmap";
 import type { HeatGroupView } from "../components/BodyHeatmap";
 import { CalculatorBoard } from "../components/fitness/CalculatorBoard";
@@ -176,7 +177,7 @@ function PlayButton(props: {
   const c = palette();
   const size = props.narrow ? 44 : 38;
   return (
-    <View
+    <View focusVisibleStyle={focusRing()}
       role="button"
       accessibilityLabel={props.label}
       onPress={() => props.onPress?.()}
@@ -356,7 +357,7 @@ export function FitnessHome(props: FitnessHomeProps) {
     >
       {/* 进行中的训练恢复条 */}
       {props.resume === null || props.resume === undefined ? null : (
-        <View
+        <View focusVisibleStyle={focusRing()}
           role="button"
           accessibilityLabel={`继续训练 ${props.resume.name}`}
           onPress={() => props.onResume?.()}
@@ -401,8 +402,8 @@ export function FitnessHome(props: FitnessHomeProps) {
               flexShrink: 0,
             }}
           >
-            <Icon name="play" size={11} color="#ffffff" strokeWidth={2.2} />
-            <Text style={{ color: "#ffffff", fontSize: 12, fontWeight: 600 }}>继续</Text>
+            <Icon name="play" size={11} color={readableOn(fitnessTone)} strokeWidth={2.2} />
+            <Text style={{ color: readableOn(fitnessTone), fontSize: 12, fontWeight: 600 }}>继续</Text>
           </View>
         </View>
       )}
@@ -431,7 +432,7 @@ export function FitnessHome(props: FitnessHomeProps) {
               </View>
             ) : null}
           </View>
-          <View
+          <View focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel="历史统计"
             onPress={() => props.onStats?.()}
@@ -481,7 +482,7 @@ export function FitnessHome(props: FitnessHomeProps) {
             const iconBg = visual.soft(c);
             const spanFull = narrow && props.quickActions.length === 3 && index === 0;
             return (
-              <View
+              <View focusVisibleStyle={focusRing()}
                 role="button"
                 accessibilityLabel={action.label}
                 onPress={() => props.onQuickAction?.(action.id)}
@@ -544,7 +545,7 @@ export function FitnessHome(props: FitnessHomeProps) {
             <Text style={{ color: c.label1, fontSize: narrow ? 16 : 15, fontWeight: 600 }}>
               训练课程
             </Text>
-            <View
+            <View focusVisibleStyle={focusRing()}
               role="button"
               accessibilityLabel="新建课程"
               onPress={() => props.onNewCourse?.()}
@@ -563,7 +564,7 @@ export function FitnessHome(props: FitnessHomeProps) {
               <Text style={{ color: c.accent, fontSize: 11.5, fontWeight: 600 }}>新建</Text>
             </View>
           </View>
-          <View
+          <View focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel="全部课程"
             onPress={() => props.onAllCourses?.()}
@@ -667,7 +668,7 @@ export function FitnessHome(props: FitnessHomeProps) {
                   </View>
                 </View>
                 {course.editable === true ? (
-                  <View
+                  <View focusVisibleStyle={focusRing()}
                     role="button"
                     accessibilityLabel={`编辑课程 ${course.name}`}
                     onPress={() => props.onEditCourse?.(course.id)}
@@ -770,7 +771,7 @@ export function FitnessSidebarSummary(props: FitnessSidebarSummaryProps) {
         </Text>
 
         <View class="flex-row" style={{ gap: 6 }}>
-          <View
+          <View hitSlop={7} focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel="从侧栏开始力量训练"
             onPress={props.onStartWorkout}
@@ -786,7 +787,7 @@ export function FitnessSidebarSummary(props: FitnessSidebarSummaryProps) {
             <Icon name="dumbbell" size={13} color={c.accentContrast} />
             <Text style={{ color: c.accentContrast, fontSize: 12, fontWeight: 600 }}>力量训练</Text>
           </View>
-          <View
+          <View hitSlop={7} focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel="从侧栏开始户外跑步"
             onPress={props.onStartRun}
@@ -819,7 +820,7 @@ export function FitnessSidebarSummary(props: FitnessSidebarSummaryProps) {
           boxShadow: `0 0 0 0.5px ${c.separator}`,
         }}
       >
-        <View
+        <View hitSlop={10} focusVisibleStyle={focusRing()}
           role="button"
           accessibilityLabel="从侧栏管理全部课程"
           onPress={props.onAllCourses}
@@ -831,7 +832,7 @@ export function FitnessSidebarSummary(props: FitnessSidebarSummaryProps) {
             {`${props.courseCount} 门可用 · 查看全部 ↗`}
           </Text>
         </View>
-        <View
+        <View hitSlop={10} focusVisibleStyle={focusRing()}
           role="button"
           accessibilityLabel="从侧栏新建课程"
           onPress={props.onNewCourse}

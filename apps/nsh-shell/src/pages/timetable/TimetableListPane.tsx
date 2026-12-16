@@ -17,7 +17,7 @@ import {
   type TimetableExam,
   type TimetableSemester,
 } from "../../lib/timetable";
-import { METRICS, palette, withAlpha } from "../../theme";
+import { focusRing, METRICS, palette, withAlpha } from "../../theme";
 import {
   TIMETABLE_MONO_FONT,
   courseSwatch,
@@ -122,7 +122,7 @@ export function TimetableListPane(props: TimetableListPaneProps) {
             </Text>
           ) : null}
         </View>
-        <View
+        <View hitSlop={9} focusVisibleStyle={focusRing()}
           role="button"
           accessibilityLabel={props.account ? "管理教务账号" : "登录教务系统"}
           onPress={props.onOpenLogin}
@@ -140,7 +140,7 @@ export function TimetableListPane(props: TimetableListPaneProps) {
           <Icon name="user" size={12} color={props.account ? c().label2 : c().accent} />
           <Text
             style={{
-              color: props.account ? c().label1 : c().accent,
+              color: props.account ? c().label1 : c().accentText,
               fontSize: 11.5,
               fontWeight: 500,
             }}
@@ -183,7 +183,7 @@ export function TimetableListPane(props: TimetableListPaneProps) {
                       {schoolName()}
                     </Text>
                   </View>
-                  <View
+                  <View hitSlop={11} focusVisibleStyle={focusRing()}
                     role="button"
                     accessibilityLabel="重新同步课表与考试"
                     onPress={props.syncing ? undefined : props.onSyncNow}
@@ -199,7 +199,7 @@ export function TimetableListPane(props: TimetableListPaneProps) {
                     }}
                   >
                     <Icon name="sync" size={11} color={c().accent} />
-                    <Text style={{ color: c().accent, fontSize: 11, fontWeight: 600 }}>
+                    <Text style={{ color: c().accentText, fontSize: 11, fontWeight: 600 }}>
                       {props.syncing ? "同步中" : "同步"}
                     </Text>
                   </View>
@@ -215,7 +215,7 @@ export function TimetableListPane(props: TimetableListPaneProps) {
                     .join(" · ")}
                 </Text>
 
-                <Text style={{ color: c().label3, fontSize: 10.5 }}>
+                <Text style={{ color: c().label3, fontSize: 11 }}>
                   {formatSyncTime(props.lastSyncedAt)}
                 </Text>
               </View>
@@ -227,7 +227,7 @@ export function TimetableListPane(props: TimetableListPaneProps) {
                 <Text style={{ color: c().label2, fontSize: 11.5 }}>
                   登录后自动保存本学期课程与考试，并同步到日程。
                 </Text>
-                <View
+                <View hitSlop={8} focusVisibleStyle={focusRing()}
                   role="button"
                   accessibilityLabel="立即登录教务系统"
                   onPress={props.onOpenLogin}
@@ -253,7 +253,7 @@ export function TimetableListPane(props: TimetableListPaneProps) {
                 {props.activeSemester?.name ?? "教学周"}
               </Text>
               {props.activeSemester ? (
-                <Text style={{ color: c().label3, fontSize: 10.5, fontFamily: TIMETABLE_MONO_FONT }}>
+                <Text style={{ color: c().label3, fontSize: 11, fontFamily: TIMETABLE_MONO_FONT }}>
                   {`${props.activeSemester.startDate.slice(5)}~${props.activeSemester.endDate.slice(5)}`}
                 </Text>
               ) : null}
@@ -264,7 +264,7 @@ export function TimetableListPane(props: TimetableListPaneProps) {
                 {props.semesters.slice(0, 6).map((sem) => {
                   const active = sem.id === props.activeSemester?.id;
                   return (
-                    <View
+                    <View focusVisibleStyle={focusRing()}
                       role="button"
                       accessibilityLabel={`切换学期 ${sem.name}`}
                       onPress={() => props.onSelectSemester(sem.id)}
@@ -279,7 +279,7 @@ export function TimetableListPane(props: TimetableListPaneProps) {
                     >
                       <Text
                         style={{
-                          color: active ? c().accent : c().label2,
+                          color: active ? c().accentText : c().label2,
                           fontSize: 11,
                           fontWeight: active ? 600 : 400,
                         }}
@@ -308,7 +308,7 @@ export function TimetableListPane(props: TimetableListPaneProps) {
                 const isCur = wk === props.currentWeek;
                 const hasExam = examWeeks().has(wk);
                 return (
-                  <View
+                  <View hitSlop={5} focusVisibleStyle={focusRing()}
                     role="button"
                     accessibilityLabel={`第 ${wk} 周${isCur ? "，本周" : ""}${hasExam ? "，有考试" : ""}`}
                     accessibilityState={{ selected }}
@@ -362,12 +362,12 @@ export function TimetableListPane(props: TimetableListPaneProps) {
               <Text style={{ color: c().label2, fontSize: 11.5, fontWeight: 600 }}>
                 {`近期考试（${upcomingExams().length}）`}
               </Text>
-              <View
+              <View focusVisibleStyle={focusRing()}
                 role="button"
                 accessibilityLabel="查看全部考试"
                 onPress={props.onOpenExamsTab}
               >
-                <Text style={{ color: c().accent, fontSize: 11 }}>全部 ↗</Text>
+                <Text style={{ color: c().accentText, fontSize: 11 }}>全部 ↗</Text>
               </View>
             </View>
 
@@ -386,7 +386,7 @@ export function TimetableListPane(props: TimetableListPaneProps) {
                         ? c().warning
                         : c().accent;
                   return (
-                    <View
+                    <View focusVisibleStyle={focusRing()}
                       role="button"
                       accessibilityLabel={`近期考试 ${exam.courseName} ${cd.label}`}
                       onPress={() => props.onSelectExam(exam.id)}
@@ -457,7 +457,7 @@ export function TimetableListPane(props: TimetableListPaneProps) {
                 {todayCourses().map((session) => {
                   const swatch = courseSwatch(session.colorIndex);
                   return (
-                    <View
+                    <View focusVisibleStyle={focusRing()}
                       role="button"
                       accessibilityLabel={`今日课程 ${session.courseName} ${session.startTime}`}
                       onPress={() => props.onSelectCourse(session.id)}

@@ -13,7 +13,7 @@ import type { InputRef } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "./Icon";
 import { GlassSurface } from "./GlassSurface";
-import { METRICS, inputThemeColors, palette } from "../theme";
+import { METRICS, focusRing, inputThemeColors, palette } from "../theme";
 import { homeBarSlot, keyboardLift } from "../lib/systemBars";
 import type {
   AiComposerAttachmentKind,
@@ -91,6 +91,7 @@ function AttachButton(props: {
             : c().fill3,
         flexShrink: 0,
       }}
+      focusVisibleStyle={focusRing()}
       hoverStyle={{ backgroundColor: props.open ? c().accentSoft : c().fill4 }}
     >
       <View
@@ -153,6 +154,7 @@ function ModelChip(props: {
         borderRadius: props.narrow ? 18 : 14,
         backgroundColor: c().iosSel,
       }}
+      focusVisibleStyle={focusRing()}
       hoverStyle={{ backgroundColor: c().fill4 }}
     >
       <View
@@ -218,12 +220,13 @@ function SendStopButton(props: {
         opacity: disabled() ? 0.35 : 1,
         flexShrink: 0,
       }}
+      focusVisibleStyle={focusRing()}
       hoverStyle={{ filter: "brightness(0.9)" }}
     >
       <Icon
         name={props.streaming ? "stop" : "send"}
         size={props.narrow ? (props.expanded ? 17 : 19) : props.expanded ? 15 : 16}
-        color="#ffffff"
+        color={c().accentContrast}
       />
     </View>
   );
@@ -412,6 +415,7 @@ export function AiDock(props: AiDockProps) {
                     paddingBottom: 6,
                     borderRadius: narrow() ? 16 : 10,
                   }}
+                  focusVisibleStyle={focusRing()}
                   hoverStyle={{ backgroundColor: c().iosSel }}
                 >
                   <View
@@ -591,9 +595,10 @@ export function AiDock(props: AiDockProps) {
                       {formatByteSize(item.size)}
                     </Text>
                   </If>
-                  <View
+                  <View hitSlop={12}
                     role="button"
                     accessibilityLabel={`移除附件 ${item.name}`}
+                    focusVisibleStyle={focusRing()}
                     onPress={() => props.onRemoveAttachment?.(item.id)}
                     class="items-center justify-center"
                     style={{
@@ -725,6 +730,7 @@ export function AiDock(props: AiDockProps) {
                   backgroundColor: c().fill3,
                   flexShrink: 0,
                 }}
+                focusVisibleStyle={focusRing()}
                 hoverStyle={{ backgroundColor: c().fill4 }}
               >
                 <Icon name="chevD" size={narrow() ? 16 : 14} color={c().label2} />

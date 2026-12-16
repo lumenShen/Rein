@@ -73,11 +73,96 @@
 - **分辨率除数**（`1 / 2 / 4`）同时作用在 CSS 模糊核（`半径 / 除数`）与折射层单 pass 采样数（`24 / 16 / 10` 次；
   单 pass 有效模糊半径按 `0.5×` 收敛并夹在 `[2, 14]` 点，配合高斯径向权重与交错梯度噪声消除高对比文字重影）。
   平坦中段色散为 0 时跳过 R/B 重复读取，仅采样 1 次。
+- **分层：液态玻璃只属于功能层**（Apple HIG《Materials》）：`key / bar / sheet` 是悬浮在内容之上的
+  控制面（圆键、工具栏胶囊、Tab Bar、抽屉、输入条），吃上表的液态玻璃图层；内容层的 `panel`
+  （卡片、列表行、页面容器）在三个档位一律是**标准材质**——`--glass-bg` 半透明底 + 常规 `glassShadow`，
+  不画镜面渐变、不画上下内描边，也不挂逐卡 `backdropFilter`。「Don't use Liquid Glass in the content layer」。
+  低档仍是 `--glass-solid` 不透明实底。`ListPane` 行首的来源色不再掺进镜面，来源色只由色点承担。
 - **降级链**：高档无着色器时退到「背景模糊」；画不出 `backdropFilter`（如 Linux / GPUI、Android API < 31、未识别运行时或滤镜串被拒）时，
   CSS 面退到**不透明底**，设置页写明当前实际材质与降级原因。
 
 合成走 NSH 0.9.0 的 GPU 路径（`nsh-gpu` / wgpu）。`backdropFilter` 仅在 iOS / macOS / Android 12+ / Windows / Web 启用；
 着色器折射在所有支持 `shadersAvailable()` 的非终端平台启用。
+
+### 1.2.2 Apple HIG / Liquid Glass 审查落地
+
+逐条审查见 [`apple-hig-liquid-glass-review.md`](./apple-hig-liquid-glass-review.md)。本规范内的落地项：
+
+- **材质分层**：液态玻璃只给悬浮控制面；内容层 `panel` 用标准材质（见 §1.2.1）。
+  变体只用 `regular`——本应用所有悬浮控件都带文字或压在需读清的内容上；`clear` 变体
+  （仅用于照片 / 视频等富媒体之上的控件，亮底加 35% 暗色 dimming 层）暂不启用。
+- **滚动边缘效果**：窄屏顶栏是悬浮键，主内容列与窄屏列表屏都在悬浮顶栏下沿挂一层
+  `NarrowTopEdge`（`src/app.tsx`）：高 `METRICS.narrowHeadH`、`zIndex 4`（工具栏是 5）、
+  颜色取 `appBgStart` → 透明渐隐，静止时正好落在内容起点之上；底部渐隐沿用 `appBgEnd`。
+- **减弱动态效果**：六处自动动画都读 NSH 的 `reduceMotion()`——任务悬浮窗入场、
+  抽屉滑出 / 回弹（`Drawer.createDrawerDrag`）、跑步多档位抽屉吸附、周期翻页
+  （`Pager`）、运动页放大 / 收起与分页滚动（`SessionPage`）、浏览列表跳转
+  （`BrowseView`）。开启后直接落位；手指拖动仍是直接操作，保留跟手。
+- **图标与读屏**：`Icon` 与状态栏装饰图标的 Canvas 设 `accessibilityElementsHidden` /
+  `importantForAccessibility="no-hide-descendants"`，语义由外层控件的
+  `accessibilityLabel` 承担（每个可交互图标键都已带标签）。
+- **语义色：填充 / 图标与文字分开**：`accent / danger / warning / success` 保持 vivid 原色，
+  只用于填充 / 图标 / 描边；`<Text>` 的 color 与 `fg` 映射一律走 `accentText / dangerText /
+  warningText / successText`（浅 `#0059b8 / #b31317 / #8f4a00 / #0d6e2d`，深 `#5cb8ff /
+  #ff8588 / #ffa24a / #40d866`），在 `winBg / glassSolid / sheetBg / ctlBg` 与自身 `*Soft`
+  上均 ≥ 4.5:1。压在语义实底上的文字走 `accentContrast / dangerContrast / warningContrast /
+  successContrast`（深墨 `#05080d`，四种实底两套明暗均 ≥ 4.72:1）；`onAccentMuted` 改墨字 96%。
+  来源色等任意填充用 `contrast.ts` 的 `readableOn()`（亮底深墨 / 暗底白二选一）。
+- **卡片 / Sheet 度量令牌**：窄屏内容卡片圆角统一 `METRICS.cardRadiusNarrow`（16），桌面 Sheet
+  宽度统一 `METRICS.sheetWidth`（420）；Agenda 与 WeekView 两份周条都用 `paddingTop 5 /
+  paddingBottom 6`，同一切换不再跳 2px。
+- **地图配色跟随调色板**：`RunMapLibre` 的瓦片底色 / 轨迹 / 起点终点 / 定位光晕 / 箭头全部读
+  WebView 注入的 `RUN_THEME`（`palette.mapBg / accent / winBg`）；按 `colorScheme()` 在
+  OpenFreeMap `liberty`（浅）与 `dark`（深）之间切换，不再写死浅色十六进制与单一亮色样式。
+- **长按类操作要有无障碍等价路径**：`HoldToEnd`（结束跑步）补 `onTouchCancel`、卸载时清理
+  `setInterval`、`disabled` 时立即停；读屏用 `accessibilityActions`「直接结束跑步」+
+  `onAccessibilityAction`，不必完成 5 秒长按。进度遮罩用 `onAccentBadge` 令牌。
+- **小字号下限**：`WeekGrid` / `MonthView` / `TimetableListPane` 的 8–10.5px 次级文字
+  抬到 10 / 10.5 / 11（窄屏考试徽标 9.5）；其余页面图表 / 徽标继续按同一规则收口。
+- **课程编辑底部滚动边缘**：悬浮「＋ 添加动作」下方 96pt `winBg` 渐隐，`pointerEvents: none`、
+  `zIndex 5`（低于按钮 6）。
+- **跑步抽屉 / 地图浮键 / 计划 Sheet**：`RunToolsSheet` 与动作详情 / 心率抽屉同一套规范
+  （`DrawerGrabber` + `createDrawerDrag`，窄屏左 / 右 / 底 8、桌面右 / 底 16，四角 26）；
+  `RunPage` 关闭键独立 40pt 玻璃圆键，标题胶囊只放文字 / 徽标，「跟随」激活只改 `accentText` +
+  `accessibilityState.selected` 不覆盖玻璃底；`FocusPlanSheet` 内容包 `Scroll`，窄 / 桌
+  `maxHeight: "84%"`，选中排法与主按钮文字 `accentContrast`；`TimeWheel` 选中态同。
+- **禁用 / 忙碌态**：忙碌或禁用时不止清 `onPress` / 降 `opacity`，同时传 `disabled` 与
+  `accessibilityState`（开关带 `checked`）；审批胶囊忙碌时显示「正在提交…」并拦截重复点击。
+  页面错误横幅用 `dangerSoft` 底 + `dangerText` 文案 +「重试」按钮（`AiSettingsPage` 服务商 / 自动放行 /
+  连接器一致），且放在子视图判断之外，不因切换子视图消失。
+- **纯文本按钮**：`role="button"` 的 `Text`（计时器「安排 / 专注模式」、专注计划关闭 / 排法 /
+  快捷时长、沉浸层暂停 / 结束 / 退出 / 强制模式、课程编辑 / 删除 / 关闭 / 取消）补
+  `paddingTop/Bottom 12`，步进键直接 44×44；视觉字号不变、命中区 ≈44pt。
+- **触控目标**：窄屏小键按 `(44 − 最短边) / 2` 补 `hitSlop`，视觉尺寸不动、命中区 ≈44pt；
+  全 `src` 已覆盖 131 处（工具栏 / 面板关闭、AI 输入条与附件移除、任务浮窗、模型选择、
+  跑步地图键、月视图、周期 / 课表底栏、各 Sheet 关闭、步进 / 勾选、课程 / 插件 / 设置 / 计时器页小键）。
+- **渐变与彩条上的文字**：`brandGrad`（Rail 品牌块）/ `avatarGrad`（Rail 与设置头像）两套模式
+  每端色标都深到白字 ≥ 4.81:1，渐变上文字统一 `c().onBrand`；`HeartRateZoneBar` 区间名用深墨
+  `c().accentContrast`（五种 vivid 填充上 ≥ 4.7:1），不再靠 textShadow 撑白字。
+- **材质上的对比度**：深色 `label3` 从 0.47 提到 0.50——0.47 只在 `winBg` 上过 AA，
+  压在 `glassSolid / sheetBg / ctlBg / glassBg` 上只有 4.32–4.44:1；现在全部深色材质表面
+  ≥ 4.72:1。`palette-contrast.test.mjs` 已把材质表面与 `glassBg` 半透明合成纳入 AA 断言。
+- **键盘焦点可见**：`theme.focusRing()` 给出 2pt 强调色 `outline` + 2pt 间距（不占用
+  `boxShadow`，不盖玻璃投影）。**全 `src` 所有 `role="button"` 的 `View` / `GlassSurface`**
+  （47 个文件、317 处，含各页面、设置、AI、插件、日程 / 课表 Sheet、模型选择与任务浮窗）
+  都用 `focusVisibleStyle={focusRing()}`；`GlassSurface` 透传 `focusVisibleStyle`。
+  `tests/apple-hig-adoption.test.mjs` 逐个开标签校验无遗漏。只在键盘把焦点移上来时出现，指针点击不留环。
+- **卡片内边距**：`SettingsPage` / `AiSettingsPage` / `PluginsPage` / `PluginSurfacePage` /
+  `PluginErrorView` 的 `cardStyle` 统一走 `narrow ? METRICS.cardPadNarrow : METRICS.cardPad`（16），
+  不在页面里写死 14 / 12。
+- **媒体与 Sheet 小修**：`AiPage` 小字不再拿 `label4` 填充色当文字色；AI「删除记忆」补
+  `accessibilityLabel` + `hitSlop 12`；`ModelPickerSheet` 窄屏补 `grabberStyle`、底边距
+  `homeBarSlot()`、关闭键 `hitSlop 8`。
+- **Sheet 材质与遮罩**：`Sheet` 面板底统一走 `sheetBg`（与被 `sheetSurface()` 的抽屉同料，
+  不再拿内容纸色 `panelBg` 顶替）；遮罩收进 `sheetScrim` 令牌（浅 `0.28` / 深 `0.46`），
+  不在页面里硬编码 `rgba(0,0,0,0.28)`。`RunToolsSheet` 改用 `sheetSurface()` + `METRICS.sheetRadius`。
+- **媒体上的文字**：训练媒体上的处方标签 / 加载提示垫 `glassSolid` 实底胶囊 + `label1`，
+  不把 `label3` 小字直接压在照片 / 动画帧上。
+- **地图相机动画**：`RunMapLibre` 的跟随 / 全览 / 缩放经 WebView `motion` 消息接收
+  `reduceMotion()`，开启时 `duration` 归零直接落位（与六处原生动画同一策略）。
+- **未接入的辅助功能开关**：NSH 0.9.0 只暴露 `reduceMotion` / `fontScale` /
+  `screenReaderEnabled`，没有「降低透明度 / 增强对比度」的响应式 accessor；本应用的
+  「画面档位 = 低」就是不透明实底的降透明度出口。`fontScale` 暂未接入（字号是显式数值）。
 
 ### 1.3 来源四色（日程块）
 

@@ -25,7 +25,7 @@ import {
   type ServerProfileDraft,
 } from "../host/serverProfiles";
 import { glass } from "../lib/glassRuntime";
-import { METRICS, inputThemeColors, palette } from "../theme";
+import { focusRing, METRICS, inputThemeColors, palette } from "../theme";
 
 export interface SettingsDeviceView {
   readonly id: string;
@@ -197,13 +197,13 @@ function cardStyle(narrow: boolean): ViewStyle {
   const c = palette();
   return narrow
     ? {
-        padding: 14,
+        padding: METRICS.cardPadNarrow,
         borderRadius: 16,
         ...glass("panel"),
         boxShadow: c.hairlineShadow,
       }
     : {
-        padding: 14,
+        padding: METRICS.cardPad,
         borderRadius: METRICS.radiusCard,
         backgroundColor: c.fill1,
         boxShadow: `0 0 0 0.5px ${c.separator}`,
@@ -299,7 +299,7 @@ function CardHead(props: {
         ) : null}
       </View>
       {props.rightAction ? (
-        <View
+        <View focusVisibleStyle={focusRing()}
           role="button"
           accessibilityLabel={props.rightAction.label}
           disabled={props.rightAction.disabled === true}
@@ -398,11 +398,11 @@ function AccountHeroCard(props: {
                 width: props.narrow ? 48 : 44,
                 height: props.narrow ? 48 : 44,
                 borderRadius: props.narrow ? 24 : 22,
-                backgroundImage: "linear-gradient(155deg,#66b3ff,#0078f0)",
+                backgroundImage: c().avatarGrad,
                 boxShadow: "0 2px 8px rgba(0,120,240,0.28)",
               }}
             >
-              <Text style={{ color: "#ffffff", fontSize: 18, fontWeight: 700 }}>
+              <Text style={{ color: c().onBrand, fontSize: 18, fontWeight: 700 }}>
                 {avatarChar()}
               </Text>
             </View>
@@ -512,7 +512,7 @@ function AccountHeroCard(props: {
         </If>
 
         <View class="flex-row items-center" style={{ gap: 8, flexWrap: "wrap" }}>
-          <View
+          <View focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel={showFullId() ? "收起完整身份标识" : "查看完整身份标识"}
             onPress={() => showFullId.set(!showFullId())}
@@ -525,7 +525,7 @@ function AccountHeroCard(props: {
             </Text>
           </View>
           {props.server.onSyncNow ? (
-            <View
+            <View focusVisibleStyle={focusRing()}
               role="button"
               accessibilityLabel={props.server.connected ? "立即同步本机与服务器" : "连接服务器并同步"}
               disabled={props.server.switching === true}
@@ -546,7 +546,7 @@ function AccountHeroCard(props: {
             </View>
           ) : null}
           {props.server.connected && props.server.onDisconnectLocal ? (
-            <View
+            <View focusVisibleStyle={focusRing()}
               role="button"
               accessibilityLabel="断开服务器并仅本机使用"
               disabled={props.server.switching === true}
@@ -560,7 +560,7 @@ function AccountHeroCard(props: {
             </View>
           ) : null}
           {props.onOpenServer ? (
-            <View
+            <View focusVisibleStyle={focusRing()}
               role="button"
               accessibilityLabel="切换或配置服务器"
               onPress={props.onOpenServer}
@@ -575,7 +575,7 @@ function AccountHeroCard(props: {
             </View>
           ) : null}
           {props.onRefreshAll ? (
-            <View
+            <View focusVisibleStyle={focusRing()}
               role="button"
               accessibilityLabel="刷新连接与同步状态"
               disabled={props.syncing === true}
@@ -856,7 +856,7 @@ function ServerConnectionCard(props: {
               backgroundColor: c().warningSoft,
             }}
           >
-            <Text style={{ color: c().warning, fontSize: 12 }}>
+            <Text style={{ color: c().warningText, fontSize: 12 }}>
               当前宿主通过启动参数（__REIN_HOST__）固定了连接地址，下方保存的个人服务器将在移除注入参数后生效。
             </Text>
           </View>
@@ -886,7 +886,7 @@ function ServerConnectionCard(props: {
             <Text style={{ color: c().label2, fontSize: 12, flexShrink: 1 }}>
               服务器同步为可选附加能力：你可以随时断开服务器，继续离线完整使用全部功能。
             </Text>
-            <View
+            <View focusVisibleStyle={focusRing()}
               role="button"
               accessibilityLabel="断开服务器并切换到仅本机模式"
               onPress={props.server.onDisconnectLocal}
@@ -991,7 +991,7 @@ function ServerConnectionCard(props: {
 
                     <View class="flex-row items-center" style={{ gap: 6, flexWrap: "wrap" }}>
                       {isActive() ? (
-                        <View
+                        <View focusVisibleStyle={focusRing()}
                           role="button"
                           accessibilityLabel={`重新连接 ${profile().name}`}
                           disabled={props.server.switching === true}
@@ -1006,7 +1006,7 @@ function ServerConnectionCard(props: {
                           </Text>
                         </View>
                       ) : (
-                        <View
+                        <View focusVisibleStyle={focusRing()}
                           role="button"
                           accessibilityLabel={`切换到 ${profile().name}`}
                           disabled={props.server.switching === true}
@@ -1022,7 +1022,7 @@ function ServerConnectionCard(props: {
                         </View>
                       )}
 
-                      <View
+                      <View focusVisibleStyle={focusRing()}
                         role="button"
                         accessibilityLabel={`探测 ${profile().name}`}
                         disabled={props.server.probing === true}
@@ -1037,7 +1037,7 @@ function ServerConnectionCard(props: {
                         </Text>
                       </View>
 
-                      <View
+                      <View focusVisibleStyle={focusRing()}
                         role="button"
                         accessibilityLabel={`编辑 ${profile().name}`}
                         onPress={() => openEditForm(profile())}
@@ -1049,7 +1049,7 @@ function ServerConnectionCard(props: {
                       </View>
 
                       {profile().builtin ? null : (
-                        <View
+                        <View focusVisibleStyle={focusRing()}
                           role="button"
                           accessibilityLabel={
                             isArmedDelete()
@@ -1070,7 +1070,7 @@ function ServerConnectionCard(props: {
                         >
                           <Text
                             style={{
-                              color: isArmedDelete() ? c().danger : c().label2,
+                              color: isArmedDelete() ? c().dangerText : c().label2,
                               fontSize: 11,
                               fontWeight: isArmedDelete() ? 600 : 400,
                             }}
@@ -1121,7 +1121,7 @@ function ServerConnectionCard(props: {
               <View class="flex-row items-center" style={{ gap: 6, flexWrap: "wrap" }}>
                 <Each of={SERVER_PRESETS} key={(p) => p.id}>
                   {(preset) => (
-                    <View
+                    <View focusVisibleStyle={focusRing()}
                       role="button"
                       accessibilityLabel={`填入模板 ${preset().label}`}
                       onPress={() => applyPreset(preset())}
@@ -1168,7 +1168,7 @@ function ServerConnectionCard(props: {
                     onChange={({ value }) => draftUrl.set(value)}
                   />
                 </View>
-                <View
+                <View focusVisibleStyle={focusRing()}
                   role="button"
                   accessibilityLabel="探测此服务器地址"
                   disabled={formProbing()}
@@ -1219,7 +1219,7 @@ function ServerConnectionCard(props: {
                 ).map((opt) => {
                   const selected = () => draftAuthMode() === opt.id;
                   return (
-                    <View
+                    <View focusVisibleStyle={focusRing()}
                       role="button"
                       accessibilityLabel={opt.label}
                       accessibilityState={{ pressed: selected() }}
@@ -1266,7 +1266,7 @@ function ServerConnectionCard(props: {
                         onChange={({ value }) => draftAccountId.set(value)}
                       />
                     </View>
-                    <View
+                    <View focusVisibleStyle={focusRing()}
                       role="button"
                       accessibilityLabel="随机生成账号 ID"
                       onPress={() => draftAccountId.set(generateAccountId())}
@@ -1308,7 +1308,7 @@ function ServerConnectionCard(props: {
                     onChange={({ value }) => draftDeviceId.set(value)}
                   />
                 </View>
-                <View
+                <View focusVisibleStyle={focusRing()}
                   role="button"
                   accessibilityLabel="随机生成设备 ID"
                   onPress={() => draftDeviceId.set(generateDeviceId())}
@@ -1337,7 +1337,7 @@ function ServerConnectionCard(props: {
             </If>
 
             <View class="flex-row items-center" style={{ gap: 8, marginTop: 2 }}>
-              <View
+              <View focusVisibleStyle={focusRing()}
                 role="button"
                 accessibilityLabel="保存并连接服务器"
                 disabled={saving()}
@@ -1351,7 +1351,7 @@ function ServerConnectionCard(props: {
                   {saving() ? "正在连接…" : "保存并连接"}
                 </Text>
               </View>
-              <View
+              <View focusVisibleStyle={focusRing()}
                 role="button"
                 accessibilityLabel="取消编辑服务器"
                 onPress={() => formOpen.set(false)}
@@ -1525,7 +1525,7 @@ function DevicesCard(props: {
                                   backgroundColor: c().accentSoft,
                                 }}
                               >
-                                <Text style={{ color: c().accent, fontSize: 10, fontWeight: 600 }}>
+                                <Text style={{ color: c().accentText, fontSize: 10, fontWeight: 600 }}>
                                   本机
                                 </Text>
                               </View>
@@ -1574,7 +1574,7 @@ function DevicesCard(props: {
                           )}
 
                           {props.onRevokeDevice && !device().revoked ? (
-                            <View
+                            <View focusVisibleStyle={focusRing()}
                               role="button"
                               accessibilityLabel={
                                 armed() ? `确认撤销设备 ${device().name}` : `撤销设备 ${device().name}`
@@ -1595,7 +1595,7 @@ function DevicesCard(props: {
                             >
                               <Text
                                 style={{
-                                  color: armed() ? c().danger : c().label2,
+                                  color: armed() ? c().dangerText : c().label2,
                                   fontSize: 11,
                                   fontWeight: armed() ? 600 : 400,
                                 }}
@@ -1620,11 +1620,11 @@ function DevicesCard(props: {
       >
         {(error) => (
           <View class="flex-col" style={{ gap: 8, paddingTop: 8 }}>
-            <Text style={{ color: c().warning, fontSize: 12 }}>{error()}</Text>
+            <Text style={{ color: c().warningText, fontSize: 12 }}>{error()}</Text>
             <Text style={{ color: c().label2, fontSize: 11 }}>
               这不代表「没有设备」：请求没有拿到结果。
             </Text>
-            <View
+            <View focusVisibleStyle={focusRing()}
               role="button"
               accessibilityLabel="重试读取设备列表"
               onPress={() => props.onAction("settings-retry")}
@@ -1713,7 +1713,7 @@ function ActionsCard(props: {
           {(action) => {
             const isDanger = () => action().id === "wipe" && props.pendingWipe === true;
             return (
-              <View
+              <View focusVisibleStyle={focusRing()}
                 role="button"
                 accessibilityLabel={action().label}
                 accessibilityState={{ disabled: action().disabled === true }}
@@ -1726,7 +1726,7 @@ function ActionsCard(props: {
               >
                 <Text
                   style={{
-                    color: isDanger() ? c().danger : c().label1,
+                    color: isDanger() ? c().dangerText : c().label1,
                     fontSize: props.narrow ? 14 : 12,
                     fontWeight: isDanger() ? 600 : 400,
                   }}
@@ -1738,7 +1738,7 @@ function ActionsCard(props: {
           }}
         </Each>
         {props.pendingWipe && props.onCancelWipe ? (
-          <View
+          <View focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel="取消删除账号数据"
             onPress={props.onCancelWipe}
@@ -1791,7 +1791,7 @@ function ChoiceCard(props: {
         >
           <Each of={section().items} key={(item) => item.id}>
             {(item) => (
-              <View
+              <View focusVisibleStyle={focusRing()}
                 role="button"
                 accessibilityLabel={item().label}
                 accessibilityState={{ pressed: item().pressed === true }}
@@ -1969,13 +1969,13 @@ function AppUpdateCard(props: {
                     backgroundColor: c().warningSoft,
                   }}
                 >
-                  <Text style={{ color: c().warning, fontSize: 10, fontWeight: 600 }}>
+                  <Text style={{ color: c().warningText, fontSize: 10, fontWeight: 600 }}>
                     {`新版本 v${u().latestVersion}`}
                   </Text>
                 </View>
               </If>
             </View>
-            <Text style={{ color: u().errorMessage ? c().danger : c().label2, fontSize: 11 }}>
+            <Text style={{ color: u().errorMessage ? c().dangerText : c().label2, fontSize: 11 }}>
               {u().checking
                 ? "正在检查最新版本…"
                 : u().errorMessage ??
@@ -1987,7 +1987,7 @@ function AppUpdateCard(props: {
 
         <View class="flex-row items-center" style={{ gap: 6, flexShrink: 0 }}>
           <If when={u().hasUpdate}>
-            <View
+            <View focusVisibleStyle={focusRing()}
               role="button"
               accessibilityLabel="查看新版本"
               onPress={() => u().onOpenUpdateDialog()}
@@ -1999,9 +1999,11 @@ function AppUpdateCard(props: {
               </Text>
             </View>
           </If>
-          <View
+          <View focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel="检查更新"
+            accessibilityState={{ disabled: u().checking === true }}
+            disabled={u().checking === true}
             onPress={u().checking ? undefined : () => u().onCheckUpdate()}
             class="flex-row items-center justify-center"
             style={{
@@ -2072,7 +2074,7 @@ export function SettingsPage(props: SettingsPageProps) {
             {(tab) => {
               const selected = () => active() === tab().id;
               return (
-                <View
+                <View focusVisibleStyle={focusRing()}
                   role="button"
                   accessibilityLabel={tab().label}
                   accessibilityState={{ selected: selected() }}

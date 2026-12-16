@@ -11,7 +11,7 @@
 import { Text, View } from "nsh";
 import type { ViewStyle } from "nsh";
 import { glass } from "../lib/glassRuntime";
-import { METRICS, palette, sourceColor } from "../theme";
+import { focusRing, METRICS, palette, sourceColor } from "../theme";
 import { measureOrigin } from "./session/origin";
 import type { SessionOrigin } from "./session/origin";
 import type { ViewRef } from "nsh";
@@ -141,7 +141,7 @@ export function FitnessPage(props: FitnessPageProps) {
         <Text style={{ color: c.label1, fontSize: 18, fontWeight: "600" }}>{props.heading}</Text>
         <Text style={{ color: c.label3, fontSize: 12 }}>{props.subtitle}</Text>
         {props.onStartSession === undefined ? null : (
-          <View
+          <View hitSlop={8} focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel="开始训练"
             onPress={() => props.onStartSession?.()}
@@ -161,7 +161,7 @@ export function FitnessPage(props: FitnessPageProps) {
       </View>
 
       {props.resume === null || props.resume === undefined ? null : (
-        <View
+        <View hitSlop={9} focusVisibleStyle={focusRing()}
           role="button"
           accessibilityLabel={`继续训练 ${props.resume.name}`}
           onPress={() => props.onResume?.()}
@@ -238,7 +238,7 @@ export function FitnessPage(props: FitnessPageProps) {
           {props.onSaveAsCourse === undefined ||
           detail.id === undefined ||
           detail.savable !== true ? null : (
-            <View
+            <View hitSlop={4} focusVisibleStyle={focusRing()}
               role="button"
               testID={`save-as-course-${detail.id}`}
               accessibilityLabel={`把 ${detail.title} 存为课程`}
@@ -353,7 +353,7 @@ export function FitnessPage(props: FitnessPageProps) {
               </View>
               {/* 播放按钮：这一下直接进全屏沉浸，不跳页、不弹菜单。 */}
               {props.showPlay === false ? null : (
-              <View
+              <View hitSlop={7} focusVisibleStyle={focusRing()}
                 role="button"
                 accessibilityLabel={
                   entry.playable
