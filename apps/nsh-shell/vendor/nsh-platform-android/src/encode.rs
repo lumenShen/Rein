@@ -372,10 +372,15 @@ pub(crate) fn encode(batch: MountBatch, web_generation: u64) -> Encoded {
                 e.int(l.map_or(0, |l| l.role as i32));
                 e.float(l.map_or(0.0, |l| l.overflow.0));
                 e.int(l.map_or(0, |l| {
-                    l.shader
-                        .inputs()
-                        .iter()
-                        .fold(0, |bits, i| bits | 1 << i.index())
+                    let mut bits =
+                        l.shader.inputs().iter().fold(0, |bits, i| bits | 1 << i.index());
+                    // Shared-backdrop chrome (marker from `GlassSurface`): one
+                    // provider picture serves its backdrop, so Java must not
+                    // take a picture of it (docs/performance.md §17).
+                    if crate::shader::is_capture_consumer(l) {
+                        bits &= !(1 << nsh_core::shader::ShaderInput::Backdrop.index());
+                    }
+                    bits
                 }));
                 e.animation.push(MountItem::Shader { id, layer });
             }

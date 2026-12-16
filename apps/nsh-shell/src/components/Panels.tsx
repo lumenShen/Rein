@@ -7,6 +7,7 @@ import { Icon } from "./Icon";
 import { DrawerGrabber, createDrawerDrag, sheetSurface } from "./Drawer";
 import { splitHighlight } from "../highlight";
 import { glassBackdrop } from "../lib/glassRuntime";
+import { createPresence, holdLast } from "../lib/motionRuntime";
 import { METRICS, focusRing, inputThemeColors, palette } from "../theme";
 import type { HistPanelView, InspectorView } from "../view";
 
@@ -22,9 +23,11 @@ export interface HistPanelProps {
 export function HistPanel(props: HistPanelProps) {
   const c = () => palette();
   const narrow = () => props.narrow;
+  // 整屏覆盖层只淡入（`overlay`）：几何一动底下的消息就会「跑一下」。
+  const presence = createPresence({ open: () => props.view.open, kind: "overlay" });
 
   return (
-    <If when={props.view.open}>
+    <If when={presence.mounted()}>
       <View
         class="flex-col"
         accessibilityLabel="历史记录搜索"
@@ -44,6 +47,7 @@ export function HistPanel(props: HistPanelProps) {
           opacity: 0.96,
           // 整屏覆盖层：底色跟窗口绑定（96% 不透明），只让滤镜跟着档位走。
           backdropFilter: glassBackdrop(18),
+          ...presence.panelStyle(0.96),
         }}
       >
         <View
@@ -171,7 +175,8 @@ export function HistPanel(props: HistPanelProps) {
 }
 
 export interface InspectorProps {
-  readonly view: InspectorView;
+  /** 关闭时父层会把整个值丢掉（`demoInspector` 返回 `undefined`），所以是可选的。 */
+  readonly view?: InspectorView;
   readonly narrow: boolean;
   readonly onClose: () => void;
   readonly children?: JSX.Element;
@@ -183,9 +188,20 @@ export function Inspector(props: InspectorProps) {
   const narrow = () => props.narrow;
   // 窄窗口才是底部抽屉：桌面那一版是右下角的常驻卡片，可以往下拖掉的是这一版。
   const drag = createDrawerDrag({ onDismiss: () => props.onClose() });
+  // 窄屏是底部抽屉（`sheet`），桌面是右下角卡片（`popover`，从卡片自己长出来）；
+  // 关闭走 `dismiss()`：先播收回，再清状态——否则 `props.view` 在关闭的同一帧消失，
+  // 收回过程只能演一块空面板。
+  const presence = createPresence({
+    open: () => props.view?.open === true,
+    kind: narrow() ? "sheet" : "popover",
+    anchor: narrow() ? "bottom" : "bottom-right",
+  });
+  // 收回期间还要画标题：`props.view` 在关闭那一帧就被父层丢掉了。
+  const view = holdLast(() => props.view, presence.mounted);
+  const close = (): void => presence.dismiss(() => props.onClose());
 
   return (
-    <If when={props.view.open}>
+    <If when={presence.mounted()}>
       <View
         class="flex-col"
         accessibilityLabel="详情"
@@ -220,6 +236,7 @@ export function Inspector(props: InspectorProps) {
                 boxShadow: c().inspectorShadow,
               },
           drag.panelStyle(),
+          presence.panelStyle(),
         ]}
       >
         <If when={narrow()}>
@@ -228,16 +245,16 @@ export function Inspector(props: InspectorProps) {
         <View class="flex-row items-start justify-between" style={{ gap: 8 }}>
           <View class="flex-col">
             <Text style={{ color: c().label1, fontSize: narrow() ? 17 : 14, fontWeight: 600 }}>
-              {props.view.title}
+              {view()?.title ?? ""}
             </Text>
-            {props.view.sub ? (
-              <Text style={{ color: c().label2, fontSize: 11 }}>{props.view.sub}</Text>
+            {view()?.sub ? (
+              <Text style={{ color: c().label2, fontSize: 11 }}>{view()?.sub}</Text>
             ) : null}
           </View>
           <View hitSlop={7}
             role="button"
             accessibilityLabel="关闭"
-            onPress={props.onClose}
+            onPress={close}
             class="items-center justify-center"
             style={{ width: 30, height: 30, borderRadius: METRICS.radiusCtl }}
             focusVisibleStyle={focusRing()}

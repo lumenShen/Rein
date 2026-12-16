@@ -12,6 +12,7 @@
 import { Text, View } from "nsh";
 
 import type { TimerCommand, TimerStatus } from "../pages/TimerPage";
+import { createPresence } from "../lib/motionRuntime";
 import { palette } from "../theme";
 
 export interface FocusImmersiveProps {
@@ -38,9 +39,11 @@ export interface FocusImmersiveProps {
 export function FocusImmersive(props: FocusImmersiveProps) {
   const c = () => palette();
   const paused = () => props.status === "paused";
+  // 整屏沉浸层：只淡入淡出（`overlay`），不做缩放——底下的计时环会跟着一起缩，像故障。
+  const presence = createPresence({ open: () => props.open === true, kind: "overlay" });
 
   return (
-    <If when={props.open}>
+    <If when={presence.mounted()}>
       <View
         class="flex-col items-center justify-center"
         accessibilityLabel="专注模式"
@@ -53,6 +56,8 @@ export function FocusImmersive(props: FocusImmersiveProps) {
           zIndex: 20,
           // 不用纯黑：同一片画布的放大，而不是另一个应用（旧版同理）。
           backgroundColor: c().winBg,
+          // 淡入淡出：整屏层只动不透明度（`overlay` 层的缩放是 1、位移是 0）。
+          ...presence.panelStyle(),
         }}
       >
         <Text style={{ color: c().label2, fontSize: 12 }}>{props.modeLabel}</Text>

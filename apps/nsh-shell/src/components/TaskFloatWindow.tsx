@@ -131,6 +131,7 @@ export function TaskFloatWindow(props: TaskFloatWindowProps): JSX.Element {
         }}
       >
         <GlassSurface
+          sharedBackdrop
           testID="task-float-card"
           kind="bar"
           tint={activeTone().fg}
@@ -364,7 +365,7 @@ export function TaskFloatWindow(props: TaskFloatWindowProps): JSX.Element {
         </GlassSurface>
 
         <If when={hasSwitcher()}>
-          <GlassSurface focusVisibleStyle={focusRing()}
+          <GlassSurface sharedBackdrop focusVisibleStyle={focusRing()}
             testID={`task-float-switch-${secondaryTask()?.id ?? "other"}`}
             kind="key"
             tint={secondaryTone().fg}

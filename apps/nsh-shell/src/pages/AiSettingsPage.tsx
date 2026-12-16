@@ -28,7 +28,7 @@ import {
   providerInitial,
   providerIsUsable,
 } from "../lib/aiModel";
-import { focusRing, METRICS, inputThemeColors, palette } from "../theme";
+import { cardOutline, focusRing, inputThemeColors, METRICS, palette } from "../theme";
 
 export type AiSettingsTab = "providers" | "memory" | "approvals" | "connectors";
 
@@ -141,15 +141,15 @@ function cardStyle(narrow: boolean): ViewStyle {
   return narrow
     ? {
         padding: METRICS.cardPadNarrow,
-        borderRadius: 16,
+        borderRadius: METRICS.cardRadiusNarrow,
         ...glass("panel"),
         boxShadow: c.hairlineShadow,
       }
     : {
         padding: METRICS.cardPad,
-        borderRadius: 12,
-        backgroundColor: c.fill1,
-        boxShadow: `0 0 0 0.5px ${c.separator}`,
+        borderRadius: METRICS.radiusCard,
+        backgroundColor: c.panelBg,
+        boxShadow: cardOutline(),
       };
 }
 

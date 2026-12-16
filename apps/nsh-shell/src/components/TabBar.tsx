@@ -6,6 +6,7 @@ import { Icon } from "./Icon";
 import { splitTabs, overflowCurrent } from "../nav";
 import type { ShellNavItem } from "../nav";
 import { GlassSurface } from "./GlassSurface";
+import { createPresence } from "../lib/motionRuntime";
 import { METRICS, focusRing, palette } from "../theme";
 import { homeBarSlot } from "../lib/systemBars";
 import type { TabBarView } from "../view";
@@ -21,8 +22,6 @@ export interface MorePanelProps {
   readonly items: readonly ShellNavItem[];
   readonly activeId: string;
   readonly open: boolean;
-  /** 常驻输入区的高度：面板底边落在输入框之上 8px */
-  readonly dockHeight: number;
   /** 面板右边缘到窗口右边缘的距离：与「更多」键右边缘对齐 */
   readonly rightInset: number;
   readonly onNavigate: (id: string) => void;
@@ -94,6 +93,7 @@ export function TabBar(props: TabBarProps) {
       }}
     >
       <GlassSurface
+        sharedBackdrop
         testID="tabbar-main"
         kind="bar"
         style={{
@@ -130,7 +130,9 @@ export function TabBar(props: TabBarProps) {
                 icon: "more",
               }
             }
-            current={() => overflowActive() !== undefined}
+            // 菜单开着时键本身也亮着：与参考里「被点的那一行保持高亮」一致，
+            // 让人看得出这一层是从哪儿长出来的。
+            current={() => overflowActive() !== undefined || props.moreOpen}
             dots={overflowActive() === undefined}
             onPress={props.onToggleMore}
           />
@@ -143,6 +145,7 @@ export function TabBar(props: TabBarProps) {
         否则每次切页主胶囊都会变宽，底栏看起来一直在动。
       */}
       <GlassSurface
+        sharedBackdrop
         testID="tabbar-home"
         kind="key"
         pressed={props.view.homeActive === true}
@@ -170,13 +173,21 @@ export function TabBar(props: TabBarProps) {
   );
 }
 
-/** 收纳面板：右边缘对齐「更多」键，底边落在常驻输入框之上 8px。 */
+/**
+ * 收纳面板：右边缘对齐「更多」键，底边落在 Tab Bar 之上 8px。
+ *
+ * 以前底边跟着常驻输入框走（`dockHeight + 8`），菜单浮在输入框上方、离「更多」键
+ * 整整 70pt：点完按钮菜单出现在离手指很远的地方。现在贴着 Tab Bar，菜单就从「更多」
+ * 键上方长出来（缩放锚点是同一个角）——与设置页那种「菜单长在被点的这一行旁边」一致。
+ */
 export function MorePanel(props: MorePanelProps) {
   const c = () => palette();
   const overflow = () => splitTabs(props.items).overflow;
+  // 从「更多」键那个角长出来（`menu` 层）：这是「点按钮唤出菜单」的标准形态。
+  const presence = createPresence({ open: () => props.open, kind: "menu", anchor: "bottom-right" });
 
   return (
-    <If when={props.open}>
+    <If when={presence.mounted()}>
       <View
         style={{
           position: "absolute",
@@ -194,13 +205,15 @@ export function MorePanel(props: MorePanelProps) {
         style={{
           position: "absolute",
           right: props.rightInset,
-          bottom: METRICS.tabBarH + homeBarSlot() + props.dockHeight + 8,
+          // Tab Bar 自身的高度 + 底部让位，再留 8pt 缝：菜单紧贴「更多」键的上沿。
+          bottom: METRICS.tabBarH + homeBarSlot() + 8,
           zIndex: 8,
           width: METRICS.moreW,
           maxHeight: "70%",
           padding: METRICS.morePad,
           boxSizing: "border-box",
           borderRadius: METRICS.moreRadius,
+          ...presence.panelStyle(),
         }}
       >
         <Scroll>

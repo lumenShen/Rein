@@ -16,6 +16,7 @@
 import { Shader, View } from "nsh";
 import type { JSX, ViewProps, ViewStyle } from "nsh";
 import { glass, glassRefraction, type GlassOptions } from "../lib/glassRuntime";
+import { glassCaptureActive } from "../lib/glassCapture";
 
 export interface GlassSurfaceProps
   extends Pick<
@@ -44,6 +45,12 @@ export interface GlassSurfaceProps
   readonly style?: ViewStyle;
   readonly pressed?: boolean;
   readonly tint?: string | null;
+  /**
+   * 外壳玻璃面（工具栏键 / 底部浮条 / AI 输入条 / Tab Bar / 主屏键 / 任务浮条）：
+   * 在 Android 窄屏上由整条外壳的透明采图 provider 一次拍好背景再分发，
+   * 不让 Java 为这个面单独拍一张（`docs/performance.md` §17）。观感不变。
+   */
+  readonly sharedBackdrop?: boolean;
   /** 覆盖折射圆角（默认读 `style.borderRadius`）。 */
   readonly radius?: number;
   readonly children?: JSX.Element;
@@ -57,7 +64,11 @@ function radiusOf(style: ViewStyle | undefined, override: number | undefined): n
 
 export function GlassSurface(props: GlassSurfaceProps): JSX.Element {
   const active = () => props.enabled !== false;
-  const opts = (): GlassOptions => ({ pressed: props.pressed === true, tint: props.tint ?? null });
+  const opts = (): GlassOptions => ({
+    pressed: props.pressed === true,
+    tint: props.tint ?? null,
+    sharedBackdrop: props.sharedBackdrop === true && glassCaptureActive(),
+  });
   const currentRadius = () => radiusOf(props.style, props.radius);
   const refraction = () => (active() ? glassRefraction(props.kind, currentRadius(), opts()) : null);
   const containerStyle = (): ViewStyle => {

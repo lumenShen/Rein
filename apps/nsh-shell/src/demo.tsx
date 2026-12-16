@@ -848,38 +848,40 @@ function categoryLabel(item: { readonly category?: string; readonly route?: stri
   return humanizeCategory(item.category ?? item.route);
 }
 
-/** 详情浮层内容：AI 设置；开关通过 update 上抛，由 App 落地。 */
+/**
+ * 详情浮层内容：AI 设置；开关通过 update 上抛，由 App 落地。
+ *
+ * 不带 `if (state.aiSettingsOpen)`：浮层的收回动画要 200 ms，而关闭的同一帧
+ * `demoInspector` 就返回 `undefined` 了。内容常驻构建，浮层才演得完收回这一下
+ * （真正挂不挂载由 `Inspector` 的 `presence.mounted()` 决定）。
+ */
 export function demoInspectorContent(
   state: DemoState,
   update: (next: (state: DemoState) => DemoState) => void,
-): JSX.Element | undefined {
+): JSX.Element {
   const c = () => palette();
-  if (state.aiSettingsOpen) {
-    return (
-      <View class="flex-col">
-        <ToggleRow
-          label="长记忆"
-          note="跨会话记住偏好与约定"
-          on={state.aiMemory}
-          onPress={() => update((s) => ({ ...s, aiMemory: !s.aiMemory }))}
-        />
-        <ToggleRow
-          label="跨端续接"
-          note="换设备后接着同一会话"
-          on={state.aiResume}
-          onPress={() => update((s) => ({ ...s, aiResume: !s.aiResume }))}
-        />
-        <ToggleRow
-          label="完成通知"
-          note="长任务结束时报一次"
-          on={state.aiNotify}
-          onPress={() => update((s) => ({ ...s, aiNotify: !s.aiNotify }))}
-        />
-      </View>
-    );
-  }
-
-  return undefined;
+  return (
+    <View class="flex-col">
+      <ToggleRow
+        label="长记忆"
+        note="跨会话记住偏好与约定"
+        on={state.aiMemory}
+        onPress={() => update((s) => ({ ...s, aiMemory: !s.aiMemory }))}
+      />
+      <ToggleRow
+        label="跨端续接"
+        note="换设备后接着同一会话"
+        on={state.aiResume}
+        onPress={() => update((s) => ({ ...s, aiResume: !s.aiResume }))}
+      />
+      <ToggleRow
+        label="完成通知"
+        note="长任务结束时报一次"
+        on={state.aiNotify}
+        onPress={() => update((s) => ({ ...s, aiNotify: !s.aiNotify }))}
+      />
+    </View>
+  );
 }
 
 /**

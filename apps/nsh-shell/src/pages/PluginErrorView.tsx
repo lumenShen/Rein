@@ -3,7 +3,7 @@
 import { Text, View } from "nsh";
 import type { ViewStyle } from "nsh";
 import { glass } from "../lib/glassRuntime";
-import { focusRing, METRICS, palette } from "../theme";
+import { cardOutline, focusRing, METRICS, palette } from "../theme";
 
 export interface PluginErrorViewProps {
   readonly pluginLabel: string;
@@ -25,16 +25,15 @@ function cardStyle(narrow: boolean): ViewStyle {
   return narrow
     ? {
         padding: METRICS.cardPadNarrow,
-        borderRadius: 16,
+        borderRadius: METRICS.cardRadiusNarrow,
         ...glass("panel"),
         boxShadow: c.hairlineShadow,
-
       }
     : {
         padding: METRICS.cardPad,
         borderRadius: METRICS.radiusCard,
-        backgroundColor: c.fill1,
-        boxShadow: `0 0 0 0.5px ${c.separator}`,
+        backgroundColor: c.panelBg,
+        boxShadow: cardOutline(),
       };
 }
 

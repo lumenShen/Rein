@@ -7782,6 +7782,7 @@ demo.demoCollectionProps(
         )}
         // 左二栏由 `leftPane()` 决定（注册表在 `src/leftPanes.ts`）：
         // 番茄钟 → 安排面板、课表 → 课表列、日程 → 浏览列、其余页面 → **自己的**列表。
+        listPaneWidth={leftPane() === "plan" ? METRICS.planPaneW : METRICS.listW}
         listPane={
           leftPane() === "plan"
             ? // 桌面：安排就是左二栏本身（用户要求「直接放到左二栏」），

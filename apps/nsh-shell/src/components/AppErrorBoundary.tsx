@@ -11,7 +11,7 @@
 import { Text, View } from "nsh";
 import type { ViewStyle } from "nsh";
 import { glass } from "../lib/glassRuntime";
-import { focusRing, METRICS, palette } from "../theme";
+import { cardOutline, focusRing, METRICS, palette } from "../theme";
 
 export interface AppCrashViewProps {
   readonly error: unknown;
@@ -57,16 +57,16 @@ function cardStyle(narrow: boolean): ViewStyle {
   const c = palette();
   return narrow
     ? {
-        padding: 14,
-        borderRadius: 16,
+        padding: METRICS.cardPadNarrow,
+        borderRadius: METRICS.cardRadiusNarrow,
         ...glass("panel"),
         boxShadow: c.hairlineShadow,
       }
     : {
-        padding: 14,
+        padding: METRICS.cardPad,
         borderRadius: METRICS.radiusCard,
-        backgroundColor: c.fill1,
-        boxShadow: `0 0 0 0.5px ${c.separator}`,
+        backgroundColor: c.panelBg,
+        boxShadow: cardOutline(),
       };
 }
 

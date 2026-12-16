@@ -18,7 +18,7 @@ import {
   type ManagedPlugin,
 } from "../lib/plugins";
 import { glass } from "../lib/glassRuntime";
-import { focusRing, METRICS, inputThemeColors, palette } from "../theme";
+import { cardOutline, focusRing, METRICS, inputThemeColors, palette } from "../theme";
 
 export type PluginStateKey = "installed" | "enabled" | "entitled" | "supported";
 
@@ -67,16 +67,15 @@ function cardStyle(narrow: boolean): ViewStyle {
   return narrow
     ? {
         padding: METRICS.cardPadNarrow,
-        borderRadius: 16,
+        borderRadius: METRICS.cardRadiusNarrow,
         ...glass("panel"),
         boxShadow: c.hairlineShadow,
-
       }
     : {
         padding: METRICS.cardPad,
         borderRadius: METRICS.radiusCard,
-        backgroundColor: c.fill1,
-        boxShadow: `0 0 0 0.5px ${c.separator}`,
+        backgroundColor: c.panelBg,
+        boxShadow: cardOutline(),
       };
 }
 
@@ -235,7 +234,12 @@ export function PluginsPage(props: PluginsPageProps) {
     <View
       class="flex-col"
       accessibilityLabel="插件管理"
-      style={{ width: "100%", maxWidth: 920, alignSelf: "center", gap: narrow() ? 12 : 14 }}
+      style={{
+        width: "100%",
+        maxWidth: 920,
+        alignSelf: "center",
+        gap: narrow() ? METRICS.cardGapNarrow : METRICS.cardGap,
+      }}
     >
       {/* 操作反馈横幅 */}
       <If when={props.notice}>
@@ -283,7 +287,7 @@ export function PluginsPage(props: PluginsPageProps) {
             </View>
 
             {/* 一键扩展模板 */}
-            <Text style={{ color: palette().label3, fontSize: 11, marginBottom: 6 }}>
+            <Text style={{ color: palette().label2, fontSize: 12, fontWeight: 600, marginBottom: 2 }}>
               官方扩展模板（一键安装体验）
             </Text>
             <View class="flex-col" style={{ gap: 8, marginBottom: 14 }}>
@@ -296,9 +300,10 @@ export function PluginsPage(props: PluginsPageProps) {
                       class="flex-row items-center justify-between"
                       style={{
                         gap: 10,
-                        padding: 10,
-                        borderRadius: 10,
-                        backgroundColor: palette().fill2,
+                        paddingTop: 10,
+                        paddingBottom: 10,
+                        borderBottomWidth: 0.5,
+                        borderBottomColor: palette().separator,
                       }}
                     >
                       <View class="flex-row items-center" style={{ gap: 10, flex: 1, minWidth: 0 }}>
@@ -363,20 +368,12 @@ export function PluginsPage(props: PluginsPageProps) {
             </View>
 
             {/* 自定义清单注册表单 */}
-            <Text style={{ color: palette().label3, fontSize: 11, marginBottom: 6 }}>
+            <Text style={{ color: palette().label2, fontSize: 12, fontWeight: 600, marginTop: 4, marginBottom: 2 }}>
               {props.hostConnected
                 ? "自定义插件清单注册（服务端按 PluginManifest 规范校验）"
                 : "自定义插件清单注册（本机按 PluginManifest 规范校验并持久化）"}
             </Text>
-            <View
-              class="flex-col"
-              style={{
-                gap: 8,
-                padding: 10,
-                borderRadius: 10,
-                backgroundColor: palette().fill2,
-              }}
-            >
+            <View class="flex-col" style={{ gap: 10 }}>
               <View class="flex-row" style={{ gap: 8, flexWrap: "wrap" }}>
                 <View class="flex-col" style={{ gap: 4, flex: 1, minWidth: 180 }}>
                   <Text style={{ color: palette().label2, fontSize: 11 }}>插件 ID（namespace.name）</Text>
@@ -389,7 +386,7 @@ export function PluginsPage(props: PluginsPageProps) {
                       paddingLeft: 8,
                       paddingRight: 8,
                       borderRadius: 6,
-                      backgroundColor: palette().fill1,
+                      backgroundColor: palette().fill2,
                       ...inputThemeColors("solid", false),
                       fontSize: 12,
                     }}
@@ -406,7 +403,7 @@ export function PluginsPage(props: PluginsPageProps) {
                       paddingLeft: 8,
                       paddingRight: 8,
                       borderRadius: 6,
-                      backgroundColor: palette().fill1,
+                      backgroundColor: palette().fill2,
                       ...inputThemeColors("solid", false),
                       fontSize: 12,
                     }}
@@ -423,7 +420,7 @@ export function PluginsPage(props: PluginsPageProps) {
                       paddingLeft: 8,
                       paddingRight: 8,
                       borderRadius: 6,
-                      backgroundColor: palette().fill1,
+                      backgroundColor: palette().fill2,
                       ...inputThemeColors("solid", false),
                       fontSize: 12,
                     }}
@@ -443,7 +440,7 @@ export function PluginsPage(props: PluginsPageProps) {
                       paddingLeft: 8,
                       paddingRight: 8,
                       borderRadius: 6,
-                      backgroundColor: palette().fill1,
+                      backgroundColor: palette().fill2,
                       ...inputThemeColors("solid", false),
                       fontSize: 12,
                     }}
@@ -460,7 +457,7 @@ export function PluginsPage(props: PluginsPageProps) {
                       paddingLeft: 8,
                       paddingRight: 8,
                       borderRadius: 6,
-                      backgroundColor: palette().fill1,
+                      backgroundColor: palette().fill2,
                       ...inputThemeColors("solid", false),
                       fontSize: 12,
                     }}
@@ -479,7 +476,7 @@ export function PluginsPage(props: PluginsPageProps) {
                     paddingLeft: 8,
                     paddingRight: 8,
                     borderRadius: 6,
-                    backgroundColor: palette().fill1,
+                    backgroundColor: palette().fill2,
                     ...inputThemeColors("solid", false),
                     fontSize: 12,
                   }}
@@ -535,7 +532,7 @@ export function PluginsPage(props: PluginsPageProps) {
           const apis = () => relevantHostApis(current());
 
           return (
-            <View class="flex-col" style={{ gap: narrow() ? 12 : 14 }}>
+            <View class="flex-col" style={{ gap: narrow() ? METRICS.cardGapNarrow : METRICS.cardGap }}>
               {/* 卡片 1：总览、主开关与四态生命周期 */}
               <View style={cardStyle(narrow())}>
                 <View class="flex-row items-center justify-between" style={{ gap: 10 }}>
@@ -747,7 +744,7 @@ export function PluginsPage(props: PluginsPageProps) {
               <View style={cardStyle(narrow())}>
                 <View class="flex-row items-center justify-between" style={{ gap: 8, marginBottom: 10 }}>
                   <View class="flex-col" style={{ gap: 2 }}>
-                    <Text style={{ color: palette().label1, fontSize: narrow() ? 15 : 13, fontWeight: 600 }}>
+                    <Text style={{ color: palette().label1, fontSize: narrow() ? 16 : 14, fontWeight: 600 }}>
                       显示能力与插槽挂载
                     </Text>
                     <Text style={{ color: palette().label2, fontSize: 11 }}>
@@ -776,16 +773,17 @@ export function PluginsPage(props: PluginsPageProps) {
                   </View>
                 </View>
 
-                <View class="flex-col" style={{ gap: 8 }}>
+                <View class="flex-col">
                   <Each of={current().slots} key={(slot) => slot.id}>
                     {(slot) => (
                       <View
                         class="flex-row items-center justify-between"
                         style={{
                           gap: 10,
-                          padding: 10,
-                          borderRadius: 10,
-                          backgroundColor: palette().fill2,
+                          paddingTop: 10,
+                          paddingBottom: 10,
+                          borderBottomWidth: 0.5,
+                          borderBottomColor: palette().separator,
                           opacity: slot().mounted ? 1 : 0.78,
                         }}
                       >
@@ -872,7 +870,7 @@ export function PluginsPage(props: PluginsPageProps) {
                 {() => (
                   <View style={cardStyle(narrow())}>
                     <View class="flex-row items-center justify-between" style={{ gap: 8, marginBottom: 10 }}>
-                      <Text style={{ color: palette().label1, fontSize: narrow() ? 15 : 13, fontWeight: 600 }}>
+                      <Text style={{ color: palette().label1, fontSize: narrow() ? 16 : 14, fontWeight: 600 }}>
                         插件配置
                       </Text>
                       <Text style={{ color: palette().label2, fontSize: 11 }}>
@@ -1090,7 +1088,7 @@ export function PluginsPage(props: PluginsPageProps) {
               <View style={cardStyle(narrow())}>
                 <View class="flex-row items-center justify-between" style={{ gap: 8, marginBottom: 10 }}>
                   <View class="flex-col" style={{ gap: 2 }}>
-                    <Text style={{ color: palette().label1, fontSize: narrow() ? 15 : 13, fontWeight: 600 }}>
+                    <Text style={{ color: palette().label1, fontSize: narrow() ? 16 : 14, fontWeight: 600 }}>
                       能力授权与 Host API 鉴权
                     </Text>
                     <Text style={{ color: palette().label2, fontSize: 11 }}>
@@ -1118,7 +1116,7 @@ export function PluginsPage(props: PluginsPageProps) {
                   </If>
                 </View>
 
-                <View class="flex-col" style={{ gap: 6, marginBottom: 12 }}>
+                <View class="flex-col" style={{ marginBottom: 12 }}>
                   <Each of={current().capabilities} key={(cap) => cap.id}>
                     {(cap) => {
                       const risk = () => riskMeta(cap().risk);
@@ -1127,12 +1125,10 @@ export function PluginsPage(props: PluginsPageProps) {
                           class="flex-row items-center justify-between"
                           style={{
                             gap: 10,
-                            paddingLeft: 10,
-                            paddingRight: 10,
-                            paddingTop: 7,
-                            paddingBottom: 7,
-                            borderRadius: 8,
-                            backgroundColor: palette().fill2,
+                            paddingTop: 10,
+                            paddingBottom: 10,
+                            borderBottomWidth: 0.5,
+                            borderBottomColor: palette().separator,
                           }}
                         >
                           <View class="flex-col" style={{ gap: 2, flex: 1, minWidth: 0 }}>
@@ -1183,7 +1179,7 @@ export function PluginsPage(props: PluginsPageProps) {
                 </View>
 
                 {/* Host API 实时探测区 */}
-                <Text style={{ color: palette().label3, fontSize: 11, marginBottom: 6 }}>
+                <Text style={{ color: palette().label2, fontSize: 12, fontWeight: 600, marginBottom: 2 }}>
                   {props.hostConnected
                     ? "Host API 实时鉴权探测（点击向服务端 GrantTable 发起一次真实鉴权）"
                     : "Host API 实时鉴权探测（点击向本机权限表发起一次真实鉴权）"}
@@ -1225,7 +1221,7 @@ export function PluginsPage(props: PluginsPageProps) {
                         paddingTop: 8,
                         paddingBottom: 8,
                         borderRadius: 8,
-                        backgroundColor: palette().fill3,
+                        backgroundColor: palette().fill2,
                       }}
                     >
                       <View class="flex-col" style={{ gap: 2 }}>
@@ -1244,7 +1240,7 @@ export function PluginsPage(props: PluginsPageProps) {
 
               {/* 卡片 5：产出统计与清单元信息 */}
               <View style={cardStyle(narrow())}>
-                <Text style={{ color: palette().label1, fontSize: narrow() ? 15 : 13, fontWeight: 600, marginBottom: 8 }}>
+                <Text style={{ color: palette().label1, fontSize: narrow() ? 16 : 14, fontWeight: 600, marginBottom: 8 }}>
                   数据产出与清单元信息
                 </Text>
 

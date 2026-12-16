@@ -7,6 +7,7 @@
 import { Scroll, Text, View, effect } from "nsh";
 import { Icon } from "../../components/Icon";
 import { DrawerGrabber, createDrawerDrag, sheetSurface } from "../../components/Drawer";
+import { createPresence } from "../../lib/motionRuntime";
 import { EXERCISE_MEDIA_ATTRIBUTION } from "../../data/exerciseMedia";
 import { prefetchExerciseMedia } from "../../lib/exerciseMedia";
 import { focusRing, palette } from "../../theme";
@@ -103,8 +104,10 @@ export function ExerciseDetailSheet(props: ExerciseDetailViewProps) {
   const insetRight = () => (props.insetRight ?? 0) + 8;
   // 把手能拖：往下拖过 28%（或甩一把）就关掉，不够就弹回去。
   const drag = createDrawerDrag({ onDismiss: () => props.onClose?.() });
+  // 底部抽屉的进出场：从下缘升起 32 pt + 淡入（与壳里其它 Sheet 同一份节奏）。
+  const presence = createPresence({ open: () => props.open === true, kind: "sheet", anchor: "bottom" });
   return (
-    <If when={props.open}>
+    <If when={presence.mounted()}>
       <View
         class="flex-col"
         accessibilityLabel="动作详情"
@@ -129,6 +132,7 @@ export function ExerciseDetailSheet(props: ExerciseDetailViewProps) {
             borderRadius: 26,
           },
           drag.panelStyle(),
+          presence.panelStyle(),
         ]}
       >
         <DrawerGrabber drag={drag} />

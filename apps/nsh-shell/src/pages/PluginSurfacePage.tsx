@@ -6,7 +6,7 @@ import type { ViewStyle } from "nsh";
 import { Icon } from "../components/Icon";
 import { safePluginIcon, type ManagedPlugin } from "../lib/plugins";
 import { glass } from "../lib/glassRuntime";
-import { focusRing, METRICS, palette } from "../theme";
+import { cardOutline, focusRing, METRICS, palette } from "../theme";
 
 export interface PluginSurfaceItemView {
   readonly id: string;
@@ -30,16 +30,15 @@ function cardStyle(narrow: boolean): ViewStyle {
   return narrow
     ? {
         padding: METRICS.cardPadNarrow,
-        borderRadius: 16,
+        borderRadius: METRICS.cardRadiusNarrow,
         ...glass("panel"),
         boxShadow: c.hairlineShadow,
-
       }
     : {
         padding: METRICS.cardPad,
         borderRadius: METRICS.radiusCard,
-        backgroundColor: c.fill1,
-        boxShadow: `0 0 0 0.5px ${c.separator}`,
+        backgroundColor: c.panelBg,
+        boxShadow: cardOutline(),
       };
 }
 

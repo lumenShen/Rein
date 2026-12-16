@@ -116,6 +116,7 @@ function ToolbarButton(props: {
 
   return (
     <GlassSurface
+      sharedBackdrop
       kind="key"
       enabled={props.narrow}
       pressed={pressed()}
@@ -171,6 +172,7 @@ function ToolbarSegmented(props: {
   const c = () => palette();
   return (
     <GlassSurface
+      sharedBackdrop
       kind="bar"
       enabled={props.narrow}
       class="flex-row items-center"
@@ -252,6 +254,7 @@ function ToolbarSearch(props: {
   const open = () => props.search.open === true;
   return (
     <GlassSurface
+      sharedBackdrop
       kind="bar"
       enabled={props.narrow}
       class="flex-row items-center"

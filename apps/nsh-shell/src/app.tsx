@@ -9,6 +9,8 @@ import { Toolbar } from "./components/Toolbar";
 import { ListPane } from "./components/ListPane";
 import { TabBar, MorePanel } from "./components/TabBar";
 import { AiDock } from "./components/AiDock";
+import { GlassCaptureProvider } from "./components/GlassCaptureProvider";
+import { glassCaptureActive } from "./lib/glassCapture";
 import { HistPanel, Inspector } from "./components/Panels";
 import { buildToolbarView } from "./toolbar";
 import type { ToolbarInput } from "./toolbar";
@@ -107,6 +109,8 @@ export interface AppShellProps {
    * 藏了列却不让宽度，会在内容区左边留下一条空白。
    */
   readonly listPaneHidden?: boolean;
+  /** 左二栏宽度：普通列表 300，番茄钟常驻安排面板单列一档，避免撑破主内容宽度换算。 */
+  readonly listPaneWidth?: number;
   /**
    * 内容区交给页面自己排版（不再包一层 `Scroll`）。
    *
@@ -214,7 +218,7 @@ function NarrowTopEdge() {
 
 export function AppShell(props: AppShellProps) {
   const c = () => palette();
-  /** 常驻输入区布局后的高度：收纳面板的底边要落在它之上 8px */
+  /** 常驻输入区布局后的高度：任务浮窗 / 悬浮条按它让位（收纳面板已改为贴着 Tab Bar，不再用它） */
   // 窄屏输入条现在是两行（输入 + 模型/发送），初始值取一行的近似高度即可，
   // 首次布局后 onDockHeight 会立即回传真实高度。
   const dockHeight = signal<number>(METRICS.composerDockHNarrow);
@@ -228,7 +232,8 @@ export function AppShell(props: AppShellProps) {
   /** 窄屏只有具备列表投影的页面才能落入列表屏；整页直出的页面（如 AI / AI 控制中心）永不渲染空白列表占位。 */
   const showNarrowList = () => narrow() && props.pane === "list" && showList();
   const leftInset = () =>
-    (props.railCollapsed ? METRICS.railCollapsedW : METRICS.railW) + (showList() ? METRICS.listW : 0);
+    (props.railCollapsed ? METRICS.railCollapsedW : METRICS.railW) +
+    (showList() ? (props.listPaneWidth ?? METRICS.listW) : 0);
   /** 主内容列宽度：Scroll 的内容宽度不受视口约束，必须显式给出；窄屏下 rail/list 不占位 */
   const contentWidth = () =>
     Math.max(0, windowSize().width - (narrow() ? 0 : leftInset()));
@@ -302,6 +307,24 @@ export function AppShell(props: AppShellProps) {
         backgroundColor: narrow() ? "transparent" : c().contentBg,
       }}
     >
+      {/*
+        Android 窄屏：这一条透明采图提供者排在同为 zIndex 5 的工具栏之前（DOM 靠前
+        = 画在工具栏键之下、NarrowTopEdge 的 z4 之上），Java 每帧只为它拍一张顶栏
+        背景，工具栏键的玻璃共用这一张（docs/performance.md §17）。宽屏没有它，
+        GlassSurface 的 sharedBackdrop 也不会生效，仍走各自的采图。
+      */}
+      {glassCaptureActive() ? (
+        <GlassCaptureProvider
+          testID="glass-capture-top"
+          style={{
+            top: 0,
+            left: 0,
+            right: 0,
+            height: METRICS.narrowHeadH + 12,
+            zIndex: 5,
+          }}
+        />
+      ) : null}
       <Toolbar
         view={toolbarView()}
         availableWidth={contentWidth()}
@@ -378,15 +401,18 @@ export function AppShell(props: AppShellProps) {
         onJump={props.actions.onHistJump}
         onClose={props.actions.onCloseHist}
       />
-      {props.inspector ? (
-        <Inspector
-          view={props.inspector}
-          narrow={narrow()}
-          onClose={props.actions.onCloseInspector}
-        >
-          {props.inspectorContent}
-        </Inspector>
-      ) : null}
+      {/*
+        详情浮层常驻挂载：开合交给组件自己的 presence。
+        以前写的是 props.inspector ? <Inspector/> : null——关闭的同一帧整棵树就没了，
+        收回动画没有载体（见 docs/design/motion.md）。
+      */}
+      <Inspector
+        view={props.inspector}
+        narrow={narrow()}
+        onClose={props.actions.onCloseInspector}
+      >
+        {props.inspectorContent}
+      </Inspector>
     </View>
   );
 
@@ -467,6 +493,18 @@ export function AppShell(props: AppShellProps) {
               <View class="flex-col" style={{ flexGrow: 1, minWidth: 0, minHeight: 0 }}>
                 {/* 列表屏的顶栏同样是悬浮键，列表从它下面滚过时需要同一层渐隐。 */}
                 <NarrowTopEdge />
+                {glassCaptureActive() ? (
+                  <GlassCaptureProvider
+                    testID="glass-capture-top-list"
+                    style={{
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      height: METRICS.narrowHeadH + 12,
+                      zIndex: 5,
+                    }}
+                  />
+                ) : null}
                 <Toolbar
                   view={toolbarView()}
                   availableWidth={windowSize().width}
@@ -494,6 +532,25 @@ export function AppShell(props: AppShellProps) {
             : null}
         {showNarrowList() ? null : content}
       </View>
+
+      {/*
+        Android 窄屏：底部外壳（AI 输入条、底部周期/课表条、悬浮任务胶囊、Tab Bar、
+        主屏键）共用的透明采图提供者。同为 zIndex 6，DOM 排在 AiDock 与底部条之前
+        = 画在底部渐隐（z5）之后、所有底部玻璃面之下；键盘抬起时跟着上移。
+        docs/performance.md §17。
+      */}
+      {glassCaptureActive() ? (
+        <GlassCaptureProvider
+          testID="glass-capture-bottom"
+          style={{
+            left: 0,
+            right: 0,
+            bottom: keyboardLift(),
+            height: bottomStackHeight() + homeBarSlot() + 48,
+            zIndex: 6,
+          }}
+        />
+      ) : null}
 
       <AiDock
         view={props.dock}
@@ -595,7 +652,6 @@ export function AppShell(props: AppShellProps) {
           items={props.tabbar.items}
           activeId={props.navPage ?? props.page}
           open={props.moreOpen}
-          dockHeight={dockHeight()}
           rightInset={METRICS.tabMarginX + METRICS.tabGap + METRICS.tabKey + 6}
           onNavigate={props.actions.onNavigate}
           onClose={props.actions.onToggleMore}

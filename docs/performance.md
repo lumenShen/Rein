@@ -500,5 +500,239 @@ cargo test --manifest-path .nsh\rust\Cargo.toml -p nsh-platform-windows --lib be
 
 ### 仍待做（下一轮）
 
-- 真机测量基线并补进本节（Android 真机当前未连接；Windows 上已有 `nsh` 可跑构建与测试）。
-- 继续找启动/渲染热点（例如左侧列表/工具栏在每次 state 变化时的重算、首次建壳时间）。
+- 真机启动/内存基线已并入 §17.2（2026-12-16，0.20.0 / 120 Hz 真机）；Android 真机在 17:50 后已断开。
+- 逐页面 / 逐交互的滚动与开合真机数据、根因、已实施的自适应材质与待复测项见 **§17**。
+
+## 17. 逐页面 / 逐交互真机性能审计（0.20.0 · 120 Hz 目标）
+
+> 2026-12-16。设备：Xiaomi 24069RA21C（HyperOS V816 / Android 17 / 1220×2712 @ 480 dpi /
+> 120 Hz 已锁定，系统 peak/min_refresh_rate = 120）。安装包：0.20.0（versionCode 9）。
+> 方法：每个场景 `am force-stop` 后冷启动到同一入口；`dumpsys gfxinfo com.gozaoo.rein.v3 reset`
+> 后由 `adb shell input` 注入真实触摸（tap / swipe 240 ms），再取 `dumpsys gfxinfo … framestats`。
+> 脚本与原始数据在 `.perf/`（`measure.mjs`、`ui.mjs`、`scenarios/`、`data/*.summary.json`）。
+> 注意：`framestats` 的 PROFILEDATA 只保留最近 120 帧；短内容页面滑到尽头后没有新帧，
+> 其「有效 fps」会被空闲间隔拉低，所以表中对这些页面标 `*` 并给出 120 Hz 节拍占比
+> （帧间隔 8.35 ms 的帧数 / 总帧数）。一帧预算 = 8.33 ms（120 Hz）。
+
+### 17.1 结论（先看这里）
+
+| 画面档位（本机 4× 除数） | 日程-日滚动 | 课表-周滚动 | 训练会话（沉浸、无壳） |
+|---|---|---|---|
+| 低 · 不透明 | **116.8 fps**，UI 1.1 ms / RT 4.5 / GPU 4.5 | **116.8 fps**，UI 1.0 ms / RT 5.5 / GPU 6.7 | 119.7 fps |
+| 中 · 背景模糊 | 36.9 fps，渲染线程 24.8 ms | 30.7 fps，渲染线程 34.8 ms | 同上（无玻璃面） |
+| 高 · 液态玻璃（**手机当前设置**） | 34.3 fps，UI 26.8 ms | 25.6 fps，UI 38.6 ms | 同上 |
+
+- 手机当前「画面档位 = 高 / 分辨率除数 4×」下，**除隐藏外壳的沉浸页（训练会话）外，
+  所有带壳页面（日程 / 运动 / 课表 / AI / 番茄 / 设置 / 插件）的滚动与开合浮层都低于 60 fps**。
+- 瓶颈**不是**页面内容，也**不是** GPU 着色器算力：同一棵树在低档下 UI 只需 1 ms、
+  GPU 4–7 ms，帧间隔 118/120 稳定落在 8.35 ms 节拍上。高档把成本放在 **UI 线程**
+  （每个玻璃面每帧重新采一次背景），中档放在 **渲染线程**（背景模糊）。
+- 临时切到低档只是验证下限的对照，**不是**达标方案：用户明确要求**不允许降低已选的画质档位**，
+  此前试过的「滚动期间临时退到不透明」自适应材质已全部撤回（§17.6）。
+- 修复方向（§17.6，已编码、待真机复测）：不降档、不改成着色器，而是把「每个玻璃面每帧各自拍一张背景」
+  改成「整条外壳拍 **1 张** 背景（透明 provider），原生端切给所有外壳玻璃面」。
+  6–10 次 GPU 同步/回读 → 2 次（顶条 + 底条），着色器/uniforms/画质逐字不变。
+- 与档位无关、低档下仍存在的小卡顿：计时页每秒 1 次 tick 单帧 **36 ms**（高档 79 ms）；
+  日程详情 Sheet 开合 p90 **28–44 ms**（GPU 单帧 16–18 ms）；日程切到周视图偶发 **79 ms** 单帧。
+
+### 17.2 冷启动（真机，高档）
+
+- `am start -W`：TotalTime **211 ms**。
+- `[boot]` 埋点：`shell-painted` ≈ **88 ms**（JS 启动到外壳首帧）；`boot:done` ≈ **360 ms**，
+  其中 `boot:done` 前的间隔是等待服务器探测失败（界面已可交互，不是主线程卡顿）。
+- 空载静止时 `gfxinfo` 新增帧数 = **0**：没有无意义的定时重绘。
+- 模拟器（x86_64，软件 GPU，仅供对照）：`local-ready` 89 ms、`shell-visible` 223 ms、
+  `shell-painted` 455 ms、`boot:done` 756 ms，无崩溃。
+
+### 17.3 页面滚动矩阵（3 次上滑，240 ms/次，间隔 420 ms）
+
+每格格式：**有效 fps** · 帧总耗时 p50 ms（UI / 渲染线程 / GPU p50 ms）。
+`*` = 内容在 3 次滑动内到底，空闲间隔拉低了有效 fps；此时 120 Hz 节拍占比见括号。
+
+| 页面 / 视图 | 高（手机当前） | 中 | 低 |
+|---|---|---|---|
+| 日程 · 日（时间轴） | 34.3 · 47.5 (26.8 / 3.1 / 3.8)，jank 31.2% | 36.9 · 58.4 (6.5 / 24.8 / 5.7)，jank 33.7% | **116.8** · 10.1 (1.1 / 4.5 / 4.5)，jank 0.18% |
+| 运动 · 首页（热力图 / 本周运动 / 课程） | 46.6 · 41.2 (23.2 / 3.9 / 4.0)，jank 17.1% | — | **104.7** · 9.9 (1.2 / 3.7 / 4.9)，jank 0.17% |
+| 运动 · 历史统计 | 20.7 · 45.1 (25.7 / 3.9 / 3.7)，jank 23.3% | — | **120 节拍*** · 9.2 (1.5 / 3.9 / 3.8)，116/120 帧 |
+| 运动 · 全部记录 | 45.4 · 15.7 (11.0 / 1.8 / 2.8)，jank 1.6% | — | **120 节拍*** · 6.6 (1.5 / 1.9 / 3.0)，116/120 帧 |
+| 课表 · 周课表（5 列 × 12 节） | 25.6 · 72.7 (38.6 / 3.5 / 4.0)，jank 16.4% | 30.7 · 80.0 (6.1 / 34.8 / 10.6)，jank 36.7% | **116.8** · 13.3 (0.95 / 5.5 / 6.7)，jank 0.18% |
+| 课表 · 考试 | 46.1 · 42.5 (24.1 / 3.0 / 3.8)，jank 20.0% | — | **116.8** · 9.5 (1.2 / 3.9 / 4.4)，jank 0.19% |
+| 课表 · 课程 | 30.6 · 62.5 (31.6 / 5.6 / 4.3)，jank 40.1% | — | **101.8** · 12.3 (1.0 / 5.0 / 4.4)，jank 0.17% |
+| AI · 对话消息流 | 36.7 · 27.9 (17.1 / 2.5 / 3.3)，jank 3.3% | — | **120 节拍*** · 4.6 (1.3 / 1.4 / 1.7)，115/120 帧 |
+| 设置 · 外观与窗口 | 49.5 · 38.8 (22.5 / 2.3 / 3.6)，jank 0.75% | — | **116.8** · 8.8 (1.3 / 3.1 / 4.4)，jank 0.16% |
+| 更多 · 插件 | 42.0 · 19.1 (12.7 / 2.5 / 3.3)，jank 1.7% | — | **120 节拍*** · 8.0 (1.5 / 2.8 / 3.5)，116/120 帧 |
+| 训练会话（动作库参考 / 状态板 / 编辑页） | **119.7** · 11.7 (2.2 / 5.5 / 3.9)，jank 0% | — | —（无玻璃面，档位不影响） |
+
+补充事实：
+
+- 训练会话（`SessionPage`）是双列虚拟化动作库 + GIF 演示动画 + 每秒计时；高档下仍 119.7 fps，
+  **证明这台手机的 CPU / GPU 足以跑 120 Hz**，差距只在带壳页面的玻璃。
+- 动作库滚动（会话内）与详情 Sheet 的 GIF 加载没有把帧率拉下来；沉浸页把外壳设成
+  `display: none`，玻璃面不再参与合成是它跑满 120 fps 的直接原因。
+- 低档下 `UI 线程` 一律约 1 ms，说明页面本身的 JS / 布局 / 录制不是瓶颈；中高档多出来的
+  11–39 ms 全部来自每个玻璃面的背景采样。
+
+### 17.4 交互矩阵（单次点击 / 开合）
+
+格式：**总耗时 p50 / p90 ms** · UI 线程 p50 ms。高档 = 手机当前设置；低档 = 目标档位。
+
+| 交互 | 高（当前） | 低（目标） |
+|---|---|---|
+| 日程：切到「周」 | 73.9 / 185.5 · UI 39.2（7.1 fps） | 18.5 / 79.2 · UI 5.2（单帧 79 ms） |
+| 日程：切到「月」 | 56.5 / 168.9 · UI 42.1 | 14.2 / 17.8 · UI 3.2 |
+| 日程：切到「四象限」 | 80.8 / 89.8 · UI 43.8 | 13.6 / 17.2 · UI 1.0 |
+| 日程：切到「浏览」 | 68.9 / 93.4 · UI 42.6 | 10.2 / 17.8 · UI 1.4 |
+| 打开日程详情 Sheet | 36.9 / 115.9 · UI 24.7（6.0 fps） | 12.0 / 31.0 · UI 1.7（GPU 单帧 p90 15.1 ms） |
+| 关闭日程详情 Sheet | 75.8 / 138.2 · UI 37.0 | 21.1 / 44.0 · UI 4.2（GPU p90 17.2 ms） |
+| 打开「更多」面板 | 56.3 / 84.3 · UI 30.6 | 12.4 / 34.1 · UI 3.7 |
+| 关闭「更多」面板 | 76.4 / 124.7 · UI 42.4 | 11.6 / 21.1 · UI 1.5 |
+| 打开 AI 控制中心 | 48.2 / 66.9 · UI 23.8（11.6 fps） | 10.4 / 18.7 · UI 1.6 |
+| 番茄钟：开始专注 | 37.2 / 82.0 · UI 24.7 | 9.8 / 15.4 · UI 1.6 |
+| 番茄钟：运行中每秒 tick | **79.4** · UI 65.3（1 Hz） | **35.7** · UI 8.5，GPU 单帧 p90 21.0 ms（1 Hz） |
+| AI 输入条：点聚焦（系统键盘弹起） | 35.8 / 48.7 · UI 20.4（36.8 fps） | 7.4 / 9.9 · UI 1.8（83/92 帧在 120 节拍） |
+| 底部 Tab：日程 → 运动 | —（未单测高档） | 10.7 / 16.5 · UI 1.2（106 fps，单帧 26 ms 级） |
+| 底部 Tab：日程 → AI / 番茄 | — | 页面切换帧数太少（2 帧），p90 27 ms 级；主要是单次重建 |
+
+要点：
+
+- 高档把「开一个浮层」从 ~10 ms 放大到 **37–81 ms**：菜单/Sheet 是玻璃面，浮层动画期间背景每帧变化，
+  每个玻璃面都要重新采背景。
+- 低档下浮层的 GPU 单帧仍有 **15–18 ms**（整屏遮罩 + Sheet 合成），所以开合 p90 落在 31–44 ms；
+  这是下一批值得优化的点（§17.7）。
+- 番茄钟每秒 tick 在**任何档位**都会卡一下：整页重渲染 + 圆环 Canvas 重新上传，低档 35.7 ms / 高档 79.4 ms。
+
+### 17.5 根因
+
+1. **高档（液态玻璃）**：`GlassSurface` 在高档且支持折射时启用 `<Shader>`。Java 运行时
+   （`Box.takePictures` → `Pictures.take`）在每帧绘制前**为每个读取背景的 Shader 单独**
+   `HardwareRenderer.syncAndDraw()`（同步等 GPU 画完）+ `ImageReader.acquireLatestImage()`
+   + 把像素经 JNI 交给 Rust（`shader.rs` `input()`：哈希 → 2×2 降采样 → 上传）。一屏
+   6–10 个玻璃面（工具栏键 2–3、周期/课表底条 2–3、悬浮任务条 1–2、AI 输入条 1、
+   Tab Bar + 主屏键 2）= 6–10 次 GPU 往返与回读，且滚动时背景逐帧变化，哈希无法命中。
+   每多一个面约 +3.5–4.8 ms：训练会话 0 个 → 120 fps；全部记录 11.0 ms；插件 12.7 ms；
+   AI 17.1 ms；外观 22.5 ms；运动首页 23.2 ms；日程 26.8 ms；课表 38.6 ms。与「GPU 4 ms」
+   不矛盾：成本在 UI 线程的逐面采图/同步，不在片元着色。
+2. **中档（背景模糊）**：`backdrop-filter: blur` 由系统合成器在 **渲染线程** 处理，
+   同样每个玻璃面一块模糊区域：24.8–34.8 ms，GPU 也升到 5.7–10.6 ms。
+3. **低档（不透明）**：无背景采样、无模糊；UI 1 ms、RT 3–5.5 ms、GPU 4–7 ms 三条流水并行，
+   每帧总耗时 8–13 ms 但节拍稳定 8.35 ms（双缓冲流水线），所以有效 117–120 fps。
+4. **沉浸页为什么快**：`SessionPage` 打开时外壳（Tab Bar / AI 输入条 / 工具栏 / 底栏）整体
+   `display: none`，没有玻璃面要采背景；GIF 动画与计时只走普通绘制。
+
+### 17.6 已实施的优化：外壳玻璃共用一次背景采图（provider → consumer 分发，不降档）
+
+**先纠正方向**：2026-12-16 曾加过「滚动/惯性期间把材质临时退到不透明」的自适应材质，
+被用户明确否决（不允许退化用户选的画质档位），已全部撤回（`glassRuntime.ts` 的
+`glassScrolling` / `glassScrollProps`、`app.tsx` / 各页的滚动回调、`glass-scroll-quiesce` 测试）。
+本节的方案不改着色器、不改 uniforms、不改档位、不改观感，只减少"每帧拍几张背景"。
+
+前提（实测确认）：本仓库 `vendor/` 的 `nsh-platform-android` / `nsh-engine` 是
+**Rust 部分在 `nsh package` 时编译进 `libnsh.so`**（真机 0.20.0 的 `libnsh.so` 里能看到
+`/home/runner/work/Rein/Rein/apps/nsh-shell/vendor/nsh-platform-android/src/...` 的源码路径）；
+Java 层（`Box.java` / `Pictures.java` / `classes.dex`）是 nsh 工具链的预编译件，改 `vendor/**/java`
+不会进 APK。所以优化落在 JS 应用 + 可编译的 Rust 运行时上。
+
+做法（画质档位与着色器逐字不变，只改"拍几张背景"）：
+
+- **JS**
+  - `src/lib/glassShader.ts`：新增 `GLASS_CAPTURE_PROVIDER_WGSL`（透明 Shader：读
+    `sample_backdrop(uv)` 后全部 `× 0.0` 输出透明）与 `GLASS_CAPTURE_CONSUMER_MARK =
+    "// nsh:capture-consumer"`；`glassRefractionPlan` 只在 `sharedBackdrop: true` 时往
+    `GLASS_REFRACTION_WGSL` 末尾追加这一行注释，uniforms / renderScale / maxSampleOffset 完全相同。
+  - `src/lib/glassCapture.ts`：`glassCaptureActive = platform.os === "android" &&
+    windowSize().width <= NARROW_BREAK`（只对 Android 窄屏生效；宽屏/桌面走各自原路径）。
+  - `src/components/GlassCaptureProvider.tsx`：透明 provider（`renderScale 0.25`、`pointerEvents: none`）。
+  - `src/app.tsx`（AppShell）在窄屏挂两个 provider：
+    - `glass-capture-top`：内容列第一个子节点、zIndex 5（同 z 但 DOM 在 Toolbar 前 → 画在
+      顶栏键之下、`NarrowTopEdge`(z4)之上），`top 0 / 高 narrowHeadH+12`；窄屏列表屏同样一份；
+    - `glass-capture-bottom`：根级、插在 `AiDock` 之前、zIndex 6、`bottom: keyboardLift()`、
+      高 `bottomStackHeight() + homeBarSlot() + 48`（画在底部渐隐(z5)之后，dock / 底条 /
+      悬浮任务条 / Tab Bar / 主屏键之下；键盘抬起时跟着上移）。
+  - 外壳玻璃面加 `sharedBackdrop`：`Toolbar`（3 处）、`TabBar` 主胶囊 + 主屏键、`AiDock` 输入条、
+    `PeriodSwitch`（3 处）、`TimetableBottomBar`（2 处）、`TaskFloatWindow`（2 处）。
+    页面内容里的玻璃（设置预览卡、浏览列表等）、MorePanel、AI 附件面板、Sheet 等**不加**，
+    它们仍各自拍图。
+- **Rust（`vendor/nsh-platform-android`，随 APK 编译）**
+  - `encode.rs`：发给 Java 的 shader `inputs` 位掩码中，带 consumer 标记的 Shader 去掉
+    `Backdrop` 位 → Java `Box.takePictures()` 不再为它们 `picture(BACKDROP)`；
+  - `host.rs`：`Native.shaderInput` 收到 provider 的 Backdrop 图时改调 `Shaders::provide_backdrop`；
+  - `shader.rs`：按 WGSL 源里的标记区分 provider / consumer；`provide_backdrop` 用 JNI 调
+    `NshView.mounter()` → `Mounter.view(id)` → `View.getLocationInWindow/getWidth/getHeight`
+    取 provider 与各消费者的窗口像素矩形，从 provider 图中切出每个消费者的矩形：
+    `fast_backdrop_hash_rect` 比哈希（没变就不上传）→ `downsample_2x2_rect`（`renderScale ≤ 0.65`
+    时 2×2 降采样，与原 `Shaders::input` 同规则）或 `copy_rect` → `ShaderView::set_input`
+    走同样的 `queue.write_texture`。消费者照常被标脏、请求自己的帧；provider 自己的输入/渲染跳过。
+  - `java.rs`：缓存 `NshView.mounter()`、`Mounter.view(int)`、`View.getLocationInWindow/getWidth/getHeight`
+    的 JNI method ID。
+- 效果：每帧 Java 背景采图从 **6–10 次**降到 **2 次**（顶条约 0.17 MP + 底条约 0.45 MP），
+  消费面的折射着色器、uniforms、画质档位一字不改。
+
+否决/未采用的思路：滚动时降档到不透明（违反"不允许降低画质"）；滚动时缓存旧背景（观感过期）；
+只合并某几个组件（仍有 4–5 次采图，UI 线程约 16 ms 仍到不了 120 fps）。
+
+### 17.7 验证与未完成项
+
+已验证（本机）：
+
+- `nsh check` 通过；`node --test tests/*.mjs` 全量通过（并新增
+  `tests/glass-shared-backdrop.test.mjs` 2 项：`sharedBackdrop` 只追加标记注释，着色器 /
+  uniforms / renderScale / maxSampleOffset 与普通高档逐字相同；provider WGSL 读背景但输出透明）。
+- `nsh test` UI/运行时回归 25 项通过：`glass-settings` 5、`glass-visual` 1、`agenda-ui` 1、
+  `ai-dock-and-mobile-settings` 3、`ai-control-center` 3、`agenda-sheet` 6、
+  `timer-immersive` 4（自适应回滚后 `glass-scroll-quiesce` 已删除）。
+- Rust：`nsh-platform-android` 在 x86_64 与 arm64-v8a 都编译通过；
+  `dist/android-x86/Rein.apk`（0.20.0）在模拟器上能安装、冷启动到日程页，无 FATAL；
+  `dist/android-perf/Rein.apk` 是带本轮改动的 arm64 侧装包（`com.gozaoo.rein.v3.perf`）。
+- 模拟器的限制：本机 AVD 只有软件 Vulkan（SwiftShader），高档渲染下
+  `qemu-system-x86_64-headless.exe` 会不定时崩溃（Windows 应用程序日志 1000，c0000005），
+  所以模拟器只能做启动/页面功能冒烟，不能作为高档帧率或稳定性证据。
+
+待真机复测（需要把手机重新 USB 连上、解锁并保持亮屏）：
+
+- 手机上已装的 0.20.0 证书 `32E9156A…` 与仓库发布密钥 `E1A95797…` 不同，`adb install -r` 报
+  `INSTALL_FAILED_UPDATE_INCOMPATIBLE`；`adb install` 侧装 `com.gozaoo.rein.v3.perf` 会被 HyperOS
+  以 `INSTALL_FAILED_USER_RESTRICTED` 拒绝（「USB 安装」未开）。
+- 可行路径（已验证过）：`adb push dist/android-perf/Rein.apk /sdcard/Download/rein-perf.apk`，再
+  `am start -a android.intent.action.INSTALL_PACKAGE -d file:///sdcard/Download/rein-perf.apk -t application/vnd.android.package-archive`
+  走 MIUI 安装器（2026-12-16 曾用它装上 perf 包，不动原应用与数据）；更新已有 perf 包时若有确认按钮需点一下。
+- 复测内容：perf 包设为「高 / 4×」，重复 §17.3 的高档滚动矩阵（日程/课表/运动/AI/设置），
+  同时 `logcat | grep '\[glass\]'` 确认出现 `provider … served=N skipped=0`、且没有
+  `java picture for consumer` 日志。预期高档滚动 UI 线程从 26.8–38.6 ms 降到「2 次采图 + 切图上传」
+  的量级（目标 ≤ 8.33 ms → 120 fps）。
+- 当前 perf/x86 包带临时 `[glass]` 日志（`shader.rs` / `host.rs`），真机验证后删除再出正式包。
+
+尚未覆盖（设备被拿走，下一轮补测）：
+
+- 跑步页（地图平移/缩放、开始跑步）——页面已打开确认结构，未取帧数据。
+- 课程编辑页、设置其余子页（服务器连接 / 同步 / 数据与安全 / 我的与账号）、AI 控制中心其余页签
+  （记忆与画像 / 自动放行 / 连接器）、营养插件（本机未激活）。
+- 高 / 中档下底部 Tab 切换与动作库详情 Sheet 的帧数据（低档已测，高档按 §17.5 机制预计同量级劣化）。
+
+下一批值得做的优化（按收益排序）：
+
+1. **番茄钟 tick 隔离**（低档仍 36 ms/秒）：把倒计时数字与圆环 Canvas 拆成只订阅时间锚点的小组件，
+   tick 时不重建整页、不重传圆环位图（或圆环用静态底图 + 进度层）。
+2. **Sheet 开合**（低档 p90 31–44 ms）：整屏遮罩 alpha 动画与玻璃 Sheet 合成可合并为一层，
+   或开合期间同样跳过 Sheet 背景采样；同时核对新动效（`motionRuntime`）在真机上的开合帧。
+3. **周视图切换单帧 79 ms**（低档）：切换时一次重建 5 列 × 12 节全部单元格；可先只渲染可见时段或缓存上周单元格。
+4. 若共用采图复测后高档滚动仍略超 8.33 ms：把顶条 provider 与底条 provider 合成 1 个根级
+   provider（1 次采图而不是 2 次），或对 provider 图按区域哈希只上传变化的矩形；不要用降档 / 改观感。
+
+### 17.8 复现
+
+```bash
+# 设备序列号默认 f924524f，可用 REIN_SERIAL 覆盖；ADB 路径可用 ADB_EXE 覆盖
+node .perf/scenarios/tier-suite.mjs        # 低/中/高三档滚动对照（注意：脚本内坐标按 1220×2712 真机）
+node .perf/scenarios/matrix-high.mjs       # 高档逐页面滚动矩阵
+node .perf/scenarios/matrix-low.mjs        # 低档逐页面滚动矩阵
+node .perf/scenarios/interactions-high.mjs # 高档交互矩阵
+node .perf/scenarios/interactions-low3.mjs # 低档交互矩阵（使用无障碍树定位条目）
+node .perf/measure.mjs reset               # 手动重置 gfxinfo
+node .perf/measure.mjs collect my-label    # 取一份 framestats 并生成 summary
+```
+
+切换档位后务必用 `uiautomator dump` 核对 `ToggleButton` 的 `checked` 状态：
+设置页从「更多」进入时先落在根列表，需再点「外观与窗口」才到档位开关；
+2026-12-16 第一轮 `tier-*` 数据就是没点进子页而误测成低档，已在结果中剔除，只采用
+经 `checked` 校验的 `high2-*` / `medium2-*` / `low-*` 数据。
+

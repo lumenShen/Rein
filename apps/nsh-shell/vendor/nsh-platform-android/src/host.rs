@@ -2536,8 +2536,24 @@ extern "system" fn Java_com_longbridge_nsh_Native_shaderInput(
     );
     let picture =
         crate::shader::picture_fits(bytes.len(), w, h, stride).then_some((bytes, w, h, stride));
+    let view = host.view.as_obj();
+    let density = host.density.get();
     let mut ui = host.ui.lock().expect("ui");
-    ui.shaders.input(id as u32, input, picture);
+    let id = id as u32;
+    // A capture provider's picture serves every shared-glass consumer painted
+    // above it (docs/performance.md §17): one Java capture for the chrome.
+    if input == nsh_core::shader::ShaderInput::Backdrop && ui.shaders.is_provider(id) {
+        ui.shaders.provide_backdrop(id, picture, view, density);
+    } else {
+        if input == nsh_core::shader::ShaderInput::Backdrop && ui.shaders.is_consumer(id) {
+            static JAVA_CONSUMER_FRAMES: std::sync::atomic::AtomicU32 =
+                std::sync::atomic::AtomicU32::new(0);
+            if JAVA_CONSUMER_FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 240 == 0 {
+                log::warn!("[glass] java picture for consumer {id}: mask did not clear Backdrop");
+            }
+        }
+        ui.shaders.input(id, input, picture);
+    }
     ui.shaders.wants_frame().into()
 }
 

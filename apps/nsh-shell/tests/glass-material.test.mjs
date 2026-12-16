@@ -128,12 +128,19 @@ test("中档有滤镜、没有镜面图层", () => {
   assert.ok(!surface.boxShadow.includes("inset"), "中档不该出现内描边");
 });
 
-test("高档同时有滤镜、镜面渐变和一白一暗两条内描边", () => {
+test("高档同时有滤镜、镜面渐变和三条内描边（顶缘 / 整圈 / 下缘）", () => {
   const surface = material({ tier: "liquid" });
   assert.ok(typeof surface.backdropFilter === "string" && surface.backdropFilter.includes("blur("));
   assert.ok(typeof surface.backgroundImage === "string" && surface.backgroundImage.startsWith("linear-gradient("));
-  assert.ok(surface.boxShadow.includes("inset 0 0.5px 0"), "缺少上缘内描边");
-  assert.ok(surface.boxShadow.includes("inset 0 -0.5px 0"), "缺少下缘内描边（倒角）");
+  assert.ok(surface.boxShadow.includes("inset 0 1px 0"), "缺少上缘内描边");
+  assert.ok(surface.boxShadow.includes("inset 0 0 0 1px"), "缺少整圈厚度描边");
+  assert.ok(surface.boxShadow.includes("inset 0 -1px 2px"), "缺少下缘内描边（倒角）");
+  // 两层外影（接触影 + 环境影）：一条中等模糊的投影会让玻璃既不像立起来的、也不像浮着的。
+  assert.ok(surface.boxShadow.includes("0 1px 2px"), "缺少接触影");
+  assert.ok(
+    surface.boxShadow.includes("0 10px 26px") || surface.boxShadow.includes("0 8px 20px"),
+    "缺少环境影",
+  );
   // 底色要比中档更透：不然镜面压上去看不出「透光」。
   const liquidAlpha = parseColor(surface.backgroundColor);
   const blurAlpha = parseColor(COLORS.glassBg);
@@ -174,7 +181,7 @@ test("内容面板（panel）用标准材质：不叠液态玻璃的镜面与内
       typeof floatingLiquid.backgroundImage === "string" && floatingLiquid.backgroundImage.startsWith("linear-gradient("),
       `${kind} 在高档应该拿到液态玻璃的镜面渐变`,
     );
-    assert.ok(floatingLiquid.boxShadow.includes("inset 0 0.5px 0"), `${kind} 在高档应该拿到倒角内描边`);
+    assert.ok(floatingLiquid.boxShadow.includes("inset 0 1px 0"), `${kind} 在高档应该拿到顶缘内描边`);
   }
 });
 
@@ -228,6 +235,7 @@ function alphasOf(tone) {
     sheenMid: parseColor(tone.sheenMid).alpha,
     bounce: parseColor(tone.bounce).alpha,
     rimTop: parseColor(tone.rimTop).alpha,
+    rimRing: parseColor(tone.rimRing).alpha,
     rimBottom: parseColor(tone.rimBottom).alpha,
   };
 }

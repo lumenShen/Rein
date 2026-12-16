@@ -53,6 +53,11 @@ export interface GlassRefractionInput {
   readonly aberration: number;
   /** 模糊核的采样数。除数越大越少：这是这个材质的核心性能旋钮之一。 */
   readonly taps: number;
+  /**
+   * Android 窄屏外壳玻璃：背景由整屏的 capture provider 一次拍好再分发，
+   * 不让 Java 为这个面单独拍一张（见 `docs/performance.md` §17）。着色器本身不变。
+   */
+  readonly sharedBackdrop?: boolean;
 }
 
 export interface GlassRefractionPlan {
@@ -302,6 +307,25 @@ function clamp(value: number, min: number, max: number): number {
  * 纯函数：同样的输入永远给同样的 WGSL、uniforms 与 `renderScale`，测试可以逐项断言
  * （`tests/glass-refraction.test.mjs`）。
  */
+/**
+ * 标记注释：让 native 端认出「外壳共用背景采图」的消费者（`GlassSurface`
+ * 在 Android 窄屏上把它追加到 WGSL 末尾；`nsh-platform-android` 的
+ * `encode.rs` 从它的输入掩码里去掉 `Backdrop`，改由 provider 分发，见
+ * `docs/performance.md` §17）。只是注释，着色器本身逐字不变。
+ */
+export const GLASS_CAPTURE_CONSUMER_MARK = "// nsh:capture-consumer";
+
+/**
+ * 透明采图提供者的 WGSL：自身完全透明，只保留对 `sample_backdrop` 的读取，
+ * 让 Java 每帧只为它拍一张覆盖整条外壳区域的背景（`docs/performance.md` §17）。
+ */
+export const GLASS_CAPTURE_PROVIDER_WGSL = `// nsh:capture-provider
+fn shade(uv: vec2f) -> vec4f {
+  let b = sample_backdrop(uv);
+  return vec4f(b.r * 0.0, b.g * 0.0, b.b * 0.0, b.a * 0.0);
+}
+`;
+
 export function glassRefractionPlan(input: GlassRefractionInput): GlassRefractionPlan {
   const radius = clamp(input.radius, 0, 64);
   const rawBlur = input.blur > 0 ? input.blur : glassBlurRadius(GLASS_RADIUS[input.kind], input.divisor);
@@ -310,7 +334,7 @@ export function glassRefractionPlan(input: GlassRefractionInput): GlassRefractio
   const taps = clamp(input.taps > 0 ? input.taps : refractionTaps(input.divisor), 1, 12);
   const aberration = clamp(input.aberration, 0, 0.5);
   return {
-    source: GLASS_REFRACTION_WGSL,
+    source: input.sharedBackdrop ? GLASS_REFRACTION_WGSL + "\n" + GLASS_CAPTURE_CONSUMER_MARK + "\n" : GLASS_REFRACTION_WGSL,
     uniforms: {
       tint: input.tint,
       solid: input.solid,

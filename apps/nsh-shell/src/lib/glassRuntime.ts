@@ -39,6 +39,7 @@ import {
   glassTierLabel,
   glossTone,
   isValidGlassFilter,
+  liquidFrameShadow,
   parseGlassPreferences,
   refractionTint,
   resolveGlassTier,
@@ -221,7 +222,18 @@ function degrade(reason: string): GlassTier {
  *
  * 用户选低档时**清掉**降级原因——那是主动选择，不是降级。
  */
+/**
+ * 用户选的档位在这台机器上解析出来的材质。
+ *
+ * 不因滚动/动画临时改变：用户选的画质档位必须原样保持（120 fps 要在不降档的
+ * 前提下从运行时管线里省出来，见 `docs/performance.md` §17）。
+ */
 export function glassTier(): GlassTier {
+  return resolveUserGlassTier();
+}
+
+/** 用户选的档位在这台机器上解析出来的材质（设置页状态文案也用它）。 */
+function resolveUserGlassTier(): GlassTier {
   const quality = glassQuality();
   if (quality === "low") {
     fallbackReason = null;
@@ -265,6 +277,11 @@ export interface GlassOptions {
   readonly pressed?: boolean;
   /** 主体色：给光泽定调（来源色 / 强调色）。不传就是中性玻璃。 */
   readonly tint?: string | null;
+  /**
+   * 外壳玻璃：在 Android 窄屏上让整屏 provider 的一次背景采图分发到这个面
+   * （`docs/performance.md` §17）。着色器与观感不变，只是不再由 Java 单独拍图。
+   */
+  readonly sharedBackdrop?: boolean;
 }
 
 /**
@@ -360,8 +377,11 @@ export function glassRefraction(
       refract,
       aberration: defaultAberration(),
       taps: refractionTaps(divisor),
+      sharedBackdrop: opts.sharedBackdrop === true,
     });
-    const shadow = kind === "key" || kind === "sheet" ? colors.glassKeyShadow : colors.glassShadow;
+    // 分层阴影与 CSS 那一档共用一套数值：否则高档（走着色器）和降级档（走 CSS）
+    // 会长得不一样，一半设备上是视频里那种有厚度的玻璃，另一半是贴纸。
+    const shadow = liquidFrameShadow({ kind, dark, colors, gloss });
     return {
       source: plan.source,
       uniforms: plan.uniforms,
@@ -401,7 +421,8 @@ export function glassBackdrop(base: number): string | undefined {
 
 /** 设置页的一句话状态：「当前：液态玻璃（折射） · GPU 合成…」/「当前：不透明底（自动降级：…）」。 */
 export function glassStatusLabel(): string {
-  const tier = glassTier();
+  // 不读 `glassTier()`：滚动暂停只是临时的，文案要一直说用户档位在这台机器上的真实材质。
+  const tier = resolveUserGlassTier();
   const capability = glassCapability();
   if (fallbackReason !== null) {
     return `当前：${glassTierLabel(tier)}（自动降级：${fallbackReason}）`;

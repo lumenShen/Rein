@@ -63,7 +63,7 @@ function GlassKey(props: {
 }) {
   const c = () => palette();
   return (
-    <GlassSurface focusVisibleStyle={focusRing()}
+    <GlassSurface sharedBackdrop focusVisibleStyle={focusRing()}
       kind="key"
       role="button"
       accessibilityLabel={props.label ?? (props.icon === "chevL" ? "上一段" : "下一段")}
@@ -187,6 +187,7 @@ function FloatingSwitch<T extends string>(props: PeriodSwitchProps<T>) {
   return (
     <View class="flex-row items-center" style={{ gap: 8, pointerEvents: "auto" }}>
       <GlassSurface
+        sharedBackdrop
         kind="bar"
         class="flex-row items-center"
         role="group"
@@ -243,7 +244,7 @@ function FloatingSwitch<T extends string>(props: PeriodSwitchProps<T>) {
       </GlassSurface>
 
       {showToday() ? (
-        <GlassSurface focusVisibleStyle={focusRing()}
+        <GlassSurface sharedBackdrop focusVisibleStyle={focusRing()}
           kind="bar"
           role="button"
           accessibilityLabel="今天"

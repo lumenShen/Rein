@@ -51,6 +51,7 @@ import {
 } from "nsh";
 import type { ScrollRef, ViewStyle } from "nsh";
 import { Icon } from "../components/Icon";
+import { createPresence } from "../lib/motionRuntime";
 import { focusRing, palette } from "../theme";
 import { homeBarSlot, realTopInset, sideInsets, workoutTopInset } from "../lib/systemBars";
 import { ensureExerciseInstructions } from "../lib/exerciseInstructions";
@@ -181,6 +182,8 @@ export function SessionPage(props: SessionPageProps) {
   const progress = createAnimatedValue(origin() === null || reduced ? 1 : 0);
   const closing = signal(false);
   const moreOpen = signal(false);
+  // 「更多操作」菜单：从底部升起（`menu` 层），与 Tab Bar 的更多面板同一份节奏。
+  const morePresence = createPresence({ open: () => moreOpen(), kind: "menu", anchor: "bottom" });
   /** 打开的抽屉：心率 / 动作详情 / 无。 */
   const sheet = signal<"heart" | "detail" | null>(null);
   /** 详情抽屉看的是哪个动作；null = 当前动作。 */
@@ -894,7 +897,7 @@ export function SessionPage(props: SessionPageProps) {
    * 否则横屏那 360pt 高放不下七项。列表本身可以滚。
    */
   const moreSheet = (placement: "dock" | "control") => (
-    <If when={moreOpen()}>
+    <If when={morePresence.mounted()}>
       <View
         class="flex-col"
         accessibilityLabel="更多操作"
@@ -921,6 +924,7 @@ export function SessionPage(props: SessionPageProps) {
                 borderRadius: 20,
                 maxHeight: "80%",
               },
+          morePresence.panelStyle(),
         ]}
       >
         <Scroll

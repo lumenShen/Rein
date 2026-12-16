@@ -10,6 +10,7 @@ import {
   pickPlatformDownload,
   type AppReleaseInfo,
 } from "../lib/appUpdate";
+import { createPresence, holdLast } from "../lib/motionRuntime";
 import { focusRing, palette } from "../theme";
 
 const MONO_FONT = '"SF Mono", ui-monospace, "Cascadia Mono", "Noto Sans Mono", monospace';
@@ -38,11 +39,15 @@ function formatPublishedDate(iso: string | null): string | null {
 export function UpdateDialog(props: UpdateDialogProps) {
   const c = () => palette();
   const visible = () => props.open && props.release !== null;
+  // 居中确认框：从 90% 弹到 1（`dialog` 层），遮罩一起淡。
+  const presence = createPresence({ open: () => visible(), kind: "dialog" });
+  // 关闭时父层可能把 `release` 清成 null，收回的 150 ms 里还要读版本号。
+  const heldRelease = holdLast(() => props.release ?? undefined, presence.mounted);
 
   return (
-    <If when={visible()}>
+    <If when={presence.mounted()}>
       {() => {
-        const release = () => props.release!;
+        const release = () => (props.release ?? heldRelease())!;
         const download = () => pickPlatformDownload(release(), props.platform);
         const notes = () => formatReleaseNotesLines(release().body);
         const published = () => formatPublishedDate(release().publishedAt);
@@ -59,6 +64,7 @@ export function UpdateDialog(props: UpdateDialogProps) {
               bottom: 0,
               zIndex: 110,
               backgroundColor: "rgba(0,0,0,0.42)",
+              opacity: presence.scrimStyle().opacity,
               alignItems: "center",
               justifyContent: "center",
               padding: 16,
@@ -78,6 +84,7 @@ export function UpdateDialog(props: UpdateDialogProps) {
                 gap: 14,
                 backgroundColor: c().sheetBg,
                 boxShadow: c().sheetShadow,
+                ...presence.panelStyle(),
               }}
             >
               {/* 标题行 */}

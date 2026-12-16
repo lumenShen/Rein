@@ -5,8 +5,9 @@
 // （含 @container shell (max-width:820px) 的窄容器覆盖）；环用 Canvas 画，NSH 没有 SVG 组件。
 
 import { Canvas, Text, View } from "nsh";
+import type { ViewStyle } from "nsh";
 import { glass } from "../lib/glassRuntime";
-import { focusRing, METRICS, palette } from "../theme";
+import { cardOutline, focusRing, METRICS, palette } from "../theme";
 
 export type TimerStatus = "idle" | "running" | "paused";
 export type TimerCommand = "start" | "pause" | "resume" | "skip" | "reset";
@@ -228,22 +229,21 @@ function ringSize(narrow: boolean): number {
   return narrow ? RING_SIZE_NARROW : RING_SIZE;
 }
 
-/** `.rein-card`：桌面是填充底 + 0.5px 描边，窄容器是玻璃材质。 */
-function cardStyle(narrow: boolean) {
+/** 正文卡片统一规格：16 内边距、16 / 10 圆角、发丝描边 + 不透明纸面（窄屏标准材质）。 */
+function cardStyle(narrow: boolean): ViewStyle {
   const c = palette();
   return narrow
     ? {
-        padding: 14,
-        borderRadius: 16,
+        padding: METRICS.cardPadNarrow,
+        borderRadius: METRICS.cardRadiusNarrow,
         ...glass("panel"),
         boxShadow: c.hairlineShadow,
-
       }
     : {
-        padding: 12,
+        padding: METRICS.cardPad,
         borderRadius: METRICS.radiusCard,
-        backgroundColor: c.fill1,
-        boxShadow: `0 0 0 0.5px ${c.separator}`,
+        backgroundColor: c.panelBg,
+        boxShadow: cardOutline(),
       };
 }
 
@@ -275,6 +275,12 @@ export function TimerPage(props: TimerPageProps) {
   /** 当前是不是专注阶段（按钮文案取决于它）。 */
   const isFocus = (): boolean => (props.mode ?? "focus") === "focus";
 
+  const statusLabel = () => {
+    if (props.status === "running") return "进行中";
+    if (props.status === "paused") return "已暂停";
+    return "准备开始";
+  };
+
   const commands = (): readonly TimerCommandView[] => {
     if (props.status === "idle") return [{ command: "start", label: "开始专注", primary: true }];
     if (props.status === "running") {
@@ -302,41 +308,67 @@ export function TimerPage(props: TimerPageProps) {
       class="flex-col"
       accessibilityLabel="番茄钟"
       style={{
-        gap: narrow() ? 12 : 14,
+        gap: narrow() ? METRICS.cardGapNarrow : METRICS.cardGap,
         width: "100%",
-        maxWidth: 880,
-        marginLeft: "auto",
-        marginRight: "auto",
+        maxWidth: 760,
+        alignSelf: "center",
       }}
     >
-      <View
-        class={narrow() ? "flex-col items-start" : "flex-row items-baseline justify-between flex-wrap"}
-        style={{ gap: narrow() ? 2 : 8 }}
-      >
+      {/* 页头：标题 + 当前状态，不再把同步协议说明塞进界面。 */}
+      <View class="flex-row items-center justify-between" style={{ gap: 12, paddingLeft: 4, paddingRight: 4 }}>
         <Text
           style={{
             color: c().label1,
-            fontSize: narrow() ? 22 : 20,
-            fontWeight: narrow() ? 700 : 600,
-            letterSpacing: 0.2,
+            fontSize: narrow() ? 24 : 22,
+            fontWeight: 700,
+            letterSpacing: -0.2,
+            flexShrink: 1,
           }}
         >
           番茄钟
         </Text>
-        <Text style={{ color: c().label2, fontSize: 11 }}>
-          同步时间锚点与语义命令，不同步每一帧剩余时间
-        </Text>
+        <View
+          class="flex-row items-center"
+          style={{
+            gap: 6,
+            height: 26,
+            paddingLeft: 10,
+            paddingRight: 10,
+            borderRadius: 13,
+            backgroundColor: c().fill2,
+            flexShrink: 0,
+          }}
+        >
+          <View
+            style={{
+              width: 6,
+              height: 6,
+              borderRadius: 3,
+              backgroundColor:
+                props.status === "running"
+                  ? c().accent
+                  : props.status === "paused"
+                    ? c().warning
+                    : c().label3,
+            }}
+          />
+          <Text style={{ color: c().label2, fontSize: 12 }}>{statusLabel()}</Text>
+        </View>
       </View>
 
-      <View style={cardStyle(narrow())}>
+      {/* 计时主卡片 */}
+      <View style={[cardStyle(narrow()), { alignItems: "center", gap: narrow() ? 14 : 16 }]}>
+        <Text style={{ color: c().label2, fontSize: 12, textAlign: "center" }}>
+          {props.modeLabel}
+        </Text>
+
         <View
           style={{
             position: "relative",
             width: size(),
             height: size(),
-            alignSelf: "center",
-            marginTop: 6,
-            marginBottom: 6,
+            alignItems: "center",
+            justifyContent: "center",
           }}
         >
           <Canvas
@@ -351,7 +383,7 @@ export function TimerPage(props: TimerPageProps) {
               cx.lineCap = "round";
               cx.beginPath();
               cx.arc(RING_CENTER, RING_CENTER, RING_RADIUS, 0, Math.PI * 2);
-              cx.strokeStyle = colors.fill4;
+              cx.strokeStyle = colors.fill3;
               cx.stroke();
 
               // 原型是 rotate(-90deg) + dashoffset：进度从 12 点方向顺时针画剩余比例。
@@ -365,7 +397,7 @@ export function TimerPage(props: TimerPageProps) {
                   -Math.PI / 2,
                   -Math.PI / 2 + progress * Math.PI * 2,
                 );
-                cx.strokeStyle = colors.accent;
+                cx.strokeStyle = props.status === "paused" ? colors.warning : colors.accent;
                 cx.stroke();
               }
             }}
@@ -373,13 +405,13 @@ export function TimerPage(props: TimerPageProps) {
 
           <View
             class="flex-col items-center justify-center"
-            style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }}
+            style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, gap: 4 }}
           >
             <Text
               style={{
                 color: c().label1,
-                fontSize: RING_MAIN_FONT * scale(),
-                lineHeight: RING_MAIN_FONT * scale(),
+                fontSize: RING_MAIN_FONT * scale() * 1.2,
+                lineHeight: RING_MAIN_FONT * scale() * 1.25,
                 fontWeight: 600,
                 fontVariant: ["tabular-nums"],
               }}
@@ -389,9 +421,12 @@ export function TimerPage(props: TimerPageProps) {
             <Text
               style={{
                 color: c().label2,
-                fontSize: RING_SUB_FONT * scale(),
-                lineHeight: RING_SUB_FONT * scale(),
+                fontSize: Math.max(12, RING_SUB_FONT * scale() * 1.1),
+                lineHeight: Math.max(16, RING_SUB_FONT * scale() * 1.4),
                 fontWeight: 500,
+                textAlign: "center",
+                paddingLeft: 16,
+                paddingRight: 16,
               }}
             >
               {props.caption ?? `${props.modeLabel} · 第 ${props.cycleIndex + 1} 轮`}
@@ -408,10 +443,10 @@ export function TimerPage(props: TimerPageProps) {
             {(dot) => (
               <View
                 style={{
-                  width: narrow() ? 8 : 7,
-                  height: narrow() ? 8 : 7,
+                  width: 8,
+                  height: 8,
                   borderRadius: 4,
-                  backgroundColor: dot() < dotsOn() ? c().accent : c().fill5,
+                  backgroundColor: dot() < dotsOn() ? c().accent : c().fill4,
                 }}
               />
             )}
@@ -420,30 +455,32 @@ export function TimerPage(props: TimerPageProps) {
 
         <View
           class="flex-row flex-wrap items-center justify-center"
-          style={{ gap: 8, marginTop: 12 }}
+          style={{ gap: 10, alignSelf: "stretch" }}
         >
           <Each of={commands()} key={(entry) => entry.command}>
             {(entry) => (
-              <View focusVisibleStyle={focusRing()}
+              <View
+                focusVisibleStyle={focusRing()}
                 role="button"
                 accessibilityLabel={entry().label}
                 onPress={() => props.onCommand(entry().command)}
                 class="flex-row items-center justify-center"
                 style={{
-                  height: narrow() ? 44 : 28,
-                  paddingLeft: narrow() ? 16 : 12,
-                  paddingRight: narrow() ? 16 : 12,
-                  borderRadius: narrow() ? 22 : METRICS.radiusCtl,
+                  minWidth: narrow() ? 132 : 124,
+                  height: narrow() ? 48 : 38,
+                  paddingLeft: 20,
+                  paddingRight: 20,
+                  borderRadius: narrow() ? 24 : METRICS.radiusCtl,
                   backgroundColor: entry().primary ? c().accent : c().ctlBg,
-                  ...(entry().primary ? {} : { boxShadow: c().ctlShadow }),
+                  boxShadow: entry().primary ? undefined : c().ctlShadow,
                 }}
-                hoverStyle={{ backgroundColor: c().fill2 }}
+                hoverStyle={{ opacity: 0.86 }}
               >
                 <Text
                   style={{
                     color: entry().primary ? c().accentContrast : c().label1,
-                    fontSize: narrow() ? 15 : 12,
-                    fontWeight: entry().primary ? 500 : 400,
+                    fontSize: narrow() ? 15 : 13,
+                    fontWeight: entry().primary ? 600 : 500,
                   }}
                 >
                   {entry().label}
@@ -453,22 +490,54 @@ export function TimerPage(props: TimerPageProps) {
           </Each>
         </View>
 
-        <Text
-          style={{ color: c().label2, fontSize: 11, textAlign: "center", marginTop: 10 }}
-        >
+        <Text style={{ color: c().label2, fontSize: 12, textAlign: "center" }}>
           {props.configLabel}
         </Text>
 
+        <If when={props.hint != null && props.hint.length > 0}>
+          <View
+            style={{
+              alignSelf: "stretch",
+              paddingLeft: 12,
+              paddingRight: 12,
+              paddingTop: 10,
+              paddingBottom: 10,
+              borderRadius: 10,
+              backgroundColor: c().fill1,
+            }}
+          >
+            <Text style={{ color: c().label2, fontSize: 12, textAlign: "center", lineHeight: 18 }}>
+              {props.hint ?? ""}
+            </Text>
+          </View>
+        </If>
+
         {/* 两个入口：安排（四模式排程）与沉浸层。旧版是「调整」按钮 + 双击读数，
             v3 里两个动作都显式给出来——双击是个藏起来的手势，没人会去试。 */}
-        <View class="flex-row items-center" style={{ gap: 18, marginTop: 10 }}>
+        <View
+          class="flex-row items-center justify-center"
+          style={{
+            alignSelf: "stretch",
+            gap: 24,
+            borderTopWidth: 0.5,
+            borderTopColor: c().separator,
+            paddingTop: 2,
+          }}
+        >
           {/* 桌面端安排就在左二栏，这个入口既多余、点开还会在常驻面板上再叠一层抽屉。 */}
           <If when={props.planInSidebar !== true}>
             <Text
               role="button"
               accessibilityLabel="打开安排"
               onPress={props.onOpenPlan}
-              style={{ color: c().label1, fontSize: 12, paddingTop: 12, paddingBottom: 12, paddingLeft: 4, paddingRight: 4 }}
+              style={{
+                color: c().accentText,
+                fontSize: 13,
+                fontWeight: 500,
+                paddingTop: 12, paddingBottom: 12,
+                paddingLeft: 8,
+                paddingRight: 8,
+              }}
             >
               安排
             </Text>
@@ -477,17 +546,19 @@ export function TimerPage(props: TimerPageProps) {
             role="button"
             accessibilityLabel="进入专注模式"
             onPress={props.onImmersive}
-            style={{ color: c().label2, fontSize: 12, paddingTop: 12, paddingBottom: 12, paddingLeft: 4, paddingRight: 4 }}
+            style={{
+              color: c().label1,
+              fontSize: 13,
+              fontWeight: 500,
+              paddingTop: 12, paddingBottom: 12,
+              paddingLeft: 8,
+              paddingRight: 8,
+            }}
           >
             专注模式
           </Text>
         </View>
       </View>
-
-      {/* 相位提示：休息引导 / 暂停看门狗。旧版就是用这两句话说明「现在该做什么」。 */}
-      <If when={props.hint != null && props.hint.length > 0}>
-        <Text style={{ color: c().label2, fontSize: 11 }}>{props.hint ?? ""}</Text>
-      </If>
 
       {/*
         安排专注：旧版 `PomodoroCard` 的空闲态计划条。
@@ -502,21 +573,37 @@ export function TimerPage(props: TimerPageProps) {
       <If when={props.status === "idle" && plan().roundCount > 0 && props.planInSidebar !== true}>
         {/* 整张卡就是「修改专注安排」的入口：手机上不必先找到「安排」两个字，
             计划本身就在标题里——点它就是改它。 */}
-        <View focusVisibleStyle={focusRing()}
+        <View
+          focusVisibleStyle={focusRing()}
           role="button"
           accessibilityLabel="修改专注安排"
           onPress={props.onOpenPlan}
-          style={cardStyle(narrow())}
+          hoverStyle={{ opacity: 0.9 }}
+          style={[cardStyle(narrow()), { gap: 10 }]}
         >
-          <View class="flex-row items-baseline justify-between" style={{ gap: 8 }}>
-            <Text style={{ color: c().label1, fontSize: 13, fontWeight: "600", flexShrink: 1 }}>
+          <View class="flex-row items-center justify-between" style={{ gap: 8 }}>
+            <Text style={{ color: c().label1, fontSize: 14, fontWeight: 600, flex: 1, minWidth: 0 }}>
               {plan().headline}
             </Text>
-            <Text style={{ color: c().label2, fontSize: 11 }}>{plan().kindLabel ?? "安排专注"}</Text>
+            <View
+              style={{
+                paddingLeft: 9,
+                paddingRight: 9,
+                paddingTop: 3,
+                paddingBottom: 3,
+                borderRadius: 999,
+                backgroundColor: c().fill2,
+                flexShrink: 0,
+              }}
+            >
+              <Text style={{ color: c().label2, fontSize: 11 }}>
+                {plan().kindLabel ?? "安排专注"}
+              </Text>
+            </View>
           </View>
 
           <Text
-            style={{ color: c().label2, fontSize: 11, marginTop: 4, fontVariant: ["tabular-nums"] }}
+            style={{ color: c().label2, fontSize: 12, fontVariant: ["tabular-nums"], lineHeight: 18 }}
           >
             {plan().summary}
           </Text>
@@ -525,14 +612,14 @@ export function TimerPage(props: TimerPageProps) {
           <View
             class="flex-row items-center"
             accessibilityElementsHidden
-            style={{ height: 8, marginTop: 10, borderRadius: 4, overflow: "hidden", gap: 2 }}
+            style={{ height: 10, marginTop: 2, borderRadius: 5, overflow: "hidden", gap: 2 }}
           >
             <Each of={plan().segments}>
               {(segment) => (
                 <View
                   style={{
                     width: `${segment().widthPercent}%`,
-                    height: 8,
+                    height: 10,
                     backgroundColor: segment().kind === "focus" ? c().accent : c().fill4,
                     opacity: segment().long ? 0.55 : 1,
                   }}
@@ -541,7 +628,7 @@ export function TimerPage(props: TimerPageProps) {
             </Each>
           </View>
 
-          <View class="flex-row items-center justify-between" style={{ marginTop: 6 }}>
+          <View class="flex-row items-center justify-between">
             <Text style={{ color: c().label2, fontSize: 11, fontVariant: ["tabular-nums"] }}>
               {plan().nowLabel === null ? "" : `现在 ${plan().nowLabel}`}
             </Text>
@@ -551,7 +638,7 @@ export function TimerPage(props: TimerPageProps) {
           </View>
 
           <Text
-            style={{ color: c().label2, fontSize: 11, marginTop: 4, fontVariant: ["tabular-nums"] }}
+            style={{ color: c().label2, fontSize: 11, fontVariant: ["tabular-nums"], lineHeight: 18 }}
           >
             {plan().breakdown}
           </Text>
@@ -560,16 +647,18 @@ export function TimerPage(props: TimerPageProps) {
 
       {/* 夜间终点规则挡住：不是「时间不够」，而是「智能不排到夜里」——用户要自己选时间。 */}
       <If when={props.status === "idle" && plan().blocked === "past_night_cutoff" && props.planInSidebar !== true}>
-        <View focusVisibleStyle={focusRing()}
+        <View
+          focusVisibleStyle={focusRing()}
           role="button"
           accessibilityLabel="修改专注安排"
           onPress={props.onOpenPlan}
+          hoverStyle={{ opacity: 0.9 }}
           style={cardStyle(narrow())}
         >
-          <Text style={{ color: c().label1, fontSize: 13, fontWeight: "600" }}>
+          <Text style={{ color: c().label1, fontSize: 14, fontWeight: 600 }}>
             智能安排今天不排了
           </Text>
-          <Text style={{ color: c().label2, fontSize: 11, marginTop: 6, lineHeight: 1.5 }}>
+          <Text style={{ color: c().label2, fontSize: 12, marginTop: 6, lineHeight: 20 }}>
             {plan().nightCutoffLabel === null
               ? "会排到夜里，而智能排程不安排作息之外的时段。"
               : `不会排到 ${plan().nightCutoffLabel} 之后，现在已经来不及了。`}
@@ -588,7 +677,9 @@ export function TimerPage(props: TimerPageProps) {
           props.planInSidebar !== true
         }
       >
-        <Text style={{ color: c().label2, fontSize: 11 }}>{plan().summary}</Text>
+        <Text style={{ color: c().label2, fontSize: 12, paddingLeft: 4, paddingRight: 4 }}>
+          {plan().summary}
+        </Text>
       </If>
 
       {/*
@@ -596,69 +687,113 @@ export function TimerPage(props: TimerPageProps) {
         中止也是真实投入，不能不算；但混进「完整」会让「今天专注了多久」失去意义。
       */}
       <If when={today().completed + today().interrupted > 0}>
-        <View style={cardStyle(narrow())} accessibilityLabel="今日专注">
-          <View class="flex-row items-baseline justify-between">
-            <Text style={{ color: c().label1, fontSize: 13, fontWeight: "600" }}>今日专注</Text>
-            <Text style={{ color: c().label2, fontSize: 11, fontVariant: ["tabular-nums"] }}>
-              {`${today().completed + today().interrupted} 段`}
-            </Text>
+        <View style={[cardStyle(narrow()), { gap: 10 }]} accessibilityLabel="今日专注">
+          <View class="flex-row items-center justify-between">
+            <Text style={{ color: c().label1, fontSize: 14, fontWeight: 600 }}>今日专注</Text>
+            <View
+              style={{
+                paddingLeft: 9,
+                paddingRight: 9,
+                paddingTop: 3,
+                paddingBottom: 3,
+                borderRadius: 999,
+                backgroundColor: c().fill2,
+              }}
+            >
+              <Text style={{ color: c().label2, fontSize: 11, fontVariant: ["tabular-nums"] }}>
+                {`${today().completed + today().interrupted} 段`}
+              </Text>
+            </View>
           </View>
 
           <If when={today().completed > 0}>
-            <Text
-              style={{ color: c().label1, fontSize: 12, marginTop: 8, fontVariant: ["tabular-nums"] }}
-            >
-              {`完整 ${today().completed} 段 · ${today().completedMin} 分钟`}
-            </Text>
+            <View class="flex-row items-center" style={{ gap: 8 }}>
+              <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: c().accent }} />
+              <Text
+                style={{ color: c().label1, fontSize: 13, fontVariant: ["tabular-nums"], flex: 1 }}
+              >
+                {`完整 ${today().completed} 段 · ${today().completedMin} 分钟`}
+              </Text>
+            </View>
           </If>
 
           <If when={today().interrupted > 0}>
-            <Text
-              style={{ color: c().label2, fontSize: 11, marginTop: 4, fontVariant: ["tabular-nums"] }}
-            >
-              {`另有 ${today().interrupted} 段中途停下，共 ${today().interruptedMin} 分钟`}
-            </Text>
+            <View class="flex-row items-center" style={{ gap: 8 }}>
+              <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: c().label3 }} />
+              <Text
+                style={{ color: c().label2, fontSize: 12, fontVariant: ["tabular-nums"], flex: 1 }}
+              >
+                {`另有 ${today().interrupted} 段中途停下，共 ${today().interruptedMin} 分钟`}
+              </Text>
+            </View>
           </If>
         </View>
       </If>
 
       <If when={today().completed + today().interrupted === 0}>
-        <Text style={{ color: c().label2, fontSize: 11 }}>今天还没有专注记录</Text>
+        <Text style={{ color: c().label2, fontSize: 12, paddingLeft: 4, paddingRight: 4 }}>
+          今天还没有专注记录
+        </Text>
       </If>
 
       {/* 今日记录：与列表屏同源，最多几条——它的作用是「刚才那段记上了吗」，
           不是完整历史（完整历史在列表屏里）。 */}
       <If when={records().length > 0}>
         <View style={cardStyle(narrow())} accessibilityLabel="今日记录">
-          <Each of={records()}>
-            {(record) => (
-              <View class="flex-row items-baseline justify-between" style={{ gap: 10 }}>
-                <Text
-                  style={{
-                    color: record().aborted ? c().label2 : c().label1,
-                    fontSize: 12,
-                    fontVariant: ["tabular-nums"],
-                  }}
-                >
-                  {record().at}
-                </Text>
-                <Text
-                  style={{
-                    color: record().aborted ? c().label2 : c().label1,
-                    fontSize: 12,
-                    flexShrink: 1,
-                  }}
-                >
-                  {record().title}
-                </Text>
-              </View>
-            )}
-          </Each>
+          <Text style={{ color: c().label1, fontSize: 14, fontWeight: 600, marginBottom: 2 }}>
+            今日记录
+          </Text>
+          {records().map((record, index) => (
+            <View
+              class="flex-row items-center"
+              style={{
+                gap: 10,
+                paddingTop: 10,
+                paddingBottom: 10,
+                ...(index > 0
+                  ? { borderTopWidth: 0.5, borderTopColor: c().separator }
+                  : {}),
+              }}
+            >
+              <View
+                style={{
+                  width: 6,
+                  height: 6,
+                  borderRadius: 3,
+                  backgroundColor: record.aborted ? c().label3 : c().accent,
+                  flexShrink: 0,
+                }}
+              />
+              <Text
+                style={{
+                  color: c().label2,
+                  fontSize: 12,
+                  width: 44,
+                  fontVariant: ["tabular-nums"],
+                  flexShrink: 0,
+                }}
+              >
+                {record.at}
+              </Text>
+              <Text
+                style={{
+                  color: record.aborted ? c().label2 : c().label1,
+                  fontSize: 13,
+                  flex: 1,
+                  minWidth: 0,
+                }}
+              >
+                {record.title}
+              </Text>
+            </View>
+          ))}
         </View>
       </If>
 
       <If when={props.footnote}>
-        <Text style={{ color: c().label2, fontSize: 11 }}>{props.footnote}</Text>
+        <Text style={{ color: c().label2, fontSize: 11, paddingLeft: 4, paddingRight: 4, lineHeight: 18 }}>
+          {props.footnote}
+        </Text>
       </If>
     </View>
   );

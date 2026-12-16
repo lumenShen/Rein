@@ -22,6 +22,7 @@ import {
 import { HeartRateZoneBar } from "../../components/HeartRateZoneBar";
 import { Icon } from "../../components/Icon";
 import { DrawerGrabber, createDrawerDrag, sheetSurface } from "../../components/Drawer";
+import { createPresence } from "../../lib/motionRuntime";
 import {
   ZONES,
   formatDuration,
@@ -318,6 +319,8 @@ export function HeartRateSheet(props: HeartRateViewProps) {
   const insetRight = () => (props.insetRight ?? 0) + 8;
   // 与动作详情抽屉同一套：纯色淡灰 + 投影，把手能拖。
   const drag = createDrawerDrag({ onDismiss: () => props.onClose?.() });
+  // 底部抽屉的进出场：从下缘升起 32 pt + 淡入。
+  const presence = createPresence({ open: () => props.open === true, kind: "sheet", anchor: "bottom" });
   const bpm = () => props.liveBpm ?? null;
   const summary = () => props.summary ?? null;
   const samples = () => props.samples ?? [];
@@ -335,7 +338,7 @@ export function HeartRateSheet(props: HeartRateViewProps) {
   };
 
   return (
-    <If when={props.open}>
+    <If when={presence.mounted()}>
       <View
         class="flex-col"
         accessibilityLabel="心率详情"
@@ -359,6 +362,7 @@ export function HeartRateSheet(props: HeartRateViewProps) {
             borderRadius: 26,
           },
           drag.panelStyle(),
+          presence.panelStyle(),
         ]}
       >
         <DrawerGrabber drag={drag} />

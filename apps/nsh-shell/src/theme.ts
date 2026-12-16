@@ -312,6 +312,19 @@ export function inputThemeColors(surface: "solid" | "glass" = "solid", narrow = 
  * `focusVisibleStyle={focusRing()}`——只在键盘把焦点移上来时出现，
  * 指针点击不会留下一个环。
  */
+/**
+ * 正文卡片的统一描边 / 投影。
+ *
+ * 浅色模式在 0.5px 发丝描边外加一层极轻的环境影，让纸面从页面渐变上浮起；
+ * 深色模式只留发丝描边，避免黑底上叠影发脏。所有正文卡片共用这一条，不再各自写颜色。
+ */
+export function cardOutline(): string {
+  const c = palette();
+  return colorScheme() === "dark"
+    ? `0 0 0 0.5px ${c.separator}`
+    : `0 0 0 0.5px ${c.separator}, 0 2px 8px rgba(0,0,0,0.03)`;
+}
+
 export function focusRing(): ViewStyle {
   const c = palette();
   return {
@@ -339,6 +352,8 @@ export const METRICS = {
   railW: 216,
   railCollapsedW: 64,
   listW: 300,
+  /** 番茄钟左二栏「安排专注」常驻面板宽：控件密度高于普通列表，单独一档。 */
+  planPaneW: 380,
   headH: 52,
   rowH: 32,
   radiusRow: 8,
@@ -374,6 +389,9 @@ export const METRICS = {
    */
   cardPadNarrow: 16,
   cardPad: 16,
+  /** 页面内相邻正文卡片之间的间距（与卡片内外边距同一套节奏）。 */
+  cardGapNarrow: 12,
+  cardGap: 14,
   cardIconBox: 20,
   /**
    * 48pt 的旧导航键尺寸：窄屏顶栏已全部改用下面的 narrowKey(38)。

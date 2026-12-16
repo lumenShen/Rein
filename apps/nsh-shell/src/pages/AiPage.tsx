@@ -2,11 +2,12 @@
 // 本文件只渲染宿主提供的会话视图模型：不建立连接、不订阅流、不做重试、去重或增量合帧。
 
 import { List, Text, View, signal } from "nsh";
+import type { ViewStyle } from "nsh";
 import { Input } from "nsh/base";
 import type { ApprovalRequestView, MemoriesResponse } from "../host/http";
 import type { AiSettingsTab } from "./AiSettingsPage";
 import { glass } from "../lib/glassRuntime";
-import { focusRing, METRICS, inputThemeColors, palette } from "../theme";
+import { cardOutline, focusRing, METRICS, inputThemeColors, palette } from "../theme";
 
 /**
  * 消息作者。
@@ -94,15 +95,26 @@ export interface AiPageProps {
   readonly approvalBusy?: boolean;
   readonly onApproval?: (decision: "once" | "always" | "deny") => void;
   readonly onCancelApprovalConfirm?: () => void;
-  /** 窄窗口：气泡换玻璃材质、圆角 20 */
+  /** 窄窗口：卡片换标准材质、圆角 16、左右留 16 对齐线 */
   readonly narrow?: boolean;
 }
 
-/** 同侧连续消息收平内侧圆角形成一组；换人或换天才出现尾巴。 */
-function hasTail(messages: readonly AiMessageView[], index: number): boolean {
-  const next = messages[index + 1];
-  if (!next) return true;
-  return next.role !== messages[index].role || next.dayLabel !== messages[index].dayLabel;
+/** 正文卡片统一规格：16 内边距、16 / 10 圆角、发丝描边 + 不透明纸面（窄屏标准材质）。 */
+function cardStyle(narrow: boolean): ViewStyle {
+  const c = palette();
+  return narrow
+    ? {
+        padding: METRICS.cardPadNarrow,
+        borderRadius: METRICS.cardRadiusNarrow,
+        ...glass("panel"),
+        boxShadow: c.hairlineShadow,
+      }
+    : {
+        padding: METRICS.cardPad,
+        borderRadius: METRICS.radiusCard,
+        backgroundColor: c.panelBg,
+        boxShadow: cardOutline(),
+      };
 }
 
 /**
@@ -150,8 +162,8 @@ function PartView(props: {
         <Text
           style={{
             color: user() ? c().accentContrast : c().label1,
-            fontSize: narrow() ? 14 : 13,
-            lineHeight: narrow() ? 21 : 20,
+            fontSize: narrow() ? 15 : 14,
+            lineHeight: narrow() ? 23 : 22,
           }}
         >
           {(part() as { text: string }).text}
@@ -199,19 +211,19 @@ function PartView(props: {
         <View
           class="flex-col"
           style={{
-            gap: 3,
-            paddingLeft: 10,
-            paddingRight: 10,
-            paddingTop: 8,
-            paddingBottom: 8,
-            borderRadius: 10,
-            backgroundColor: user() ? undefined : c().fill2,
+            gap: 4,
+            paddingLeft: 12,
+            paddingRight: 12,
+            paddingTop: 10,
+            paddingBottom: 10,
+            borderRadius: 8,
+            backgroundColor: user() ? undefined : c().fill1,
           }}
         >
-          <Text style={{ color: c().label1, fontSize: narrow() ? 13 : 12 }}>
+          <Text style={{ color: c().label1, fontSize: narrow() ? 14 : 13, fontWeight: 500 }}>
             {(part() as { title: string }).title}
           </Text>
-          <Text style={{ color: c().label2, fontSize: narrow() ? 12 : 11 }}>
+          <Text style={{ color: c().label2, fontSize: 12, lineHeight: 18 }}>
             {(part() as { body: string }).body}
           </Text>
         </View>
@@ -278,20 +290,16 @@ function ApprovalCard(props: {
   return (
     <View
       class="flex-col"
-      style={{
-        marginLeft: 12,
-        marginRight: 12,
-        marginTop: 8,
-        paddingLeft: 12,
-        paddingRight: 12,
-        paddingTop: 10,
-        paddingBottom: 10,
-        gap: 8,
-        borderRadius: 14,
-        backgroundColor: c().fill2,
-        borderWidth: 1,
-        borderColor: c().warning,
-      }}
+      style={[
+        cardStyle(props.narrow),
+        {
+          marginTop: 8,
+          marginBottom: 4,
+          gap: 8,
+          borderWidth: 1,
+          borderColor: c().warning,
+        },
+      ]}
     >
       <If
         when={props.confirming}
@@ -401,18 +409,7 @@ function MemoryPanel(props: {
   return (
     <View
       class="flex-col"
-      style={{
-        marginLeft: 12,
-        marginRight: 12,
-        marginTop: 6,
-        paddingLeft: 12,
-        paddingRight: 12,
-        paddingTop: 10,
-        paddingBottom: 10,
-        gap: 8,
-        borderRadius: 12,
-        backgroundColor: c().fill2,
-      }}
+      style={[cardStyle(props.narrow), { marginTop: 8, marginBottom: 4, gap: 10 }]}
     >
       <If when={props.onCreate !== undefined}>
         <View class="flex-row items-center" style={{ gap: 6 }}>
@@ -534,29 +531,50 @@ function MemoryPanel(props: {
 
 function Message(props: {
   readonly message: () => AiMessageView;
-  readonly index: () => number;
   readonly narrow: boolean;
-  readonly all: readonly AiMessageView[];
 }) {
   const c = () => palette();
   const message = () => props.message();
   const narrow = () => props.narrow;
   const user = () => message().role === "user";
-  const tail = () => hasTail(props.all, props.index());
 
-  const radius = () => (narrow() ? METRICS.msgRadiusNarrow : METRICS.msgRadius);
-  const inner = () => (narrow() ? 6 : 6);
+  // 正文卡片与设置 / 插件 / 运动页共用同一套几何：16 内边距、16 / 10 圆角、发丝描边。
+  // 助手消息横向铺满正文列并使用中性纸面；用户消息靠右并使用强调色。
+  const surface = (): ViewStyle => {
+    if (narrow()) {
+      return user()
+        ? {
+            padding: METRICS.cardPadNarrow,
+            borderRadius: METRICS.cardRadiusNarrow,
+            backgroundColor: c().iosAccent,
+          }
+        : cardStyle(true);
+    }
+    return user()
+      ? {
+          padding: METRICS.cardPad,
+          borderRadius: METRICS.radiusCard,
+          backgroundColor: c().accent,
+        }
+      : cardStyle(false);
+  };
 
   // 有 parts 就按结构渲染；没有就退回纯文本——老消息、服务端还没提交的流式消息
   // 都只有 `text`，这条退路保证它们不会变成空白气泡。
   const hasParts = () => (message().parts?.length ?? 0) > 0;
   const plainTextFallback = () => (
-    <Text style={{ color: user() ? c().accentContrast : c().label1, fontSize: narrow() ? 14 : 13 }}>
+    <Text
+      style={{
+        color: user() ? c().accentContrast : c().label1,
+        fontSize: narrow() ? 15 : 14,
+        lineHeight: narrow() ? 23 : 22,
+      }}
+    >
       {message().text}
     </Text>
   );
   const partViews = () =>
-    (message().parts ?? []).map((part, index) => (
+    (message().parts ?? []).map((part) => (
       // NSH 组件不接受 `key`（它是保留模式渲染，不是虚拟 DOM 差量），这里用闭包传参。
       <PartView part={part} user={user()} narrow={narrow()} />
     ));
@@ -565,53 +583,43 @@ function Message(props: {
     <View
       class="flex-col"
       style={{
-        alignSelf: user() ? "flex-end" : "flex-start",
-        maxWidth: narrow() ? "84%" : METRICS.msgMaxW,
-        paddingLeft: narrow() ? 14 : 12,
-        paddingRight: narrow() ? 14 : 12,
-        paddingTop: narrow() ? 8 : 7,
-        paddingBottom: narrow() ? 7 : 6,
-        borderTopLeftRadius: radius(),
-        borderTopRightRadius: radius(),
-        borderBottomLeftRadius: user() ? radius() : tail() ? inner() : radius(),
-        borderBottomRightRadius: user() ? (tail() ? inner() : radius()) : radius(),
-        // 窄屏的助手气泡是玻璃材质：低档位时它是实色，不会留下一层「没模糊的灰」。
-        ...(narrow() && !user()
-          ? glass("panel")
-          : { backgroundColor: user() ? (narrow() ? c().iosAccent : c().accent) : c().fill3 }),
+        alignSelf: user() ? "flex-end" : "stretch",
+        maxWidth: user() ? (narrow() ? "88%" : METRICS.msgMaxW) : undefined,
+        ...surface(),
+        gap: narrow() ? 10 : 8,
         boxShadow: message().highlighted
-          ? `0 0 0 3px ${c().accent}`
+          ? `0 0 0 2px ${c().accent}`
           : user()
-            ? undefined
+            ? `0 0 0 0.5px ${c().separator}`
             : narrow()
               ? c().hairlineShadow
-              : `0 0 0 0.5px ${c().separator}`,
+              : cardOutline(),
       }}
     >
       <If when={hasParts()} else={plainTextFallback()}>
-        <View class="flex-col" style={{ gap: narrow() ? 6 : 5 }}>
+        <View class="flex-col" style={{ gap: narrow() ? 8 : 6 }}>
           {partViews()}
         </View>
       </If>
-      <View class="flex-row items-center justify-end" style={{ gap: 2, marginTop: narrow() ? 3 : 2 }}>
+      <View class="flex-row items-center justify-end" style={{ gap: 4, marginTop: 2 }}>
         {message().streaming ? (
           <View
             style={{
               width: 6,
               height: 13,
               borderRadius: 1,
-              backgroundColor: user() ? c().accentContrast : c().label1,
+              backgroundColor: user() ? c().accentContrast : c().accent,
             }}
           />
         ) : null}
         <Text
           style={{
-            fontSize: narrow() ? 10.5 : 10,
+            fontSize: 11,
             color: message().stopped
               ? c().warning
               : user()
-                ? "rgba(255,255,255,0.72)"
-                : c().label3,
+                ? "rgba(255,255,255,0.82)"
+                : c().label2,
           }}
         >
           {`${message().timeLabel}${message().stopped ? " · 已停止" : ""}`}
@@ -636,20 +644,22 @@ export function AiPage(props: AiPageProps) {
             width: "100%",
             maxWidth: 760,
             alignSelf: "center",
-            // 窄屏顶部让出悬浮工具栏那一行（上内边距 8 + 圆键 48 + 4）：列表滚到
-            // 开头时第一条消息不会被玻璃圆键盖住。状态栏那一条由壳统一让出。
-            paddingTop: narrow() ? METRICS.narrowHeadH : 0,
+            boxSizing: "border-box",
+            // 与其它正文页共用左右对齐线（窄屏 16 / 桌面 20），消息卡片不再贴屏幕边。
+            paddingLeft: narrow() ? METRICS.gutterNarrow : METRICS.gutter,
+            paddingRight: narrow() ? METRICS.gutterNarrow : METRICS.gutter,
+            // 窄屏顶部让出悬浮工具栏那一行：列表滚到开头时第一条消息不会被圆键盖住。
+            paddingTop: narrow() ? METRICS.narrowHeadH : 12,
           }}
         >
           <If when={props.memories !== undefined}>
             <View
               class="flex-row items-center"
               style={{
-                gap: 6,
+                gap: 8,
                 flexWrap: "wrap",
-                paddingLeft: 12,
-                paddingRight: 12,
-                paddingTop: 8,
+                paddingTop: 2,
+                paddingBottom: 2,
               }}
             >
               <MemoryBadge
@@ -681,10 +691,9 @@ export function AiPage(props: AiPageProps) {
               class="flex-row"
               style={{
                 gap: 8,
-                paddingLeft: 12,
-                paddingRight: 12,
-                paddingTop: 10,
-                paddingBottom: 6,
+                flexWrap: "wrap",
+                paddingTop: 8,
+                paddingBottom: 4,
               }}
             >
               {props.conversations?.map((chip) => (
@@ -693,19 +702,20 @@ export function AiPage(props: AiPageProps) {
                   onPress={() => props.onSelectConversation?.(chip.id)}
                   class="items-center justify-center"
                   style={{
-                    height: 26,
-                    paddingLeft: 10,
-                    paddingRight: 10,
-                    borderRadius: 999,
-                    backgroundColor: chip.active ? c().fill3 : "transparent",
-                    borderWidth: 1,
-                    borderColor: c().fill3,
+                    height: 28,
+                    paddingLeft: 12,
+                    paddingRight: 12,
+                    borderRadius: 14,
+                    backgroundColor: chip.active ? c().accentSoft : c().fill1,
+                    borderWidth: 0.5,
+                    borderColor: chip.active ? c().accent : c().separator,
                   }}
                 >
                   <Text
                     style={{
-                      color: chip.active ? c().label1 : c().label2,
+                      color: chip.active ? c().accentText : c().label2,
                       fontSize: 12,
+                      fontWeight: chip.active ? 600 : 400,
                     }}
                   >
                     {chip.title}
@@ -722,8 +732,9 @@ export function AiPage(props: AiPageProps) {
                   color: c().label2,
                   fontSize: 12,
                   textAlign: "center",
-                  paddingTop: 22,
-                  paddingBottom: 22,
+                  paddingTop: 40,
+                  paddingBottom: 24,
+                  lineHeight: 22,
                 }}
               >
                 {props.emptyHint ?? "还没有消息。直接在下面说一句。"}
@@ -732,18 +743,20 @@ export function AiPage(props: AiPageProps) {
           >
             <List
               class="flex-1"
+              style={{ marginTop: 4 }}
               each={props.messages}
               keyExtractor={(message) => message.id}
-              estimatedItemSize={80}
+              estimatedItemSize={120}
               initialScrollAtEnd
               // 键盘弹出时会话区视口变矮（壳按键盘高度缩让位），
               // 贴着底部时让列表继续贴底，别把最后几条留在视口外。
               maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 48 }}
               contentStyle={{
-                gap: 2,
-                paddingLeft: 2,
-                paddingRight: 2,
-                paddingBottom: 12,
+                gap: 10,
+                paddingLeft: 0,
+                paddingRight: 0,
+                paddingTop: 4,
+                paddingBottom: 16,
               }}
             >
               {(message, index) => (
@@ -754,14 +767,14 @@ export function AiPage(props: AiPageProps) {
                       class="items-center justify-center"
                       style={{
                         alignSelf: "center",
-                        marginTop: 12,
-                        marginBottom: 8,
-                        paddingLeft: 10,
-                        paddingRight: 10,
-                        paddingTop: narrow() ? 3 : 2,
-                        paddingBottom: narrow() ? 3 : 2,
-                        borderRadius: 999,
-                        backgroundColor: c().fill3,
+                        marginTop: 4,
+                        marginBottom: 2,
+                        paddingLeft: 12,
+                        paddingRight: 12,
+                        paddingTop: 4,
+                        paddingBottom: 4,
+                        borderRadius: 12,
+                        backgroundColor: c().fill2,
                       }}
                     >
                       <Text style={{ color: c().label2, fontSize: narrow() ? 12 : 11 }}>
@@ -769,12 +782,7 @@ export function AiPage(props: AiPageProps) {
                       </Text>
                     </View>
                   ) : null}
-                  <Message
-                    message={message}
-                    index={index}
-                    narrow={narrow()}
-                    all={props.messages}
-                  />
+                  <Message message={message} narrow={narrow()} />
                 </View>
               )}
             </List>

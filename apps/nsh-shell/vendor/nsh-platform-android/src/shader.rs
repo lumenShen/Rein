@@ -205,7 +205,257 @@ fn downsample_2x2_rgba(pixels: &[u8], w: u32, h: u32, stride: u32, dst: &mut Vec
     (dw, dh)
 }
 
+/// Marker comments `src/lib/glassCapture.ts` / `GlassSurface` add to a shader's
+/// WGSL on Android narrow screens (see `docs/performance.md` §17).
+///
+/// Reading the backdrop makes Java take a picture of what is behind the view
+/// before every window frame (`Pictures.java`, `HardwareRenderer.syncAndDraw`
+/// + `ImageReader` + CPU read-back), one picture per shader view. A screen of
+/// floating glass has 6–10 of them, so each frame waited on 6–10 GPU
+/// round-trips and read the same content back that often: 27–39 ms of
+/// UI-thread time for 4–7 ms of GPU work.
+///
+/// A *provider* is one transparent shader view per screen region that keeps
+/// reading the backdrop (Java takes its picture once). *Consumers* are the
+/// chrome glass views whose backdrop Java is told not to picture (`encode.rs`
+/// removes the `Backdrop` bit from their input mask); the provider's picture
+/// serves them all: [`Shaders::provide_backdrop`] cuts each consumer's
+/// rectangle out of it and feeds it through the same hash / 2×2 downsample /
+/// upload as [`Shaders::input`]. One picture per provider per frame instead of
+/// one per glass surface; the shaders and their quality are unchanged.
+const CAPTURE_PROVIDER_MARK: &str = "nsh:capture-provider";
+const CAPTURE_CONSUMER_MARK: &str = "nsh:capture-consumer";
+
+fn reads_backdrop(layer: &ShaderLayer) -> bool {
+    layer
+        .shader
+        .inputs()
+        .iter()
+        .any(|input| input == ShaderInput::Backdrop)
+}
+
+pub(crate) fn is_capture_provider(layer: &ShaderLayer) -> bool {
+    reads_backdrop(layer) && layer.shader.source().contains(CAPTURE_PROVIDER_MARK)
+}
+
+pub(crate) fn is_capture_consumer(layer: &ShaderLayer) -> bool {
+    reads_backdrop(layer) && layer.shader.source().contains(CAPTURE_CONSUMER_MARK)
+}
+
+/// [`fast_backdrop_hash`] over a rectangle inside a larger picture.
+fn fast_backdrop_hash_rect(
+    pixels: &[u8],
+    stride: u32,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+) -> u64 {
+    let mut hasher = rustc_hash::FxHasher::default();
+    (w, h, stride, x, y).hash(&mut hasher);
+    let row_bytes = (w as usize) * 4;
+    let stride_usize = stride as usize;
+    let x0 = x as usize * 4;
+    let step_y = if h >= 32 { 4 } else { 1 };
+    let step_x = if row_bytes >= 64 { 16 } else { 4 };
+    let mut yy = 0usize;
+    while yy < h as usize {
+        let row_start = (y as usize + yy) * stride_usize + x0;
+        let row = &pixels[row_start..row_start + row_bytes];
+        let mut xx = 0usize;
+        while xx + 8 <= row_bytes {
+            let word = u64::from_ne_bytes(row[xx..xx + 8].try_into().unwrap());
+            word.hash(&mut hasher);
+            xx += step_x;
+        }
+        if row_bytes >= 4 {
+            let tail = u32::from_ne_bytes(row[row_bytes - 4..row_bytes].try_into().unwrap());
+            tail.hash(&mut hasher);
+        }
+        yy += step_y;
+    }
+    // Always include the bottom-right corner pixel to catch single-edge updates.
+    let last_start = (y as usize + h as usize - 1) * stride_usize + x0 + row_bytes - 4;
+    let last = u32::from_ne_bytes(pixels[last_start..last_start + 4].try_into().unwrap());
+    last.hash(&mut hasher);
+    hasher.finish() | 1
+}
+
+/// Copies a rectangle out of a larger picture into a tight buffer.
+fn copy_rect(pixels: &[u8], stride: u32, x: u32, y: u32, w: u32, h: u32, dst: &mut Vec<u8>) {
+    let row_bytes = (w as usize) * 4;
+    let stride_usize = stride as usize;
+    dst.clear();
+    dst.resize(row_bytes * h as usize, 0);
+    for row in 0..h as usize {
+        let src = (y as usize + row) * stride_usize + x as usize * 4;
+        dst[row * row_bytes..(row + 1) * row_bytes].copy_from_slice(&pixels[src..src + row_bytes]);
+    }
+}
+
+/// [`downsample_2x2_rgba`] over a rectangle inside a larger picture.
+fn downsample_2x2_rect(
+    pixels: &[u8],
+    stride: u32,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    dst: &mut Vec<u8>,
+) -> (u32, u32) {
+    let dw = (w / 2).max(1);
+    let dh = (h / 2).max(1);
+    let stride_usize = stride as usize;
+    let x0 = x as usize * 4;
+    let dst_row_bytes = (dw as usize) * 4;
+    dst.clear();
+    dst.resize(dst_row_bytes * dh as usize, 0);
+    for yy in 0..dh as usize {
+        let r0 = (y as usize + 2 * yy) * stride_usize + x0;
+        let r1 = (y as usize + 2 * yy + 1) * stride_usize + x0;
+        let out_row = &mut dst[yy * dst_row_bytes..(yy + 1) * dst_row_bytes];
+        for xx in 0..dw as usize {
+            let sx = xx * 8;
+            let p00 = u32::from_ne_bytes(pixels[r0 + sx..r0 + sx + 4].try_into().unwrap());
+            let p01 = u32::from_ne_bytes(pixels[r0 + sx + 4..r0 + sx + 8].try_into().unwrap());
+            let p10 = u32::from_ne_bytes(pixels[r1 + sx..r1 + sx + 4].try_into().unwrap());
+            let p11 = u32::from_ne_bytes(pixels[r1 + sx + 4..r1 + sx + 8].try_into().unwrap());
+            let avg = swar_avg2(swar_avg2(p00, p01), swar_avg2(p10, p11));
+            out_row[xx * 4..xx * 4 + 4].copy_from_slice(&avg.to_ne_bytes());
+        }
+    }
+    (dw, dh)
+}
+
 impl Shaders {
+    /// Whether view `id` is a shared-backdrop consumer (debug check).
+    pub(crate) fn is_consumer(&self, id: u32) -> bool {
+        self.views
+            .get(&id)
+            .and_then(ShaderView::layer)
+            .is_some_and(|layer| is_capture_consumer(layer))
+    }
+
+    /// Whether view `id` is the transparent capture provider of its window.
+    pub(crate) fn is_provider(&self, id: u32) -> bool {
+        self.views
+            .get(&id)
+            .and_then(ShaderView::layer)
+            .is_some_and(|layer| is_capture_provider(layer))
+    }
+
+    /// A capture provider's backdrop picture arrived: cut out every consumer
+    /// view's rectangle and feed it to that view's backdrop input (same hash,
+    /// 2×2 downsample and upload as [`Shaders::input`]). One Java capture per
+    /// provider per frame serves all consumers painted above it.
+    pub(crate) fn provide_backdrop(
+        &mut self,
+        provider: u32,
+        picture: Option<(&[u8], u32, u32, u32)>,
+        nsh_view: &JObject<'_>,
+        density: f32,
+    ) {
+        let Some((pixels, w, h, stride)) = picture else {
+            return;
+        };
+        if !picture_fits(pixels.len(), w, h, stride) || density <= 0.0 {
+            return;
+        }
+        let Some(provider_scale) = self
+            .views
+            .get(&provider)
+            .and_then(ShaderView::layer)
+            .map(|layer| (layer.overflow.0 * density).round() as i32)
+        else {
+            return;
+        };
+        let Some((provider_x, provider_y, _, _)) = view_rect(nsh_view, provider) else {
+            return;
+        };
+        let origin_x = provider_x - provider_scale;
+        let origin_y = provider_y - provider_scale;
+        let consumer_ids: Vec<u32> = self
+            .views
+            .iter()
+            .filter(|entry| {
+                *entry.0 != provider && entry.1.layer().is_some_and(|layer| is_capture_consumer(layer))
+            })
+            .map(|entry| *entry.0)
+            .collect();
+        if consumer_ids.is_empty() {
+            return;
+        }
+        let candidates = consumer_ids.len();
+        let mut served = 0usize;
+        let mut skipped = 0usize;
+        let Some(Some(renderer)) = &self.renderer else {
+            return;
+        };
+        for id in consumer_ids {
+            let Some((cx, cy, cw, ch)) = view_rect(nsh_view, id) else {
+                skipped += 1;
+                continue;
+            };
+            let Some(view) = self.views.get(&id) else {
+                continue;
+            };
+            let Some(layer) = view.layer() else {
+                continue;
+            };
+            let margin = (layer.overflow.0 * density).round() as i32;
+            let rx = cx - margin - origin_x;
+            let ry = cy - margin - origin_y;
+            let rw = (cw + 2 * margin).max(0) as u32;
+            let rh = (ch + 2 * margin).max(0) as u32;
+            if rx < 0 || ry < 0 || rw == 0 || rh == 0 {
+                skipped += 1;
+                continue;
+            }
+            let (rx, ry) = (rx as u32, ry as u32);
+            if u64::from(rx) + u64::from(rw) > u64::from(w)
+                || u64::from(ry) + u64::from(rh) > u64::from(h)
+            {
+                skipped += 1;
+                continue;
+            }
+            let hash = fast_backdrop_hash_rect(pixels, stride, rx, ry, rw, rh);
+            let told = &mut self.told.entry(id).or_default().1;
+            if *told == hash {
+                continue;
+            }
+            *told = hash;
+            let render_scale = layer.render_scale;
+            let Some(view) = self.views.get_mut(&id) else {
+                continue;
+            };
+            if rw >= 64 && rh >= 64 && render_scale <= 0.65 {
+                let (dw, dh) =
+                    downsample_2x2_rect(pixels, stride, rx, ry, rw, rh, &mut self.backdrop_scratch);
+                view.set_input(
+                    renderer,
+                    ShaderInput::Backdrop,
+                    Some((&self.backdrop_scratch, dw, dh, dw * 4)),
+                );
+            } else {
+                copy_rect(pixels, stride, rx, ry, rw, rh, &mut self.backdrop_scratch);
+                view.set_input(
+                    renderer,
+                    ShaderInput::Backdrop,
+                    Some((&self.backdrop_scratch, rw, rh, rw * 4)),
+                );
+            }
+            served += 1;
+        }
+        static PROVIDE_FRAMES: std::sync::atomic::AtomicU32 =
+            std::sync::atomic::AtomicU32::new(0);
+        let frame = PROVIDE_FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if frame % 240 == 0 {
+            log::warn!(
+                "[glass] provider {provider} pic {w}x{h} consumers={candidates} served={served} skipped={skipped}"
+            );
+        }
+    }
+
     /// Forgets every view (a new app runs), keeping the device. Java drops
     /// the frames they left itself (`NshView.endShaders`).
     pub(crate) fn clear(&mut self) {
@@ -622,6 +872,68 @@ fn out_of_sight(nsh_view: &JObject<'_>, ids: &[i32]) -> Vec<u32> {
             .filter(|&(_, shown)| shown == 0)
             .map(|(&id, _)| id as u32)
             .collect())
+    })
+}
+
+/// Window rectangle `(x, y, width, height)` in pixels of node `id`'s view.
+///
+/// Called on the UI thread inside `Native.shaderInput`; reads the framework's
+/// own `View.getLocationInWindow` / `getWidth` / `getHeight` through
+/// `NshView.mounter()` and `Mounter.view(int)` (both signatures checked in
+/// `java::init`). Used to cut a consumer's rectangle out of a capture
+/// provider's backdrop picture.
+fn view_rect(nsh_view: &JObject<'_>, id: u32) -> Option<(i32, i32, i32, i32)> {
+    with_env(|env| {
+        // SAFETY: signatures checked in `java::init`.
+        let mounter = unsafe {
+            env.call_method_unchecked(nsh_view, java().view_mounter, ReturnType::Object, &[])
+        }?
+        .l()?;
+        if mounter.is_null() {
+            return Ok(None);
+        }
+        let view = unsafe {
+            env.call_method_unchecked(
+                &mounter,
+                java().mounter_view,
+                ReturnType::Object,
+                &[JValue::Int(id as i32).as_jni()],
+            )
+        }?
+        .l()?;
+        if view.is_null() {
+            return Ok(None);
+        }
+        let location = env.new_int_array(2)?;
+        unsafe {
+            env.call_method_unchecked(
+                &view,
+                java().view_location_in_window,
+                ReturnType::Primitive(Primitive::Void),
+                &[JValue::Object(&location).as_jni()],
+            )?;
+        }
+        let mut xy = [0i32; 2];
+        env.get_int_array_region(&location, 0, &mut xy)?;
+        let width = unsafe {
+            env.call_method_unchecked(
+                &view,
+                java().view_get_width,
+                ReturnType::Primitive(Primitive::Int),
+                &[],
+            )
+        }?
+        .i()?;
+        let height = unsafe {
+            env.call_method_unchecked(
+                &view,
+                java().view_get_height,
+                ReturnType::Primitive(Primitive::Int),
+                &[],
+            )
+        }?
+        .i()?;
+        Ok(Some((xy[0], xy[1], width, height)))
     })
 }
 

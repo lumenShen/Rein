@@ -10,7 +10,8 @@ import { Text, View, colorScheme } from "nsh";
 import type { ViewRef, ViewStyle } from "nsh";
 import { Icon } from "../components/Icon";
 import type { IconName } from "../icons";
-import { focusRing, METRICS, palette, sourceColor, withAlpha } from "../theme";
+import { cardOutline, focusRing, METRICS, palette, sourceColor, withAlpha } from "../theme";
+import { glass } from "../lib/glassRuntime";
 import { readableOn } from "../lib/contrast";
 import { BodyHeatmap } from "../components/BodyHeatmap";
 import type { HeatGroupView } from "../components/BodyHeatmap";
@@ -157,14 +158,11 @@ function actionVisual(id: string): ActionVisual {
 
 function panelCard(narrow: boolean): ViewStyle {
   const c = palette();
-  const dark = colorScheme() === "dark";
   return {
     padding: narrow ? METRICS.cardPadNarrow : METRICS.cardPad,
-    borderRadius: narrow ? 16 : METRICS.radiusCard,
-    backgroundColor: c.panelBg,
-    boxShadow: dark
-      ? `0 0 0 0.5px ${c.separator}`
-      : `0 0 0 0.5px ${c.separator}, 0 2px 8px rgba(0,0,0,0.03)`,
+    borderRadius: narrow ? METRICS.cardRadiusNarrow : METRICS.radiusCard,
+    ...(narrow ? glass("panel") : { backgroundColor: c.panelBg }),
+    boxShadow: narrow ? c.hairlineShadow : cardOutline(),
   };
 }
 

@@ -17,6 +17,7 @@
 // 4. 排不出计划时**不给一个假的「开始」**：底栏写「时间不足 / 至少留 10 分钟」。
 
 import { Scroll, Text, View } from "nsh";
+import { createPresence } from "../lib/motionRuntime";
 
 import type { TimerPlanView, TimerStatus } from "../pages/TimerPage";
 import { TimeWheel } from "./TimeWheel";
@@ -230,10 +231,22 @@ export function FocusPlanSheet(props: FocusPlanSheetProps) {
 
   const isColumn = () => props.variant === "column";
 
+  // 只有「弹出来的那一版」有进出场：贴在左二栏里的常驻面板（column）一直在那儿，
+  // 没有开合可言，进度停在 0 会被它自己隐藏掉。
+  const presence = createPresence({
+    open: () => props.open && !isColumn(),
+    kind: "sheet",
+    anchor: "bottom",
+  });
+
   const panelStyle = () =>
     isColumn()
       ? {
           // 常驻面板：跟随左二栏布局，不绝对定位（绝对定位会盖住内容区）。
+          // 宽度取安排面板的登记宽：不写宽度时会被内容最小宽撑开，主内容列随之越出窗口右缘。
+          width: METRICS.planPaneW,
+          flexShrink: 0,
+          boxSizing: "border-box" as const,
           paddingLeft: 16,
           paddingRight: 16,
           paddingTop: 14,
@@ -277,8 +290,14 @@ export function FocusPlanSheet(props: FocusPlanSheetProps) {
   });
 
   return (
-    <If when={props.open || isColumn()}>
-      <GlassSurface kind="sheet" enabled={!isColumn() && narrow()} class="flex-col" accessibilityLabel="安排专注" style={panelStyle()}>
+    <If when={presence.mounted() || isColumn()}>
+      <GlassSurface
+        kind="sheet"
+        enabled={!isColumn() && narrow()}
+        class="flex-col"
+        accessibilityLabel="安排专注"
+        style={{ ...panelStyle(), ...(isColumn() ? {} : presence.panelStyle()) }}
+      >
         {/* 标题行 */}
         <View class="flex-row items-center justify-between" style={{ marginBottom: 10 }}>
           <Text style={{ color: c().label1, fontSize: 16, fontWeight: "600" }}>安排专注</Text>
@@ -286,7 +305,7 @@ export function FocusPlanSheet(props: FocusPlanSheetProps) {
           <Text
             role="button"
             accessibilityLabel="关闭安排专注"
-            onPress={props.onClose}
+            onPress={() => presence.dismiss(() => props.onClose())}
             style={{
               color: c().label2,
               fontSize: 13,

@@ -64,6 +64,7 @@ import type { RunPoint } from "../../lib/run";
 import { runBridge } from "../../host/run";
 import { focusRing, METRICS, palette } from "../../theme";
 import { DrawerGrabber, createDrawerDrag, sheetSurface } from "../Drawer";
+import { createPresence } from "../../lib/motionRuntime";
 
 export interface RunToolsSheetProps {
   readonly open: boolean;
@@ -679,6 +680,8 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
   const sheetHeight = () => (props.narrow ? "82%" : "86%");
   // 与动作详情 / 心率抽屉同一套底部 Sheet 规范：抓手 + 下拉关闭 + 内缩 8 + 大圆角。
   const drag = createDrawerDrag({ onDismiss: closeAll });
+  // 进出场统一走 `sheet` 层：从底部升起 32 pt + 淡入，遮罩跟着淡。
+  const presence = createPresence({ open: () => props.open, kind: "sheet", anchor: "bottom" });
 
   return (
     <View
@@ -690,10 +693,12 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
         top: 0,
         bottom: 0,
         zIndex: 30,
-        display: props.open ? "flex" : "none",
+        // 收回的那 200 ms 里整棵树还要在（`If` 里面才卸载），所以 display 跟的是
+        // `presence.mounted()` 而不是目标态。
+        display: presence.mounted() ? "flex" : "none",
       }}
     >
-      {/* 遮罩：点击关闭 */}
+      {/* 遮罩：点击关闭；不透明度跟进出场进度一起走 */}
       <View focusVisibleStyle={focusRing()}
         role="button"
         accessibilityLabel="关闭跑步设置"
@@ -705,9 +710,10 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
           top: 0,
           bottom: 0,
           backgroundColor: c().sheetScrim,
+          opacity: presence.scrimStyle().opacity,
         }}
       />
-      <If when={props.open}>
+      <If when={presence.mounted()}>
         <View
           testID="run-tools-panel"
           class="flex-col"
@@ -723,7 +729,7 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
             ...sheetSurface(),
             borderRadius: METRICS.sheetRadius,
             overflow: "hidden",
-          }, drag.panelStyle()]}
+          }, drag.panelStyle(), presence.panelStyle()]}
         >
           <DrawerGrabber drag={drag} testID="run-tools-grabber" />
           {/* Header */}

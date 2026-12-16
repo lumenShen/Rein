@@ -82,6 +82,15 @@ pub(crate) struct Java {
     /// `shadersInSight(int[])`: which of these shader views can be seen
     /// (UI thread).
     pub(crate) view_shaders_in_sight: JMethodID,
+    /// `mounter()`: the `NshView`'s mounter (UI thread).
+    pub(crate) view_mounter: JMethodID,
+    /// `Mounter.view(int)`: the view of a node id (UI thread).
+    pub(crate) mounter_view: JMethodID,
+    /// `android.view.View.getLocationInWindow(int[])` (UI thread).
+    pub(crate) view_location_in_window: JMethodID,
+    /// `android.view.View.getWidth()` / `getHeight()` (UI thread).
+    pub(crate) view_get_width: JMethodID,
+    pub(crate) view_get_height: JMethodID,
     pub(crate) view_app_stopped: JMethodID,
     pub(crate) view_host_message: JMethodID,
     pub(crate) view_open_url_message: JMethodID,
@@ -125,6 +134,8 @@ pub(crate) fn init(vm: JavaVM) -> jni::errors::Result<()> {
     let receiver = class(&mut env, "com/longbridge/nsh/NativeReceiver")?;
     let receiver_class: &JClass<'_> = receiver.as_obj().into();
     let view_class: &JClass<'_> = view.as_obj().into();
+    let mounter_class = env.find_class("com/longbridge/nsh/Mounter")?;
+    let widget_class = env.find_class("android/view/View")?;
     let java = Java {
         text_prepare: env.get_static_method_id(
             text_class,
@@ -241,6 +252,11 @@ pub(crate) fn init(vm: JavaVM) -> jni::errors::Result<()> {
             "(ILjava/nio/ByteBuffer;IIZF)V",
         )?,
         view_shaders_in_sight: env.get_method_id(view_class, "shadersInSight", "([I)[Z")?,
+        view_mounter: env.get_method_id(view_class, "mounter", "()Lcom/longbridge/nsh/Mounter;")?,
+        mounter_view: env.get_method_id(&mounter_class, "view", "(I)Landroid/view/View;")?,
+        view_location_in_window: env.get_method_id(&widget_class, "getLocationInWindow", "([I)V")?,
+        view_get_width: env.get_method_id(&widget_class, "getWidth", "()I")?,
+        view_get_height: env.get_method_id(&widget_class, "getHeight", "()I")?,
         view_app_stopped: env.get_method_id(view_class, "appStopped", "()V")?,
         view_host_message: env.get_method_id(
             view_class,

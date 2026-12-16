@@ -54,6 +54,7 @@ function WeekStepper(props: TimetableBottomBarProps) {
   const isCurrent = () => props.currentWeek !== null && props.currentWeek === props.week;
   return (
     <GlassSurface
+      sharedBackdrop
       kind="bar"
       class="flex-row items-center"
       role="group"
@@ -96,6 +97,7 @@ function ViewSegments(props: TimetableBottomBarProps) {
   const c = () => palette();
   return (
     <GlassSurface
+      sharedBackdrop
       kind="bar"
       class="flex-row items-center"
       role="group"

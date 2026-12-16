@@ -14,6 +14,7 @@ import { Input } from "nsh/base";
 import { Icon } from "./Icon";
 import { GlassSurface } from "./GlassSurface";
 import { METRICS, focusRing, inputThemeColors, palette } from "../theme";
+import { createPresence } from "../lib/motionRuntime";
 import { homeBarSlot, keyboardLift } from "../lib/systemBars";
 import type {
   AiComposerAttachmentKind,
@@ -42,7 +43,7 @@ export interface AiDockProps {
   readonly onRemoveAttachment?: (id: string) => void;
   /** 输入框内粘贴图片或文件。 */
   readonly onPasteFiles?: (files: readonly File[]) => void;
-  /** 布局后回传输入条自身高度（不含弹出的附件菜单），供收纳面板与悬浮条定位。 */
+  /** 布局后回传输入条自身高度（不含弹出的附件菜单），供任务浮窗与悬浮条定位。 */
   readonly onDockHeight?: (height: number) => void;
 }
 
@@ -257,6 +258,13 @@ export function AiDock(props: AiDockProps) {
   const barHeight = signal<number>(METRICS.tabMainH);
   let inputRef: InputRef | null = null;
 
+  // 附件菜单从「+」键那个角长出来（`menu` 层）：菜单左对齐在圆键上方，所以锚点是左下角。
+  const attachMenu = createPresence({
+    open: () => attachMenuOpen(),
+    kind: "menu",
+    anchor: "bottom-left",
+  });
+
   /** 是否处于展开态：点击/聚焦后展开，或带有待发送附件/多行内容时保持展开。 */
   const isExpanded = () =>
     expanded() || attachments().length > 0 || props.view.value.includes("\n");
@@ -325,7 +333,7 @@ export function AiDock(props: AiDockProps) {
   return (
     <If when={props.view.enabled}>
       {/* 附件菜单透明遮罩：层级在输入条（展开菜单时 z=8）之下，确保再次点「+」能直接关闭菜单。 */}
-      <If when={attachMenuOpen()}>
+      <If when={attachMenu.mounted()}>
         <View
           style={{
             position: "absolute",
@@ -340,7 +348,7 @@ export function AiDock(props: AiDockProps) {
       </If>
 
       {/* 附件选择菜单：浮在输入条正上方并左对齐到「+」按钮，不计入 dockHeight 避免布局跳动。 */}
-      <If when={attachMenuOpen()}>
+      <If when={attachMenu.mounted()}>
         <View
           class="flex-col items-center"
           style={
@@ -388,6 +396,7 @@ export function AiDock(props: AiDockProps) {
                       gap: 2,
                       borderRadius: 22,
                       pointerEvents: "auto",
+                      ...attachMenu.panelStyle(),
                     }
                   : {
                       width: 236,
@@ -397,6 +406,7 @@ export function AiDock(props: AiDockProps) {
                       backgroundColor: c().panelBg,
                       boxShadow: c().sheetShadow,
                       pointerEvents: "auto",
+                      ...attachMenu.panelStyle(),
                     }
               }
             >
@@ -490,6 +500,7 @@ export function AiDock(props: AiDockProps) {
         )}
 
         <GlassSurface
+          sharedBackdrop
           testID="ai-dock-surface"
           kind="bar"
           enabled={narrow()}

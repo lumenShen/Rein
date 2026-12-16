@@ -1,10 +1,10 @@
 // 日程子视图共用的样式与小组件。只依赖 NSH 与壳的 token，不含数据逻辑。
 
 import { Text, View } from "nsh";
-import type { JSX } from "nsh";
+import type { JSX, ViewStyle } from "nsh";
 import type { AgendaChipView } from "./types";
 import { glass } from "../../lib/glassRuntime";
-import { focusRing, METRICS, palette, sourceColor } from "../../theme";
+import { cardOutline, focusRing, METRICS, palette, sourceColor } from "../../theme";
 import { readableOn } from "../../lib/contrast";
 
 export const MONO_FONT = "SF Mono, Cascadia Mono, Consolas, monospace";
@@ -18,21 +18,21 @@ export function pad2(value: number): string {
   return String(value).padStart(2, "0");
 }
 
-/** `.rein-card`：桌面是填充底 + 0.5px 描边，窄容器是玻璃材质。 */
-export function cardStyle(narrow: boolean) {
+/** `.rein-card`：桌面是 panelBg 纸面 + 发丝描边，窄容器是标准材质 glass("panel")。 */
+export function cardStyle(narrow: boolean): ViewStyle {
   const c = palette();
   return narrow
     ? {
-        padding: 14,
-        borderRadius: 16,
+        padding: METRICS.cardPadNarrow,
+        borderRadius: METRICS.cardRadiusNarrow,
         ...glass("panel"),
         boxShadow: c.hairlineShadow,
       }
     : {
-        padding: 12,
+        padding: METRICS.cardPad,
         borderRadius: METRICS.radiusCard,
-        backgroundColor: c.fill1,
-        boxShadow: `0 0 0 0.5px ${c.separator}`,
+        backgroundColor: c.panelBg,
+        boxShadow: cardOutline(),
       };
 }
 
