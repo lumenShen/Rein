@@ -4,6 +4,28 @@
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-16
+
+### 新增（浮层动效统一封装）
+
+- **动画库**（`src/lib/motion.ts`、`src/lib/motionRuntime.ts`、`tests/motion.test.mjs`、`docs/design/motion.md`）：把「点按钮唤出的一层」收敛成五类层——`menu`（从触发键长出来，起始缩放 0.36、带 6% 过冲）、`popover`、`sheet`（上移 32pt）、`dialog`、`overlay`——时长、cubic-bezier 曲线、不透明度爬升点与遮罩强度只在一处定义。`createPresence()` 用**一个** 0..1 的进度驱动展开与收回（可打断：展开到一半点关闭时从当前位置反向，不跳回起点），收完才卸载，收回期间自动关掉指针事件，`reduceMotion()` 开启时直接落位；`holdLast()` 留住「关闭即丢数据」的最后一帧，`dismiss()` 先播收回再清状态。纯数值部分由 `node --test` 守住节奏关系与端点（收回必须快于展开、菜单前 30% 就把不透明度走满、锚点永远合法）。
+- **接入**（`TabBar.MorePanel`、`AiDock` 附件菜单、`SessionPage` 更多操作、`Panels` 历史搜索 / 详情浮层、`FocusPlanSheet`、`RunToolsSheet`、`ExerciseDetailSheet`、`HeartRateSheet`、`FocusImmersive`、`UpdateDialog`）：`<If when={open}>` 改为 `presence.mounted()`，面板从触发键那个角长出来、缩回去；`Inspector` 改为常驻挂载（原来父层在关闭的同一帧就把整棵树丢掉），`demoInspectorContent` 不再按开关返回空。NSH 原生 `<Sheet>`（模型选择 / 日程条目 / 课表）自带滑入与遮罩淡入，不重复实现。
+
+### 修复（「更多」菜单的落点）
+
+- **收纳面板贴回「更多」键**（`src/components/TabBar.tsx`、`src/app.tsx`、`docs/design/shell-ui-spec.md` §4）：面板底边原来跟着常驻输入框走（`dockHeight + 8`），点「更多」后菜单浮在输入框上方、离按键约 70pt，动画把这个错位放大了。现在底边落在 Tab Bar 之上 8pt、右边缘仍对齐「更多」键，缩放的角就是键的角；打开期间「更多」键保持选中底，一眼看得出这层是从哪儿长出来的。`MorePanelProps.dockHeight` 随之移除（输入区高度仍供任务浮窗与悬浮条使用）。
+
+### 变更（液态玻璃的投影质感）
+
+- **分层投影**（`src/lib/glass.ts`、`src/lib/glassRuntime.ts`、`tests/glass-material.test.mjs`、`docs/design/shell-ui-spec.md` §1.2.1）：高档的内描边从「上缘 + 下缘两条 0.5px」改为**三条**——顶缘 1px 强高光、整圈 1px 厚度、下缘 1px 倒角；外影从「一条中等模糊」拆成**接触影** `0 1px 2px` 与**环境影** `0 10px 26px`（圆键 / 抽屉）/ `0 8px 20px`（条 / 面板）。镜面渐变从 180° 改 168°，高光偏左上。折射层（`<ShaderEffect>`）的外框投影改用同一个 `liquidFrameShadow()`，有着色器与降级到 CSS 的设备质感一致。
+
+### 验证（本轮）
+
+- `cd apps/nsh-shell && node --test tests/*.mjs`：**500 passed / 0 failed**（新增 `motion.test.mjs` 19 项）。
+- `nsh check -v`：无类型错误。
+- `nsh test tests/glass-visual.test.tsx --target windows`：**1 passed**（真窗口 390×844；low / medium / high 与深色高档各一张截图；`app.press("更多")` 改由 `presence.mounted()` 驱动后仍能开，兼作动效回归）。
+- 复查：同一场景「有 / 无 presence」两次截图逐像素一致，0.20.0 折射层的重影属于既有行为，不是本轮动画引入。
+
 ## [0.20.0] - 2026-12-16
 
 ### 变更（Apple HIG / Liquid Glass 规范落地）
