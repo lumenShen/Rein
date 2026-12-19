@@ -2,7 +2,7 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；版本号遵循语义化版本。
 
-## [Unreleased]
+## [0.22.0] - 2026-12-19
 
 ### 新增（番茄钟页面与交互重设计 v1）
 
