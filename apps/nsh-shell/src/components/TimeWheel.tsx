@@ -14,6 +14,7 @@
 import { PanResponder, Text, View } from "nsh";
 
 import { palette } from "../theme";
+import { pad2 } from "../ui/format";
 
 /** 到点的目标时刻：`day` 0 = 今天、1 = 明天。 */
 export interface UntilValue {
@@ -50,10 +51,6 @@ function clampHour(value: number): number {
 function clampMinute(value: number, step: number): number {
   const steps = Math.round(60 / step);
   return (((Math.round(value / step) % steps) + steps) % steps) * step;
-}
-
-function pad2(value: number): string {
-  return String(value).padStart(2, "0");
 }
 
 interface ColumnProps {

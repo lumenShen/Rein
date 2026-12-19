@@ -10,8 +10,8 @@
 
 import { Text, View } from "nsh";
 import type { ViewStyle } from "nsh";
-import { glass } from "../lib/glassRuntime";
-import { cardOutline, focusRing, METRICS, palette, sourceColor } from "../theme";
+import { focusRing, METRICS, palette, sourceColor } from "../theme";
+import { cardStyle } from "../ui/surfaces";
 import { measureOrigin } from "./session/origin";
 import type { SessionOrigin } from "./session/origin";
 import type { ViewRef } from "nsh";
@@ -105,23 +105,6 @@ export interface FitnessPageProps {
    */
   readonly resume?: { readonly name: string; readonly progress: string } | null;
   readonly onResume?: () => void;
-}
-
-function cardStyle(narrow: boolean): ViewStyle {
-  const c = palette();
-  return narrow
-    ? {
-        padding: METRICS.cardPadNarrow,
-        borderRadius: METRICS.cardRadiusNarrow,
-        ...glass("panel"),
-        boxShadow: c.hairlineShadow,
-      }
-    : {
-        padding: METRICS.cardPad,
-        borderRadius: METRICS.radiusCard,
-        backgroundColor: c.panelBg,
-        boxShadow: cardOutline(),
-      };
 }
 
 export function FitnessPage(props: FitnessPageProps) {

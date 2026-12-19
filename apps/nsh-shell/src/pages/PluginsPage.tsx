@@ -17,8 +17,8 @@ import {
   safePluginIcon,
   type ManagedPlugin,
 } from "../lib/plugins";
-import { glass } from "../lib/glassRuntime";
-import { cardOutline, focusRing, METRICS, inputThemeColors, palette } from "../theme";
+import { focusRing, METRICS, inputThemeColors, palette } from "../theme";
+import { cardStyle, MONO_FONT } from "../ui/surfaces";
 
 export type PluginStateKey = "installed" | "enabled" | "entitled" | "supported";
 
@@ -58,25 +58,6 @@ export interface PluginsPageProps {
   readonly onUninstallPlugin?: (pluginId: string) => void;
   readonly onNavigateRoute?: (route: string) => void;
   readonly narrow?: boolean;
-}
-
-const MONO_FONT = '"SF Mono", ui-monospace, "Cascadia Mono", "Noto Sans Mono", monospace';
-
-function cardStyle(narrow: boolean): ViewStyle {
-  const c = palette();
-  return narrow
-    ? {
-        padding: METRICS.cardPadNarrow,
-        borderRadius: METRICS.cardRadiusNarrow,
-        ...glass("panel"),
-        boxShadow: c.hairlineShadow,
-      }
-    : {
-        padding: METRICS.cardPad,
-        borderRadius: METRICS.radiusCard,
-        backgroundColor: c.panelBg,
-        boxShadow: cardOutline(),
-      };
 }
 
 function buttonStyle(narrow: boolean, tone: "default" | "primary" | "danger" = "default"): ViewStyle {

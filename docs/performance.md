@@ -296,8 +296,8 @@ adb shell dumpsys gfxinfo com.gozaoo.rein.v3 framestats > frames.txt
    现在这变成一个**用户可见的档位**（设置 → 外观 → 画面档位）：低 = 不透明底、中 = 背景模糊、
    高 = 液态玻璃；手机默认「低」（保住这张表里的 8 ms），桌面默认「高」。另外「分辨率除数」
    （1 / 2 / 4）把 CSS 模糊半径按 1/N 缩小，高档的 GPU 折射着色器（`<ShaderEffect>`，仅采
-   `sample_backdrop`、不回读子节点 `sample_content`）则按除数切到 24 / 16 / 10 次采样
-   （单 pass 有效模糊半径收敛至 `[2, 14]` 点，平坦中段仅 1 次读取、不重复采 R/B 色散）。
+   `sample_backdrop`、不回读子节点 `sample_content`）则按除数切到 12 / 8 / 5 次采样
+   （单 pass 有效模糊半径收敛至 `[2, 10]` 点；不画色散，边缘不再重复采 R/B）。
    实现见 `src/lib/glass.ts` / `src/lib/glassShader.ts` / `src/lib/glassRuntime.ts` /
    `src/components/GlassSurface.tsx`，材质表见 `docs/design/shell-ui-spec.md` §1.2.1。
    Windows 端随 NSH 升级至 `0.9.0`，并通过 `apps/nsh-shell/.cargo/config.toml` +
@@ -422,7 +422,7 @@ cargo test --manifest-path .nsh\rust\Cargo.toml -p nsh-platform-windows --lib be
    - **`ShaderRole::Fill` 直接圆角填充**：`shader::draw` 在 `overflow == 0` 且等圆角时同样改走 `ID2D1ImageBrush` + `FillRoundedRectangle`（零 `PushLayer`）。
 3. **WGSL 玻璃折射着色器与组件架构（`src/lib/glassShader.ts`, `glassRuntime.ts`, `glass.ts`, `src/components/GlassSurface.tsx`）**：
    - **预计算 12-tap 黄金角 Vogel 盘**（`VOGEL_12`）：循环内零 `sqrt`/`cos`/`sin`/`exp`（每像素 96 次超越函数 → 2 次），多项式径向高斯权重 `(1 - 0.65 * r²)²`；
-   - **解耦边缘双采样色散**：仅在玻璃最外缘额外做 2 次红/蓝偏移采样，边缘纹理读取从 **72 → 14**（2× 档 10、4× 档 7）；
+   - **无色散**（0.21 之后删除）：原来玻璃最外缘会额外做 2 次红 / 蓝偏移采样（边缘纹理读取 72 → 14），但 1px 宽的三色彩边在深色背景上只读作色差故障；整条路径删掉后边缘读取回到模糊核本身 **12 / 8 / 5** 次（1× / 2× / 4× 档）；
    - **凸透镜向内折射 + `<Shader renderScale>`**：沿 `-sdf_round_box_normal` 向盒内折射并夹紧 UV，`maxSampleOffset = 0`（消除 2.1×–4.4× 越界扩框像素）；切回 `<Shader>`（`ShaderRole::Fill`）后，在 Android 上直接解锁**零拷贝 `TextureView` 呈现**，并通过自适应 `renderScale`（桌面 `1.0 / 0.5 / 0.35`，移动端 `0.5 / 0.35 / 0.25`）把移动端片元着色开销再降 **4×–16×**；
    - **移除 `panel` 内容卡片冗余 `backdropFilter`**：11 处 `glass("panel")` 卡片落在平滑渐变底上，保留半透明底色与液态镜面/倒角、省去逐卡背景模糊，滚动页实时模糊面从 ~20 压至 3–6 个。
 4. **Android 原生背景输入管线（`vendor/nsh-platform-android/src/shader.rs`）**：

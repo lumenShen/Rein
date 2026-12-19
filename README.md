@@ -314,6 +314,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 node scripts/check-layering.mjs
+node scripts/check-modularity.mjs
 node --test apps/nsh-shell/tests/*.mjs
 ```
 

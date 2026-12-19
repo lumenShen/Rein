@@ -412,3 +412,17 @@ export function groupCoursesByCourse(
     return a.courseName.localeCompare(b.courseName, "zh");
   });
 }
+
+export interface PeriodSlotView {
+  readonly unit: number;
+  readonly startTime: string;
+  readonly endTime: string;
+  readonly sectionBreakBefore?: "上午" | "下午" | "晚上";
+}
+
+export interface PositionedCourseBlock {
+  readonly session: TimetableCourseSession;
+  readonly col: number;
+  readonly cols: number;
+  readonly overlap: boolean;
+}

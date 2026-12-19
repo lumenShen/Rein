@@ -448,17 +448,12 @@ export function formatClock(atMs: number): string {
   return `${hours}:${minutes}`;
 }
 
-/** 秒数格式化：`12:34` / `1:02:03`。 */
-export function formatDuration(seconds: number): string {
-  const total = Math.max(0, Math.round(seconds));
-  const hours = Math.floor(total / 3_600);
-  const minutes = Math.floor((total % 3_600) / 60);
-  const rest = total % 60;
-  if (hours > 0) {
-    return `${hours}:${`${minutes}`.padStart(2, "0")}:${`${rest}`.padStart(2, "0")}`;
-  }
-  return `${minutes}:${`${rest}`.padStart(2, "0")}`;
-}
+/**
+ * 秒数格式化：`12:34` / `1:02:03`（分秒补零，小时不补零）。
+ *
+ * 实现已上移到 `ui/format.ts`（全仓唯一来源）；保留导出名是为了不打断调用方。
+ */
+export { formatDuration } from "../ui/format";
 
 /**
  * 计算折线图几何。

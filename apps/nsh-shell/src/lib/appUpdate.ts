@@ -8,6 +8,7 @@ import {
   GITHUB_LATEST_RELEASE_URL,
   GITHUB_RELEASES_PAGE_URL,
 } from "./appVersion";
+import { formatBytes } from "../ui/format";
 
 export const APP_UPDATE_STORAGE_KEY = "rein.update.state.v1";
 
@@ -231,16 +232,12 @@ export function parseGithubRelease(payload: unknown): AppReleaseInfo | null {
   };
 }
 
-export function formatByteSize(bytes: number): string | null {
-  if (!Number.isFinite(bytes) || bytes <= 0) return null;
-  if (bytes >= 1024 * 1024) {
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  }
-  if (bytes >= 1024) {
-    return `${Math.round(bytes / 1024)} KB`;
-  }
-  return `${Math.round(bytes)} B`;
-}
+/**
+ * 字节数 → `1.4 MB` / `24 KB`；非法或非正数返回 `null`。
+ *
+ * 实现已上移到 `ui/format.ts`（全仓唯一来源）。保留导出名是为了不打断调用方。
+ */
+export const formatByteSize = formatBytes;
 
 /** 按运行平台挑选最合适的下载产物；找不到对应包时回退到 GitHub Release 页面。 */
 export function pickPlatformDownload(

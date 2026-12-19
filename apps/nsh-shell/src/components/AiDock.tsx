@@ -14,6 +14,7 @@ import { Input } from "nsh/base";
 import { Icon } from "./Icon";
 import { GlassSurface } from "./GlassSurface";
 import { METRICS, focusRing, inputThemeColors, palette } from "../theme";
+import { formatBytesOrEmpty } from "../ui/format";
 import { createPresence } from "../lib/motionRuntime";
 import { homeBarSlot, keyboardLift } from "../lib/systemBars";
 import type {
@@ -47,12 +48,6 @@ export interface AiDockProps {
   readonly onDockHeight?: (height: number) => void;
 }
 
-function formatByteSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
 
 function attachmentIcon(kind: AiComposerAttachmentKind): "image" | "video" | "file" {
   if (kind === "image") return "image";
@@ -603,7 +598,7 @@ export function AiDock(props: AiDockProps) {
                   </Text>
                   <If when={item.size > 0}>
                     <Text style={{ color: c().label3, fontSize: 10.5, flexShrink: 0 }}>
-                      {formatByteSize(item.size)}
+                      {formatBytesOrEmpty(item.size)}
                     </Text>
                   </If>
                   <View hitSlop={12}

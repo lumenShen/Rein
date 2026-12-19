@@ -1,6 +1,8 @@
 // 程序内生成节拍/提示音 WAV 字节（不 import `nsh`，node 单测可跑）。
 // 这样不需要打包音频资源，Android/iOS/Windows 的 NSH Sound 都可直接从 bytes 播放。
 
+import { clamp } from "../ui/format";
+
 export interface ToneOptions {
   readonly frequencyHz: number;
   readonly durationMs: number;
@@ -11,10 +13,6 @@ export interface ToneOptions {
   readonly sampleRate?: number;
   /** 起始/结束淡入淡出（ms），避免爆音。 */
   readonly fadeMs?: number;
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
 }
 
 /** 生成 16-bit 单声道 WAV（PCM）字节。 */

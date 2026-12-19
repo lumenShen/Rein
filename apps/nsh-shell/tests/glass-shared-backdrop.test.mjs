@@ -35,7 +35,6 @@ const {
   GLASS_CAPTURE_CONSUMER_MARK,
   GLASS_CAPTURE_PROVIDER_WGSL,
   GLASS_REFRACTION_WGSL,
-  defaultAberration,
   glassRefractionPlan,
   refractionFor,
   refractionTaps,
@@ -56,7 +55,6 @@ function baseInput(overrides = {}) {
     radius: 24,
     blur: 10,
     refract: refractionFor("bar"),
-    aberration: defaultAberration(),
     taps: refractionTaps(4),
     ...overrides,
   };

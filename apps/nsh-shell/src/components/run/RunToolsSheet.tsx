@@ -6,6 +6,7 @@ import { Picker, Scroll, Storage, Text, View, computed, effect, signal } from "n
 import { Input } from "nsh/base";
 import type { JSX } from "nsh";
 import { Icon } from "../Icon";
+import { insetCard } from "../../ui/surfaces";
 import {
   RUN_TOOL_CONFIG_STORAGE_KEY,
   RUN_TOOL_CONFIG_DEFAULT,
@@ -110,16 +111,6 @@ function Switch(props: {
       <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: "#fff" }} />
     </View>
   );
-}
-
-function cardStyle() {
-  const c = palette();
-  return {
-    padding: 12,
-    borderRadius: 14,
-    backgroundColor: c.panelBg,
-    boxShadow: `0 0 0 0.5px ${c.separator}`,
-  } as const;
 }
 
 function smallButton(bg: string, fg: string) {
@@ -796,7 +787,7 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
             {/* ────────────── 根目录：四个功能入口 ────────────── */}
             <If when={view() === "root"}>
               {/* 节拍器 */}
-              <View style={[cardStyle(), { gap: 8 }]}>
+              <View style={[insetCard(), { gap: 8 }]}>
                 <View class="flex-row items-center" style={{ gap: 10 }}>
                   <View
                     class="items-center justify-center"
@@ -836,7 +827,7 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
               </View>
 
               {/* 语音音频提醒 */}
-              <View style={[cardStyle(), { gap: 8 }]}>
+              <View style={[insetCard(), { gap: 8 }]}>
                 <View class="flex-row items-center" style={{ gap: 10 }}>
                   <View
                     class="items-center justify-center"
@@ -878,7 +869,7 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
               </View>
 
               {/* 组间、热身循环器 */}
-              <View style={[cardStyle(), { gap: 8 }]}>
+              <View style={[insetCard(), { gap: 8 }]}>
                 <View class="flex-row items-center" style={{ gap: 10 }}>
                   <View
                     class="items-center justify-center"
@@ -916,7 +907,7 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
               </View>
 
               {/* 轨迹工具 */}
-              <View style={[cardStyle(), { gap: 8 }]}>
+              <View style={[insetCard(), { gap: 8 }]}>
                 <View class="flex-row items-center" style={{ gap: 10 }}>
                   <View
                     class="items-center justify-center"
@@ -955,7 +946,7 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
 
             {/* ────────────── 节拍器详情 ────────────── */}
             <If when={view() === "metronome"}>
-              <View style={[cardStyle(), { gap: 12 }]}>
+              <View style={[insetCard(), { gap: 12 }]}>
                 <View class="flex-row items-center">
                   <View class="flex-col" style={{ gap: 2 }}>
                     <Text style={{ color: c().label3, fontSize: 11 }}>当前节拍</Text>
@@ -1103,7 +1094,7 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
 
             {/* ────────────── 语音提醒详情 ────────────── */}
             <If when={view() === "voice"}>
-              <View style={[cardStyle(), { gap: 10 }]}>
+              <View style={[insetCard(), { gap: 10 }]}>
                 <Text style={{ color: c().label2, fontSize: 12, fontWeight: "600" }}>
                   播报内容
                 </Text>
@@ -1221,7 +1212,7 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
 
             {/* ────────────── 循环器详情 ────────────── */}
             <If when={view() === "interval"}>
-              <View style={[cardStyle(), { gap: 10 }]}>
+              <View style={[insetCard(), { gap: 10 }]}>
                 <Text style={{ color: c().label2, fontSize: 12, fontWeight: "600" }}>
                   选择计划
                 </Text>
@@ -1266,7 +1257,7 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
                 })}
               </View>
 
-              <View style={[cardStyle(), { gap: 10 }]}>
+              <View style={[insetCard(), { gap: 10 }]}>
                 <If when={intervalSession() !== null && currentInterval() !== null}>
                   <View class="flex-col" style={{ gap: 4 }}>
                     <View class="flex-row items-center">
@@ -1363,30 +1354,30 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
 
             {/* ────────────── 轨迹工具详情 ────────────── */}
             <If when={view() === "track"}>
-              <View style={[cardStyle(), { gap: 10 }]}>
+              <View style={[insetCard(), { gap: 10 }]}>
                 <Text style={{ color: c().label2, fontSize: 12, fontWeight: "600" }}>
                   当前轨迹
                 </Text>
                 <View class="flex-row" style={{ gap: 8 }}>
-                  <View style={[cardStyle(), { flex: 1, gap: 2, backgroundColor: c().fill2 }]}>
+                  <View style={[insetCard(), { flex: 1, gap: 2, backgroundColor: c().fill2 }]}>
                     <Text style={{ color: c().label3, fontSize: 10 }}>轨迹点</Text>
                     <Text style={{ color: c().label1, fontSize: 18, fontWeight: "600" }}>
                       {trackInfo().points}
                     </Text>
                   </View>
-                  <View style={[cardStyle(), { flex: 1, gap: 2, backgroundColor: c().fill2 }]}>
+                  <View style={[insetCard(), { flex: 1, gap: 2, backgroundColor: c().fill2 }]}>
                     <Text style={{ color: c().label3, fontSize: 10 }}>距离</Text>
                     <Text style={{ color: c().label1, fontSize: 18, fontWeight: "600" }}>
                       {trackInfo().valid ? formatTrackDistance(trackInfo().distanceM) : "—"}
                     </Text>
                   </View>
-                  <View style={[cardStyle(), { flex: 1, gap: 2, backgroundColor: c().fill2 }]}>
+                  <View style={[insetCard(), { flex: 1, gap: 2, backgroundColor: c().fill2 }]}>
                     <Text style={{ color: c().label3, fontSize: 10 }}>GPX 体积</Text>
                     <Text style={{ color: c().label1, fontSize: 18, fontWeight: "600" }}>
                       {trackInfo().valid ? `${Math.max(1, Math.round(trackInfo().gpxChars / 1024))} KB` : "—"}
                     </Text>
                   </View>
-                  <View style={[cardStyle(), { flex: 1, gap: 2, backgroundColor: c().fill2 }]}>
+                  <View style={[insetCard(), { flex: 1, gap: 2, backgroundColor: c().fill2 }]}>
                     <Text style={{ color: c().label3, fontSize: 10 }}>海拔</Text>
                     <Text style={{ color: c().label1, fontSize: 18, fontWeight: "600" }}>
                       {trackInfo().hasAltitude ? "含" : "无"}

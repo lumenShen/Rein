@@ -16,7 +16,7 @@ import {
   type FloatingTaskSpec,
   type FloatingTaskTone,
 } from "../lib/taskFloat";
-import { focusRing, METRICS, palette, withAlpha } from "../theme";
+import { focusRing, METRICS, palette, timerTone, withAlpha } from "../theme";
 
 export interface FloatingTaskItem extends FloatingTaskSpec {
   readonly onOpen: () => void;
@@ -69,12 +69,10 @@ function toneColorsOf(tone: FloatingTaskTone): ToneColors {
         soft: c.warningSoft,
         ring: withAlpha(c.warning, dark ? 0.42 : 0.3),
       };
-    case "focus":
-      return {
-        fg: c.srcFocus,
-        soft: withAlpha(c.srcFocus, dark ? 0.22 : 0.14),
-        ring: withAlpha(c.srcFocus, dark ? 0.4 : 0.28),
-      };
+    case "focus": {
+      const focus = timerTone("focus");
+      return { fg: focus.ink, soft: focus.soft, ring: focus.ring };
+    }
   }
 }
 

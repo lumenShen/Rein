@@ -1,4 +1,11 @@
 {
   "extends": "./.nsh/tsconfig.json",
+  "compilerOptions": {
+    // 项目的测试用裸 `node --test` 直接加载 `.ts` 源文件，而 Node 26 的类型剥离
+    // **不做扩展名推断**（`Cannot find module './x'`）。所以模块之间必须写全
+    // `./x.ts`，这需要打开下面的开关（`noEmit: true` 已满足前提）。
+    // 不开的话，任何被拆成多文件的模块都无法在测试里加载。
+    "allowImportingTsExtensions": true
+  },
   "include": ["App.tsx", "src/**/*.ts", "src/**/*.tsx"]
 }

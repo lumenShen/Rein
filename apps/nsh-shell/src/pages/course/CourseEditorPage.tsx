@@ -16,9 +16,18 @@
 //
 // 与 `SessionPage` 同一条规矩：这棵树的元素只创建一次，属性表达式每次重新读
 // `view()`。草稿改一个数字，只有对应的输入框与进度更新，`EditPane` 里展开的卡片、
-// 拖动状态、输入框草稿不会被重建清掉。
+// 拖动状态、输入框草稿不会被重建清掉（输入框一旦被重挂载，键盘焦点就没了——用户点进
+// 重量 / 次数框打字，第一下就丢焦点，得再点一次）。
+//
+// 守住这一条要两件事：
+//
+//   - 会重跑的表达式里**不要创建子组件元素**。条件切换用 `<If>`，两棵树都在组件体里
+//     建好；「开没开动作库」用 `computed` 收窄成布尔值，免得读草稿的每一次改动都去
+//     重算条件；
+//   - `<Each>` 必须给 `key`。视图模型每次都是新对象，`Each` 认对象身份，没 key 就会
+//     把整行（连同输入框）当成新的重建一遍。
 
-import { Scroll, Text, View } from "nsh";
+import { Scroll, Text, View, computed } from "nsh";
 import type { ViewStyle } from "nsh";
 import { focusRing, palette, withAlpha } from "../../theme";
 import { homeBarSlot, realTopInset, sideInsets, workoutTopInset } from "../../lib/systemBars";
@@ -61,8 +70,19 @@ export function CourseEditorPage(props: { readonly view: () => CourseEditorView 
   const c = () => palette();
   const view = () => props.view();
 
+  /**
+   * 这一页的几块（顶栏、编辑树、动作库）都**只在组件体里创建一次**，条件切换交给
+   * `<If>`。
+   *
+   * 不能写成 getter 里的 `view().libraryOpen ? libraryTree() : editorTree()`：一读
+   * `view()` 就订阅了整份课程草稿（标题、每组的重量都在同一个 signal 里），于是每敲
+   * 一个字都会重跑那条表达式、重新创建 `<EditPane>`，编辑页里的输入框被重挂载——
+   * 用户点进重量 / 次数框打字，第一下就丢焦点。
+   */
+  const libraryOpen = computed(() => view().libraryOpen);
+
   /** 顶栏：取消 · 标题 · 保存。 */
-  const topBar = () => (
+  const topBar = (
     <View class="flex-row items-center" style={chrome(view().narrow)}>
       <View hitSlop={6} focusVisibleStyle={focusRing()}
         role="button"
@@ -110,7 +130,7 @@ export function CourseEditorPage(props: { readonly view: () => CourseEditorView 
   );
 
   /** 底部：加动作（动作库是整屏的另一棵树，收起它才看得见这一颗）。 */
-  const addButton = () => (
+  const addButton = (
     <View focusVisibleStyle={focusRing()}
       role="button"
       testID="course-editor-add"
@@ -134,9 +154,9 @@ export function CourseEditorPage(props: { readonly view: () => CourseEditorView 
     </View>
   );
 
-  const editorTree = () => (
+  const editorTree = (
     <View class="flex-col" style={{ flex: 1, minHeight: 0 }}>
-      {topBar()}
+      {topBar}
       <Scroll class="flex-1" style={{ flex: 1, minHeight: 0 }}>
         {/* 宽屏上把内容收成一条（和训练浮层同一个阅读宽度）：一行的重量输入框拉满
             1600 像素时，眼睛要在两头来回跳。窄屏则铺满。 */}
@@ -182,11 +202,11 @@ export function CourseEditorPage(props: { readonly view: () => CourseEditorView 
           backgroundImage: `linear-gradient(180deg, ${withAlpha(c().winBg, 0)} 0%, ${withAlpha(c().winBg, 0.92)} 62%, ${c().winBg} 100%)`,
         }}
       />
-      {addButton()}
+      {addButton}
     </View>
   );
 
-  const libraryTree = () => (
+  const libraryTree = (
     <ExerciseLibraryView view={() => ({ ...view().library(), onClose: view().onCloseLibrary })} />
   );
 
@@ -217,7 +237,9 @@ export function CourseEditorPage(props: { readonly view: () => CourseEditorView 
           overflow: "hidden",
         }}
       >
-        {view().libraryOpen ? libraryTree() : editorTree()}
+        {/* 条件只切「挂哪一棵」：两棵都在组件体里建好了，切来切去不重建编辑页。 */}
+        <If when={libraryOpen()}>{libraryTree}</If>
+        <If when={!libraryOpen()}>{editorTree}</If>
       </View>
     </View>
   );

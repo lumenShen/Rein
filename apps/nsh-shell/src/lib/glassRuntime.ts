@@ -54,7 +54,6 @@ import {
   type GlassTier,
 } from "./glass";
 import {
-  defaultAberration,
   glassRefractionPlan,
   refractionFor,
   refractionTaps,
@@ -375,7 +374,6 @@ export function glassRefraction(
       radius: Math.max(0, radius),
       blur: glassBlurRadius(base, divisor),
       refract,
-      aberration: defaultAberration(),
       taps: refractionTaps(divisor),
       sharedBackdrop: opts.sharedBackdrop === true,
     });

@@ -11,8 +11,9 @@
 //    弃片像素，并在 Android 上解锁零拷贝 `TextureView`；
 // 2. **预计算 12-tap 黄金角 Vogel 盘**：每像素仅 1 次 `cos/sin` 与多项式径向高斯权重，
 //    循环内零超越函数（消除原先每像素 96 次 `sqrt/cos/sin/exp`）；
-// 3. **解耦双采样色散**：色散仅在玻璃边缘额外做 2 次红/蓝偏移采样（不再把整个模糊循环乘 3×），
-//    把边缘纹理读取从 72 次压到 14 次（2× 档 10 次、4× 档 7 次）；
+// 3. **无色散**：玻璃不画 RGB 分离的彩边。0.21 之前边缘还会各做 1 次红 / 蓝偏移采样，
+//    但 1px 宽的三色边在深色背景上不读作「厚玻璃」，只读作色差故障，整条采样路径已删除：
+//    边缘纹理读取从 14 次降到 12 次（2× 档 10 → 8、4× 档 7 → 5）；
 // 4. **自适应 `renderScale`**：结合 `divisor` 与端侧 DPI 自动缩放着色器像素网格
 //    （桌面 `1.0 / 0.5 / 0.35`，移动端 `0.5 / 0.35 / 0.25`）。
 //
@@ -25,6 +26,7 @@
 //    （`bool` 不能当 uniform）。
 
 import { GLASS_RADIUS, glassBlurRadius, type GlassDivisor, type GlassSurfaceKind } from "./glass";
+import { clamp } from "../ui/format";
 
 export interface GlassRefractionInput {
   readonly kind: GlassSurfaceKind;
@@ -49,8 +51,6 @@ export interface GlassRefractionInput {
   readonly blur: number;
   /** 边缘位移强度（点）。0 关掉折射，只剩模糊玻璃。 */
   readonly refract: number;
-  /** 色散强度（采样位移的百分比，0..0.5）。 */
-  readonly aberration: number;
   /** 模糊核的采样数。除数越大越少：这是这个材质的核心性能旋钮之一。 */
   readonly taps: number;
   /**
@@ -80,7 +80,7 @@ const REFRACT_POINTS: Readonly<Record<GlassSurfaceKind, number>> = {
   sheet: 12,
 };
 
-/** 预计算 Vogel 盘模糊核采样数：1× 12、2× 8、4× 5（边缘色散解耦为额外 2 次采样）。 */
+/** 预计算 Vogel 盘模糊核采样数：1× 12、2× 8、4× 5。 */
 const TAPS_BY_DIVISOR: Readonly<Record<GlassDivisor, number>> = { 1: 12, 2: 8, 4: 5 };
 
 /** 桌面端 `<Shader renderScale>`：1× 保持原生发丝锐度，2×/4× 降分辨率成倍减负。 */
@@ -88,12 +88,6 @@ const DESKTOP_RENDER_SCALE: Readonly<Record<GlassDivisor, number>> = { 1: 1.0, 2
 
 /** 移动端（3× DPR 手机）`<Shader renderScale>`：兼顾高刷（120–180 fps）与圆角镜面清晰度。 */
 const MOBILE_RENDER_SCALE: Readonly<Record<GlassDivisor, number>> = { 1: 0.5, 2: 0.35, 4: 0.25 };
-
-/**
- * 色散强度：仅在最外缘（`edge = t²`）生效，约 1px 左右彩边，
- * 既能体现真实厚玻璃棱镜感，又不至于出现三色分离的故障感。
- */
-const ABERRATION = 0.1;
 
 /**
  * 单 pass 螺旋核的有效模糊上限（点）。
@@ -111,7 +105,7 @@ function shaderBlurRadius(blur: number): number {
  *
  * ① 12 点预计算黄金角 Vogel 盘（循环内零 `sqrt/cos/sin/exp`）
  * ② 凸透镜向内折射（`-sdf_round_box_normal`）+ 安全 UV 夹紧（零越界透明边、无需 `maxSampleOffset`）
- * ③ 边缘色散解耦为 2 次独立红/蓝采样（边缘总采样数从 72 降至 14/10/7）
+ * ③ 无色散：不采样红 / 蓝偏移，边缘只有模糊核本身那几次读取
  * ④ 饱和度提振、实色兜底、玻璃底色、顶部镜面、菲涅尔弧面高光、上下内描边与按压态。
  */
 export const GLASS_REFRACTION_WGSL = `
@@ -125,7 +119,6 @@ struct Uniforms {
   radius: f32,
   blur: f32,
   refract: f32,
-  aberration: f32,
   taps: f32,
   pressAmount: f32,
   dark: f32,
@@ -180,7 +173,7 @@ fn boost_saturation(rgb: vec3f, amount: f32) -> vec3f {
   return clamp(mix(vec3f(luma), rgb, amount), vec3f(0.0), vec3f(1.0));
 }
 
-// 预计算 Vogel 盘模糊 + 凸透镜向内折射 + 边缘解耦双采样色散。返回直通 alpha 的平均色。
+// 预计算 Vogel 盘模糊 + 凸透镜向内折射。返回直通 alpha 的平均色。
 fn sample_glass(
   center: vec2f,
   shift_uv: vec2f,
@@ -188,8 +181,6 @@ fn sample_glass(
   inv_size: vec2f,
   uv_min: vec2f,
   uv_max: vec2f,
-  dispersion: f32,
-  edge: f32,
   phase: f32,
 ) -> vec4f {
   let count = u32(clamp(uniforms.taps, 1.0, 12.0));
@@ -218,20 +209,8 @@ fn sample_glass(
   if (acc.a <= 0.0001 || wsum <= 0.0001) {
     return vec4f(0.0);
   }
-  var rgb = acc.rgb / acc.a;
   let alpha = acc.a / wsum;
-
-  // 解耦边缘色散：仅在玻璃最外缘多做 2 次红/蓝偏移采样，避免把整个模糊循环乘 3×。
-  if (dispersion > 0.001) {
-    let disp_vec = shift_uv * (dispersion * 1.6);
-    let rs = sample_backdrop(clamp(base_uv + disp_vec, uv_min, uv_max));
-    let bs = sample_backdrop(clamp(base_uv - disp_vec, uv_min, uv_max));
-    let blend = clamp(edge * 0.45, 0.0, 0.45);
-    let rc = select(rgb.r, mix(rgb.r, rs.r, blend), rs.a > 0.001);
-    let bc = select(rgb.b, mix(rgb.b, bs.b, blend), bs.a > 0.001);
-    rgb = vec3f(rc, rgb.g, bc);
-  }
-  return vec4f(rgb, alpha);
+  return vec4f(acc.rgb / acc.a, alpha);
 }
 
 fn shade(uv: vec2f) -> vec4f {
@@ -257,12 +236,11 @@ fn shade(uv: vec2f) -> vec4f {
   let edge = t * t;
   let inward = -sdf_round_box_normal(p, ext, r) * uniforms.refract * edge;
   let shift = inward * inv_size;
-  let dispersion = uniforms.aberration * edge;
 
   let uv_min = vec2f(0.5) / max(size * eff_scale, vec2f(1.0));
   let uv_max = vec2f(1.0) - uv_min;
   let phase = ign_phase(uv * size * eff_scale);
-  let behind = sample_glass(uv, shift, uniforms.blur, inv_size, uv_min, uv_max, dispersion, edge, phase);
+  let behind = sample_glass(uv, shift, uniforms.blur, inv_size, uv_min, uv_max, phase);
   let vibrant = boost_saturation(behind.rgb, mix(1.45, 1.25, uniforms.dark));
 
   // 背景取不到（alpha 0，例如超出窗口边缘）时压回实色兜底，绝不画成透明的洞。
@@ -296,11 +274,6 @@ fn shade(uv: vec2f) -> vec4f {
 }
 `;
 
-function clamp(value: number, min: number, max: number): number {
-  if (!Number.isFinite(value)) return min;
-  return Math.min(max, Math.max(min, value));
-}
-
 /**
  * 档位 + 表面类型 + 除数 → 一组可直接交给 `<Shader>` 的计划。
  *
@@ -332,7 +305,6 @@ export function glassRefractionPlan(input: GlassRefractionInput): GlassRefractio
   const blur = shaderBlurRadius(rawBlur);
   const refract = clamp(input.refract, 0, 24);
   const taps = clamp(input.taps > 0 ? input.taps : refractionTaps(input.divisor), 1, 12);
-  const aberration = clamp(input.aberration, 0, 0.5);
   return {
     source: input.sharedBackdrop ? GLASS_REFRACTION_WGSL + "\n" + GLASS_CAPTURE_CONSUMER_MARK + "\n" : GLASS_REFRACTION_WGSL,
     uniforms: {
@@ -345,7 +317,6 @@ export function glassRefractionPlan(input: GlassRefractionInput): GlassRefractio
       radius,
       blur,
       refract,
-      aberration,
       taps,
       pressAmount: clamp(input.pressAmount, 0, 1),
       dark: input.dark ? 1 : 0,
@@ -371,7 +342,3 @@ export function refractionRenderScale(divisor: GlassDivisor, mobile = false): nu
   return table[divisor] ?? (mobile ? 0.35 : 0.5);
 }
 
-/** 色散强度。设置页将来可调时不改测试。 */
-export function defaultAberration(): number {
-  return ABERRATION;
-}

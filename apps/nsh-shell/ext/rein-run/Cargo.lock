@@ -2310,8 +2310,6 @@ dependencies = [
 [[package]]
 name = "nsh-engine"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "519774552341f7d9a400e0d23448dd8af9f888209a1e91c884a80f0550979aa7"
 dependencies = [
  "block2",
  "crossbeam-channel",
@@ -2426,8 +2424,6 @@ dependencies = [
 [[package]]
 name = "nsh-platform-android"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e240772e6249019b0b6a900803326262e86dcabfe9c6616b2bfd1d7dbd3af55f"
 dependencies = [
  "jni 0.21.1",
  "jni 0.22.4",
@@ -5534,3 +5530,7 @@ checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
 dependencies = [
  "zune-core",
 ]
+
+[[patch.unused]]
+name = "nsh-platform-windows"
+version = "0.9.0"

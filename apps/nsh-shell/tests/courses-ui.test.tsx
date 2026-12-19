@@ -177,17 +177,49 @@ test("系统预设：能整份开练，编辑开的是副本、存下来就是�
   // 开练：整份处方进训练场——11 个动作、43 组，第一个动作是 5kg×15。
   // 用列表里那颗播放键（`开始 推日` 上下两屏各有一个，按名字会点穿到首页那行）。
   await app.press("id:course-list-play-preset-push");
-  await app.waitFor("text:当前动作");
+  await app.waitFor("text:当前动作 · 第 1 / 3 组");
   const texts = app.texts();
-  expect(texts.some((text) => text.includes("反向蝴蝶机飞鸟"))).toBe(true);
+  expect(texts.some((text) => text.includes("器械坐姿反向飞鸟"))).toBe(true);
   expect(texts).toContain("5");
   expect(texts.join(" ")).toContain("11");
 
   // 退出训练场，回到「全部课程」：预设还在（开练不会把它变成用户课程）。
-  await app.press("label:结束");
+  await app.press("label:结束训练");
   await app.wait(400);
   if (app.shows("label:确认结束")) {
     await app.press("label:确认结束");
     await app.wait(400);
   }
+});
+
+test("编辑课程：点进重量 / 次数框打字，编辑页不重建（焦点不丢）", async () => {
+  const app = await open("../App.tsx", {
+    platform: "windows",
+    width: 390,
+    height: 844,
+    network: {},
+  });
+
+  await openFitnessHome(app);
+  await app.press("label:全部课程");
+  await app.waitFor("text:首页只放最近练的 3 门，全部在这里");
+  // 预设「推日」的编辑入口打开的是副本：动作与每组处方都带着，正好当编辑器用。
+  await app.press("id:course-list-edit-preset-push");
+  await app.waitFor("id:edit-card-1");
+
+  // 第一张卡片一进来就展开；点开第二张，后面就在它里面打字。
+  await app.press("id:edit-card-1");
+  await app.waitFor("id:edit-set-weight-1-0");
+
+  // 每敲一个字都会改课程草稿。要是这一改动把编辑页整棵重建，输入框会被重新挂载：
+  // 键盘焦点留在旧控件上（新的那个没焦点），展开的卡片也会回到初始的「第一张」。
+  await app.clear("id:edit-set-weight-1-0");
+  await app.type("id:edit-set-weight-1-0", "42");
+  expect(app.value("id:edit-set-weight-1-0")).toBe("42");
+  expect(app.shows("id:edit-add-set-1")).toBe(true);
+
+  await app.clear("id:edit-set-reps-1-0");
+  await app.type("id:edit-set-reps-1-0", "8");
+  expect(app.value("id:edit-set-reps-1-0")).toBe("8");
+  expect(app.shows("id:edit-add-set-1")).toBe(true);
 });

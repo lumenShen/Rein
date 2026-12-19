@@ -111,6 +111,8 @@ function parseNumber(text: string): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
+// modularity-allow: 训练编辑页的输入框度量（40/34 高、fill3 底、圆角固定 10、14 号字），
+// 与设置页、AI 控制中心都不同，合并会改视觉。
 function inputStyle(narrow: boolean): InputStyle {
   const c = palette();
   return {
@@ -235,7 +237,7 @@ export function EditPane(props: EditPaneProps) {
       {/* 统计 + 标题：这一场练了多少、练的是什么。 */}
       <View class="flex-col" style={[card(narrow()), { gap: 10 }]}>
         <View class="flex-row" style={{ gap: 8 }}>
-          <Each of={props.stats}>
+          <Each of={props.stats} key={(stat) => stat.label}>
             {(stat) => (
               <View
                 class="flex-col"
@@ -276,7 +278,10 @@ export function EditPane(props: EditPaneProps) {
         </View>
       </View>
 
-      <Each of={props.exercises}>
+      {/* 每张卡片按动作 id 记忆：视图模型每次更新都是新对象，没有 key 的话
+          `<Each>` 会按对象身份判断成「全新的一行」，把卡片连里面的输入框一起重建
+          ——点进重量框打字，第一下就被重挂载，焦点跟着没。 */}
+      <Each of={props.exercises} key={(exercise) => exercise.id}>
         {(exercise) => (
           <View
             {...pan.panHandlers}
@@ -383,7 +388,9 @@ export function EditPane(props: EditPaneProps) {
                   onChange={({ value }) => props.onNoteChange?.(exercise().index, value)}
                 />
 
-                <Each of={exercise().sets}>
+                {/* 组行按序号记忆：重量 / 次数每敲一个字都会产生新的视图模型对象，
+                    没有 key 时 `<Each>` 会重建整行，输入框的焦点随之丢失。 */}
+                <Each of={exercise().sets} key={(set) => set.index}>
                   {(set) => (
                     <View class="flex-col" style={{ gap: 6 }}>
                       <View class="flex-row items-center" style={{ gap: 8 }}>
@@ -409,6 +416,7 @@ export function EditPane(props: EditPaneProps) {
                           </Text>
                         </View>
                         <Input
+                          testID={`edit-set-weight-${exercise().index}-${set().index}`}
                           style={[inputStyle(narrow()), { flex: 1 }]}
                           keyboardType="decimal-pad"
                           value={
@@ -426,6 +434,7 @@ export function EditPane(props: EditPaneProps) {
                           }
                         />
                         <Input
+                          testID={`edit-set-reps-${exercise().index}-${set().index}`}
                           style={[inputStyle(narrow()), { flex: 1 }]}
                           keyboardType="number-pad"
                           value={

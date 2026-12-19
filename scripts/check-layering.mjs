@@ -32,6 +32,12 @@ const ALLOWED = {
     deps: ["rein-domain", "thiserror"],
     dev: [],
   },
+  // 手机 IMU 跑步算法（放置分类、步频 / 步幅、自动暂停、GPS/IMU 融合与跑姿代理）：
+  // 纯算法、不碰 I/O，只依赖 serde 导出 / 导入状态（校准器与快照），测试用 serde_json。
+  "run-motion": {
+    deps: ["serde"],
+    dev: ["serde_json"],
+  },
   "rein-protocol": {
     deps: ["rein-domain", "serde", "serde_json", "thiserror"],
     dev: [],

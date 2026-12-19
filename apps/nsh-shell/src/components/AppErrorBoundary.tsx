@@ -10,8 +10,8 @@
 
 import { Text, View } from "nsh";
 import type { ViewStyle } from "nsh";
-import { glass } from "../lib/glassRuntime";
-import { cardOutline, focusRing, METRICS, palette } from "../theme";
+import { focusRing, METRICS, palette } from "../theme";
+import { cardStyle, MONO_FONT } from "../ui/surfaces";
 
 export interface AppCrashViewProps {
   readonly error: unknown;
@@ -20,7 +20,6 @@ export interface AppCrashViewProps {
   readonly onHome?: () => void;
 }
 
-const MONO_FONT = '"SF Mono", ui-monospace, "Cascadia Mono", "Noto Sans Mono", monospace';
 const MAX_ERROR_CHARS = 400;
 
 /**
@@ -51,23 +50,6 @@ export function describeError(error: unknown): { name: string; message: string }
     message = `${message.slice(0, MAX_ERROR_CHARS)}…`;
   }
   return { name: typeof name === "string" && name.length > 0 ? name : "Error", message };
-}
-
-function cardStyle(narrow: boolean): ViewStyle {
-  const c = palette();
-  return narrow
-    ? {
-        padding: METRICS.cardPadNarrow,
-        borderRadius: METRICS.cardRadiusNarrow,
-        ...glass("panel"),
-        boxShadow: c.hairlineShadow,
-      }
-    : {
-        padding: METRICS.cardPad,
-        borderRadius: METRICS.radiusCard,
-        backgroundColor: c.panelBg,
-        boxShadow: cardOutline(),
-      };
 }
 
 function buttonStyle(narrow: boolean): ViewStyle {

@@ -6,8 +6,8 @@ import type { ViewStyle } from "nsh";
 import { Input } from "nsh/base";
 import type { ApprovalRequestView, MemoriesResponse } from "../host/http";
 import type { AiSettingsTab } from "./AiSettingsPage";
-import { glass } from "../lib/glassRuntime";
 import { cardOutline, focusRing, METRICS, inputThemeColors, palette } from "../theme";
+import { cardStyle } from "../ui/surfaces";
 
 /**
  * 消息作者。
@@ -97,24 +97,6 @@ export interface AiPageProps {
   readonly onCancelApprovalConfirm?: () => void;
   /** 窄窗口：卡片换标准材质、圆角 16、左右留 16 对齐线 */
   readonly narrow?: boolean;
-}
-
-/** 正文卡片统一规格：16 内边距、16 / 10 圆角、发丝描边 + 不透明纸面（窄屏标准材质）。 */
-function cardStyle(narrow: boolean): ViewStyle {
-  const c = palette();
-  return narrow
-    ? {
-        padding: METRICS.cardPadNarrow,
-        borderRadius: METRICS.cardRadiusNarrow,
-        ...glass("panel"),
-        boxShadow: c.hairlineShadow,
-      }
-    : {
-        padding: METRICS.cardPad,
-        borderRadius: METRICS.radiusCard,
-        backgroundColor: c.panelBg,
-        boxShadow: cardOutline(),
-      };
 }
 
 /**

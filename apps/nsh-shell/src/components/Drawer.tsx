@@ -35,13 +35,7 @@ import type { JSX, TouchProps, ViewStyle } from "nsh";
 import { palette } from "../theme";
 
 /** 抽屉的材质：纯色淡灰底 + 层级投影（**不带** `backdropFilter`）。 */
-export function sheetSurface(): ViewStyle {
-  const c = palette();
-  return {
-    backgroundColor: c.sheetBg,
-    boxShadow: c.sheetShadow,
-  };
-}
+export { sheetSurface } from "../ui/surfaces";
 
 /** 拖过面板高度的这个比例就关掉；不够就弹回去。 */
 const DISMISS_RATIO = 0.28;

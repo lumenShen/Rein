@@ -1,4 +1,5 @@
 import type { AgendaPriority } from "../lib/agendaPriority";
+import { pad2 } from "../ui/format";
 // 日程页纯模型层：日期键、范围翻页、重复展开、重叠分列、周 / 月视图模型与 UI 状态归约。
 // 本文件不依赖 DOM、NSH 或任何宿主模块；所有日期都以本地日历的 YYYY-MM-DD 字符串表示，
 // 避免 `new Date("YYYY-MM-DD")` 按 UTC 解析造成的跨时区偏移。
@@ -25,10 +26,6 @@ export const MONTH_DISPLAY_MODES = ["list", "timeline", "progress", "trend"] as 
 const DOW_LABELS = ["日", "一", "二", "三", "四", "五", "六"] as const;
 const DATE_KEY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const DAY_MS = 86400000;
-
-function pad2(value: number): string {
-  return String(value).padStart(2, "0");
-}
 
 /** 本地日期 -> YYYY-MM-DD。不会经过 UTC。 */
 export function formatDateKey(date: Date): DateKey {

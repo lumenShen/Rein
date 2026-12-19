@@ -24,7 +24,7 @@ const {
   pageIdForPluginRoute,
   sanitizeManagedPlugin,
   sanitizeManagedPlugins,
-} = await import("../src/lib/plugins.ts");
+} = await import("../src/lib/plugins/index.ts");
 const { pageForRoute, parseRoute, rootPath } = await import("../src/routeTable.ts");
 
 test("插件开关与配置实时控制导航入口、AiDock 与日程投影", () => {

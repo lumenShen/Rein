@@ -236,6 +236,8 @@ export interface MotionRect {
   readonly height: number;
 }
 
+// modularity-allow: 与 `ui/format.ts` 的 percent 不是同一件事——这里要把 `value`
+// 换算成 `size` 的百分比数值（带分母），那边只是给百分比字面量做类型桥接。
 function percent(value: number, size: number): number {
   if (!Number.isFinite(value) || !Number.isFinite(size) || size <= 0) return 50;
   return Math.min(100, Math.max(0, (value / size) * 100));

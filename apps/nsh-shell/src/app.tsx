@@ -325,14 +325,16 @@ export function AppShell(props: AppShellProps) {
           }}
         />
       ) : null}
-      <Toolbar
-        view={toolbarView()}
-        availableWidth={contentWidth()}
-        narrow={narrow()}
-        onAction={props.actions.onToolbarAction}
-        onSegment={props.actions.onToolbarSegment}
-        onSearchChange={props.actions.onSearchChange}
-      />
+      {props.page === "timer" ? null : (
+        <Toolbar
+          view={toolbarView()}
+          availableWidth={contentWidth()}
+          narrow={narrow()}
+          onAction={props.actions.onToolbarAction}
+          onSegment={props.actions.onToolbarSegment}
+          onSearchChange={props.actions.onSearchChange}
+        />
+      )}
       {props.offlineBanner ? (
         <View
           style={{
@@ -376,7 +378,7 @@ export function AppShell(props: AppShellProps) {
                   boxSizing: "border-box",
                   paddingLeft: METRICS.gutterNarrow,
                   paddingRight: METRICS.gutterNarrow,
-                  paddingTop: METRICS.narrowHeadH,
+                  paddingTop: props.page === "timer" ? 12 : METRICS.narrowHeadH,
                   paddingBottom: contentBottomInset(),
                 }
                 : {

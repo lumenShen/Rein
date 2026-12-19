@@ -2,8 +2,8 @@
 
 import { Text, View } from "nsh";
 import type { ViewStyle } from "nsh";
-import { glass } from "../lib/glassRuntime";
-import { cardOutline, focusRing, METRICS, palette } from "../theme";
+import { focusRing, METRICS, palette } from "../theme";
+import { cardStyle, MONO_FONT } from "../ui/surfaces";
 
 export interface PluginErrorViewProps {
   readonly pluginLabel: string;
@@ -13,28 +13,6 @@ export interface PluginErrorViewProps {
   readonly onRetry?: () => void;
   /** 窄窗口：卡片变玻璃材质，标题与按钮放大 */
   readonly narrow?: boolean;
-}
-
-
-/** 原型 --font-mono；Windows 上会落到 Cascadia Mono / monospace。 */
-const MONO_FONT = '"SF Mono", ui-monospace, "Cascadia Mono", "Noto Sans Mono", monospace';
-
-/** `.rein-card`：桌面是淡填充 + 0.5px 描边；窄窗口换成玻璃材质卡片。 */
-function cardStyle(narrow: boolean): ViewStyle {
-  const c = palette();
-  return narrow
-    ? {
-        padding: METRICS.cardPadNarrow,
-        borderRadius: METRICS.cardRadiusNarrow,
-        ...glass("panel"),
-        boxShadow: c.hairlineShadow,
-      }
-    : {
-        padding: METRICS.cardPad,
-        borderRadius: METRICS.radiusCard,
-        backgroundColor: c.panelBg,
-        boxShadow: cardOutline(),
-      };
 }
 
 /** `.rein-btn`（本页面只有默认变体）。 */

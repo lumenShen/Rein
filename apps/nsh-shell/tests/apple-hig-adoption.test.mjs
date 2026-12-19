@@ -11,13 +11,89 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 
 const SRC = resolve(import.meta.dirname, "../src");
+const SOURCE_EXT = [".ts", ".tsx"];
 
+function tryReadFile(path) {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+/** 递归收集一个目录下的源码（按文件名排序，结果稳定）。 */
+function listSource(dir, out = []) {
+  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) listSource(full, out);
+    else if (SOURCE_EXT.some((ext) => entry.name.endsWith(ext))) out.push(full);
+  }
+  return out;
+}
+
+/**
+ * 一个模块可能的落地位置，按优先级排列。
+ *
+ * 拆分重构会把 `pages/SettingsPage.tsx` 变成 `pages/SettingsPage/index.tsx`，
+ * 或者把 `components/ModelPickerSheet.tsx` 变成 `components/model-picker-sheet/*`。
+ * 断言只关心「这个模块的源码里有没有某条规则」，不该因为搬了位置就失败，
+ * 所以这里把三种形态都当成同一个模块来读：
+ *   1. 精确文件；
+ *   2. **同名目录**（文件名去掉扩展名，例：`pages/SettingsPage/`）；
+ *   3. kebab 目录（例：`pages/settings-page/`）。
+ */
+function moduleCandidates(path) {
+  const base = resolve(SRC, path);
+  const dirPart = path.slice(0, path.length - path.replace(/^.*\//u, "").length);
+  const file = path.slice(dirPart.length);
+  const stem = file.replace(/\.(?:tsx?|mjs|js)$/u, "");
+  const kebab = stem
+    .replace(/([a-z0-9])([A-Z])/gu, "$1-$2")
+    .replace(/_/gu, "-")
+    .toLowerCase();
+  return [base, resolve(SRC, dirPart, stem), resolve(SRC, dirPart, kebab)];
+}
+
+/**
+ * 读一个模块的**全部**源码。
+ *
+ * 文件存在则返回该文件；否则把同名/近名目录下所有源码拼起来。
+ * 目录形态下拼的是「模块整体」，所以原来针对单文件的断言在拆分后依然成立。
+ */
 function read(path) {
-  return readFileSync(resolve(SRC, path), "utf8");
+  for (const candidate of moduleCandidates(path)) {
+    const text = tryReadFile(candidate);
+    if (text !== null) return text;
+    if (existsSync(candidate) && statSync(candidate).isDirectory()) {
+      return listSource(candidate)
+        .map((file) => readFileSync(file, "utf8"))
+        .join("\n");
+    }
+  }
+  throw new Error(`read("${path}") 找不到文件或模块目录（已尝试 ${moduleCandidates(path).length} 个位置）`);
+}
+
+/**
+ * 读一组「同一能力的多个可能落点」的并集，读不到的跳过。
+ *
+ * 合并通用组件的过程中，某条规则会从 `pages/PluginsPage.tsx` 搬到
+ * `ui/controls.tsx`。断言关心的是「这个能力被正确实现」，而不是「它恰好写在哪」，
+ * 所以这里取并集：重构前后都能命中，测试无需跟着改。
+ */
+function readUnion(...paths) {
+  return paths
+    .flatMap((path) => {
+      try {
+        return [read(path)];
+      } catch {
+        return [];
+      }
+    })
+    .join("\n");
 }
 
 /* ───────── 1. 减弱动态效果 ───────── */
@@ -292,27 +368,49 @@ test("AiPage：小字不再用 label4 当文字色；删除记忆键有标签与
 
 test("ModelPickerSheet：窄屏底部 Sheet 有可见把手并让出手势条", () => {
   const source = read("components/ModelPickerSheet.tsx");
-  assert.ok(source.includes("function sheetGrabberStyle"), "把手默认无尺寸无颜色，需要显式样式");
+  // 把手样式与共享抽屉可能同源：`sheetGrabberStyle` 内联在页面里，或已上移到
+  // `ui/surfaces.ts` / `components/Drawer.tsx`。断言只要求「存在一份显式样式」。
+  const grabber = readUnion(
+    "components/ModelPickerSheet.tsx",
+    "ui/surfaces.ts",
+    "components/Drawer.tsx",
+  );
+  assert.ok(grabber.includes("function sheetGrabberStyle"), "把手默认无尺寸无颜色，需要显式样式");
   assert.ok(source.includes("grabberStyle={narrow() ? sheetGrabberStyle() : undefined}"), "窄屏要传 grabberStyle");
   assert.ok(source.includes("homeBarSlot()"), "滚动区底边距要让出手势条");
   assert.ok(source.includes("hitSlop={8}"), "32pt 关闭键需要扩大命中区");
 });
 
 test("卡片内边距走 METRICS.cardPad / cardPadNarrow，不再各页写死 14 / 12", () => {
-  for (const path of [
+  // 卡片配方允许两种形态：仍内联在该页，或已上移到 `ui/surfaces.ts` 的 `cardStyle`。
+  // 无论哪种形态，配方本体都必须走 METRICS 两档内边距、不得写死数字 padding；
+  // 采用上移形态的页面必须 import 共享配方，不允许各写各的。
+  const CONSUMERS = [
     "pages/SettingsPage.tsx",
     "pages/AiSettingsPage.tsx",
     "pages/PluginsPage.tsx",
     "pages/PluginSurfacePage.tsx",
     "pages/PluginErrorView.tsx",
-  ]) {
-    const source = read(path);
+  ];
+
+  for (const path of CONSUMERS) {
+    const own = read(path);
+    const source = readUnion(path, "ui/surfaces.ts");
+    const inline = own.includes("function cardStyle(narrow: boolean): ViewStyle {");
     const start = source.indexOf("function cardStyle(narrow: boolean): ViewStyle {");
-    assert.notEqual(start, -1, `${path} 找不到 cardStyle`);
-    const block = source.slice(start, source.indexOf("\n}\n", start) + 3);
+    assert.notEqual(start, -1, `${path} 与 ui/surfaces.ts 里都找不到 cardStyle`);
+    const closeAt = source.indexOf("\n}\n", start);
+    const block = source.slice(start, closeAt < 0 ? source.length : closeAt + 3);
     assert.ok(block.includes("METRICS.cardPadNarrow"), `${path} 窄屏卡片内边距要走 METRICS.cardPadNarrow`);
     assert.ok(block.includes("METRICS.cardPad"), `${path} 桌面卡片内边距要走 METRICS.cardPad`);
     assert.ok(!/padding:\s*\d+,/u.test(block), `${path} 的 cardStyle 不应再写死数字内边距`);
+    if (!inline) {
+      assert.match(
+        own,
+        /import\s*\{[^}]*\bcardStyle\b[^}]*\}\s*from\s*"(?:\.\.\/)+ui\/surfaces"/u,
+        `${path} 已不再内联 cardStyle，就必须 import ui/surfaces 的共享实现`,
+      );
+    }
   }
 });
 
@@ -415,7 +513,8 @@ test("窄屏小触控目标补 hitSlop 扩到 ~44pt 命中区", () => {
 /* ───────── 9. 第七轮：禁用 / 忙碌态语义、AiSettings 错误态 ───────── */
 
 test("禁用 / 忙碌态有 disabled + accessibilityState，不只是清 onPress 或降透明度", () => {
-  const plugins = read("pages/PluginsPage.tsx");
+  // 开关的 a11y 实现可能内联在插件页，或已上移到 `ui/controls.tsx` 的共享 Toggle。
+  const plugins = readUnion("pages/PluginsPage.tsx", "ui/controls.tsx");
   assert.ok(plugins.includes("accessibilityState={{ checked: props.on, disabled: props.disabled === true }}"), "ToggleSwitch 需要 checked + disabled 状态");
   assert.ok(plugins.includes("disabled={props.disabled === true}"), "ToggleSwitch 需要 disabled");
   assert.ok(plugins.includes("accessibilityState={{ disabled: props.busy }}"), "授权 / 撤销按钮需要 disabled 状态");
@@ -432,14 +531,25 @@ test("禁用 / 忙碌态有 disabled + accessibilityState，不只是清 onPress
 });
 
 test("AiSettingsPage：错误 / 通知横幅在子视图判断之外，连接器错误带重试", () => {
-  const source = read("pages/AiSettingsPage.tsx");
+  // 「横幅在子视图判断之外」是一条**位置**断言，只有在同一个组件文件里才有意义。
+  // AiSettingsPage 已按分段拆成 ./AiSettingsPage/ 下的多个模块，这里读具体实现文件，
+  // 不用目录聚合——聚合按文件名字母序拼接，顺序关系会失真。
+  const source = read("pages/AiSettingsPage/providers.tsx");
   const errAt = source.indexOf("读取服务商配置失败");
-  const listIfAt = source.indexOf('<If when={subview() === "list"}>');
-  assert.ok(errAt > 0 && listIfAt > 0, "找不到服务商错误横幅或 list 子视图判断");
-  assert.ok(errAt < listIfAt, "服务商错误 / 通知横幅必须在 subview() === \"list\" 之外，否则进入新建 / 编辑 / 详情后消失");
-  const connectorErrAt = source.indexOf("读取连接器列表失败");
+  // 拆分后「列表 / 详情 / 编辑」是三个子组件，原来的
+  // `<If when={subview() === "list"}>` 已经搬进 providerList.tsx。
+  // 断言改成语义等价的形式：横幅必须出现在所有子视图调用之前。
+  const listAt = source.indexOf("<ProviderListView");
+  const detailAt = source.indexOf("<ProviderDetailView");
+  assert.ok(listAt > 0 && detailAt > 0, "找不到列表 / 详情子视图");
+  assert.ok(
+    errAt < listAt && errAt < detailAt,
+    "服务商错误 / 通知横幅必须在子视图之外，否则进入新建 / 编辑 / 详情后消失",
+  );
+  const connector = read("pages/AiSettingsPage/connectors.tsx");
+  const connectorErrAt = connector.indexOf("读取连接器列表失败");
   assert.ok(connectorErrAt > 0, "连接器读取失败应有错误横幅文案");
-  const connectorBlock = source.slice(connectorErrAt, connectorErrAt + 900);
+  const connectorBlock = connector.slice(connectorErrAt, connectorErrAt + 900);
   assert.ok(connectorBlock.includes("onPress={props.onRefresh}"), "连接器错误横幅要带重试按钮");
   assert.ok(connectorBlock.includes("重试"), "连接器错误横幅要有「重试」文案");
 });

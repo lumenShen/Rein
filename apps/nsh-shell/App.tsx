@@ -24,6 +24,9 @@ import {
 import { FocusImmersive } from "./src/components/FocusImmersive";
 import { FocusPlanSheet } from "./src/components/FocusPlanSheet";
 import type { FocusPlanMode } from "./src/components/FocusPlanSheet";
+import { FocusConfirmDialog } from "./src/components/FocusConfirmDialog";
+import { countUpReading } from "./src/components/RhythmRail";
+import { playRunSound } from "./src/lib/runAudio";
 import { UpdateDialog } from "./src/components/UpdateDialog";
 import { ToastOverlay, toastDurationMs, type ToastMessage, type ToastTone } from "./src/components/Toast";
 import { AppCrashView } from "./src/components/AppErrorBoundary";
@@ -635,6 +638,15 @@ const TARGET_BY_NAME = new Map<string, string>();
   // （一边在挑课程动作，一边在训练里翻动作库，互不覆盖）。
   const courses = signal<readonly TrainingCourse[]>([]);
   const courseDraft = signal<CourseDraftState | null>(null);
+  /**
+   * 编辑页是否挂着。
+   *
+   * `courseOverlay()` 如果直接读 `courseDraft() !== null`，它订阅的就是**整份草稿**
+   * （标题、每组重量都在同一个 signal 里）：用户每敲一个字都重跑那条 getter，重新
+   * 创建 `<CourseEditorPage>`，编辑页里的输入框被重挂载，焦点随即丢失。用 `computed`
+   * 只在「有草稿 / 没草稿」真的变了时才通知。
+   */
+  const courseEditorOpen = computed(() => courseDraft() !== null);
   const courseListOpen = signal(false);
   const courseLibraryOpen = signal(false);
   const courseLibrary = signal<{
@@ -808,6 +820,50 @@ const TARGET_BY_NAME = new Map<string, string>();
   /** 抽屉里那份草案计划（与页面上那份分开：改参数时不该抖动正在显示的主计划）。 */
   const planDraft = signal<TimerPlanView | null>(null);
   const planBusy = signal(false);
+  /**
+   * 结束 / 放弃的确认弹窗状态。弹窗打开前计时会先自动暂停（见 openSkipConfirm /
+   * openAbandonConfirm）；`wasRunning` 记录暂停前是否在走，取消时据此恢复。
+   */
+  const timerDialog = signal<{
+    readonly kind: "skip" | "abandon";
+    readonly title: string;
+    readonly body: string;
+    readonly note: string;
+    readonly confirmLabel: string;
+    readonly cancelLabel: string;
+    readonly wasRunning: boolean;
+    readonly mode: "focus" | "short_break" | "long_break" | "count_up";
+    readonly elapsedMs: number;
+  } | null>(null);
+  const timerDialogBusy = signal(false);
+  let timerDialogPause: Promise<unknown> | null = null;
+  /** 本次计划里已提前结束的颗数与分钟数：结束条要如实说，不能冒充全部完整。 */
+  const timerRunSkips = signal<{ readonly rounds: number; readonly focusMin: number }>({
+    rounds: 0,
+    focusMin: 0,
+  });
+  const timerCompletion = signal<{ readonly title: string; readonly text: string } | null>(null);
+  /** 阶段结束提示音（本地偏好，与运行音频同一套生成器；关闭只影响声音反馈）。 */
+  const timerSoundOn = signal(true);
+  let timerSoundTouched = false;
+  const toggleTimerSound = () => {
+    timerSoundTouched = true;
+    const next = !timerSoundOn();
+    timerSoundOn.set(next);
+    void Storage.setItem("rein.timer.sound.v1", next ? "on" : "off").catch((error: unknown) => {
+      console.log(`保存提示音设置失败（本次仍生效）：${String(error)}`);
+    });
+    showToast(next ? "提示音已开启" : "提示音已关闭", "info");
+  };
+  void Storage.getItem("rein.timer.sound.v1")
+    .then((raw) => {
+      if (!timerSoundTouched && (raw === "on" || raw === "off")) {
+        timerSoundOn.set(raw === "on");
+      }
+    })
+    .catch(() => undefined);
+  /** 开始命令飞行中：页面主按钮禁用防连点；计划重排不算开始中。 */
+  const timerStarting = signal(false);
   /**
    * 本次暂停的起始时刻（本机毫秒），用于暂停看门狗。
    *
@@ -1861,6 +1917,7 @@ const TARGET_BY_NAME = new Map<string, string>();
     if (!api) {
       return;
     }
+    const before = timerSnapshot() ?? state().timer;
     try {
       await api.sendTimerCommand("skip");
       const snapshot = await api.getTimer();
@@ -1873,7 +1930,18 @@ const TARGET_BY_NAME = new Map<string, string>();
             : Math.round(snapshot.config.focus_ms / 60_000);
       // 计划跑完 = 回 idle 且文档里已经没有计划（下一颗去哪由计划决定）。
       const planDone = snapshot.plan === null && snapshot.status === "idle";
+      if (planDone) {
+        const totals = plannedTotalsOf(before);
+        const skips = timerRunSkips();
+        setPlanCompletion(totals.rounds, totals.focusMin, skips.rounds, skips.focusMin);
+        timerRunSkips.set({ rounds: 0, focusMin: 0 });
+        timerDialog.set(null);
+        immersiveLevel.set(0);
+      }
       const notice = phaseNotice(snapshot.mode, minutes, planDone);
+      if (timerSoundOn()) {
+        void playRunSound(planDone ? "finish" : "accent");
+      }
       const delivered = await notifyPhaseDone(notice);
       if (!delivered) {
         // 通知是尽力而为的：发不出去就把结果留在界面上（旧版 FocusNotice.delivered 同义）。
@@ -2169,7 +2237,7 @@ const TARGET_BY_NAME = new Map<string, string>();
         } else if (Date.now() - started >= demo.MAX_PAUSE_MS && !pauseAutoEnded()) {
           pauseAutoEnded.set(true);
           console.log("暂停已累计超过 9 分钟，自动结束本段");
-          void runTimerCommand("skip");
+          void autoEndPausedSegment();
         }
       }
       // 收起时计时照走：浮层藏起来了，训练并没有停。
@@ -3217,24 +3285,26 @@ const TARGET_BY_NAME = new Map<string, string>();
     },
   });
 
-  const refreshTimer = async (api: HostApi) => {
+  const refreshTimer = async (api: HostApi): Promise<demo.DemoTimerState> => {
     const snapshot = await api.getTimer();
-    timerSnapshot.set(toDemoTimer(snapshot));
+    const next = toDemoTimer(snapshot);
+    timerSnapshot.set(next);
+    return next;
   };
 
   // 番茄钟命令发给服务端，再用返回的权威状态覆盖本地。
   //
   // 不先本地乐观更新：`start` 的 `ends_at` 必须由服务端算，否则本机时钟偏差会让
   // 倒计时在另一台设备上对不上。代价是点下去到界面变化之间有一次往返。
-  const runTimerCommand = async (command: TimerCommand) => {
+  const runTimerCommand = async (command: TimerCommand): Promise<demo.DemoTimerState | null> => {
     const api = createHostApi();
     if (!api) {
-      return;
+      return null;
     }
     try {
       timerSnapshot.set(toDemoTimer(await api.getTimer()));
     } catch {
-      return;
+      return null;
     }
     // 权限只在用户按下「开始」时问一次：浏览器拒绝非用户动作触发的权限请求，
     // iOS / Android 也只会问一次。
@@ -3243,7 +3313,7 @@ const TARGET_BY_NAME = new Map<string, string>();
     }
     try {
       await api.sendTimerCommand(command);
-      await refreshTimer(api);
+      const next = await refreshTimer(api);
       // 结束一个专注段时服务端会向日程流写一条 `rein.focus` 记录：立刻读回来，
       // 否则用户要等下一次启动才看见「今日记录」变了（或被误以为没记录）。
       try {
@@ -3258,10 +3328,346 @@ const TARGET_BY_NAME = new Map<string, string>();
       } catch {
         // 记录刷新失败只影响历史展示：番茄钟状态已经用服务端快照覆盖过了。
       }
+      return next;
     } catch (error) {
       console.log(`番茄钟命令失败：${String(error)}`);
       await refreshTimer(api).catch(() => undefined);
+      return null;
     }
+  };
+
+  const MINUTE_MS = 60_000;
+
+  /** 倒计时读数 mm:ss（与 demo.timerProps 的展示口径一致）；正计时另走 HH:MM:SS。 */
+  const formatRemainingMs = (remainingMs: number): string => {
+    const total = Math.max(0, Math.floor(Math.max(0, remainingMs) / 1000));
+    const minutes = Math.floor(total / 60);
+    const seconds = total % 60;
+    return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+  };
+
+  /** 当前权威快照；测试/离线时可能只有演示状态。 */
+  const activeTimerSnapshot = (): demo.DemoTimerState => timerSnapshot() ?? state().timer;
+  /** 把快照换算到「此刻」：弹窗文案与确认不能拿开始时的旧剩余量算已投入。 */
+  const liveActiveTimer = (): demo.DemoTimerState =>
+    demo.liveTimerTick(activeTimerSnapshot(), Date.now());
+
+  /** 本阶段总时长：计划里这一颗优先（末颗缩短时环不能从半空开始）。 */
+  const phaseTotalOf = (snap: demo.DemoTimerState): number => {
+    const exec = snap.plan ?? null;
+    const round = exec === null ? undefined : exec.rounds[exec.index];
+    if (round !== undefined) {
+      return snap.mode === "focus" ? round.focusMs : (round.breakAfterMs ?? 0);
+    }
+    return (
+      (snap.mode === "focus"
+        ? snap.cfg.focus
+        : snap.mode === "short_break"
+          ? snap.cfg.short
+          : snap.mode === "long_break"
+            ? snap.cfg.long
+            : snap.cfg.focus) * MINUTE_MS
+    );
+  };
+
+  /** 已投入毫秒：正计时读 elapsed，倒计时/休息用总时长减剩余。 */
+  const elapsedOfTimer = (snap: demo.DemoTimerState): number => {
+    if (snap.mode === "count_up") return Math.max(0, snap.remainingMs);
+    return Math.max(0, phaseTotalOf(snap) - snap.remainingMs);
+  };
+
+  const recordedMinutesOf = (elapsedMs: number): number =>
+    elapsedMs >= 1000 ? Math.max(1, Math.round(elapsedMs / MINUTE_MS)) : 0;
+
+  /** 本次计划完成 / 有颗被提前结束的诚实摘要（不把中止冒充全部完整）。 */
+  const setPlanCompletion = (
+    totalRounds: number,
+    totalFocusMin: number,
+    skippedRounds: number,
+    skippedMin: number,
+  ) => {
+    if (skippedRounds === 0) {
+      timerCompletion.set({
+        title: "本次计划完成",
+        text: `共 ${totalRounds} 颗 · 专注 ${totalFocusMin} 分钟已记入今日专注。`,
+      });
+      return;
+    }
+    const completed = Math.max(0, totalRounds - skippedRounds);
+    const tail = skippedMin > 0 ? `中途停下 ${skippedMin} 分钟` : `${skippedRounds} 颗未记录`;
+    timerCompletion.set({
+      title: "本次计划结束",
+      text: `完成 ${completed} 颗 · ${tail}。`,
+    });
+  };
+
+  const plannedTotalsOf = (
+    snap: demo.DemoTimerState,
+  ): { readonly rounds: number; readonly focusMin: number } => {
+    const exec = snap.plan ?? null;
+    if (exec !== null) {
+      return {
+        rounds: exec.rounds.length,
+        focusMin: Math.round(exec.rounds.reduce((sum, round) => sum + round.focusMs, 0) / MINUTE_MS),
+      };
+    }
+    const preview = focusPlan();
+    if (preview !== null && preview.roundCount > 0) {
+      return {
+        rounds: preview.roundCount,
+        focusMin: Math.round(
+          preview.planRounds.reduce((sum, round) => sum + round.focusMs, 0) / MINUTE_MS,
+        ),
+      };
+    }
+    const rounds = Math.max(1, snap.cycle + 1);
+    return { rounds, focusMin: rounds * snap.cfg.focus };
+  };
+
+  /** 休息中的「跳过休息」不涉及中止记录；极端情况下若它是最后一段，仍补结束回流。 */
+  const skipBreakDirect = async () => {
+    const before = liveActiveTimer();
+    const result = await runTimerCommand("skip");
+    if (result === null) return;
+    if (result.status === "idle") {
+      const totals = plannedTotalsOf(before);
+      const skips = timerRunSkips();
+      setPlanCompletion(totals.rounds, totals.focusMin, skips.rounds, skips.focusMin);
+      timerRunSkips.set({ rounds: 0, focusMin: 0 });
+      immersiveLevel.set(0);
+    } else {
+      showToast("已跳过休息 · 开始下一颗", "info");
+    }
+  };
+
+  /** 打开「提前结束」确认并自动暂停；休息中的跳过不弹窗（不记账、无破坏性）。 */
+  const requestTimerSkip = () => {
+    const current = liveActiveTimer();
+    if (current.status === "idle") return;
+    if (current.mode === "short_break" || current.mode === "long_break") {
+      void skipBreakDirect();
+      return;
+    }
+    const wasRunning = current.status === "running";
+    const elapsedMs = elapsedOfTimer(current);
+    const recorded = elapsedMs >= 1000;
+    const minutes = recordedMinutesOf(elapsedMs);
+    const exec = current.plan ?? null;
+    const round = exec === null ? undefined : exec.rounds[exec.index];
+    const hasNextBreak =
+      current.mode === "focus" &&
+      round !== undefined &&
+      round.breakAfterMs !== null &&
+      round.breakAfterMs > 0;
+    const breakMin = round === undefined ? 0 : Math.round((round.breakAfterMs ?? 0) / MINUTE_MS);
+    const breakName = round?.longBreak === true ? "长休" : "短休";
+    let title: string;
+    let body: string;
+    let confirmLabel: string;
+    if (current.mode === "count_up") {
+      title = "结束正计时？";
+      body = recorded
+        ? `本段 ${minutes} 分钟会记入今日专注，并标记为「中途停下」；不会进入休息。`
+        : "本段不足 1 秒，不会写入今日专注；也不会进入休息。";
+      confirmLabel = "结束并记录";
+    } else if (hasNextBreak) {
+      title = "提前结束这一颗？";
+      body = recorded
+        ? `本段 ${minutes} 分钟会记入今日专注，并标记为「中途停下」，随后进入 ${breakMin} 分钟${breakName}。`
+        : `本段不足 1 秒，不会写入今日专注，随后进入 ${breakMin} 分钟${breakName}。`;
+      confirmLabel = "结束并休息";
+    } else {
+      title = "提前结束本次计划？";
+      body = recorded
+        ? `本段 ${minutes} 分钟会记入今日专注，并标记为「中途停下」，随后结束本次计划。`
+        : "本段不足 1 秒，不会写入今日专注，随后结束本次计划。";
+      confirmLabel = "结束本次计划";
+    }
+    timerDialog.set({
+      kind: "skip",
+      title,
+      body,
+      note: wasRunning ? "确认前会计时暂停；取消会从当前读数继续。" : "计时已暂停；取消会保持暂停状态。",
+      confirmLabel,
+      cancelLabel: wasRunning ? "继续专注" : "保持暂停",
+      wasRunning,
+      mode: current.mode,
+      elapsedMs,
+    });
+    if (wasRunning) {
+      timerDialogPause = runTimerCommand("pause");
+    }
+  };
+
+  /** 打开「放弃本段」确认（只在暂停的专注/正计时出现；不写记录、不休息）。 */
+  const requestTimerAbandon = () => {
+    const current = liveActiveTimer();
+    if (current.status !== "paused") return;
+    if (current.mode !== "focus" && current.mode !== "count_up") return;
+    const elapsedMs = elapsedOfTimer(current);
+    const spent =
+      elapsedMs >= MINUTE_MS
+        ? `${recordedMinutesOf(elapsedMs)} 分钟`
+        : elapsedMs >= 1000
+          ? `${Math.max(1, Math.floor(elapsedMs / 1000))} 秒`
+          : "已投入的时间";
+    timerDialog.set({
+      kind: "abandon",
+      title: "放弃本段？",
+      body: `本段不会写入今日专注，也不会进入休息；${spent}会作废。`,
+      note: "计时保持暂停；放弃后不可恢复。",
+      confirmLabel: "放弃本段",
+      cancelLabel: "继续暂停",
+      wasRunning: false,
+      mode: current.mode,
+      elapsedMs,
+    });
+  };
+
+  const cancelTimerDialog = async () => {
+    const dialog = timerDialog();
+    if (dialog === null) return;
+    timerDialog.set(null);
+    timerDialogBusy.set(false);
+    const pendingPause = timerDialogPause;
+    timerDialogPause = null;
+    if (pendingPause !== null) {
+      await pendingPause.catch(() => undefined);
+    }
+    if (dialog.wasRunning) {
+      const current = activeTimerSnapshot();
+      if (current.status === "paused") {
+        await runTimerCommand("resume");
+      }
+    }
+  };
+
+  const confirmTimerDialog = async () => {
+    const dialog = timerDialog();
+    if (dialog === null || timerDialogBusy()) return;
+    timerDialogBusy.set(true);
+    const pendingPause = timerDialogPause;
+    timerDialogPause = null;
+    if (pendingPause !== null) {
+      await pendingPause.catch(() => undefined);
+    }
+    if (dialog.kind === "abandon") {
+      const result = await runTimerCommand("reset");
+      timerDialogBusy.set(false);
+      if (result === null) {
+        showToast("放弃失败，请重试", "error");
+        return;
+      }
+      timerDialog.set(null);
+      timerCompletion.set(null);
+      immersiveLevel.set(0);
+      return;
+    }
+    const before = activeTimerSnapshot();
+    const result = await runTimerCommand("skip");
+    timerDialogBusy.set(false);
+    if (result === null) {
+      showToast("结束失败，请重试", "error");
+      return;
+    }
+    timerDialog.set(null);
+    const elapsedMs = dialog.elapsedMs;
+    const minutes = recordedMinutesOf(elapsedMs);
+    if (dialog.mode === "focus") {
+      const previous = timerRunSkips();
+      const next = { rounds: previous.rounds + 1, focusMin: previous.focusMin + minutes };
+      timerRunSkips.set(next);
+      if (result.status === "idle") {
+        const totals = plannedTotalsOf(before);
+        setPlanCompletion(totals.rounds, totals.focusMin, next.rounds, next.focusMin);
+        timerRunSkips.set({ rounds: 0, focusMin: 0 });
+        immersiveLevel.set(0);
+      } else {
+        showToast(
+          minutes > 0
+            ? `已记为中途停下 ${minutes} 分钟 · 进入休息`
+            : "不足 1 秒，未写入记录 · 进入休息",
+          "info",
+        );
+      }
+    } else if (dialog.mode === "count_up") {
+      if (result.status === "idle") {
+        timerCompletion.set({
+          title: "正计时已结束",
+          text:
+            minutes > 0
+              ? `${minutes} 分钟已记入今日专注（中途停下）。`
+              : "本段不足 1 秒，未写入今日专注。",
+        });
+        immersiveLevel.set(0);
+      }
+    }
+  };
+
+  /** 看门狗/自动收尾：直接 skip，不弹确认；如果因此结束整份计划，补结束条。 */
+  const autoEndPausedSegment = async (reason: "pause-timeout" | "forced" = "pause-timeout") => {
+    const before = liveActiveTimer();
+    const result = await runTimerCommand("skip");
+    if (result === null) return;
+    // 看门狗自动收尾时，用户可能还停在确认弹窗上：关闭已失效的弹窗，避免基于旧状态再提交一次。
+    timerDialog.set(null);
+    timerDialogBusy.set(false);
+    timerDialogPause = null;
+    if (timerSoundOn()) {
+      void playRunSound("alert");
+    }
+    const minutes = recordedMinutesOf(elapsedOfTimer(before));
+    if (result.status === "idle") {
+      if (before.mode === "focus") {
+        const previous = timerRunSkips();
+        const next = { rounds: previous.rounds + 1, focusMin: previous.focusMin + minutes };
+        const totals = plannedTotalsOf(before);
+        setPlanCompletion(totals.rounds, totals.focusMin, next.rounds, next.focusMin);
+        timerRunSkips.set({ rounds: 0, focusMin: 0 });
+      } else if (before.mode === "count_up") {
+        timerCompletion.set({
+          title: "正计时已结束",
+          text:
+            minutes > 0
+              ? `${minutes} 分钟已记入今日专注（中途停下）。`
+              : "本段不足 1 秒，未写入今日专注。",
+        });
+      }
+      immersiveLevel.set(0);
+    } else if (before.mode === "focus") {
+      const prefix = reason === "forced" ? "强制模式 · 已结束本段专注" : "暂停超时";
+      showToast(
+        minutes > 0 ? `${prefix} · 已记为中途停下 ${minutes} 分钟` : `${prefix} · 不足 1 秒，未写入记录`,
+        "warning",
+      );
+    }
+  };
+
+  /** 页面的语义命令入口：开始走计划快照，结束/放弃先确认，其余直接发。 */
+  const handleTimerPageCommand = (command: TimerCommand) => {
+    if (command === "skip") {
+      requestTimerSkip();
+      return;
+    }
+    if (command === "reset") {
+      requestTimerAbandon();
+      return;
+    }
+    if (command === "start") {
+      timerCompletion.set(null);
+      timerRunSkips.set({ rounds: 0, focusMin: 0 });
+      immersiveLevel.set(0);
+      if (planMode() === "count_up") {
+        void startCountUpFocus();
+      } else if (planDraft() !== null && planDraft()!.planRounds.length > 0) {
+        void startPlannedFocus();
+      } else {
+        timerStarting.set(true);
+        void runTimerCommand("start").finally(() => timerStarting.set(false));
+      }
+      return;
+    }
+    void runTimerCommand(command);
   };
 
   /** 缓冲的持久化键（旧版把它记在本地，v3 用同一套思路：这是界面偏好，不是业务数据）。 */
@@ -3467,6 +3873,40 @@ const TARGET_BY_NAME = new Map<string, string>();
     void refreshPlanDraft();
   };
 
+  /** 空态恢复：「改用正计时」不经过抽屉，直接把页面变成可开始的正计时。 */
+  const useTimerCountUp = () => {
+    planMode.set("count_up");
+    planDraft.set(null);
+    planSheetOpen.set(false);
+  };
+
+  /** 空态恢复：「改用到点」打开到点选择（窄布局直接开抽屉，桌面左二栏即选择器）。 */
+  const useTimerUntil = () => {
+    planMode.set("until");
+    planDraft.set(null);
+    void refreshPlanDraft();
+    if (narrow()) {
+      planSheetOpen.set(true);
+    }
+  };
+
+  /** 离线/读取失败时重新拉一次计划，并明确告知结果。 */
+  const retryTimerPlan = async () => {
+    const api = createHostApi();
+    if (!api) {
+      showToast("仍未连接到服务，稍后再试", "error");
+      return;
+    }
+    try {
+      focusPlan.set(await loadFocusPlan(api));
+      await refreshPlanDraft();
+      showToast("已重新读取计划", "success");
+    } catch (error) {
+      console.log(`重试读取计划失败：${String(error)}`);
+      showToast("仍读不到计划，请检查连接", "error");
+    }
+  };
+
   /**
    * 按抽屉里的计划开始。
    *
@@ -3483,7 +3923,11 @@ const TARGET_BY_NAME = new Map<string, string>();
       return;
     }
     planBusy.set(true);
+    timerStarting.set(true);
     try {
+      timerCompletion.set(null);
+      timerDialog.set(null);
+      timerRunSkips.set({ rounds: 0, focusMin: 0 });
       await api.startTimerPlan(
         draft.planRounds.map((round) => ({
           focus_ms: round.focusMs,
@@ -3495,12 +3939,14 @@ const TARGET_BY_NAME = new Map<string, string>();
       planSheetOpen.set(false);
       // 计划已经进文档：页面上的计划条改成按「执行中的计划」显示。
       focusPlan.set(await loadFocusPlan(api));
-      immersiveLevel.set(1);
+      // 新设计：开始后留在计时页看主卡；沉浸是用户显式进入的层。
+      immersiveLevel.set(0);
     } catch (error) {
       console.log(`按计划开始失败：${String(error)}`);
       await refreshTimer(api).catch(() => undefined);
     } finally {
       planBusy.set(false);
+      timerStarting.set(false);
     }
   };
 
@@ -3511,16 +3957,21 @@ const TARGET_BY_NAME = new Map<string, string>();
       return;
     }
     planBusy.set(true);
+    timerStarting.set(true);
     try {
+      timerCompletion.set(null);
+      timerDialog.set(null);
+      timerRunSkips.set({ rounds: 0, focusMin: 0 });
       await api.startTimerCountUp();
       await refreshTimer(api);
       planSheetOpen.set(false);
-      immersiveLevel.set(1);
+      immersiveLevel.set(0);
     } catch (error) {
       console.log(`开始正计时失败：${String(error)}`);
       await refreshTimer(api).catch(() => undefined);
     } finally {
       planBusy.set(false);
+      timerStarting.set(false);
     }
   };
 
@@ -3543,7 +3994,7 @@ const TARGET_BY_NAME = new Map<string, string>();
       return;
     }
     console.log("强制模式：离开窗口，结束本段专注");
-    void runTimerCommand("skip");
+    void autoEndPausedSegment("forced");
   };
 
   /**
@@ -4833,7 +5284,7 @@ const TARGET_BY_NAME = new Map<string, string>();
 
   /** 课程浮层：编辑页优先于列表（列表里点「新建」要能顶上来）。 */
   const courseOverlay = () => {
-    if (courseDraft() !== null) {
+    if (courseEditorOpen()) {
       return <CourseEditorPage view={courseEditorView} />;
     }
     if (courseListOpen()) {
@@ -5425,6 +5876,89 @@ const TARGET_BY_NAME = new Map<string, string>();
   );
 
   /** 全局底部胶囊提示层：同步结果、保存删除反馈、专注提醒统一由这里悬浮弹出。 */
+  /** 结束 / 放弃确认：挂在根层，盖住导航与浮窗；打开前已由 requestTimer* 暂停计时。 */
+  const timerConfirmOverlay = () => {
+    const dialog = timerDialog();
+    if (dialog === null) return null;
+    return (
+      <FocusConfirmDialog
+        open
+        kind={dialog.kind}
+        title={dialog.title}
+        body={dialog.body}
+        note={dialog.note}
+        confirmLabel={dialog.confirmLabel}
+        cancelLabel={dialog.cancelLabel}
+        busy={timerDialogBusy()}
+        onConfirm={() => void confirmTimerDialog()}
+        onCancel={() => void cancelTimerDialog()}
+      />
+    );
+  };
+
+  /** 沉浸层挂在根层：盖住底部导航与浮窗，层级严格高于页面和跨页胶囊。 */
+  const focusImmersiveOverlay = () => {
+    if (immersiveLevel() === 0) return null;
+    const timerPage = pageProps().timer;
+    const snap = timerSnapshot() ?? state().timer;
+    const plan = snap.plan ?? null;
+    const rounds = plan?.rounds ?? [];
+    const round = plan === null ? undefined : rounds[plan.index];
+    const inBreak = snap.mode === "short_break" || snap.mode === "long_break";
+    const nextRound = inBreak && plan !== null ? rounds[plan.index + 1] : undefined;
+    const nextLabel =
+      snap.mode === "count_up"
+        ? "不限时 · 由你结束"
+        : snap.status === "idle"
+          ? null
+          : inBreak
+            ? nextRound !== undefined
+              ? `下一颗 · ${Math.max(1, Math.round(nextRound.focusMs / 60_000))} 分钟`
+              : "休息后这份计划结束"
+            : round !== undefined && round.breakAfterMs !== null && round.breakAfterMs > 0
+              ? `下一段 · ${Math.max(1, Math.round(round.breakAfterMs / 60_000))} 分钟${round.longBreak ? "长休" : "短休"}`
+              : "这一颗后结束本次计划";
+    const total = phaseTotalOf(snap);
+    const progress =
+      total > 0 && snap.status !== "idle"
+        ? snap.mode === "count_up"
+          ? (Math.max(0, snap.remainingMs) % total) / total
+          : Math.max(0, Math.min(1, (total - Math.max(0, snap.remainingMs)) / total))
+        : 0;
+    const taskTitle =
+      snap.mode === "count_up"
+        ? "自由专注"
+        : inBreak
+          ? snap.mode === "long_break"
+            ? "好好休息一会儿"
+            : "离开一下屏幕"
+          : timerPage.plan?.chosenTitle ?? timerPage.plan?.nextTitle ?? "专注这一刻";
+    return (
+      <FocusImmersive
+        open={immersiveLevel() !== 0}
+        level={immersiveLevel() === 2 ? 2 : 1}
+        narrow={narrow()}
+        modeLabel={timerPage.modeLabel}
+        caption={timerPage.caption ?? timerPage.modeLabel}
+        reading={
+          snap.mode === "count_up" ? countUpReading(snap.remainingMs) : formatRemainingMs(snap.remainingMs)
+        }
+        status={snap.status}
+        nextLabel={nextLabel}
+        forced={forcedMode()}
+        forcedSupported={true}
+        phase={snap.mode}
+        taskTitle={taskTitle}
+        hint={timerPage.hint ?? null}
+        progress={progress}
+        onExit={() => immersiveLevel.set(0)}
+        onLevel={(level) => immersiveLevel.set(level)}
+        onForced={(forced) => forcedMode.set(forced)}
+        onCommand={handleTimerPageCommand}
+      />
+    );
+  };
+
   const appToastOverlay = () => {
     const current = appToast();
     if (current === null) return null;
@@ -6705,24 +7239,59 @@ const TARGET_BY_NAME = new Map<string, string>();
     timer: () => {
       const s = state();
       const isNarrow = narrow();
-      return (
-{
-        ...demo.demoTimerProps(
-          timerSnapshot() ? { ...s, timer: timerSnapshot() ?? s.timer } : s,
-          focusRecords(),
-        ),
-        // 计划预览由服务端排（见 `loadFocusPlan`）；`null` 时不画计划条。
-        plan: focusPlan(),
+      const snap = timerSnapshot() ?? s.timer;
+      const mode = planMode();
+      // 当前排法的服务端预览：计划条、空态原因与开始快照必须来自同一份数据。
+      const preview = planDraft() ?? focusPlan();
+      const planReason: demo.TimerEmptyReason | null =
+        mode === "count_up"
+          ? null
+          : mode === "until" && planUntilPast()
+            ? "until-past"
+            : preview === null
+              ? planBusy()
+                ? "loading"
+                : "offline"
+              : preview.blocked !== null
+                ? "blocked"
+                : preview.roundCount === 0
+                  ? "insufficient"
+                  : null;
+      const exec = snap.plan ?? null;
+      return {
+        ...demo.demoTimerProps(timerSnapshot() ? { ...s, timer: snap } : s, focusRecords()),
+        narrow: isNarrow,
+        mode: snap.mode,
+        planMode: mode,
+        plan: mode === "count_up" ? null : preview,
+        planEmptyReason: planReason,
+        untilPast: planUntilPast(),
+        execution: exec !== null ? { index: exec.index, rounds: exec.rounds ?? [] } : null,
+        // 空态时计划预览的恢复动作。
+        onUseCountUp: useTimerCountUp,
+        onUseUntil: useTimerUntil,
+        onRetryPlan: () => void retryTimerPlan(),
+        busy: timerStarting(),
+        offline: !hostConnected() && timerSnapshot() === null,
+        completion: timerCompletion(),
+        onDismissCompletion: () => timerCompletion.set(null),
         // 桌面端计划在左二栏，主内容不重复渲染（否则读屏会读到两份）。
         planInSidebar: state().page === "timer" && !narrow(),
         onOpenPlan: openPlanSheet,
-        onImmersive: () => immersiveLevel.set(1),
+        onImmersive: () => {
+          if ((timerSnapshot() ?? state().timer).status !== "idle") {
+            immersiveLevel.set(1);
+          }
+        },
+        onCollapse: () => navigate("agenda"),
+        onOpenAgenda: () => navigate("agenda"),
+        soundOn: timerSoundOn(),
+        onToggleSound: toggleTimerSound,
         // 环内说明与相位提示跟着计时状态走；今日账跟着真实记录走（不是演示种子）。
-        caption: demo.timerCaption(timerSnapshot() ?? s.timer, focusPlan()),
-        hint: demo.timerHint(timerSnapshot() ?? s.timer, pauseElapsedMs()),
-        onCommand: (command: TimerCommand) => void runTimerCommand(command),
-      }
-      );
+        caption: demo.timerCaption(snap, preview),
+        hint: demo.timerHint(snap, pauseElapsedMs()),
+        onCommand: handleTimerPageCommand,
+      };
     },
     timetable: () => {
       const s = state();
@@ -7366,7 +7935,8 @@ demo.demoCollectionProps(
           void runTimerCommand(
             (timerSnapshot()?.status ?? "idle") === "paused" ? "resume" : "pause",
           ),
-        onSecondary: () => void runTimerCommand("skip"),
+        // 浮窗里的「结束」也走同一确认（休息中跳过不弹窗）。
+        onSecondary: () => requestTimerSkip(),
       };
     }
     return {
@@ -7792,7 +8362,21 @@ demo.demoCollectionProps(
                 open
                 narrow={false}
                 mode={planMode()}
-                plan={planDraft()}
+                plan={(timerSnapshot()?.status ?? "idle") === "idle" ? planDraft() : (planDraft() ?? focusPlan())}
+                execution={
+                  (timerSnapshot()?.plan ?? null) === null
+                    ? null
+                    : {
+                        index: timerSnapshot()!.plan!.index,
+                        rounds: timerSnapshot()!.plan!.rounds ?? [],
+                      }
+                }
+                phase={timerSnapshot()?.mode ?? state().timer.mode}
+                reading={
+                  (timerSnapshot() ?? state().timer).mode === "count_up"
+                    ? countUpReading((timerSnapshot() ?? state().timer).remainingMs)
+                    : formatRemainingMs((timerSnapshot() ?? state().timer).remainingMs)
+                }
                 count={planCount()}
                 bufferMin={planBufferMin()}
                 bufferRemembered={bufferRemembered()}
@@ -7804,6 +8388,7 @@ demo.demoCollectionProps(
                 status={timerSnapshot()?.status ?? "idle"}
                 onMode={(mode) => {
                   planMode.set(mode);
+                  planDraft.set(null);
                   void refreshPlanDraft();
                 }}
                 onCount={(count) => {
@@ -8043,40 +8628,25 @@ demo.demoCollectionProps(
               pointerEvents: "box-none",
             }}
           >
-            {(() => {
-              // 沉浸层收起时连整份番茄钟页 props 都不构造。
-              //
-              // 这个 IIFE 在每一次 timer tick（约每秒）都会被重新求值；原先无论层是否打开都会
-              // 跑一遍 `pageProps().timer`（含今日记录/记录列表投影），在其它页面待着也每秒白算。
-              // `FocusImmersive` 自身无状态（只是一个 `<If when={open}>`），收起时不挂载不丢东西。
-              if (immersiveLevel() === 0) return null;
-              const timer = pageProps().timer;
-              return (
-                <FocusImmersive
-                  open={immersiveLevel() !== 0}
-                  level={immersiveLevel() === 2 ? 2 : 1}
-                  narrow={narrow()}
-                  modeLabel={timer.modeLabel}
-                  caption={timer.caption ?? timer.modeLabel}
-                  reading={timer.remainingLabel}
-                  status={timer.status}
-                  nextLabel={focusPlan()?.endsAtLabel === null || focusPlan() === null
-                    ? null
-                    : `预计 ${focusPlan()?.endsAtLabel ?? ""} 结束`}
-                  forced={forcedMode()}
-                  forcedSupported={true}
-                  onExit={() => immersiveLevel.set(0)}
-                  onLevel={(level) => immersiveLevel.set(level)}
-                  onForced={(forced) => forcedMode.set(forced)}
-                  onCommand={(command) => void runTimerCommand(command)}
-                />
-              );
-            })()}
             <FocusPlanSheet
               open={planSheetOpen()}
               narrow={narrow()}
               mode={planMode()}
-              plan={planDraft()}
+              plan={(timerSnapshot()?.status ?? "idle") === "idle" ? planDraft() : (planDraft() ?? focusPlan())}
+              execution={
+                (timerSnapshot()?.plan ?? null) === null
+                  ? null
+                  : {
+                      index: timerSnapshot()!.plan!.index,
+                      rounds: timerSnapshot()!.plan!.rounds ?? [],
+                    }
+              }
+              phase={timerSnapshot()?.mode ?? state().timer.mode}
+              reading={
+                (timerSnapshot() ?? state().timer).mode === "count_up"
+                  ? countUpReading((timerSnapshot() ?? state().timer).remainingMs)
+                  : formatRemainingMs((timerSnapshot() ?? state().timer).remainingMs)
+              }
               count={planCount()}
               bufferMin={planBufferMin()}
               bufferRemembered={bufferRemembered()}
@@ -8090,6 +8660,7 @@ demo.demoCollectionProps(
               status={timerSnapshot()?.status ?? "idle"}
               onMode={(mode) => {
                 planMode.set(mode);
+                planDraft.set(null);
                 void refreshPlanDraft();
               }}
               onCount={(count) => {
@@ -8179,6 +8750,8 @@ demo.demoCollectionProps(
       {agendaSheetOverlay}
       {timetableSheetsOverlay}
       {appToastOverlay()}
+      {focusImmersiveOverlay()}
+      {timerConfirmOverlay()}
       <UpdateDialog
         open={updateState().dialogOpen}
         currentVersion={updateState().currentVersion}

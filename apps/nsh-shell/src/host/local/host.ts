@@ -44,7 +44,7 @@ import {
   installLocalPlugin,
   sanitizeManagedPlugin,
 } from "../../lib/plugins";
-import { LocalAiEngine, maskApiKey } from "./ai";
+import { LocalAiEngine, maskApiKey } from "./ai.ts";
 import { applyLocalConnectorPatch, resolveLocalConnectors } from "../../lib/connectors";
 import {
   LOCAL_AGENDA_PAGE_SIZE,

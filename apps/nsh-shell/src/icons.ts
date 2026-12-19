@@ -71,6 +71,10 @@ export const ICONS = {
   book: "M5 4.5A2.5 2.5 0 017.5 2H19v18H7.5A2.5 2.5 0 005 22zM5 4.5V22M9 7h6M9 11h4",
   // 编辑笔。
   edit: "M4 20h4l10.5-10.5a2.1 2.1 0 00-3-3L5 17v3z",
+  // 提示音：喇叭 + 声波。
+  volume: "M4 9h4l5-4v14l-5-4H4zM16 8.5a5 5 0 010 7M18.8 5.8a9 9 0 010 12.4",
+  // 提示音关闭：喇叭 + 叉。
+  mute: "M4 9h4l5-4v14l-5-4H4zM16.5 9.5l5 5M21.5 9.5l-5 5",
 } as const;
 
 export type IconName = keyof typeof ICONS;

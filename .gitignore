@@ -57,6 +57,9 @@ docs/design/*.sketch
 # 本机会话导出与验证临时产物
 .effibuddy/
 .tmp-verify/
+.perf/
+.tmp/
+.tmp-refactor/
 
 .e2e-tmp/
 .v2c/

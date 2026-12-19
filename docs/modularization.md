@@ -121,3 +121,53 @@ node scripts/check-layering.mjs # layering check passed (16 crates)
 
 两者都要求「所有条目/方法必须显式分配到某个模块」，漏掉一个就报错退出——
 这保证拆分不会静默丢代码。
+
+## 六、门禁
+
+`scripts/check-modularity.mjs` 把上面的原则变成可执行规则（与 `check-layering.mjs` 同风格，零依赖）：
+
+| 规则 | 内容 |
+| --- | --- |
+| `R1-LINES` | 单文件行数预算：`App.tsx` ≤150、`src/ui/**` ≤300、`src/pages/**` ≤400、`src/features/**` ≤400、`src/app/**` ≤400、`src/host/**` ≤600、`src/lib/**` 与 `src/components/**` ≤600 |
+| `R2-RECIPE` | 样式配方（`cardStyle` / `card` / `inputStyle` / `sheetGrabberStyle` / `*MONO_FONT` / `sheetSurface`）只能定义在 `src/ui/**` 与 `src/theme.ts` |
+| `R3-PAGE-STATE` | `src/pages/**` 不得有**模块级** `signal(`；组件体内的局部 UI 态合法 |
+| `R4-CYCLE` | `src/**` 的相对 import 图无环 |
+| `R5-DUPLICATE` | `pad2` / `percent` / `clamp` / `formatByteSize` / `formatDuration` 不得重复定义，应 import `src/ui/format.ts` |
+
+历史债记在 `scripts/modularity-baseline.json`，门禁只对**基线之外的新违规**退出非零，
+并对已修掉的条目报告「N 条可清理」：
+
+```bash
+node scripts/check-modularity.mjs                  # CI / 提 PR
+node scripts/check-modularity.mjs --strict         # 看全部历史债
+node scripts/check-modularity.mjs --write-baseline # 收敛后重写快照
+```
+
+### 行内豁免
+
+少数「同名但语义确实不同」的实现不该合并（合并会改行为）。这类要写行内豁免，
+**并且必须写清原因**，让下一个人知道这是审过的决定：
+
+```ts
+// modularity-allow: 让 NaN 向上传播——上层容量校验靠它发现脏输入；
+// ui/format.ts 的 clamp 会把 NaN 静默换成 lo，语义不同，不能合并。
+function clamp(value: number, lo: number, hi: number): number {
+```
+
+规则会在违规行**及以上 3 行**内寻找 `modularity-allow`。用它之前先问一遍：
+这是「真的不同义」，还是「我懒得改」？后者请老老实实 import。
+
+基线当前状态与改造前体检数据见
+[`docs/verification/2026-12-19-modularization-baseline.md`](verification/2026-12-19-modularization-baseline.md)。
+
+## 七、测试断言与拆分的关系
+
+`apps/nsh-shell/tests/apple-hig-adoption.test.mjs` 是按源码做字符串断言的守门测试。它原先
+`read("pages/X.tsx")` 直接读单文件，等于把「实现必须写在这个文件里」写死进了测试——
+一旦上移通用组件就会误报。
+
+现在该文件的读取层支持三种落地形态（精确文件 / 同名目录 / kebab 目录），并新增 `readUnion()`
+把「同一能力的多个可能落点」取并集。**拆分与合并对断言透明，断言本身没有被放松**：
+页面若不再内联 `cardStyle`，反而必须 import `ui/surfaces` 的共享实现。
+
+新增按源码断言的测试时请沿用这两个 helper，不要再直接 `readFileSync(resolve(SRC, path))`。

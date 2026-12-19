@@ -293,6 +293,131 @@ export function palette(): Palette {
  * Android `EditText` 未传 `placeholderColor` 时会落回默认深色提示字（暗色主题下变成黑字），
  * 统一走此函数可确保所有平台的文本框严格跟随主题。
  */
+/** 番茄钟阶段色：语义与历史数据解耦，白字压在 solid 上全部过 AA。 */
+export type TimerToneKey = "focus" | "short" | "long" | "pause" | "idle";
+
+export interface TimerTone {
+  /** 环、进度与主按钮实底（可压白字）。 */
+  readonly solid: string;
+  /** 实底上的前景文字。 */
+  readonly onSolid: string;
+  /** 小号阶段文字（在面板/soft 底上对比达标）。 */
+  readonly ink: string;
+  /** 当前颗/阶段浅底。 */
+  readonly soft: string;
+  /** 大卡片背景的极轻着色。 */
+  readonly softer: string;
+  /** 环形轨道、边框与进度上的强调色。 */
+  readonly line: string;
+  readonly ring: string;
+}
+
+const TIMER_TONES: Record<"light" | "dark", Record<TimerToneKey, TimerTone>> = {
+  light: {
+    focus: {
+      solid: "#0b6fe8",
+      onSolid: "#ffffff",
+      ink: "#0a63ce",
+      soft: "rgba(11,111,232,0.11)",
+      softer: "rgba(11,111,232,0.055)",
+      line: "#0b6fe8",
+      ring: "rgba(11,111,232,0.24)",
+    },
+    short: {
+      solid: "#0f7b5a",
+      onSolid: "#ffffff",
+      ink: "#0b6e52",
+      soft: "rgba(15,123,90,0.11)",
+      softer: "rgba(15,123,90,0.055)",
+      line: "#0f7b5a",
+      ring: "rgba(15,123,90,0.24)",
+    },
+    long: {
+      solid: "#0b6e7d",
+      onSolid: "#ffffff",
+      ink: "#0a5f6c",
+      soft: "rgba(11,110,125,0.11)",
+      softer: "rgba(11,110,125,0.055)",
+      line: "#0b6e7d",
+      ring: "rgba(11,110,125,0.24)",
+    },
+    pause: {
+      solid: "#a84a07",
+      onSolid: "#ffffff",
+      ink: "#92400e",
+      soft: "rgba(217,119,6,0.12)",
+      softer: "rgba(217,119,6,0.06)",
+      line: "#d97706",
+      ring: "rgba(217,119,6,0.28)",
+    },
+    idle: {
+      solid: "#64748b",
+      onSolid: "#ffffff",
+      ink: "#475569",
+      soft: "rgba(100,116,139,0.10)",
+      softer: "rgba(100,116,139,0.055)",
+      line: "#64748b",
+      ring: "rgba(100,116,139,0.24)",
+    },
+  },
+  dark: {
+    focus: {
+      solid: "#1a6ed8",
+      onSolid: "#ffffff",
+      ink: "#84c2ff",
+      soft: "rgba(98,176,255,0.14)",
+      softer: "rgba(98,176,255,0.075)",
+      line: "#62b0ff",
+      ring: "rgba(98,176,255,0.34)",
+    },
+    short: {
+      solid: "#13845e",
+      onSolid: "#ffffff",
+      ink: "#6fe0b0",
+      soft: "rgba(69,211,154,0.13)",
+      softer: "rgba(69,211,154,0.07)",
+      line: "#45d39a",
+      ring: "rgba(69,211,154,0.32)",
+    },
+    long: {
+      solid: "#107583",
+      onSolid: "#ffffff",
+      ink: "#79dfe9",
+      soft: "rgba(79,209,222,0.13)",
+      softer: "rgba(79,209,222,0.07)",
+      line: "#4fd1de",
+      ring: "rgba(79,209,222,0.32)",
+    },
+    pause: {
+      solid: "#a65410",
+      onSolid: "#ffffff",
+      ink: "#ffc47d",
+      soft: "rgba(255,180,84,0.14)",
+      softer: "rgba(255,180,84,0.075)",
+      line: "#ffb454",
+      ring: "rgba(255,180,84,0.34)",
+    },
+    idle: {
+      solid: "#64748b",
+      onSolid: "#ffffff",
+      ink: "#cbd5e1",
+      soft: "rgba(148,163,184,0.12)",
+      softer: "rgba(148,163,184,0.065)",
+      line: "#94a3b8",
+      ring: "rgba(148,163,184,0.24)",
+    },
+  },
+};
+
+export function timerTone(key: TimerToneKey): TimerTone {
+  return TIMER_TONES[colorScheme() === "dark" ? "dark" : "light"][key];
+}
+
+/** 沉浸层是固定深色画布：不跟随浅色模式退回深字，始终取深底上达标的阶段色。 */
+export function timerToneDark(key: TimerToneKey): TimerTone {
+  return TIMER_TONES.dark[key];
+}
+
 export function inputThemeColors(surface: "solid" | "glass" = "solid", narrow = false) {
   const c = palette();
   return {

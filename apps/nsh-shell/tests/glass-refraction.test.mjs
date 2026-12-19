@@ -30,7 +30,6 @@ const shader = await import("../src/lib/glassShader.ts");
 const { GLASS_RADIUS, glassFilter, isValidGlassFilter, resolveGlassTier } = glass;
 const {
   GLASS_REFRACTION_WGSL,
-  defaultAberration,
   glassRefractionPlan,
   refractionFor,
   refractionRenderScale,
@@ -52,7 +51,6 @@ function baseInput(overrides = {}) {
     radius: 24,
     blur: GLASS_RADIUS.bar,
     refract: refractionFor("bar"),
-    aberration: defaultAberration(),
     taps: refractionTaps(1),
     ...overrides,
   };
@@ -65,6 +63,16 @@ test("WGSL 满足 NSH 入口签名，仅读取 sample_backdrop，使用预计算
   assert.ok(GLASS_REFRACTION_WGSL.includes("sdf_round_box_normal("));
   assert.ok(GLASS_REFRACTION_WGSL.includes("VOGEL_12"));
   assert.ok(GLASS_REFRACTION_WGSL.includes("-sdf_round_box_normal("));
+});
+
+test("折射层无色散：WGSL 不采样红 / 蓝偏移，plan 里没有色散旋钮", () => {
+  assert.ok(!GLASS_REFRACTION_WGSL.includes("dispersion"), "着色器里不应再有色散采样");
+  assert.ok(!GLASS_REFRACTION_WGSL.includes("aberration"), "不应再有 aberration uniform");
+  assert.ok(!GLASS_REFRACTION_WGSL.includes("select(rgb.r"), "不应再按 RGB 通道分离采样结果");
+  const plan = glassRefractionPlan(baseInput());
+  assert.equal("aberration" in plan.uniforms, false);
+  // 色散原本在边缘额外加 2 次采样：删掉后边缘读取只剩模糊核本身（12 / 8 / 5）。
+  assert.equal(refractionTaps(1) + 2, 14);
 });
 
 test("glassRefractionPlan 的 uniform 键与 WGSL struct Uniforms 成员一一对应", () => {

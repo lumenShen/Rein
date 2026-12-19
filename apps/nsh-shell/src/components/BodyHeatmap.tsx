@@ -36,6 +36,7 @@
 
 import { Image, Text, View } from "nsh";
 import { palette, withAlpha } from "../theme";
+import { percent } from "../ui/format";
 import { HEAT_STATUS_LABELS, buildMuscleBoards } from "../data/muscleBoards";
 import type { MuscleBoardRow } from "../data/muscleBoards";
 
@@ -196,11 +197,6 @@ function Figure(props: {
       </Text>
     </View>
   );
-}
-
-/** NSH 的长度只接受数字或百分比字面量，百分比只能这样拼。 */
-function percent(value: number): `${number}%` {
-  return `${value}%` as `${number}%`;
 }
 
 function heatColor(level: number): string {

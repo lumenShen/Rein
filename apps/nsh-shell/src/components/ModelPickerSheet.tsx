@@ -19,20 +19,7 @@ import {
   providerCountLabel,
   providerIsUsable,
 } from "../lib/aiModel";
-
-/** 底部 Sheet 顶部把手：`Sheet.grabber` 默认无尺寸无颜色，必须显式给样式。 */
-function sheetGrabberStyle() {
-  const c = palette();
-  return {
-    width: 36,
-    height: 5,
-    borderRadius: 3,
-    backgroundColor: c.sheetGrabber,
-    alignSelf: "center" as const,
-    marginTop: 8,
-    marginBottom: 4,
-  };
-}
+import { sheetGrabberStyle } from "../ui/surfaces";
 
 export interface ModelPickerSheetProps {
   readonly open: boolean;

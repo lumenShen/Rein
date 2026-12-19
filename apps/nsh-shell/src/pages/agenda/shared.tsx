@@ -1,40 +1,17 @@
 // 日程子视图共用的样式与小组件。只依赖 NSH 与壳的 token，不含数据逻辑。
+//
+// 卡片配方 / 等宽字体 / 两位补零 / 百分比桥接从 v0.21 起都不在本文件定义，
+// 而是从 `src/ui/` 转出（全仓唯一来源，见 scripts/check-modularity.mjs 的 R2 / R5）。
+// 保留同名导出，是为了让六处 `from "./shared"` 的下游 import 不用改。
 
 import { Text, View } from "nsh";
-import type { JSX, ViewStyle } from "nsh";
+import type { JSX } from "nsh";
 import type { AgendaChipView } from "./types";
-import { glass } from "../../lib/glassRuntime";
-import { cardOutline, focusRing, METRICS, palette, sourceColor } from "../../theme";
+import { focusRing, palette, sourceColor } from "../../theme";
 import { readableOn } from "../../lib/contrast";
 
-export const MONO_FONT = "SF Mono, Cascadia Mono, Consolas, monospace";
-
-/** NSH 的长度只接受 `number | \`${number}%\``，把布局换算出的百分比写成字符串。 */
-export function percent(value: number): `${number}%` {
-  return `${value}%` as `${number}%`;
-}
-
-export function pad2(value: number): string {
-  return String(value).padStart(2, "0");
-}
-
-/** `.rein-card`：桌面是 panelBg 纸面 + 发丝描边，窄容器是标准材质 glass("panel")。 */
-export function cardStyle(narrow: boolean): ViewStyle {
-  const c = palette();
-  return narrow
-    ? {
-        padding: METRICS.cardPadNarrow,
-        borderRadius: METRICS.cardRadiusNarrow,
-        ...glass("panel"),
-        boxShadow: c.hairlineShadow,
-      }
-    : {
-        padding: METRICS.cardPad,
-        borderRadius: METRICS.radiusCard,
-        backgroundColor: c.panelBg,
-        boxShadow: cardOutline(),
-      };
-}
+export { cardStyle, MONO_FONT } from "../../ui/surfaces";
+export { pad2, percent } from "../../ui/format";
 
 /** `.rein-item .rein-flag`：冲突 / 建议 角标。 */
 export function ItemFlag(props: {

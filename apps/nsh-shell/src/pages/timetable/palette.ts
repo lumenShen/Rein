@@ -8,8 +8,11 @@
 import { colorScheme } from "nsh";
 import { withAlpha } from "../../theme";
 
-export const TIMETABLE_MONO_FONT =
-  '"SF Mono", ui-monospace, "Cascadia Mono", "Noto Sans Mono", monospace';
+/**
+ * 课表页的等宽字体栈：与 `ui/surfaces` 的 `MONO_FONT` 是同一个字面量，
+ * 这里只是保留课表内部沿用的导出名。
+ */
+export { MONO_FONT as TIMETABLE_MONO_FONT } from "../../ui/surfaces";
 
 export type TimetableTab = "week" | "exams" | "courses";
 

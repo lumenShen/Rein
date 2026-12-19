@@ -86,7 +86,7 @@ function glassChoiceSections(state: DemoState): SettingsSectionView[] {
       currentLabel: glassQualityLabel(state.glassQuality),
       // 「当前」由运行时算：用户选了高、但机器画不了背景滤镜时，这里会写「自动降级」，
       // 而不是让界面假装还在画液态玻璃。
-      footnote: `${glassStatusLabel()}。高 = 折射层（模糊 + 边缘位移 + 色散 + 镜面，无着色器时退回背景模糊）；中 = 背景模糊；低 = 不透明底。`,
+      footnote: `${glassStatusLabel()}。高 = 折射层（模糊 + 边缘位移 + 镜面，无着色器时退回背景模糊）；中 = 背景模糊；低 = 不透明底。`,
     },
     {
       kind: "choice",

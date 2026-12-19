@@ -533,8 +533,8 @@ fn bench_backdrop_perf() {
                 };
                 let raw_blur = (base_blur / divisor as f32).round().max(2.0);
                 let blur = (raw_blur * 0.42).round().clamp(2.0, 10.0);
-                let aberration = 0.1f32;
-                let max_off = ((blur + refract) * (1.0 + aberration) + 2.0).ceil();
+                // 折射层已无色散：边缘位移只有分布本身，不再乘 (1 + aberration)。
+                let max_off = (blur + refract + 2.0).ceil();
                 let values: Vec<(Arc<str>, UniformValue)> = vec![
                     ("tint".into(), UniformValue::Color(Color::rgba(248, 248, 248, 107))),
                     ("solid".into(), UniformValue::Color(Color::rgba(244, 245, 247, 255))),
@@ -545,7 +545,6 @@ fn bench_backdrop_perf() {
                     ("radius".into(), UniformValue::Number(cr)),
                     ("blur".into(), UniformValue::Number(blur)),
                     ("refract".into(), UniformValue::Number(refract)),
-                    ("aberration".into(), UniformValue::Number(aberration)),
                     ("taps".into(), UniformValue::Number(taps)),
                     ("pressAmount".into(), UniformValue::Number(0.0)),
                     ("dark".into(), UniformValue::Number(0.0)),
@@ -807,7 +806,6 @@ fn bench_backdrop_perf() {
                     ("radius".into(), UniformValue::Number(cr)),
                     ("blur".into(), UniformValue::Number(blur)),
                     ("refract".into(), UniformValue::Number(refract)),
-                    ("aberration".into(), UniformValue::Number(0.1)),
                     ("taps".into(), UniformValue::Number(taps)),
                     ("pressAmount".into(), UniformValue::Number(0.0)),
                     ("dark".into(), UniformValue::Number(0.0)),

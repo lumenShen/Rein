@@ -12,8 +12,7 @@ import {
 } from "../lib/appUpdate";
 import { createPresence, holdLast } from "../lib/motionRuntime";
 import { focusRing, palette } from "../theme";
-
-const MONO_FONT = '"SF Mono", ui-monospace, "Cascadia Mono", "Noto Sans Mono", monospace';
+import { MONO_FONT } from "../ui/surfaces";
 
 export interface UpdateDialogProps {
   readonly open: boolean;

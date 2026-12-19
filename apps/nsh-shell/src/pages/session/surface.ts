@@ -8,6 +8,8 @@ import { glass } from "../../lib/glassRuntime";
 import { palette, METRICS } from "../../theme";
 import type { ViewStyle } from "nsh";
 
+// modularity-allow: 这里是 `fill1` + 固定 padding 16 的沉浸页卡片，
+// 与 `ui/surfaces.cardStyle(narrow)` 的 panelBg / METRICS 两档不是同一级。
 /** 内容卡片。 */
 export function card(narrow: boolean): ViewStyle {
   const c = palette();

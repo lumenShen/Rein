@@ -15,11 +15,14 @@ import {
 } from "../../lib/tools/calculators";
 import { formatPace } from "../../lib/run";
 import { focusRing, inputThemeColors, palette } from "../../theme";
+import { insetCard } from "../../ui/surfaces";
 
 export interface CalculatorBoardProps {
   readonly narrow: boolean;
 }
 
+// modularity-allow: 计算器看板的输入框是紧凑口径（34 高固定、fill3 底、13 号字），
+// 与设置页 / AI 控制中心 / 训练编辑页的 40-42 高都不同。
 function inputStyle(narrow: boolean) {
   const c = palette();
   return {
@@ -31,17 +34,6 @@ function inputStyle(narrow: boolean) {
     ...inputThemeColors("solid", narrow),
     fontSize: 13,
     color: c.label1,
-  } as const;
-}
-
-function cardStyle() {
-  const c = palette();
-  return {
-    padding: 12,
-    borderRadius: 14,
-    backgroundColor: c.panelBg,
-    boxShadow: `0 0 0 0.5px ${c.separator}`,
-    gap: 8,
   } as const;
 }
 
@@ -112,7 +104,7 @@ export function CalculatorBoard(props: CalculatorBoardProps): JSX.Element {
 
       <View class="flex-row" style={{ gap: 10, flexWrap: "wrap" }}>
         {/* 配速换算 */}
-        <View style={[cardStyle(), { width: cardWidth() }]}>
+        <View style={[insetCard({ gap: 8 }), { width: cardWidth() }]}>
           <Text style={{ color: c().label1, fontSize: 13, fontWeight: "600" }}>配速 / 完赛换算</Text>
           <View class="flex-row" style={{ gap: 8 }}>
             <View class="flex-col" style={{ flex: 1, gap: 3 }}>
@@ -141,7 +133,7 @@ export function CalculatorBoard(props: CalculatorBoardProps): JSX.Element {
         </View>
 
         {/* GAP */}
-        <View style={[cardStyle(), { width: cardWidth() }]}>
+        <View style={[insetCard({ gap: 8 }), { width: cardWidth() }]}>
           <Text style={{ color: c().label1, fontSize: 13, fontWeight: "600" }}>坡度 GAP 计算</Text>
           <View class="flex-row" style={{ gap: 8 }}>
             <View class="flex-col" style={{ flex: 1, gap: 3 }}>
@@ -174,7 +166,7 @@ export function CalculatorBoard(props: CalculatorBoardProps): JSX.Element {
         </View>
 
         {/* 心率区间 */}
-        <View style={[cardStyle(), { width: cardWidth() }]}>
+        <View style={[insetCard({ gap: 8 }), { width: cardWidth() }]}>
           <Text style={{ color: c().label1, fontSize: 13, fontWeight: "600" }}>最大心率 / 区间</Text>
           <View class="flex-row items-center" style={{ gap: 8 }}>
             <View class="flex-col" style={{ flex: 1, gap: 3 }}>
@@ -244,7 +236,7 @@ export function CalculatorBoard(props: CalculatorBoardProps): JSX.Element {
         </View>
 
         {/* 周训练负荷 */}
-        <View style={[cardStyle(), { width: cardWidth() }]}>
+        <View style={[insetCard({ gap: 8 }), { width: cardWidth() }]}>
           <Text style={{ color: c().label1, fontSize: 13, fontWeight: "600" }}>周训练负荷速算</Text>
           <View class="flex-row" style={{ gap: 6 }}>
             <View class="flex-col" style={{ flex: 1, gap: 3 }}>

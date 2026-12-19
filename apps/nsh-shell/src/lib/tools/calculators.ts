@@ -4,6 +4,8 @@
 // 所有导出函数对非法输入（NaN / Infinity / 负数 / 0 / null）都返回 null 或
 // 空结果，不抛异常。
 
+import { formatDurationOrNull } from "../../ui/format";
+
 /** 时间字符串（`mm:ss` 或 `hh:mm:ss`）解析为总秒数；非法返回 null。 */
 export function parseDuration(input: string): number | null {
   if (typeof input !== "string") return null;
@@ -37,28 +39,16 @@ export function parseDuration(input: string): number | null {
 }
 
 /**
- * 秒数格式化为 `mm:ss`（不足 1 小时）或 `hh:mm:ss`（达到 1 小时）。
- * 四舍五入到整秒；非法输入返回 null。
+ * 秒数格式化为 `mm:ss`（不足 1 小时）或 `hh:mm:ss`（达到 1 小时），非法输入返回 null。
+ *
+ * 实现已上移到 `ui/format.ts` 的 `formatDurationOrNull`（全仓唯一来源）；
+ * 这里保留导出名 `formatDuration`，调用方无需改动。
  */
-export function formatDuration(totalSeconds: number | null | undefined): string | null {
-  if (typeof totalSeconds !== "number" || !Number.isFinite(totalSeconds) || totalSeconds < 0) {
-    return null;
-  }
-  const rounded = Math.round(totalSeconds);
-  if (!Number.isFinite(rounded) || !Number.isSafeInteger(rounded)) return null;
-  const hours = Math.floor(rounded / 3_600);
-  const minutes = Math.floor((rounded % 3_600) / 60);
-  const seconds = rounded % 60;
-  const pad = (value: number): string => String(value).padStart(2, "0");
-  if (hours > 0) {
-    return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
-  }
-  return `${pad(minutes)}:${pad(seconds)}`;
-}
+export { formatDurationOrNull as formatDuration } from "../../ui/format";
 
 /** `formatDuration` 的别名：时间格式化。 */
 export function formatTime(totalSeconds: number | null | undefined): string | null {
-  return formatDuration(totalSeconds);
+  return formatDurationOrNull(totalSeconds);
 }
 
 /** 由目标距离（公里）与目标时间（秒）反推所需配速（秒/公里）。 */

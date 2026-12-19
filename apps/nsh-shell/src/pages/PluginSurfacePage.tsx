@@ -6,7 +6,8 @@ import type { ViewStyle } from "nsh";
 import { Icon } from "../components/Icon";
 import { safePluginIcon, type ManagedPlugin } from "../lib/plugins";
 import { glass } from "../lib/glassRuntime";
-import { cardOutline, focusRing, METRICS, palette } from "../theme";
+import { focusRing, METRICS, palette } from "../theme";
+import { cardStyle, MONO_FONT } from "../ui/surfaces";
 
 export interface PluginSurfaceItemView {
   readonly id: string;
@@ -21,25 +22,6 @@ export interface PluginSurfacePageProps {
   readonly onOpenPluginSettings: (pluginId: string) => void;
   readonly onOpenAgenda?: () => void;
   readonly narrow?: boolean;
-}
-
-const MONO_FONT = '"SF Mono", ui-monospace, "Cascadia Mono", "Noto Sans Mono", monospace';
-
-function cardStyle(narrow: boolean): ViewStyle {
-  const c = palette();
-  return narrow
-    ? {
-        padding: METRICS.cardPadNarrow,
-        borderRadius: METRICS.cardRadiusNarrow,
-        ...glass("panel"),
-        boxShadow: c.hairlineShadow,
-      }
-    : {
-        padding: METRICS.cardPad,
-        borderRadius: METRICS.radiusCard,
-        backgroundColor: c.panelBg,
-        boxShadow: cardOutline(),
-      };
 }
 
 export function PluginSurfacePage(props: PluginSurfacePageProps) {

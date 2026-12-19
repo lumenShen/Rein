@@ -4,6 +4,35 @@
 
 ## [Unreleased]
 
+### 新增（番茄钟页面与交互重设计 v1）
+
+- **页面重排与节律轨**（`src/pages/TimerPage.tsx`、新组件 `src/components/RhythmRail.tsx`、`src/demo/timer.ts`、`src/theme.ts`；设计稿与可点原型见 `docs/design/pomodoro-redesign.md`、`apps/nsh-shell/prototype/pomodoro.html`）：主卡只回答「现在」（这一颗是什么、还剩多久、下一步会发生什么），计划条收成与主卡同源的**节律轨**（标出休息长度、末颗缩短与收手时刻），今日统计下沉成复盘。阶段色分开专注 / 休息 / 暂停 / 不可用；空闲态只保留一颗主 CTA，桌面栏不再出现第二颗「开始」；运行 / 暂停时安排面板整体锁成只读摘要，排法页签不可操作。
+- **确认与撤销边界**（新组件 `src/components/FocusConfirmDialog.tsx`、`App.tsx` 的 `focusImmersiveOverlay`）：提前结束一颗（还有下一颗）→「结束并休息」、最后一颗 →「结束本次计划」、正计时结束单独确认、只有暂停态才有「放弃本段（不记录）」；休息中「跳过休息」不弹确认。有颗被提前结束时完成条写「本次计划结束」并列出完成颗数与中途停下分钟，不冒充「本次计划完成」；暂停累计 9 分钟自动收尾（与手动结束走同一条回流与清理路径）。
+- **提示音与偏好**（`src/lib/toolSounds.ts`、`src/lib/runAudio.ts`）：阶段自然结束与暂停超时响一声，开关落到 `rein.timer.sound.v1`；关掉只影响本机声音，不丢通知。
+- **测试**（新增 `tests/timer-redesign.test.tsx`，调整 `tests/timer-immersive.test.tsx` 与按源码断言的 `tests/apple-hig-adoption.test.mjs`）：空闲唯一 CTA、只读锁定、三种结束确认、放弃不写记录、正计时与部分完成文案、暂停看门狗与声音偏好逐条钉住。
+
+### 变更（模块化门禁与文件拆分）
+
+- **门禁**（新增 `scripts/check-modularity.mjs`、`scripts/modularity-baseline.json`；`docs/modularization.md` 新增「门禁」「测试断言与拆分的关系」；体检与实测读数见 `docs/verification/2026-12-19-modularization-baseline.md`）：五条规则——R1 单文件行数预算（`src/ui` 300 / `src/pages` 400 / `src/host` 600 …）、R2 样式配方只能定义在 `src/ui/**` 与 `theme.ts`、R3 页面不得有模块级 `signal`、R4 相对 import 无环、R5 通用 helper 不重复。历史债记进基线，只对**基线之外的新违规**退出非零；`--strict` 看全量、`--write-baseline` 收敛后重写快照；语义确实不同义的重复实现可写 `// modularity-allow:` 行内豁免（必须写原因）。
+- **机械拆分**（逐行搬运、不改逻辑）：`lib/plugins.ts` 1066 → `lib/plugins/*` 8 个模块 + 17 行 `export *` 壳；`pages/SettingsPage.tsx` 2156 → `pages/SettingsPage/*`；`pages/AiSettingsPage.tsx` 2244 → `pages/AiSettingsPage/*`；`pages/agenda/ItemSheet.tsx` 1303 → `ItemSheet/*`；`pages/timetable/TimetableSheets.tsx` 1638 → `TimetableSheets/*`；`host/http.ts` → `host/http/**`；`host/local/ai.ts` / `host/local/training.ts` → 同名目录。新增 `src/ui/format.ts`、`src/ui/surfaces.ts` 收敛 `pad2` / `percent` / `clamp` 与卡片、抽屉配方（R2 / R5 清零）。同名 `.ts` 壳一律保留：Node 的 ESM loader 不会把 `../lib/plugins` 解析到目录索引，删壳会让测试**静默少跑**。
+- **CI 与文档**（`.github/workflows/ci.yml`、`README.md`）：`node scripts/check-modularity.mjs` 与 layering 并列进门禁；`docs/performance.md`、`docs/design/shell-ui-spec.md` 同步本轮读数与材质结论。
+- **layering**（`scripts/check-layering.mjs`）：登记 `run-motion`（纯 IMU 跑步算法，只依赖 serde，测试用 serde_json），修掉 v0.19 起就红的 `run-motion -> (crate)`。
+
+### 修复（课程编辑页输入框丢焦点）
+
+- **点进重量 / 次数框打字就丢焦点**（`App.tsx`、`pages/course/CourseEditorPage.tsx`、`pages/session/EditPane.tsx`、`tests/courses-ui.test.tsx`）：课程草稿是**一个** signal，而 `courseOverlay()` 与编辑页里的 `view().libraryOpen ? … : …` 都在会重跑的 getter 里读它——每敲一个字就重跑一次，重新创建 `<CourseEditorPage>` / `<EditPane>`，输入框被重挂载，键盘焦点留在旧控件上。现在：挂载判定收窄成 `computed`（只在「有 / 无草稿」真的变化时通知）、编辑树与动作库树在组件体里**只创建一次**、条件切换交给 `<If>`；`<Each>` 补 `key`（卡片按动作 id、组行按序号）——视图模型每次都是新对象，`Each` 认对象身份，没有 key 会把整行连同输入框一起重建（`42` 只进去 `4`）。同一处修复也覆盖训练中的编辑页：那里每次 dispatch 都会刷新视图模型。
+
+### 变更（液态玻璃去掉色散）
+
+- **折射层不再画色散**（`src/lib/glassShader.ts`、`src/lib/glassRuntime.ts`、`src/demo/settings.ts`、`tests/glass-refraction.test.mjs`、`tests/glass-shared-backdrop.test.mjs`、`vendor/nsh-platform-windows/src/render/tests/capture.rs`、`docs/design/shell-ui-spec.md` §1.2.1、`docs/performance.md` §13/§15）：高档液态玻璃原来只在最外缘（`edge = t²`）各做 1 次红 / 蓝偏移采样，画出约 1px 的三色彩边。那条边在深色背景上不读作「厚玻璃」，只读作色差故障，所以整条采样路径删除——`struct Uniforms` 去掉 `aberration`，`sample_glass()` 去掉 `dispersion` 参数与双采样分支，`defaultAberration()` 移除，设置页脚注同步删掉「色散」。边缘纹理读取从 14 / 10 / 7 次降到 **12 / 8 / 5** 次（1× / 2× / 4× 档，正好是模糊核本身的采样数），观感更干净且更省。折射层的其余 9 层（模糊、折射位移、饱和度、底色、镜面、菲涅尔、三条内描边、深色收底、按压态）逐字不变。
+
+### 验证（本轮）
+
+- `cd apps/nsh-shell && node --test tests/*.mjs`：**501 passed / 0 failed**（含「折射层无色散」1 项，钉住 WGSL 里不出现 `dispersion` / `aberration` 且 plan 不含该 uniform）。
+- `nsh check -v`：无类型错误（顺带修掉 `focusImmersiveOverlay` 里 `snap.plan` 可能为 `undefined` 的 TS18048）。
+- `nsh test tests/courses-ui.test.tsx`：**6 passed / 0 failed**（新增「点进重量 / 次数框打字，编辑页不重建」；「系统预设」跟随当前文案与按钮标签修好）；`nsh test tests/session-ui.test.tsx`：**4 passed / 0 failed**。
+- `node scripts/check-modularity.mjs`（0 条新增）、`node scripts/check-layering.mjs`（19 crates 通过）、`node scripts/release-version.mjs --check` 通过。
+
 ## [0.21.0] - 2026-12-16
 
 ### 新增（浮层动效统一封装）
