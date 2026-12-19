@@ -126,8 +126,9 @@ impl PlacementClassifier {
         };
 
         let waist = ramp_down(g_rms, 0.8, 2.2) * ramp_up(a_rms, 0.2, 0.8);
-        let pocket =
-            band_pass(g_rms, 0.8, 2.5, 4.0) * ramp_up(a_rms, 0.5, 1.8) * (0.65 + 0.35 * periodicity);
+        let pocket = band_pass(g_rms, 0.8, 2.5, 4.0)
+            * ramp_up(a_rms, 0.5, 1.8)
+            * (0.65 + 0.35 * periodicity);
         let accel_vs_gyro = a_rms / (g_rms + 0.1);
         let hand = ramp_up(g_rms, 2.9, 4.4) * (0.55 + 0.45 * ramp_down(accel_vs_gyro, 1.0, 2.5));
 

@@ -53,7 +53,14 @@ mod tests {
         let outcome = desktop_engine.on_fix(coarse);
         assert!(!outcome.dropped);
         assert!(outcome.accepted);
-        assert!(desktop_engine.on_fix(Fix { acc: 151.0, ..coarse }).dropped);
+        assert!(
+            desktop_engine
+                .on_fix(Fix {
+                    acc: 151.0,
+                    ..coarse
+                })
+                .dropped
+        );
     }
 
     #[test]

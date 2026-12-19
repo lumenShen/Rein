@@ -6,7 +6,7 @@
 
 use std::collections::VecDeque;
 
-use crate::signal::{analyze_axes, median, mean_dt, ramp_up};
+use crate::signal::{analyze_axes, mean_dt, median, ramp_up};
 use crate::types::ImuSample;
 
 /// 步频分析滑窗长度（毫秒）。
@@ -110,11 +110,7 @@ impl CadenceDetector {
         self.last_eval_ms = Some(now_ms);
 
         let window_start = now_ms - CADENCE_WINDOW_MS;
-        let samples: Vec<&ImuSample> = self
-            .buf
-            .iter()
-            .filter(|s| s.t_ms >= window_start)
-            .collect();
+        let samples: Vec<&ImuSample> = self.buf.iter().filter(|s| s.t_ms >= window_start).collect();
         if samples.len() < 32 {
             return;
         }
@@ -169,11 +165,7 @@ impl CadenceDetector {
                 .map(|v| (v - mean) * (v - mean))
                 .sum::<f32>()
                 / recent_vec.len() as f32;
-            let rel_std = if mean > 1.0 {
-                var.sqrt() / mean
-            } else {
-                0.0
-            };
+            let rel_std = if mean > 1.0 { var.sqrt() / mean } else { 0.0 };
             self.stability = (1.0 - (rel_std / 0.08).clamp(0.0, 1.0)).clamp(0.0, 1.0);
         } else {
             self.stability = 0.75;

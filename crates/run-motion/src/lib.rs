@@ -67,9 +67,7 @@ pub use autopause::{
 };
 pub use cadence::{CADENCE_MAX_SPM, CADENCE_MIN_SPM, CadenceDetector};
 pub use form::{FormEstimator, FormReading};
-pub use fusion::{
-    FusionReading, GPS_FRESH_MS, GPS_GRACE_MS, GPS_MAX_ACCURACY_M, MotionFusion,
-};
+pub use fusion::{FusionReading, GPS_FRESH_MS, GPS_GRACE_MS, GPS_MAX_ACCURACY_M, MotionFusion};
 pub use placement::PlacementClassifier;
 pub use processor::MotionProcessor;
 pub use stride::{STRIDE_MAX_M, STRIDE_MIN_M, StrideCalibrator};

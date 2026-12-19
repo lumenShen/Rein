@@ -95,9 +95,7 @@ impl MotionFusion {
         imu_speed_mps: Option<f32>,
         imu_confidence: f32,
     ) -> FusionReading {
-        let gps_stale_ms = self
-            .last_fix
-            .map(|f| (now_ms - f.t_ms).max(0) as u64);
+        let gps_stale_ms = self.last_fix.map(|f| (now_ms - f.t_ms).max(0) as u64);
 
         let imu_ok = imu_speed_mps.is_some_and(|s| s.is_finite() && s >= 0.0)
             && imu_confidence.is_finite()
@@ -116,8 +114,11 @@ impl MotionFusion {
             let acc_ok = fix.accuracy_m <= GPS_MAX_ACCURACY_M;
             let fresh = acc_ok && age_ms <= GPS_FRESH_MS;
             let usable = acc_ok && age_ms <= GPS_GRACE_MS;
-            let acc_quality =
-                ramp_down(f64::from(fix.accuracy_m), 3.0, f64::from(GPS_MAX_ACCURACY_M)) as f32;
+            let acc_quality = ramp_down(
+                f64::from(fix.accuracy_m),
+                3.0,
+                f64::from(GPS_MAX_ACCURACY_M),
+            ) as f32;
             let acc_quality = acc_quality.clamp(0.1, 1.0);
 
             if fresh {
@@ -128,8 +129,7 @@ impl MotionFusion {
             } else if usable && imu_ok {
                 source = FusionSource::Fused;
                 let span = (GPS_GRACE_MS - GPS_FRESH_MS).max(1) as f32;
-                let age_factor =
-                    (1.0 - (age_ms - GPS_FRESH_MS) as f32 / span).clamp(0.0, 1.0);
+                let age_factor = (1.0 - (age_ms - GPS_FRESH_MS) as f32 / span).clamp(0.0, 1.0);
                 let w_gps = (0.7 * acc_quality * age_factor).clamp(0.0, 0.7);
                 let imu_factor = (0.5 + 0.5 * imu_confidence.clamp(0.0, 1.0)).clamp(0.0, 1.0);
                 let w_imu = (1.0 - w_gps) * imu_factor;

@@ -101,7 +101,8 @@ impl MotionProcessor {
     /// - 当精度 ≤ 10 m、步频可信且位置已知时，按当前佩戴位置校准步长。
     pub fn set_gps_speed(&mut self, speed_mps: f32, gps_accuracy_m: f32, t_ms: i64) {
         self.fusion.set_gps_speed(speed_mps, gps_accuracy_m, t_ms);
-        if !gps_accuracy_m.is_finite() || !(0.0..=CALIBRATION_MAX_ACCURACY_M).contains(&gps_accuracy_m)
+        if !gps_accuracy_m.is_finite()
+            || !(0.0..=CALIBRATION_MAX_ACCURACY_M).contains(&gps_accuracy_m)
         {
             return;
         }
@@ -204,7 +205,9 @@ impl MotionProcessor {
         let raw_motion = if count > 0 {
             let a_rms = (sum_a2 / count as f64).sqrt();
             let g_rms = (sum_g2 / count as f64).sqrt();
-            let raw = (a_rms / 1.2).max(g_rms / 1.2).max(f64::from(cadence_confidence));
+            let raw = (a_rms / 1.2)
+                .max(g_rms / 1.2)
+                .max(f64::from(cadence_confidence));
             raw.clamp(0.0, 1.0) as f32
         } else {
             0.0
@@ -232,9 +235,7 @@ impl MotionProcessor {
         } else {
             None
         };
-        let fusion = self
-            .fusion
-            .update(now_ms, imu_speed, cadence_confidence);
+        let fusion = self.fusion.update(now_ms, imu_speed, cadence_confidence);
 
         let form_start = now_ms - FORM_WINDOW_MS;
         let window: Vec<ImuSample> = self
