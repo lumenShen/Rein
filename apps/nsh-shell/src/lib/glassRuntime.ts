@@ -33,26 +33,26 @@ import {
   GLASS_RADIUS,
   GLASS_STORAGE_KEY,
   coerceDivisor,
+  colorWithAlpha,
   glassBlurRadius,
   glassFilter,
   glassSurface,
+  frameShadow,
   glassTierLabel,
-  glossTone,
   isValidGlassFilter,
-  liquidFrameShadow,
   parseGlassPreferences,
-  refractionTint,
   resolveGlassTier,
   serializeGlassPreferences,
   type GlassColors,
   type GlassDivisor,
-  type GlassGloss,
   type GlassPreferences,
   type GlassQuality,
   type GlassSurface,
   type GlassSurfaceKind,
   type GlassTier,
 } from "./glass";
+import { glassCaptureActive } from "./glassCapture";
+import { kimiBand, kimiInner, kimiTaps, kimiTone } from "./glassKimi";
 import {
   glassRefractionPlan,
   refractionFor,
@@ -347,6 +347,8 @@ export function glassRefraction(
   renderScale: number;
   maxSampleOffset: number;
   frame: GlassSurface;
+  /** 真高斯层：有它时 `GlassSurface` 会在着色器**下面**先铺一层 `backdropFilter`。 */
+  blurFilter?: string;
 } | null {
   if (!glassRefracts()) return null;
   const refract = refractionFor(kind);
@@ -358,33 +360,66 @@ export function glassRefraction(
     const colors = glassColors();
     // 模糊半径跟着「表面类型的默认值」走，不是跟着调用方传进来的圆角走。
     const base = GLASS_RADIUS[kind];
-    const gloss: GlassGloss = glossTone(dark, opts.tint ?? null);
+    // 所有浮动面共用 Kimi 这一套（`glassKimi.ts`）：恒定染色 / 1px 方向性高光 /
+    // 内阴影 / 半分辨率模糊。内容面板（`panel`）在上面就已经返回，不会走到这里。
+    const tone = kimiTone(dark);
+    // 有 `backdropFilter` 就让渲染器做**真高斯**（D2D Gaussian / RenderEffect），
+    // 着色器只负责折射位移与四层材质。两个例外：
+    //  · 平台没有 `backdropFilter`（Android 12 以下）→ 自撒采样盘；
+    //  · Android 窄屏的「共用一次采图」档（§17）→ 那份快照是**模糊前**的像素，
+    //    套上去等于白做，而且再叠一层 Java 侧模糊正好把这档的收益吃光，
+    //    所以仍走采样盘。
+    const blurPass = glassCapability().backdropFilter && !glassCaptureActive();
+    // `panel` 在上面已经按 `refractionFor("panel") === 0` 返回，这里只剩四类浮动面。
+    const inner = kimiInner(kind as "key" | "bar" | "sheet" | "pill", dark);
     const plan = glassRefractionPlan({
       kind,
       divisor,
       dark,
       mobile,
-      tint: refractionTint(colors, dark),
+      tint: colorWithAlpha(colors.glassBg, tone.tintAlpha),
       solid: colors.glassSolid,
       press: colors.glassPress,
       pressAmount: opts.pressed === true ? 1 : 0,
-      rimTop: gloss.rimTop,
-      rimBottom: gloss.rimBottom,
-      sheen: gloss.sheen,
+      rimTop: colorWithAlpha("#ffffff", tone.rim.top),
+      rimBottom: colorWithAlpha("#ffffff", tone.rim.ring),
+      sheen: colorWithAlpha("#ffffff", tone.sheenAlpha),
       radius: Math.max(0, radius),
       blur: glassBlurRadius(base, divisor),
       refract,
-      taps: refractionTaps(divisor),
-      sharedBackdrop: opts.sharedBackdrop === true,
+      taps: blurPass ? 1 : kimiTaps(divisor),
+      // 真高斯那一档**不能**吃整屏共拍的背景：那是模糊前的像素，
+      // 看一眼就是「清楚的背景 + 折射」，等于白做。必须让本节点在模糊层之后自己拍一张。
+      sharedBackdrop: blurPass ? false : opts.sharedBackdrop === true,
+      sat: tone.saturation,
+      rimAngle: tone.rim.angle,
+      rimFalloff: tone.rim.falloff,
+      innerColor: colorWithAlpha("#000000", inner.alpha),
+      innerBlur: inner.blur,
+      innerOffset: inner.offsetY,
+      blurScale: tone.blurScale,
+      blurMax: tone.blurMax,
+      blurPass,
+      // 只剩一次采样时不降分辨率：1px 描边要锐。
+      renderScale: blurPass ? 1 : tone.renderScale,
+      // 折射带 = 位移的一半（Kimi 的带高 10% / 位移 20%）。旧口径 `refract*2`
+      // 会把 62pt 的胶囊里 48pt 都变成折射区，整块玻璃成放大镜。
+      refractBand: kimiBand(refract),
     });
     // 分层阴影与 CSS 那一档共用一套数值：否则高档（走着色器）和降级档（走 CSS）
     // 会长得不一样，一半设备上是视频里那种有厚度的玻璃，另一半是贴纸。
-    const shadow = liquidFrameShadow({ kind, dark, colors, gloss });
+    const shadow = frameShadow({ kind, dark, colors });
     return {
       source: plan.source,
       uniforms: plan.uniforms,
       renderScale: plan.renderScale,
       maxSampleOffset: plan.maxSampleOffset,
+      ...(blurPass
+        ? {
+            // 与 CSS 档同一串：`saturate(150%) blur(半径)`，半径同样吃分辨率除数。
+            blurFilter: `saturate(${Math.round(tone.saturation * 100)}%) blur(${glassBlurRadius(base, divisor)}px)`,
+          }
+        : {}),
       frame: {
         // 不设置 `clipPath`：Windows 渲染器里 `clipPath` 会连同外层 `boxShadow` 一起裁掉。
         // 阴影交给 `<Shader>` 自身绘制（位于 `take_backdrop` 之后、着色器位图之前），

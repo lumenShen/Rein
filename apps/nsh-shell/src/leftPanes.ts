@@ -43,6 +43,8 @@ export const LEFT_PANE_REGISTRY: Readonly<Record<string, ShellLeftPaneKind>> = {
   ai: "none",
   // AI 控制中心自带三个分区页签，不需要再占一列。
   "ai-settings": "none",
+  // 服务商详情是三级页：表单式详情，整列让给内容（与 AI 控制中心同一种处理）。
+  "ai-provider": "none",
   // 番茄钟：左二栏就是「安排专注」面板本身。
   timer: "plan",
   // 课表：学期 / 周 / 课程 / 考试列。

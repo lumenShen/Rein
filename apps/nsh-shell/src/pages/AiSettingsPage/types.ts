@@ -45,7 +45,6 @@ export interface ProviderFormDraft {
 export interface AiSettingsPageProps {
   readonly activeTab: AiSettingsTab;
   readonly onSelectTab: (tab: AiSettingsTab) => void;
-  readonly onBackToAi: () => void;
   // 模型与服务商
   readonly providers?: ProvidersResponse;
   readonly providersError?: string | null;
@@ -57,6 +56,19 @@ export interface AiSettingsPageProps {
   readonly onSaveProvider: (draft: ProviderFormDraft) => Promise<boolean>;
   readonly onDeleteProvider: (providerId: string) => void;
   readonly onRefreshProviders: () => void;
+  /**
+   * 这一页是「服务商详情」二级页（`/ai/settings/providers/:id`）时给出服务商 id：
+   * 页面挂载即展开它，标题栏与返回键由页面壳负责，页内不再自绘一份。
+   */
+  readonly initialProviderId?: string | null;
+  /**
+   * 打开某个服务商的详情页。
+   *
+   * 没有它时（例如测试直接挂载本页）退回旧的页内子视图，行为不变。
+   */
+  readonly onOpenProviderDetail?: (providerId: string) => void;
+  /** 从详情页退回列表页（二级页 → 一级页）。 */
+  readonly onExitProviderDetail?: () => void;
   // 记忆与每日 Reflect
   readonly memories?: MemoriesResponse;
   readonly memoriesError?: string | null;

@@ -7,7 +7,8 @@
 
 import { Scroll, Text, View } from "nsh";
 import { Input, Switch, TimeField } from "nsh/base";
-import { addDays, parseDateKey } from "../../../agenda/model";
+import { parseDateKey } from "../../../agenda/model";
+import { DateField } from "../../../components/picker";
 import { Icon } from "../../../components/Icon";
 import {
   JS_DOW_LABEL,
@@ -29,7 +30,6 @@ import {
   minuteLabel,
   parseMinute,
   relativeLabel,
-  shortDateLabel,
 } from "./shared";
 
 export function EditBody(props: {
@@ -45,19 +45,6 @@ export function EditBody(props: {
   const card = () => ({ borderRadius: 14, backgroundColor: c().fill2, overflow: "hidden" as const });
   const business = () => draft().businessEditable;
   const annotations = () => draft().annotationsEditable;
-  const stepKey = (key: "chevL" | "chevR", label: string, delta: number) => (
-    <View focusVisibleStyle={focusRing()}
-      role="button"
-      accessibilityLabel={label}
-      onPress={() => props.onChange({ dateKey: addDays(draft().dateKey, delta) })}
-      class="items-center justify-center"
-      style={{ width: 40, height: 40, borderRadius: 20 }}
-      activeStyle={{ backgroundColor: c().fill4 }}
-      hoverStyle={{ backgroundColor: c().fill3 }}
-    >
-      <Icon name={key} size={16} color={c().label1} />
-    </View>
-  );
   /** 星期几的显示顺序是周一到周日，但点击值仍是 JS 0..6。 */
   const weekdayOrder = [1, 2, 3, 4, 5, 6, 0] as const;
   const fallbackDay = () => parseDateKey(draft().dateKey).getDay();
@@ -142,18 +129,21 @@ export function EditBody(props: {
         <If when={business()}>
           <View class="flex-col" style={card()}>
             <FieldRow label="日期">
-              {stepKey("chevL", "前一天", -1)}
-              <View class="flex-col items-center" style={{ minWidth: 120 }}>
-                <Text style={{ color: c().label1, fontSize: 16, fontWeight: 600 }}>
-                  {dateLabel(draft().dateKey)}
+              {/* 日期走日历（`nsh/base` 的 `DatePicker`）：点一下就能跳到下周，
+                  左右箭头 ±1 天带到下个月要点三十次。 */}
+              <DateField
+                value={draft().dateKey}
+                onChange={(next) => {
+                  if (next !== null) props.onChange({ dateKey: next });
+                }}
+                accessibilityLabel="日程日期"
+                format={dateLabel}
+              />
+              <If when={relativeLabel(draft().dateKey, props.todayKey()) !== null}>
+                <Text style={{ color: c().label3, fontSize: 11 }}>
+                  {relativeLabel(draft().dateKey, props.todayKey())}
                 </Text>
-                <If when={relativeLabel(draft().dateKey, props.todayKey()) !== null}>
-                  <Text style={{ color: c().label3, fontSize: 11 }}>
-                    {relativeLabel(draft().dateKey, props.todayKey())}
-                  </Text>
-                </If>
-              </View>
-              {stepKey("chevR", "后一天", 1)}
+              </If>
             </FieldRow>
             <FieldRow label="全天">
               <Switch
@@ -365,73 +355,17 @@ export function EditBody(props: {
               style={{ gap: 6, paddingLeft: 12, paddingRight: 12, paddingBottom: 12 }}
             >
               <Text style={{ color: c().label2, fontSize: 13 }}>截止</Text>
-              <If when={draft().recurrence.untilKey === null}>
-                <View hitSlop={8} focusVisibleStyle={focusRing()}
-                  role="button"
-                  accessibilityLabel="设置截止日期"
-                  onPress={() =>
-                    props.onChange({
-                      recurrence: { ...draft().recurrence, untilKey: addDays(draft().dateKey, 28) },
-                    })
-                  }
-                  class="items-center justify-center"
-                  style={{ height: 28, paddingLeft: 10, paddingRight: 10, borderRadius: 8, backgroundColor: c().fill4 }}
-                  activeStyle={{ opacity: 0.6 }}
-                >
-                  <Text style={{ color: c().accentText, fontSize: 12, fontWeight: 600 }}>不设截止</Text>
-                </View>
-              </If>
-              <If when={draft().recurrence.untilKey !== null}>
-                <View hitSlop={8} focusVisibleStyle={focusRing()}
-                  role="button"
-                  accessibilityLabel="提前一天截止"
-                  onPress={() =>
-                    props.onChange({
-                      recurrence: {
-                        ...draft().recurrence,
-                        untilKey: addDays(draft().recurrence.untilKey!, -1),
-                      },
-                    })
-                  }
-                  class="items-center justify-center"
-                  style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: c().fill4 }}
-                  activeStyle={{ opacity: 0.6 }}
-                >
-                  <Icon name="chevL" size={12} color={c().label1} />
-                </View>
-                <Text style={{ color: c().label1, fontSize: 13, minWidth: 90, textAlign: "center" }}>
-                  {shortDateLabel(draft().recurrence.untilKey!)}
-                </Text>
-                <View hitSlop={8} focusVisibleStyle={focusRing()}
-                  role="button"
-                  accessibilityLabel="延后一天截止"
-                  onPress={() =>
-                    props.onChange({
-                      recurrence: {
-                        ...draft().recurrence,
-                        untilKey: addDays(draft().recurrence.untilKey!, 1),
-                      },
-                    })
-                  }
-                  class="items-center justify-center"
-                  style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: c().fill4 }}
-                  activeStyle={{ opacity: 0.6 }}
-                >
-                  <Icon name="chevR" size={12} color={c().label1} />
-                </View>
-                <View hitSlop={8} focusVisibleStyle={focusRing()}
-                  role="button"
-                  accessibilityLabel="清除截止日期"
-                  onPress={() =>
-                    props.onChange({ recurrence: { ...draft().recurrence, untilKey: null } })
-                  }
-                  class="items-center justify-center"
-                  style={{ height: 28, paddingLeft: 8, paddingRight: 8, borderRadius: 8 }}
-                  activeStyle={{ opacity: 0.6 }}
-                >
-                  <Text style={{ color: c().label2, fontSize: 12 }}>清除</Text>
-                </View>
-              </If>
+              {/* 截止日期同样走日历，并且可清除：反复横跳的「不设截止 / 提前一天 / 延后一天」
+                  三个胶囊合成了一个「选一天」加一个「清除」。 */}
+              <DateField
+                value={draft().recurrence.untilKey}
+                onChange={(next) =>
+                  props.onChange({ recurrence: { ...draft().recurrence, untilKey: next } })
+                }
+                accessibilityLabel="重复截止日期"
+                placeholder="不设截止"
+                cleanable
+              />
             </View>
           </View>
         </If>

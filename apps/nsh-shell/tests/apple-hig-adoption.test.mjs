@@ -137,19 +137,29 @@ test("theme：appBgStart 与 appBg 的顶端色标一致（浅 / 深）", () => 
   }
 });
 
-test("app.tsx：窄屏顶栏下有顶部滚动边缘渐隐层，且主内容与列表屏都挂载", () => {
-  const source = read("app.tsx");
-  const start = source.indexOf("function NarrowTopEdge()");
-  assert.notEqual(start, -1, "缺少 NarrowTopEdge 组件");
-  const layer = source.slice(start, start + 700);
-  assert.ok(layer.includes('testID="narrow-top-edge"'), "缺少顶部渐隐层");
-  assert.ok(layer.includes("appBgStart"), "渐隐颜色应取画布顶色 appBgStart");
-  assert.ok(layer.includes("METRICS.narrowHeadH"), "渐隐高度应覆盖悬浮顶栏");
-  assert.match(layer, /zIndex:\s*4\b/u, "应在工具栏（zIndex 5）之下");
-  // 渲染两次：主内容列（narrow() ? ...）与窄屏列表屏（列表也从悬浮顶栏下滚过）
-  const mounts = source.match(/<NarrowTopEdge \/>/gu) ?? [];
-  assert.equal(mounts.length, 2, "主内容列与窄屏列表屏都应挂载顶部渐隐");
-  assert.ok(source.includes("{narrow() ? <NarrowTopEdge /> : null}"), "主内容列只在窄屏挂载");
+test("窄屏顶栏下有顶部滚动边缘渐隐层：主内容与列表屏共用同一份实现", () => {
+  // 渐隐层跟着主内容列一起搬进了页面壳（`src/shell/PageShell.tsx`）。以前主内容列与
+  // 窄屏列表屏各写一份，高度与取色容易走偏；现在只有一处实现，列表屏 import 同一个组件。
+  const shellSource = read("shell/PageShell.tsx");
+  const edgeStart = shellSource.indexOf("export function NarrowTopEdge()");
+  assert.notEqual(edgeStart, -1, "缺少 NarrowTopEdge 组件（应在 src/shell/PageShell.tsx）");
+  const edge = shellSource.slice(edgeStart, edgeStart + 700);
+  assert.ok(edge.includes('testID="narrow-top-edge"'), "缺少顶部渐隐层");
+  assert.ok(edge.includes("appBgStart"), "渐隐颜色应取画布顶色 appBgStart");
+  assert.ok(edge.includes("METRICS.narrowHeadH"), "渐隐高度应覆盖悬浮顶栏");
+  assert.match(edge, /zIndex:\s*4\b/u, "应在工具栏（zIndex 5）之下");
+
+  // 主内容列：窄屏才挂载（宽屏标题栏在文档流里，不压内容）。
+  assert.ok(shellSource.includes("{props.narrow ? <NarrowTopEdge /> : null}"), "主内容列只在窄屏挂载顶部渐隐");
+
+  // 窄屏列表屏：import 同一份实现挂载（列表也从悬浮顶栏下滚过），不许再实现一份。
+  const appSource = read("app.tsx");
+  assert.ok(
+    appSource.includes('import { NarrowTopEdge, PageShell } from "./shell/PageShell.tsx"'),
+    "窄屏列表屏应复用页面壳的渐隐层",
+  );
+  assert.equal((appSource.match(/<NarrowTopEdge \/>/gu) ?? []).length, 1, "窄屏列表屏应挂载顶部渐隐");
+  assert.equal(appSource.includes("function NarrowTopEdge()"), false, "不要再自己实现一份渐隐层");
 });
 
 /* ───────── 3. 装饰图标不单独播报 ───────── */
@@ -595,9 +605,10 @@ test("RunPage：关闭键独立成玻璃圆键，同一玻璃胶囊不混放纯�
 });
 
 test("TimeWheel：accent 实底上的选中文字走 accentContrast（白字浅色仅 4.25）", () => {
-  const source = read("components/TimeWheel.tsx");
-  assert.ok(!source.includes("color: c().winBg"), "确认键 / 今天明天选中态不应再是 winBg 白字");
-  assert.ok(source.includes("color: c().accentContrast"), "应改 accentContrast 深墨字");
+  const source = read("components/picker/TimeWheel.tsx");
+  assert.ok(!source.includes("color: c().winBg"), "今天/明天选中态不应是 winBg 白字");
+  assert.ok(source.includes("? c().accentContrast"), "选中态文字走 accentContrast 深墨字");
+  assert.ok(source.includes("? c().accent :"), "选中态底走 accent 实底");
 });
 
 /* ───────── 11. 第九轮：长按结束的无障碍路径、小字号、课程编辑滚动边缘 ───────── */

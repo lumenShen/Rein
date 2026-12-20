@@ -2,19 +2,21 @@
 // 窄窗口下切到「列表屏 ↔ 详情屏」与悬浮式 Tab Bar、常驻 AI 输入框。
 // 壳按视图模型渲染并把交互上抛；数据投影、权限判断与路由解析由宿主/适配层负责。
 
-import { Canvas, Scroll, Text, View, computed, signal, windowSize } from "nsh";
+import { Canvas, Text, View, computed, signal, windowSize } from "nsh";
 import type { JSX } from "nsh";
 import { Rail } from "./components/Rail";
-import { Toolbar } from "./components/Toolbar";
 import { ListPane } from "./components/ListPane";
 import { TabBar, MorePanel } from "./components/TabBar";
 import { AiDock } from "./components/AiDock";
 import { GlassCaptureProvider } from "./components/GlassCaptureProvider";
+import { NarrowTopEdge, PageShell } from "./shell/PageShell.tsx";
+import { TitleBar } from "./shell/TitleBar.tsx";
+import { hideSyncWhenCramped, resolveShell } from "./shell/registry.ts";
 import { glassCaptureActive } from "./lib/glassCapture";
 import { HistPanel, Inspector } from "./components/Panels";
 import { buildToolbarView } from "./toolbar";
 import type { ToolbarInput } from "./toolbar";
-import { METRICS, NARROW_BREAK, palette, withAlpha } from "./theme";
+import { METRICS, NARROW_BREAK, palette } from "./theme";
 import { FLOAT_STACK_GAP, floatingTaskBottomOffset } from "./lib/taskFloat";
 import {
   homeBarSlot,
@@ -191,30 +193,11 @@ function StatusIcons() {
 }
 
 /**
- * 顶部滚动边缘效果（HIG《Adopting Liquid Glass》§ Controls：内容滚到悬浮控件下方时
- * 要有 scroll edge effect 保住可读性）。窄屏顶栏是脱离文档流的悬浮键，页面从它下面
- * 滚过；这一层用画布顶色把顶栏占据的那一条渐隐掉，静止时正好落在内容起点之上
- * （内容 paddingTop = narrowHeadH），不遮内容。主内容列与窄屏列表屏各挂一份；
- * zIndex 4 让它压住滚动内容、又位于悬浮工具栏（zIndex 5）之下。
+ * 顶部滚动边缘渐隐（`NarrowTopEdge`）跟着主内容列一起搬进了 `src/shell/PageShell.tsx`。
+ *
+ * 主内容列与窄屏列表屏用的必须是同一份实现：以前两处各写一遍，渐隐高度各算各的，
+ * 滚到顶栏下面时两边颜色对不上。现在这里是唯一的导出点，两块区域共用。
  */
-function NarrowTopEdge() {
-  const c = () => palette();
-  return (
-    <View
-      testID="narrow-top-edge"
-      style={{
-        position: "absolute",
-        left: 0,
-        right: 0,
-        top: 0,
-        height: METRICS.narrowHeadH,
-        zIndex: 4,
-        pointerEvents: "none",
-        backgroundImage: `linear-gradient(180deg, ${c().appBgStart} 0%, ${c().appBgStart} 68%, ${withAlpha(c().appBgStart, 0.92)} 80%, ${withAlpha(c().appBgStart, 0)} 100%)`,
-      }}
-    />
-  );
-}
 
 export function AppShell(props: AppShellProps) {
   const c = () => palette();
@@ -228,7 +211,11 @@ export function AppShell(props: AppShellProps) {
    * 拖动窗口边缘时每一帧都在重新挂载页面。
    */
   const narrow = computed(() => windowSize().width <= NARROW_BREAK);
-  const showList = () => props.listPaneHidden !== true && props.page !== "ai";
+  /**
+   * 左二栏是否出现。整页直出的页面（AI / AI 控制中心 / 主页）在 `src/leftPanes.ts` 里
+   * 登记为 `none`，App 侧据此传 `listPaneHidden`——壳不再按页面名判一次。
+   */
+  const showList = () => props.listPaneHidden !== true;
   /** 窄屏只有具备列表投影的页面才能落入列表屏；整页直出的页面（如 AI / AI 控制中心）永不渲染空白列表占位。 */
   const showNarrowList = () => narrow() && props.pane === "list" && showList();
   const leftInset = () =>
@@ -237,11 +224,12 @@ export function AppShell(props: AppShellProps) {
   /** 主内容列宽度：Scroll 的内容宽度不受视口约束，必须显式给出；窄屏下 rail/list 不占位 */
   const contentWidth = () =>
     Math.max(0, windowSize().width - (narrow() ? 0 : leftInset()));
-  /** 日程工具栏要放 5 个视角分段；默认 1280 窗口下把同步胶囊让给标题。 */
+  /**
+   * 标题栏本来就挤满的页面（日程 5 个视角分段、课表 3 个视图分段）：内容列偏窄时把同步胶囊
+   * 让给标题。哪几页算「挤满」由注册表的 `chrome.hideSyncWhenCramped` 说，不在这里按页面名判。
+   */
   const toolbarSync = computed(() =>
-    (props.toolbar.page === "agenda" || props.toolbar.page === "timetable") && contentWidth() < 900
-      ? undefined
-      : props.sync,
+    hideSyncWhenCramped(props.toolbar.page) && contentWidth() < 900 ? undefined : props.sync,
   );
   const toolbarView = () => ({
     ...buildToolbarView(props.toolbar),
@@ -293,6 +281,12 @@ export function AppShell(props: AppShellProps) {
       ? keyboardLift() + (props.dock.enabled ? dockHeight() : 0)
       : bottomStackHeight()) + 16;
 
+  /**
+   * 这一页的壳登记（`src/shell/registry.ts`）：标题栏、标题按钮区、主内容区、
+   * 底栏高亮全按它渲染。查表是纯函数，所以不缓存——页面 id 变了这里跟着变。
+   */
+  const shell = () => resolveShell(props.page);
+
   // 主内容列只创建一次：宽度这类逐帧变化的值走属性表达式（只改样式，不重建子树）。
   const content = (
     <View
@@ -308,94 +302,27 @@ export function AppShell(props: AppShellProps) {
       }}
     >
       {/*
-        Android 窄屏：这一条透明采图提供者排在同为 zIndex 5 的工具栏之前（DOM 靠前
-        = 画在工具栏键之下、NarrowTopEdge 的 z4 之上），Java 每帧只为它拍一张顶栏
-        背景，工具栏键的玻璃共用这一张（docs/performance.md §17）。宽屏没有它，
-        GlassSurface 的 sharedBackdrop 也不会生效，仍走各自的采图。
+        标题栏 + 标题按钮区 + 主内容区走同一个页面壳（`src/shell/PageShell.tsx`）：
+        这一页要不要标题栏、内容区要不要包 Scroll、底部按哪种口径让位，
+        由注册表的 `chrome` 决定，不再在这里按页面名分叉。
       */}
-      {glassCaptureActive() ? (
-        <GlassCaptureProvider
-          testID="glass-capture-top"
-          style={{
-            top: 0,
-            left: 0,
-            right: 0,
-            height: METRICS.narrowHeadH + 12,
-            zIndex: 5,
-          }}
-        />
-      ) : null}
-      {props.page === "timer" ? null : (
-        <Toolbar
-          view={toolbarView()}
-          availableWidth={contentWidth()}
-          narrow={narrow()}
-          onAction={props.actions.onToolbarAction}
-          onSegment={props.actions.onToolbarSegment}
-          onSearchChange={props.actions.onSearchChange}
-        />
-      )}
-      {props.offlineBanner ? (
-        <View
-          style={{
-            marginTop: 10,
-            marginLeft: narrow() ? METRICS.gutterNarrow : METRICS.gutter,
-            marginRight: narrow() ? METRICS.gutterNarrow : METRICS.gutter,
-            paddingLeft: 12,
-            paddingRight: 12,
-            paddingTop: 8,
-            paddingBottom: 8,
-            borderRadius: 8,
-            backgroundColor: c().warningSoft,
-          }}
-        >
-          <Text style={{ color: c().warningText, fontSize: 12 }}>{props.offlineBanner}</Text>
-        </View>
-      ) : null}
-      {props.page === "ai" ? (
-        <View
-          class="flex-col"
-          style={{
-            flexGrow: 1,
-            minWidth: 0,
-            minHeight: 0,
-            paddingBottom: aiContentBottomInset(),
-          }}
-        >
-          {props.children}
-        </View>
-      ) : props.fill === true ? (
-        <View class="flex-col" style={{ flexGrow: 1, minWidth: 0, minHeight: 0 }}>
-          {props.children}
-        </View>
-      ) : (
-        <Scroll class="flex-1">
-          <View
-            style={
-            narrow()
-              ? {
-                  width: contentWidth(),
-                  boxSizing: "border-box",
-                  paddingLeft: METRICS.gutterNarrow,
-                  paddingRight: METRICS.gutterNarrow,
-                  paddingTop: props.page === "timer" ? 12 : METRICS.narrowHeadH,
-                  paddingBottom: contentBottomInset(),
-                }
-                : {
-                    width: contentWidth(),
-                    boxSizing: "border-box",
-                    paddingLeft: METRICS.gutter,
-                    paddingRight: METRICS.gutter,
-                    paddingTop: 16,
-                    paddingBottom: showFloatingTask() ? METRICS.taskFloatH + 36 : 20,
-                  }
-            }
-          >
-            {props.children}
-          </View>
-        </Scroll>
-      )}
-      {narrow() ? <NarrowTopEdge /> : null}
+      <PageShell
+        definition={shell()}
+        narrow={narrow()}
+        availableWidth={contentWidth()}
+        toolbar={toolbarView()}
+        banner={props.offlineBanner}
+        fill={props.fill === true}
+        bottomInset={contentBottomInset()}
+        composerInset={aiContentBottomInset()}
+        floatingTaskVisible={showFloatingTask()}
+        captureGlass={glassCaptureActive()}
+        onAction={props.actions.onToolbarAction}
+        onSegment={props.actions.onToolbarSegment}
+        onSearchChange={props.actions.onSearchChange}
+      >
+        {props.children}
+      </PageShell>
       <HistPanel
         view={props.hist}
         narrow={narrow()}
@@ -507,10 +434,12 @@ export function AppShell(props: AppShellProps) {
                     }}
                   />
                 ) : null}
-                <Toolbar
+                {/* 列表屏的标题栏与内容屏是同一个控件（`TitleBar`），只是这一屏永不隐藏。 */}
+                <TitleBar
                   view={toolbarView()}
                   availableWidth={windowSize().width}
                   narrow
+                  hidden={false}
                   onAction={props.actions.onToolbarAction}
                   onSegment={props.actions.onToolbarSegment}
                   onSearchChange={props.actions.onSearchChange}

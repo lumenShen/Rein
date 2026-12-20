@@ -101,65 +101,45 @@ test("按颗数：颗数旋钮改得动，且立刻重排", async () => {
   // 上下限（1..24）由领域层 `plan_count` 夹取，在 `crates/domain` 的单测里覆盖。
 });
 
-test("到点：今天/明天 + 时:分，可 ± 也可点数字输入", async () => {
+test("到点：今天/明天 + 时:分，滚轮点选与拖动都能改", async () => {
   const app = await openSheet();
   await app.press("排法：到点");
   await app.wait(300);
 
   /** 卡片右上角写出来的绝对时刻（`今天 16:21`）。 */
   const absolute = () => app.texts().find((text) => /^(今天|明天) \d{2}:\d{2}$/.test(text));
+  /** 把那一行拆成 日 / 时 / 分，断言才能算出「下一格应该是几」。 */
+  const parts = () => {
+    const matched = /^(今天|明天) (\d{2}):(\d{2})$/.exec(absolute() ?? "");
+    expect(matched).not.toBeNull();
+    return { day: matched![1], hour: Number(matched![2]), minute: Number(matched![3]) };
+  };
+  const pad = (value: number) => String(value).padStart(2, "0");
 
   expect(app.texts()).toContain("截止时刻");
   expect(app.texts()).toContain("今天");
   expect(app.texts()).toContain("明天");
   expect(absolute()).toBeDefined();
 
-  // 1) ± 步进
-  const before = absolute();
-  await app.press("小时加");
-  await app.wait(300);
-  expect(absolute()).not.toBe(before);
-
-  // 2) 点数字 → 变成输入格（出现数字键盘）→ 按 0、9 → 确定
-  await app.press("编辑小时");
-  await app.wait(250);
-  expect(app.texts()).toContain("确定");
-  expect(app.texts()).toContain("退格");
-  await app.press("数字0");
-  await app.press("数字9");
-  await app.wait(200);
-  // 输入格显示正在输入的内容
-  expect(app.texts()).toContain("09");
-  await app.press("确定小时");
+  // 1) 点「小时」列上紧挨着的那一行：值直接跳过去，分钟不动。
+  const first = parts();
+  const nextHour = (first.hour + 1) % 24;
+  await app.press(`label:小时 ${pad(nextHour)}`);
   await app.wait(350);
-  expect(absolute()).toMatch(/^(今天|明天) 09:\d{2}$/);
+  expect(absolute()).toBe(`${first.day} ${pad(nextHour)}:${pad(first.minute)}`);
 
-  // 3) 非法输入不生效（99 点不是合法时刻），且不会把值改成「最近的一个」
-  await app.press("编辑小时");
-  await app.wait(250);
-  await app.press("数字9");
-  await app.press("数字9");
-  await app.press("确定小时");
-  await app.wait(350);
-  expect(absolute()).toMatch(/^(今天|明天) 09:\d{2}$/);
+  // 2) 向上拖「分钟」列一格 = 下一个格子（分钟列 5 分钟一格，循环）。
+  const second = parts();
+  const nextMinute = (second.minute + 5) % 60;
+  await app.drag("id:wheel-minute", { y: -40 });
+  await app.wait(400);
+  expect(absolute()).toBe(`${second.day} ${pad(second.hour)}:${pad(nextMinute)}`);
 
-  // 4) 退格把上一位删掉后再确定
-  await app.press("编辑分钟");
-  await app.wait(250);
-  await app.press("数字3");
-  await app.press("删一位分钟");
-  await app.press("数字4");
-  await app.press("数字0");
-  await app.wait(200);
-  expect(app.texts()).toContain("40");
-  await app.press("确定分钟");
-  await app.wait(350);
-  expect(absolute()).toMatch(/^(今天|明天) 09:40$/);
-
-  // 5) 切到明天：绝对时刻的日期部分跟着变
+  // 3) 切到明天：只有日期部分变，时刻保持。
+  const third = parts();
   await app.press("日期：明天");
   await app.wait(300);
-  expect(absolute()).toMatch(/^明天 09:\d{2}$/);
+  expect(absolute()).toBe(`明天 ${pad(third.hour)}:${pad(third.minute)}`);
 });
 
 test("正计时：不排计划、不进入休息，底栏换成「不限时 · 由你结束」", async () => {

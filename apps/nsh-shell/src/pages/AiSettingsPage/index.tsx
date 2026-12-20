@@ -13,7 +13,6 @@
 import { Text, View, signal } from "nsh";
 import type { ViewStyle } from "nsh";
 import { Input } from "nsh/base";
-import { Icon } from "../../components/Icon";
 import type { IconName } from "../../icons";
 import type {
   ConnectorsResponse,
@@ -37,7 +36,6 @@ import { cardOutline, focusRing, inputThemeColors, METRICS, palette } from "../.
 import { cardStyle, MONO_FONT } from "../../ui/surfaces";
 import type { AiSettingsPageProps } from "./types";
 import { TABS } from "./constants";
-import { buttonStyle } from "./shared";
 import { ProvidersTab } from "./providers";
 import { MemoryTab } from "./memory";
 import { ApprovalsTab } from "./approvals";
@@ -61,27 +59,12 @@ export function AiSettingsPage(props: AiSettingsPageProps) {
         gap: 14,
       }}
     >
-      {/* 顶部标题与分段切换 */}
+      {/*
+        标题与返回键都交给页面壳的标题栏：这一页在注册表里是「二级页 + hierarchy」，
+        宽屏标题栏左侧就是「返回 AI」，窄屏是返回胶囊——页面不再自绘一份。
+        内容区这里只留分区切换。
+      */}
       <View class="flex-row items-center justify-between" style={{ gap: 10, flexWrap: "wrap" }}>
-        <View class="flex-row items-center" style={{ gap: 8 }}>
-          <If when={!narrow()}>
-            <View focusVisibleStyle={focusRing()}
-              role="button"
-              accessibilityLabel="返回 AI 对话"
-              onPress={props.onBackToAi}
-              class="flex-row items-center justify-center"
-              style={buttonStyle(false)}
-              hoverStyle={{ backgroundColor: c().fill2 }}
-            >
-              <Icon name="chevL" size={14} color={c().label1} />
-              <Text style={{ color: c().label1, fontSize: 12 }}>返回对话</Text>
-            </View>
-          </If>
-          <Text style={{ color: c().label1, fontSize: narrow() ? 19 : 16, fontWeight: 700 }}>
-            AI 控制中心
-          </Text>
-        </View>
-
         {/* 分段控件 */}
         <View
           role="group"
@@ -139,6 +122,9 @@ export function AiSettingsPage(props: AiSettingsPageProps) {
           onSaveProvider={props.onSaveProvider}
           onDeleteProvider={props.onDeleteProvider}
           onRefresh={props.onRefreshProviders}
+          initialProviderId={props.initialProviderId}
+          onOpenProviderDetail={props.onOpenProviderDetail}
+          onExitDetail={props.onExitProviderDetail}
           narrow={narrow()}
         />
       </If>

@@ -49,6 +49,15 @@ export function ProvidersTab(props: {
   readonly onDeleteProvider: (providerId: string) => void;
   readonly onRefresh: () => void;
   readonly onOpenModelPicker?: () => void;
+  /**
+   * 二级页（`/ai/settings/providers/:id`）传入要展开的服务商。
+   * 挂了它就是「详情页」：一进来就是详情子视图，标题栏与返回键都由页面壳给。
+   */
+  readonly initialProviderId?: string | null;
+  /** 打开详情页（有它就是真页面跳转，没有就退回旧的页内子视图）。 */
+  readonly onOpenProviderDetail?: (providerId: string) => void;
+  /** 从详情页退回列表页。 */
+  readonly onExitDetail?: () => void;
   readonly narrow: boolean;
 }) {
   const c = () => palette();
@@ -56,8 +65,10 @@ export function ProvidersTab(props: {
   const view = () => props.view;
 
   type Subview = "list" | "detail" | "create" | "edit";
-  const subview = signal<Subview>("list");
-  const selectedProviderId = signal<string | null>(null);
+  /** 详情由页面壳托管时，一挂载就落在详情上（`initialProviderId` 来自路由参数）。 */
+  const shellOwnsDetail = () => props.initialProviderId !== undefined && props.initialProviderId !== null;
+  const subview = signal<Subview>(shellOwnsDetail() ? "detail" : "list");
+  const selectedProviderId = signal<string | null>(props.initialProviderId ?? null);
   // 新增 / 编辑表单状态
   const editingId = signal<string | null>(null);
   const maskedKeyHint = signal<string | null>(null);
@@ -99,8 +110,17 @@ export function ProvidersTab(props: {
   const selectedHost = () => hostOf(selectedProvider()?.base_url ?? "");
   const selectedModels = () => selectedProvider()?.models ?? [];
 
-  /** 回到渠道列表（详情、编辑、添加都共用同一页内子视图，不另开 Sheet）。 */
+  /**
+   * 回到渠道列表（详情、编辑、添加都共用同一页内子视图，不另开 Sheet）。
+   *
+   * 详情被页面壳托管时，「回列表」= 回到 AI 控制中心那一页：不能在详情页里渲染一份
+   * 列表，那会让人以为还有第四层。
+   */
   const returnToList = () => {
+    if (shellOwnsDetail()) {
+      props.onExitDetail?.();
+      return;
+    }
     subview.set("list");
     selectedProviderId.set(null);
     confirmDelete.set(false);
@@ -124,6 +144,11 @@ export function ProvidersTab(props: {
   const openDetail = (provider: ProviderView) => {
     confirmDelete.set(false);
     formError.set(null);
+    // 有详情页就跳页面（URL / 标题栏 / 返回键都跟着变），没有就退回页内子视图。
+    if (props.onOpenProviderDetail) {
+      props.onOpenProviderDetail(provider.id);
+      return;
+    }
     selectedProviderId.set(provider.id);
     subview.set("detail");
   };
@@ -237,21 +262,28 @@ export function ProvidersTab(props: {
           class="flex-row items-center"
           style={{ gap: 10 }}
         >
-          <View focusVisibleStyle={focusRing()}
-            role="button"
-            accessibilityLabel={detailOpen() ? "返回服务商列表" : "返回"}
-            onPress={detailOpen() ? returnToList : cancelForm}
-            class="items-center justify-center"
-            style={{
-              width: narrow() ? 38 : 34,
-              height: narrow() ? 38 : 34,
-              borderRadius: narrow() ? 19 : 17,
-              backgroundColor: c().fill3,
-              flexShrink: 0,
-            }}
-          >
-            <Icon name="chevL" size={17} color={c().label1} />
-          </View>
+          {/*
+            详情页（壳托管）时不画这颗返回：标题栏左侧已经有「‹ AI 控制中心」，
+            再画一颗就是同一件事的两个按钮，还各自退回不同的地方。
+            表单（新建 / 编辑）仍然留着它，那是页内子视图的取消。
+          */}
+          <If when={!(shellOwnsDetail() && subview() === "detail")}>
+            <View focusVisibleStyle={focusRing()}
+              role="button"
+              accessibilityLabel={detailOpen() ? "返回服务商列表" : "返回"}
+              onPress={detailOpen() ? returnToList : cancelForm}
+              class="items-center justify-center"
+              style={{
+                width: narrow() ? 38 : 34,
+                height: narrow() ? 38 : 34,
+                borderRadius: narrow() ? 19 : 17,
+                backgroundColor: c().fill3,
+                flexShrink: 0,
+              }}
+            >
+              <Icon name="chevL" size={17} color={c().label1} />
+            </View>
+          </If>
           <If
             when={detailOpen()}
             else={

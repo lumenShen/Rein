@@ -7,6 +7,7 @@ import { Text, View } from "nsh";
 import type { Signal } from "nsh";
 import { Input } from "nsh/base";
 import type { IsoWeekday } from "../../../lib/timetable";
+import { DateField } from "../../../components/picker";
 import { focusRing, palette } from "../../../theme";
 import { TIMETABLE_MONO_FONT } from "../palette";
 import { fieldInputStyle } from "./shared";
@@ -41,12 +42,18 @@ export function ExamFieldsView(props: ExamFieldsViewProps) {
                   <View class="flex-row" style={{ gap: 8 }}>
                     <View class="flex-col" style={{ flex: 1, gap: 4 }}>
                       <Text style={{ color: c().label2, fontSize: 12 }}>考试日期</Text>
-                      <Input
-                        value={eDate()}
-                        placeholder="2027-01-19"
+                      {/* 日历而不是文本框：手打「2027-01-19」既容易错位，也没法跳月。 */}
+                      <DateField
+                        value={eDate() === "" ? null : eDate()}
+                        onChange={(next) => eDate.set(next ?? "")}
                         accessibilityLabel="考试日期"
-                        onChange={({ value }) => eDate.set(value)}
-                        style={{ ...fieldInputStyle(narrow()), fontFamily: TIMETABLE_MONO_FONT }}
+                        placeholder="选择日期"
+                        style={{
+                          width: "100%",
+                          height: fieldInputStyle(narrow()).height,
+                          backgroundColor: c().panelBg,
+                          boxShadow: `0 0 0 0.5px ${c().separator}`,
+                        }}
                       />
                     </View>
                     <View class="flex-col" style={{ width: 100, gap: 4 }}>

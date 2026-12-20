@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { LEFT_PANE_REGISTRY, hasListPane, leftPaneFor, registeredLeftPanePages } from "../src/leftPanes.ts";
-import { pageForRoute, parseRoute, rootPath } from "../src/routeTable.ts";
+import { detailPath, pageForRoute, parseRoute, rootPath } from "../src/routeTable.ts";
 
 /** 根级页面（`/名字`）。与 `routeTable.ROOT_PATHS` 对齐。 */
 const ROOT_PAGES = [
@@ -37,9 +37,16 @@ test("每个根级页面都登记了左二栏", () => {
   }
 });
 
+/**
+ * 详情页（必须带 id 的页面）没有「根路径」，走 `detailPath` 拿一条示例路径。
+ * 新增这类页面时在这里登记它的父页即可，别的页面仍然走 `rootPath`。
+ */
+const DETAIL_PAGE_PARENTS = { "ai-provider": "ai-settings" };
+
 test("登记的页面都是真路由：路径能原路解析回自己", () => {
   for (const page of registeredLeftPanePages()) {
-    const path = rootPath(page);
+    const detailParent = DETAIL_PAGE_PARENTS[page];
+    const path = detailParent === undefined ? rootPath(page) : detailPath(detailParent, "sample");
     const location = parseRoute(path);
     assert.equal(
       pageForRoute(location),

@@ -8,6 +8,7 @@ import type { ShellNavItem } from "./nav";
 export type ShellPlatform = "macos" | "windows" | "linux";
 export type ShellTheme = "light" | "dark";
 export type ShellPageId =
+  | "home"
   | "agenda"
   | "fitness"
   | "fitness-all"
@@ -15,6 +16,8 @@ export type ShellPageId =
   | "nutrition"
   | "ai"
   | "ai-settings"
+  /** 三级页：AI 控制中心里的模型服务商详情。 */
+  | "ai-provider"
   | "timer"
   | "timetable"
   | "timetable-settings"

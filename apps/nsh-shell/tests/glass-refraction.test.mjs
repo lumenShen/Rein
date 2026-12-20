@@ -61,7 +61,7 @@ test("WGSL 满足 NSH 入口签名，仅读取 sample_backdrop，使用预计算
   assert.ok(GLASS_REFRACTION_WGSL.includes("sample_backdrop("));
   assert.ok(!GLASS_REFRACTION_WGSL.includes("sample_content("));
   assert.ok(GLASS_REFRACTION_WGSL.includes("sdf_round_box_normal("));
-  assert.ok(GLASS_REFRACTION_WGSL.includes("VOGEL_12"));
+  assert.ok(GLASS_REFRACTION_WGSL.includes("VOGEL_32"), "采样盘必须是 32 点：12 点在 16pt 核上会出颗粒");
   assert.ok(GLASS_REFRACTION_WGSL.includes("-sdf_round_box_normal("));
 });
 
@@ -154,4 +154,64 @@ test("resolveGlassTier 覆盖三档 × 背景滤镜 × 折射着色器完整降�
   assert.equal(resolveGlassTier("high", true, false), "blur");
   assert.equal(resolveGlassTier("high", false, true), "liquid");
   assert.equal(resolveGlassTier("high", false, false), "opaque");
+});
+
+test("胶囊折射层：35°/3 方向性高光、内阴影、饱和度 1.5、24pt 折成 16pt 核", () => {
+  const plan = glassRefractionPlan(
+    baseInput({
+      kind: "pill",
+      refract: refractionFor("pill"),
+      blur: GLASS_RADIUS.pill,
+      sat: 1.5,
+      rimAngle: 35,
+      rimFalloff: 3,
+      innerColor: "rgba(0,0,0,0.1)",
+      innerBlur: 24,
+      innerOffset: 4,
+      blurScale: 0.5,
+      blurMax: 12,
+      renderScale: 0.5,
+      refractBand: 6,
+    }),
+  );
+  assert.equal(plan.uniforms.refract, 12, "62pt 胶囊按短边 20% 取 12pt");
+  assert.equal(plan.uniforms.blur, 12, "24pt 语义半径折成 12pt 核，柔度交给 renderScale");
+  assert.equal(plan.uniforms.refractBand, 6, "带高 = 短边 10%（位移的一半），只折最外一圈");
+  assert.equal(plan.renderScale, 0.5, "半分辨率渲染：核更柔、颗粒被放大插值抹平");
+  assert.equal(plan.uniforms.sat, 1.5);
+  assert.equal(plan.uniforms.rimAngle, 35);
+  assert.equal(plan.uniforms.rimFalloff, 3);
+  assert.equal(plan.uniforms.innerBlur, 24);
+  assert.equal(plan.uniforms.innerOffset, 4);
+  assert.equal(plan.uniforms.inner, "rgba(0,0,0,0.1)");
+  assert.equal(plan.maxSampleOffset, 0, "向内折射不该回退成盒外扩框");
+});
+
+test("通用表面不传胶囊参数时，仍是原来的三条内描边与通用饱和度", () => {
+  const plan = glassRefractionPlan(baseInput());
+  assert.equal(plan.uniforms.rimFalloff, 0, "0 = 走通用「上亮下暗」内描边分支");
+  assert.equal(plan.uniforms.innerBlur, 0, "0 = 不画内阴影");
+  assert.equal(plan.uniforms.sat, 0, "0 = 用 mix(1.45,1.25,dark)");
+  assert.equal(plan.uniforms.blur, 10, "通用玻璃的采样核上限仍是 10pt");
+  assert.equal(plan.uniforms.inner, "rgba(0,0,0,0)");
+  assert.equal(plan.uniforms.refractBand, 0, "0 = 沿用 refracted*2 的老口径");
+});
+
+test("真高斯路径：blurPass=1 时只留 1 次采样，且不再走自撒盘", () => {
+  const plan = glassRefractionPlan(
+    baseInput({ kind: "pill", refract: refractionFor("pill"), blurPass: true, taps: 1 }),
+  );
+  assert.equal(plan.uniforms.blurPass, 1);
+  assert.equal(plan.uniforms.taps, 1, "背景已经模糊好，只差一次位移采样");
+  assert.ok(GLASS_REFRACTION_WGSL.includes("uniforms.blurPass > 0.5"));
+  assert.ok(
+    GLASS_REFRACTION_WGSL.includes("behind = sample_backdrop(clamp(uv + shift"),
+    "真高斯档必须直接采背景，不能进采样盘",
+  );
+});
+
+test("没有 backdropFilter 的平台：blurPass=0，退回 32 点自撒盘", () => {
+  const plan = glassRefractionPlan(baseInput({ kind: "bar", blurPass: false }));
+  assert.equal(plan.uniforms.blurPass, 0);
+  assert.equal(plan.uniforms.taps, refractionTaps(1));
 });

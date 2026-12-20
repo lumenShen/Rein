@@ -13,6 +13,7 @@ import { Text, View, signal } from "nsh";
 import type { ViewStyle } from "nsh";
 import { Input } from "nsh/base";
 import { GlassSurface } from "../../components/GlassSurface";
+import { PageHeader } from "../../shell/PageHeader.tsx";
 import { Icon } from "../../components/Icon";
 import type { ServerProbeResult } from "../../host/http";
 import {
@@ -240,24 +241,8 @@ export function SettingsPage(props: SettingsPageProps) {
       accessibilityLabel="设置"
       style={{ width: "100%", maxWidth: 880, alignSelf: "center", gap: narrow() ? 12 : 14 }}
     >
-      <View
-        class={narrow() ? "flex-col items-start" : "flex-row items-baseline justify-between"}
-        style={{ gap: narrow() ? 2 : 8, flexWrap: narrow() ? "nowrap" : "wrap" }}
-      >
-        <Text
-          style={{
-            color: c().label1,
-            fontSize: narrow() ? 22 : 20,
-            fontWeight: narrow() ? 700 : 600,
-            letterSpacing: 0.2,
-          }}
-        >
-          {props.title}
-        </Text>
-        {props.note ? (
-          <Text style={{ color: c().label2, fontSize: 11 }}>{props.note}</Text>
-        ) : null}
-      </View>
+      {/* 页内抬头走统一控件（`src/shell/PageHeader.tsx`）：标题栏在壳上，这里是内容区的第一块。 */}
+      <PageHeader title={props.title} note={props.note} narrow={narrow()} />
 
       {/* 快速分区切换胶囊（接入 `onSelectSection` 时出现，桌面与窄屏皆可一键切到服务器/账号/同步） */}
       <If when={props.onSelectSection !== undefined}>

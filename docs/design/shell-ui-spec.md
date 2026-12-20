@@ -259,6 +259,65 @@
 未登记的页面落到 `list`：拿自己的列表，缺投影时列表头如实写「缺投影」，**不会**退化成日程日历。
 新增根级页面要一并登记，`tests/left-pane.test.mjs` 会点名漏登记的那一页。
 
+### 2.6 页面壳（PageShell）
+
+每一页都由同一套壳渲染，页面只交内容。四个统一控件各有唯一实现，数据来自
+`src/shell/registry.ts` 的一条登记：
+
+| 控件 | 实现 | 由谁决定 |
+|---|---|---|
+| 标题栏 | `src/shell/TitleBar.tsx`（排版委托 `components/Toolbar.tsx`） | `chrome.titleBar`（番茄钟沉浸页不画） |
+| 标题按钮区 | `src/shell/toolbars/*.ts` + `src/toolbar.ts`（管线） | 每页一条 builder，登记在 `registry.ts` |
+| 主内容区 | `src/shell/PageShell.tsx`（`scroll` / `fill` / `composer`） | `chrome.fill` / `chrome.bottomInset` / `chrome.narrowPaddingTop` |
+| 底部导航页签 | `components/TabBar.tsx` | `activeId = activeTabFor(page)`（二级页高亮父页） |
+| 页内抬头 | `src/shell/PageHeader.tsx` | 页面自己（内容区第一块，如「我的与设置」） |
+
+**层级与逐级返回**：`mainPage → settingPage → modelSettingPage` 这样表达——
+
+| 页面 | `kind` | `parent` | 返回键 `chrome.back` |
+|---|---|---|---|
+| 主页 / 日程 / 运动 / AI / 番茄钟 / 课表 | `root` | — | `none` |
+| 插件 / 设置 / 营养 / 演示页 | `root` | — | `pane`（回自己的清单屏） |
+| 全部记录 / 历史统计 | `sub` | `fitness` | `hierarchy` / 统计页 `pane` |
+| AI 控制中心 | `sub` | `ai` | `hierarchy` |
+| 课表设置 | `sub` | `timetable` | `hierarchy` |
+| 插件明细 `plugin:<id>` | `sub` | `plugins` | `hierarchy` |
+| 服务商详情 `ai-provider` | `sub` | `ai-settings` | `hierarchy`（第三层） |
+
+返回键只有一个入口：标题栏里那颗 `backToList` → `backToList()` → `planShellBack()`
+（`src/shell/pageStack.ts`）。判定顺序：注册表语义 → 层级栈里的上一页 → 声明的父页 →
+回本页根路由。**层级栈与浏览历史分开记**：历史里混着同一页的列表屏 / 详情屏与详情浮层
+（`/agenda/items/:id`），拿它当层级用会退回一个用户看不见的状态。
+
+**宽屏也有返回键**：二级页（`back: hierarchy`）在宽屏标题栏左侧直接给一颗「返回父页」，
+不再由页面在内容区自绘（AI 控制中心以前自己画一颗「返回对话」，与窄屏胶囊长得不一样）。
+
+**设置页的标题栏写「设置」**：当前分区由内容区的分区胶囊与左二栏选中态表示。以前标题栏
+写的是选中分区的名字，窄屏进了详情屏反而看不出自己在哪一页。
+
+
+**宿主里不再有「按页面名分叉」**（§2.6 的四个控件对应四个注册表字段）：
+
+| 以前写在宿主里的判断 | 现在读 | 取值 |
+|---|---|---|
+| `applyRoute` 里七页的「窄屏先落哪一屏」 | `chrome.pane` | `list`（缺省）/ `content`（任何宽度）/ `narrow-content`（仅窄屏） |
+| `toggleMobileSearch` 的 `agenda \| fitness-stats` 特判 | `chrome.searchDrivesPane` | 搜索键是否与清单屏联动 |
+| `src/app.tsx` 同步胶囊的 `agenda \| timetable` 特判 | `chrome.hideSyncWhenCramped` | 标题栏本来就挤满的页面 |
+| `children()` 的十七项白名单 | `chrome.render` | `route`（走 `routes.tsx`）/ `custom`（宿主特例） |
+
+三级页面（`ai-provider`）的路径是 `/ai/settings/providers/:id`，由 `detailPath("ai-settings", id)`
+生成。**只带参数的详情页没有根路径**：`planShellBack` 的父页来自注册表，不需要 `rootPath`
+兜底；`tests/page-shell.test.mjs` 与 `tests/left-pane.test.mjs` 用示例 id 走 `detailPath` 做往返校验。
+
+**新增一页**（三步）：
+
+1. `src/routeTable.ts` 加路径与 page id；
+2. `src/shell/registry.ts` 加一条登记（`kind` / `parent` / `title` / `tabBar` / `chrome` / `toolbar`）；
+3. `src/leftPanes.ts` 登记它的左二栏。
+
+第 2、3 步漏了会被 `tests/page-shell.test.mjs` 与 `tests/left-pane.test.mjs` 点名；返回键行为由
+`tests/page-stack.test.mjs`（纯逻辑）与 `tests/shell-back.test.tsx`（点下去真回得去）守。
+
 ## 3. 手机端
 
 断点：`@container shell (max-width: 820px)`。窄容器下左一栏与左二栏合并为「列表屏 → 详情屏」的推送式导航（`data-pane="list|content"`）；桌面端始终两栏并列，忽略 `pane`。

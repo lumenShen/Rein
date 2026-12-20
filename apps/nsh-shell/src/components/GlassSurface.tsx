@@ -38,7 +38,7 @@ export interface GlassSurfaceProps
     | "accessibilityLabel"
   > {
   /** 表面类型：影响投影强弱、默认模糊半径与折射强度。 */
-  readonly kind: "key" | "bar" | "panel" | "sheet";
+  readonly kind: "key" | "bar" | "panel" | "sheet" | "pill";
   /** 为 `false` 时退化为普通 `<View>`（原样使用 `style`），用于窄/宽屏切换时保持子树不卸载。 */
   readonly enabled?: boolean;
   /** 该表面的度量。圆角写在这里，折射层读取同一个值。 */
@@ -98,6 +98,31 @@ export function GlassSurface(props: GlassSurfaceProps): JSX.Element {
       accessibilityLabel={props.accessibilityLabel}
       style={containerStyle()}
     >
+      <If when={refraction()}>
+        {(plan) => (
+          // 真高斯层：`sample_backdrop` 取的是「本节点绘制前窗口上的像素」，
+          // 所以先铺一层只做 `backdropFilter` 的兄弟节点，着色器采到的就是**已经模糊好**
+          // 的背景，只需再做折射位移。平台没有 `backdropFilter` 时这一层不存在，
+          // 着色器退回自撒 32 点采样盘。
+          <If when={plan().blurFilter}>
+            {(filter) => (
+              <View
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  top: 0,
+                  right: 0,
+                  bottom: 0,
+                  borderRadius: currentRadius(),
+                  backgroundColor: "transparent",
+                  backdropFilter: filter(),
+                  pointerEvents: "none",
+                }}
+              />
+            )}
+          </If>
+        )}
+      </If>
       <If when={refraction()}>
         {(plan) => (
           <Shader

@@ -421,8 +421,14 @@ cargo test --manifest-path .nsh\rust\Cargo.toml -p nsh-platform-windows --lib be
    - **D3D11 → D3D12 零拷贝背景输入**：`SharedInputs` 双槽 ping-pong 共享纹理 + `CopySubresourceRegion` + `ID3D11DeviceContext4::Signal` + D3D12 `ID3D12CommandQueue::Wait` + 单三角形 alpha/边界 blit（当 `render_scale ≤ 0.6` 时顺带做免费 2×2 硬件双线性预降采样）；每帧末 `signal_drawn` 统一单次 `Flush()`；
    - **`ShaderRole::Fill` 直接圆角填充**：`shader::draw` 在 `overflow == 0` 且等圆角时同样改走 `ID2D1ImageBrush` + `FillRoundedRectangle`（零 `PushLayer`）。
 3. **WGSL 玻璃折射着色器与组件架构（`src/lib/glassShader.ts`, `glassRuntime.ts`, `glass.ts`, `src/components/GlassSurface.tsx`）**：
-   - **预计算 12-tap 黄金角 Vogel 盘**（`VOGEL_12`）：循环内零 `sqrt`/`cos`/`sin`/`exp`（每像素 96 次超越函数 → 2 次），多项式径向高斯权重 `(1 - 0.65 * r²)²`；
-   - **无色散**（0.21 之后删除）：原来玻璃最外缘会额外做 2 次红 / 蓝偏移采样（边缘纹理读取 72 → 14），但 1px 宽的三色彩边在深色背景上只读作色差故障；整条路径删掉后边缘读取回到模糊核本身 **12 / 8 / 5** 次（1× / 2× / 4× 档）；
+   - **预计算 32 点黄金角 Vogel 盘**（`VOGEL_32`）：循环内零 `sqrt`/`cos`/`sin`/`exp`（每像素 96 次超越函数 → 2 次），多项式径向高斯权重 `(1 - 0.65 * r²)²`。点数由 12 提到 32 是因为核半径从 10pt 抬到 16pt 后 12 点盘出现可见颗粒（同一块正文区域方差 7.3 → 2.9）；实际采样数按档位取 **32 / 16 / 8**；有 `backdropFilter` 的平台进一步降到 **1**（见下条）；
+   - **无色散**（0.21 之后删除）：原来玻璃最外缘会额外做 2 次红 / 蓝偏移采样（边缘纹理读取 72 → 14），但 1px 宽的三色彩边在深色背景上只读作色差故障；整条路径删掉后边缘读取回到模糊核本身 **32 / 16 / 8** 次（1× / 2× / 4× 档）
+
+   **真高斯两段式**（第 13 轮）：平台有 `backdropFilter` 时，`GlassSurface` 会在着色器
+   **下面**先铺一层只做 `blur()` 的兄弟节点（渲染器侧的 D2D/RenderEffect 高斯），着色器
+   退化成 1 次 `sample_backdrop` + 折射位移，采样从 32 次降到 1 次，颗粒彻底消失。
+   Android 窄屏的共用采图档（§17）不吃这条：那份快照是模糊前的像素。
+；
    - **凸透镜向内折射 + `<Shader renderScale>`**：沿 `-sdf_round_box_normal` 向盒内折射并夹紧 UV，`maxSampleOffset = 0`（消除 2.1×–4.4× 越界扩框像素）；切回 `<Shader>`（`ShaderRole::Fill`）后，在 Android 上直接解锁**零拷贝 `TextureView` 呈现**，并通过自适应 `renderScale`（桌面 `1.0 / 0.5 / 0.35`，移动端 `0.5 / 0.35 / 0.25`）把移动端片元着色开销再降 **4×–16×**；
    - **移除 `panel` 内容卡片冗余 `backdropFilter`**：11 处 `glass("panel")` 卡片落在平滑渐变底上，保留半透明底色与液态镜面/倒角、省去逐卡背景模糊，滚动页实时模糊面从 ~20 压至 3–6 个。
 4. **Android 原生背景输入管线（`vendor/nsh-platform-android/src/shader.rs`）**：

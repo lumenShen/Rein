@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8" />
+<title>玻璃胶囊逐像素对照</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #101012; color: #d8d8dc; font: 13px/1.5 "Segoe UI", system-ui, sans-serif; padding: 16px 20px 40px; }
+  h1 { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
+  p.note { color: #8d8d93; margin: 0 0 14px; font-size: 12px; }
+  .row { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
+  .pane { display: flex; flex-direction: column; gap: 6px; }
+  .pane b { font-weight: 600; font-size: 12px; color: #b9b9c0; }
+  canvas { display: block; border-radius: 10px; outline: 1px solid #2a2a2e; image-rendering: pixelated; }
+  table { border-collapse: collapse; margin-top: 16px; font-variant-numeric: tabular-nums; }
+  th, td { border-bottom: 1px solid #26262b; padding: 4px 10px; text-align: right; font-size: 12px; }
+  th:first-child, td:first-child { text-align: left; color: #a9a9b0; }
+  tr.bad td { color: #ff8f6b; }
+  tr.ok td { color: #86d98b; }
+  .controls { display: flex; gap: 16px; margin: 14px 0 0; flex-wrap: wrap; align-items: center; font-size: 12px; }
+  label { display: flex; gap: 6px; align-items: center; color: #a9a9b0; }
+  input[type=range] { width: 130px; }
+</style>
+</head>
+<body>
+<h1>玻璃胶囊：我们当前实现 vs Kimi 实测</h1>
+<p class="note">
+  <b>用法</b>：本目录 `python -m http.server 8765`，打开 <code>http://127.0.0.1:8765/tools/glass-compare.html</code>；
+  `window.__run({blurDp,taps,refractDp,bandDp,fresScale})` 可脚本化跑对比，`window.__probe()` 返回探针数值。<br/>
+
+  三块画布都是 1:1 物理像素（scale = 2.75，胶囊 52dp 高，与实机截图同尺寸）。
+  左：我们当前参数（WGSL 直译，12-tap Vogel）；中：参考参数（64-tap 真高斯、无折射带误差）；
+  右：Kimi 实机截图的胶囊区域。下表是探针点的亮度对比。
+</p>
+
+<div class="row">
+  <div class="pane"><b id="tA">我们当前实现</b><canvas id="a" width="620" height="190"></canvas></div>
+  <div class="pane"><b>参考（无噪点版本）</b><canvas id="b" width="620" height="190"></canvas></div>
+  <div class="pane"><b>Kimi 实机</b><canvas id="c" width="620" height="190"></canvas></div>
+</div>
+
+<div class="controls">
+  <label>taps <input id="taps" type="range" min="6" max="64" step="1" value="12" /><span id="tapsv">12</span></label>
+  <label><input id="refract" type="checkbox" checked /> 折射</label>
+  <label><input id="inner" type="checkbox" checked /> 内阴影</label>
+  <label><input id="sheen" type="checkbox" checked /> 顶部镜面</label>
+  <label><input id="rim" type="checkbox" checked /> 方向性高光</label>
+  <label><input id="showDiff" type="checkbox" /> 差异热图</label>
+</div>
+
+<table id="report"></table>
+
+<script>
+/* ───────────────────────── 常量（与 glassKimi.ts / glassShader.ts 对齐） ───────────────────────── */
+const SCALE = 2.75;            // 实机密度
+const PILL_H = 52 * SCALE;     // 144px
+const PILL_W = 590;            // 与截图里量到的一致
+const RADIUS = PILL_H / 2;     // 全圆角
+
+const KIMI = {
+  blurDp: 24,
+  taps: 12,
+  refractDp: 62 * 0.2,         // 短边 20% = 12.4dp（62pt 主胶囊；截图是 52dp → 10.4dp）
+  bandDp: 52 * 0.1,            // 短边 10% = 5.2dp
+  tintAlpha: 0.68,
+  tintRgb: [44, 44, 46],
+  sat: 1.5,
+  sheen: 0.07,
+  rimTop: 0.28,
+  rimRing: 0.09,
+  rimAngle: 35,
+  rimFalloff: 3,
+  innerAlpha: 0.10,
+  innerBlurDp: 24,
+  innerOffsetDp: 4,
+  dark: 1,
+  solid: [43, 43, 47],
+};
+
+/* 裁剪自截图量到的三个基准值（亮度 = 三通道均值） */
+const REAL = { fill: 40, top: 55, bottom: 59, rightArc: 90 };
+
+/* ───────────────────────── 合成背景（尽量贴近截图那一带的内容） ───────────────────────── */
+/* 截图里：页面底 #1E1E1E；胶囊上方一行白色标题；胶囊左下方一张很亮的截图卡片。 */
+function backdropAt(x, y) {
+  // x,y 是画布坐标；画布里把胶囊放在 y=20..164，背后内容按同一几何铺
+  let v = 30;
+  const cardTop = 150, cardLeft = 60, cardRight = 400;
+  if (y >= cardTop && x >= cardLeft && x <= cardRight) v = 205;             // 亮卡片
+  if (y >= 128 && y < cardTop && x >= cardLeft && x <= cardRight) v = 30 + (y - 128) * 6; // 边缘过渡
+  // 上方那行白字（截图 y≈2401..2429 → 距胶囊顶 90..118px）
+  if (y >= 62 && y < 92 && x >= 40 && x < 400) {
+    const t = ((x - 40) % 34) < 20 ? 1 : 0;   // 横竖笔画
+    if (t) v = 220;
+  }
+  return [v, v, v, 1];
+}
+
+/* ───────────────────────── 着色器直译 ───────────────────────── */
+const smoothstep = (e0, e1, x) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const mix = (a, b, t) => a + (b - a) * t;
+const mix3 = (a, b, t) => [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)];
+
+function sdfRoundBox(px, py, ex, ey, r) {
+  const qx = Math.abs(px) - ex + r, qy = Math.abs(py) - ey + r;
+  return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
+}
+function sdfNormal(px, py, ex, ey, r) {
+  const wx = Math.abs(px) - ex + r, wy = Math.abs(py) - ey + r;
+  const sx = px >= 0 ? 1 : -1, sy = py >= 0 ? 1 : -1;
+  const qx = Math.max(wx, 0), qy = Math.max(wy, 0);
+  const l = Math.hypot(qx, qy);
+  let mx, my;
+  if (Math.max(wx, wy) > 0 && l > 1e-5) { mx = qx / l; my = qy / l; }
+  else if (wx > wy) { mx = 1; my = 0; } else { mx = 0; my = 1; }
+  return [sx * mx, sy * my];
+}
+function ignPhase(x, y) {
+  const f = (a) => a - Math.floor(a);
+  return f(52.9829189 * f(x * 0.06711056 + y * 0.00583715)) * 6.2831853;
+}
+/* 预计算 12 点 Vogel 盘，与 WGSL 里的表一致 */
+const VOGEL = Array.from({ length: 12 }, (_, i) => {
+  const golden = 2.399963229728653;
+  const rr = Math.sqrt(i + 0.5), th = i * golden;
+  return [Math.cos(th) * rr, Math.sin(th) * rr, i + 0.5];
+});
+/* 参考实现用的 64 点（密盘，几乎就是真高斯） */
+const VOGEL64 = Array.from({ length: 64 }, (_, i) => {
+  const golden = 2.399963229728653;
+  const rr = Math.sqrt(i + 0.5), th = i * golden;
+  return [Math.cos(th) * rr, Math.sin(th) * rr, i + 0.5];
+});
+
+function renderGlass(ctx, W, H, opt) {
+  const img = ctx.createImageData(W, H);
+  const ex = PILL_W / 2, ey = PILL_H / 2;
+  const cx = W / 2, cy = 20 + ey;
+  const blur = opt.blurDp * SCALE;
+  const refract = opt.refractDp * SCALE;
+  const band = Math.max(opt.bandDp * SCALE, 1);
+  const taps = opt.taps;
+  const disc = taps > 12 ? VOGEL64 : VOGEL;
+  const n = taps;
+  const radiusScale = blur / Math.sqrt(n);
+  const innerBlur = opt.innerBlurDp * SCALE;
+  const innerOff = opt.innerOffsetDp * SCALE;
+  const dirx = Math.cos((opt.rimAngle * Math.PI) / 180), diry = Math.sin((opt.rimAngle * Math.PI) / 180);
+  const uvMin = [0.5 / (W * 1), 0.5 / (H * 1)], uvMax = [1 - uvMin[0], 1 - uvMin[1]];
+
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const px = x + 0.5 - cx, py = y + 0.5 - cy;
+      const d = sdfRoundBox(px, py, ex, ey, RADIUS);
+      const aa = 0.75;
+      const mask = 1 - smoothstep(-aa, aa, d);
+      if (mask <= 0) { img.data.set([0, 0, 0, 0], (y * W + x) * 4); continue; }
+
+      // 折射：向内位移
+      const t = clamp(1 - (-d) / band, 0, 1);
+      const edge = t * t;
+      const nrm = sdfNormal(px, py, ex, ey, RADIUS);
+      const inward = [-nrm[0] * refract * edge, -nrm[1] * refract * edge];
+
+      // 12/64-tap Vogel 模糊
+      const phase = ignPhase((x + 0.5) * 1, (y + 0.5) * 1);
+      const cp = Math.cos(phase) * radiusScale, sp = Math.sin(phase) * radiusScale;
+      let accR = 0, accG = 0, accB = 0, accA = 0, wsum = 0;
+      for (let i = 0; i < n; i++) {
+        const v = disc[i];
+        const ox = v[0] * cp - v[1] * sp;
+        const oy = v[0] * sp + v[1] * cp;
+        const sx = clamp(x + 0.5 + inward[0] + ox, 0, W - 1);
+        const sy = clamp(y + 0.5 + inward[1] + oy, 0, H - 1);
+        const c = backdropAt(sx, sy);
+        const wb = 1 - 0.65 * (v[2] / n);
+        const w = wb * wb;
+        accR += c[0] * w * c[3]; accG += c[1] * w * c[3]; accB += c[2] * w * c[3];
+        accA += c[3] * w; wsum += w;
+      }
+      let behind;
+      if (accA <= 1e-4 || wsum <= 1e-4) behind = [0, 0, 0, 0];
+      else behind = [accR / accA, accG / accA, accB / accA, accA / wsum];
+
+      // 饱和度
+      const luma = 0.2126 * behind[0] + 0.7152 * behind[1] + 0.0722 * behind[2];
+      const sat = opt.sat;
+      const vib = [0, 1, 2].map((k) => clamp(mix(luma, behind[k], sat), 0, 255));
+
+      // 实色兜底 → 内阴影（**在染色之前**）→ 恒定染色
+      let surf = vib.map((c, k) => mix(opt.solid[k], c, behind[3]));
+      if (opt.innerOn) {
+        const ds = sdfRoundBox(px, py - innerOff, ex, ey, RADIUS);
+        const g = Math.exp(-(ds * ds) / Math.max(2 * innerBlur * innerBlur, 0.001));
+        surf = mix3(surf, [0, 0, 0], g * opt.innerAlpha);
+      }
+      surf = mix3(surf, opt.tintRgb, opt.tintAlpha);
+
+      // 顶部镜面
+      if (opt.sheenOn) {
+        const sh = opt.sheen * (1 - smoothstep(0, 0.56, y / H));
+        surf = mix3(surf, [255, 255, 255], sh);
+      }
+      // 菲涅尔（着色器里还有这一条）
+      const fres = (1 - smoothstep(0, 4.5, -d)) * edge * (opt.dark ? 0.16 : 0.28) * (opt.fresScale ?? 1);
+      surf = mix3(surf, [255, 255, 255], fres);
+
+      // 方向性高光
+      if (opt.rimOn) {
+        const ring = 1 - smoothstep(0, 1.0, -d);
+        const lobe = Math.pow(Math.abs(nrm[0] * dirx + nrm[1] * diry), opt.rimFalloff);
+        surf = mix3(surf, [255, 255, 255], ring * opt.rimRing);
+        surf = mix3(surf, [255, 255, 255], ring * lobe * opt.rimTop);
+      }
+
+      img.data.set([surf[0], surf[1], surf[2], mask * 255], (y * W + x) * 4);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+/* ───────────────────────── 渲染三块 ───────────────────────── */
+const W = 620, H = 190;
+const A = { ...KIMI, taps: 12, name: "ours" };
+const B = { ...KIMI, taps: 64, refractDp: 0, name: "ref" };
+
+function draw() {
+  const taps = +document.getElementById("taps").value;
+  document.getElementById("tapsv").textContent = String(taps);
+  const opt = {
+    ...A,
+    taps,
+    refractDp: document.getElementById("refract").checked ? A.refractDp : 0,
+    innerOn: document.getElementById("inner").checked,
+    sheenOn: document.getElementById("sheen").checked,
+    rimOn: document.getElementById("rim").checked,
+  };
+  const ca = document.getElementById("a");
+  renderGlass(ca.getContext("2d"), W, H, opt);
+
+  const cb = document.getElementById("b");
+  renderGlass(cb.getContext("2d"), W, H, { ...B, innerOn: true, sheenOn: true, rimOn: true });
+
+  paintReal();
+  report(ca);
+}
+
+/* 右侧：用实机截图那块区域铺底（图片不存在时画个占位） */
+let realImg = null;
+function paintReal() {
+  const cc = document.getElementById("c");
+  const ctx = cc.getContext("2d");
+  ctx.clearRect(0, 0, W, H);
+  if (realImg === null) {
+    ctx.fillStyle = "#1e1e1e";
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#8d8d93";
+    ctx.font = "12px sans-serif";
+    ctx.fillText("把 Kimi 截图放进来对比", 10, 20);
+    return;
+  }
+  // 截图里胶囊：x 55..646, y 2520..2664 → 裁成 (55,2500)-(675,2690)
+  ctx.drawImage(realImg, 55, 2500, W, H, 0, 0, W, H);
+}
+
+/* ───────────────────────── 探针 ───────────────────────── */
+function lumAt(canvas, x, y) {
+  const d = canvas.getContext("2d").getImageData(x, y, 1, 1).data;
+  return (d[0] + d[1] + d[2]) / 3;
+}
+function report(canvas) {
+  const cx = W / 2, top = 20, bottom = 20 + PILL_H;
+  const fillX = cx + 120, midY = top + PILL_H / 2;
+  const rows = [
+    { k: "填充（中部）", x: fillX, y: Math.round(midY), real: REAL.fill, tol: 3 },
+    { k: "顶部（描边内 4px）", x: fillX, y: top + 4, real: REAL.top, tol: 6 },
+    { k: "下缘（描边内 2px）", x: fillX, y: bottom - 3, real: REAL.bottom, tol: 6 },
+    { k: "右弧（描边峰值）", x: Math.round(cx + PILL_W / 2 - 1), y: Math.round(midY), real: REAL.rightArc, tol: 12 },
+  ];
+  const html = ["<tr><th>探针</th><th>我们</th><th>Kimi 实测</th><th>Δ</th></tr>"];
+  for (const r of rows) {
+    const v = lumAt(canvas, r.x, r.y);
+    const delta = v - r.real;
+    const cls = Math.abs(delta) <= r.tol ? "ok" : "bad";
+    html.push(`<tr class="${cls}"><td>${r.k}</td><td>${v.toFixed(1)}</td><td>${r.real}</td><td>${delta >= 0 ? "+" : ""}${delta.toFixed(1)}</td></tr>`);
+  }
+  document.getElementById("report").innerHTML = html.join("");
+}
+
+window.__run = (over) => {
+  const ca = document.getElementById("a");
+  renderGlass(ca.getContext("2d"), W, H, { ...A, innerOn: true, sheenOn: true, rimOn: true, ...over });
+  return window.__probe();
+};
+
+window.__probe = () => {
+  const ca = document.getElementById("a");
+  const cx = W / 2;
+  const out = {};
+  for (const [k, x, y] of [
+    ["fill", cx + 120, 20 + PILL_H / 2],
+    ["top", cx + 120, 24],
+    ["bottom", cx + 120, 20 + PILL_H - 3],
+    ["rightArc", cx + PILL_W / 2 - 1, 20 + PILL_H / 2],
+    ["leftArc", cx - PILL_W / 2 + 1, 20 + PILL_H / 2],
+  ]) out[k] = +lumAt(ca, Math.round(x), Math.round(y)).toFixed(1);
+  // 噪点指标：填充区 40×16 的标准差（越低越干净）
+  // 取一块背后是纯色（30）的区域量抖动：这里只可能有采样噪声，没有真实内容。
+  const data = ca.getContext("2d").getImageData(Math.round(cx + 190), Math.round(20 + PILL_H / 2 - 8), 40, 16).data;
+  let s = 0, s2 = 0, c = 0;
+  for (let i = 0; i < data.length; i += 4) { const v = (data[i] + data[i + 1] + data[i + 2]) / 3; s += v; s2 += v * v; c++; }
+  out.noise = +Math.sqrt(Math.max(0, s2 / c - (s / c) ** 2)).toFixed(2);
+  return out;
+};
+
+/* 载入实机截图（与 HTML 同目录的 .effibuddy 目录） */
+const img = new Image();
+img.onload = () => { realImg = img; paintReal(); };
+img.src = "./glass-reference.jpg";
+for (const el of document.querySelectorAll("input")) el.addEventListener("input", draw);
+draw();
+</script>
+</body>
+</html>

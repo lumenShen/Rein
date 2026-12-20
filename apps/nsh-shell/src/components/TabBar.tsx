@@ -92,10 +92,12 @@ export function TabBar(props: TabBarProps) {
         pointerEvents: "none",
       }}
     >
+      {/* 主胶囊用搜索胶囊材质（`glassPill.ts`）：恒定染色 + 1px 方向性高光 +
+          深色不投外影。几何不变，仍是 `tabMainH=62 / tabMainRadius=31`。 */}
       <GlassSurface
         sharedBackdrop
         testID="tabbar-main"
-        kind="bar"
+        kind="pill"
         style={{
           flexGrow: 1,
           flexShrink: 1,

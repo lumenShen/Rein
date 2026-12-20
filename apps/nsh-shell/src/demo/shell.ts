@@ -13,7 +13,8 @@ import type {
   TabBarView,
 } from "../view";
 import type { ToolbarInput } from "../toolbar";
-import { DEMO_SETTINGS, DEMO_TABS, MODE_LABEL, NAV_GROUPS } from "./fixtures";
+import { activeTabFor, resolveShell, shellBackLabel } from "../shell/registry.ts";
+import { DEMO_TABS, MODE_LABEL, NAV_GROUPS } from "./fixtures";
 import { agendaPeriodShortTitle, agendaPeriodTitle } from "./time";
 import { shortId } from "./settings";
 import { projected } from "./agenda";
@@ -31,23 +32,16 @@ import {
  *
  * 「全部记录」与「历史统计」不是导航项：让侧栏 / Tab Bar 留空会比「高亮运动」
  * 更像页面丢了。页面 id 仍保持二级页自己的（路由、工具栏标题都靠它）。
+ *
+ * 归属关系不再写在这里：它是页面壳注册表的一条（`src/shell/registry.ts` 的
+ * `parent`），`activeTabFor` 就是那份数据的读法——避免「导航高亮」与「返回键」
+ * 各记一份父页。
  */
 export function ownerPage(page: string): string {
-  if (page === "fitness-all" || page === "fitness-stats") return "fitness";
-  if (page === "ai-settings") return "ai";
-  if (page === "timetable-settings") return "timetable";
-  return page;
+  return activeTabFor(page);
 }
 
-/** 二级页自己的标题：它们不在导航项里，`navLabel` 需要单独给名字。 */
-const SUBPAGE_LABEL: Readonly<Record<string, string>> = {
-  // 主页不在 NAV_GROUPS 里（底栏那颗常驻圆键才是入口），标题得单独给。
-  home: "主页",
-  "fitness-all": "全部记录",
-  "fitness-stats": "历史统计",
-  "ai-settings": "AI 控制中心",
-  "timetable-settings": "课表设置",
-};
+
 
 export function navItems(
   state: DemoState,
@@ -66,13 +60,15 @@ export function navLabel(
   state: DemoState,
   managedPlugins?: readonly ManagedPlugin[],
 ): string {
-  return (
-    navItems(state, managedPlugins).find((item) => item.id === state.page)?.label ??
-    SUBPAGE_LABEL[state.page] ??
-    (state.page.startsWith("plugin:")
-      ? managedPlugins?.find((p) => `plugin:${p.id}` === state.page)?.name ?? "插件"
-      : "")
-  );
+  const nav = navItems(state, managedPlugins).find((item) => item.id === state.page);
+  if (nav) return nav.label;
+  // 插件明细：名字是该插件自己的。
+  if (state.page.startsWith("plugin:")) {
+    return managedPlugins?.find((p) => `plugin:${p.id}` === state.page)?.name ?? "插件";
+  }
+  // 二级 / 三级页（以及主页这种不在 NAV_GROUPS 里的页面）的名字只写在页面壳注册表里，
+  // 这里不再抄一份：以前 `SUBPAGE_LABEL` 与 `registry.title` 是两张要同步的表。
+  return resolveShell(state.page).title;
 }
 
 export function demoNavGroups(
@@ -181,20 +177,13 @@ export function demoToolbarInput(
 ): ToolbarInput {
   const managed = managedPlugins?.find((item) => item.id === state.selPlugin);
   const plugin = managed ?? state.plugins.find((item) => item.id === state.selPlugin);
-  const setting = DEMO_SETTINGS.find((item) => item.id === state.selSetting);
   return {
     page: state.page,
     pane: state.pane,
     narrow,
     navLabel: navLabel(state, managedPlugins),
-    backLabel:
-      state.page === "fitness-all" || state.page === "fitness-stats"
-        ? "运动"
-        : state.page === "ai-settings"
-          ? "AI"
-          : state.page === "timetable-settings"
-            ? "课表"
-            : undefined,
+    // 返回胶囊的文案同样来自注册表（父页名字），不再在这里数页面 id。
+    backLabel: shellBackLabel(state.page, navLabel(state, managedPlugins)),
     dateLabel: narrow
       ? agendaPeriodTitle(state.agendaView, state.dayOffset)
       : agendaPeriodShortTitle(state.agendaView, state.dayOffset),
@@ -207,7 +196,6 @@ export function demoToolbarInput(
     timerModeLabel: MODE_LABEL[state.timer.mode],
     pluginTitleLabel: plugin ? `${plugin.name} · v${plugin.version}` : "插件",
     pluginFilter: state.pluginFilter,
-    settingTitleLabel: setting ? setting.label : "设置",
     timetableTitle: timetable?.title,
     timetableTab: timetable?.tab,
     timetableExamCount: timetable?.examCount,

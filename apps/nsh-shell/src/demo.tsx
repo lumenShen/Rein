@@ -19,7 +19,6 @@ export {
 export { snapUntilToStep, toFocusPlanView, untilFromMs, untilToMs } from "./demo/plan";
 export type { UntilValueShape } from "./demo/plan";
 export type { TimerEmptyReason } from "./pages/TimerPage";
-export { parseWheelInput } from "./components/TimeWheel";
 import { NUTRITION_CONFIG, FITNESS_CONFIG, collectionEntries } from "./demo/collections";
 import { humanizeCategory } from "./lib/category";
 
@@ -267,6 +266,7 @@ export function initialDemoState(): DemoState {
     sessionAdvice: null,
     pendingWipe: false,
     selTimer: "classic",
+    selAiProvider: "",
     selPlugin: "rein.fitness",
     selSetting: "account",
     items: DEMO_ITEMS,

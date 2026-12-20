@@ -24,6 +24,7 @@ import {
   type TimetableCourseSession,
   type TimetableExam,
   type TimetableSyncSummary,
+  ymdOfDate,
 } from "../../../lib/timetable";
 import { homeBarSlot } from "../../../lib/systemBars";
 import { focusRing, METRICS, inputThemeColors, palette, withAlpha } from "../../../theme";
@@ -63,7 +64,9 @@ export function TimetableEditorSheet(props: TimetableEditorSheetProps) {
   // 考试草稿
   const eName = signal("");
   const eKind = signal("期末");
-  const eDate = signal(new Date().toISOString().slice(0, 10));
+  // 默认「今天」，用**本地**日历：`toISOString().slice(0, 10)` 是 UTC 的日期，
+  // 在 UTC+8 的清晨会给出昨天，考试就排到前一天去了。
+  const eDate = signal(ymdOfDate(new Date()));
   const eStart = signal("09:00");
   const eEnd = signal("11:00");
   const eRoom = signal("");

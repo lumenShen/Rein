@@ -20,7 +20,7 @@ import {
   timerToday,
 } from "../src/demo/timer";
 import { phaseNotice } from "../src/notify";
-import { parseWheelInput } from "../src/components/TimeWheel";
+import { indexOfValue, optionRange, settleIndex, wheelSteps } from "../src/lib/wheelModel";
 import { untilFromMs, untilToMs } from "../src/demo/plan";
 
 const MIN = 60_000;
@@ -414,20 +414,43 @@ test("到点：今天/明天 + 时:分 与绝对毫秒互转", () => {
   expect(untilFromMs(lateTonight, now).day).toBe(1);
 });
 
-test("输入校验：时 0..23，分钟必须落在步进格子上", () => {
-  expect(parseWheelInput("hour", "9", 5)).toBe(9);
-  expect(parseWheelInput("hour", "09", 5)).toBe(9);
-  expect(parseWheelInput("hour", "23", 5)).toBe(23);
-  // 越界与脏输入一律返回 null（调用方据此**保留原值**，而不是改成最近的一个）。
-  expect(parseWheelInput("hour", "24", 5)).toBeNull();
-  expect(parseWheelInput("hour", "99", 5)).toBeNull();
-  expect(parseWheelInput("hour", "", 5)).toBeNull();
-  expect(parseWheelInput("hour", "1a", 5)).toBeNull();
+test("滚轮：换几格只看位移，循环列回绕、有序列停住", () => {
+  const base = { index: 9, count: 24, wrap: true, rowPx: 40, vy: 0 };
 
-  expect(parseWheelInput("minute", "25", 5)).toBe(25);
-  // 12 不是 5 的倍数：接受它会排出「差 2 分钟」的计划。
-  expect(parseWheelInput("minute", "12", 5)).toBeNull();
-  expect(parseWheelInput("minute", "60", 5)).toBeNull();
+  // 向上拖一行 = 下一个值；向下两行 = 回两格。
+  expect(wheelSteps({ ...base, dy: -40 })).toBe(1);
+  expect(wheelSteps({ ...base, dy: 80 })).toBe(-2);
+  // 不到半行不动（手指抖一下不该换值）。
+  expect(wheelSteps({ ...base, dy: -18 })).toBe(0);
+  // 45 分的位置上甩一下：位移优先，速度不再额外加格。
+  expect(wheelSteps({ ...base, dy: -40, vy: -2400 })).toBe(1);
+
+  // 23 点再往后一格回到 0：循环列回绕。
+  expect(wheelSteps({ ...base, index: 23, dy: -40 })).toBe(1);
+  expect(settleIndex(24, 24, true)).toBe(0);
+
+  // 有序列到头就停：挖出 0 步，滚轮只回弹。
+  expect(wheelSteps({ ...base, index: 23, dy: -40, wrap: false })).toBe(0);
+  expect(settleIndex(24, 24, false)).toBe(23);
+
+  // 原地一甩（位移不足半行但很快）算一格，这是触屏「翻一格」的惯用手势。
+  expect(wheelSteps({ ...base, dy: 0, vy: -1500 })).toBe(1);
+  expect(wheelSteps({ ...base, dy: 0, vy: 1500 })).toBe(-1);
+  // 慢慢松手不算甩。
+  expect(wheelSteps({ ...base, dy: 0, vy: -200 })).toBe(0);
+});
+
+test("滚轮：值域与「当前值找位置」都按格子来", () => {
+  // 时 0..23、分 0..55（步进 5）：写出来就是自然区间，不用在调用处想 `+1`。
+  expect(optionRange(0, 23).length).toBe(24);
+  expect(optionRange(0, 55, 5)).toEqual([0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55]);
+  expect(optionRange(3, 1)).toEqual([]);
+
+  const minutes = optionRange(0, 55, 5);
+  expect(indexOfValue(minutes, 25)).toBe(5);
+  // 不在格子上的值取最近的：脏数据不会让滚轮空转。
+  expect(indexOfValue(minutes, 24)).toBe(5);
+  expect(indexOfValue(minutes, -3)).toBe(0);
 });
 
 test("阶段通知文案说清「现在该做什么」", () => {

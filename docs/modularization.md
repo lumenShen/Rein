@@ -82,6 +82,50 @@
 **`rein-storage/repo`**：`types`（待同步操作 / 应用结果）、`task`、`agenda`、`timer`、`run`、
 `conversation`、`message`、`sync`（cursor / outbox / event / applied_ops 四个 trait）、`tests`。
 
+**`apps/nsh-shell/src/shell`（前端页面壳）**
+
+| 模块 | 职责 |
+| --- | --- |
+| `types.ts` | `PageShellDefinition` / `ToolbarInput` / `ToolbarDraft` / `PageToolbar` 的纯类型 |
+| `registry.ts` | 页面壳登记表：`kind` / `parent` / `title` / `tabBar` / `chrome` / `toolbar`，以及 `resolveShell` / `activeTabFor` / `shellBackLabel` |
+| `toolbars/*.ts` | 每页一条标题按钮区 builder（agenda / fitness / ai / timer / timetable / plugins / settings / home / subPage） |
+| `src/toolbar.ts` | 管线：清单屏只留标题、窄屏收掉搜索与分段、按注册表把返回胶囊插在最左 |
+| `pageStack.ts` | 显式页面层级栈 + `planShellBack`（返回去哪），纯函数、无 nsh 依赖 |
+| `PageShell.tsx` | 标题栏 + 报警条 + 主内容区（`scroll` / `fill` / `composer`）+ 顶部渐隐 |
+| `TitleBar.tsx` / `PageHeader.tsx` | 壳的标题栏（委托 `components/Toolbar`）与内容区抬头 |
+
+拆之前：`src/toolbar.ts` 是 417 行的 `page === "..."` if 链（桌面与窄屏各写一遍），
+`App.tsx` 里两条硬编码返回（`ai-settings → ai`、`timetable-settings → timetable`）加一段
+「用浏览历史猜上一页」，`src/app.tsx` 里按页面名分叉的主内容区、顶部渐隐与标题栏。
+拆之后新增一页只改注册表，返回目标由 `parent` 声明。
+
+行为等价性用一次性对比脚本核对过：18 个页面 × 宽/窄 × 清单屏/详情屏 × 搜索条 × 分段 ×
+课表连接态，共 576 组输入的工具栏视图与旧实现逐字段一致（残留差异只在不可达状态：
+番茄钟不画标题栏、插件/设置页的搜索行没有入口）。
+
+
+**页面壳第二期（三级页 + 宿主任收口）**
+
+| 变更 | 位置 |
+| --- | --- |
+| 注册表补四个布局字段：`pane` / `searchDrivesPane` / `hideSyncWhenCramped` / `render` | `src/shell/registry.ts`、`src/shell/types.ts` |
+| 宿主里五处「按页面名分叉」改为读注册表（`applyRoute` 的七页枚举、`toggleMobileSearch`、`closeSearch`、`children()` 十七项白名单、同步胶囊） | `App.tsx`、`src/app.tsx` |
+| 三级页 `ai-provider`：`/ai/settings/providers/:id`，父页 `ai-settings` | `routeTable.ts`、`registry.ts`、`routes.tsx` |
+| AI 控制中心的「服务商详情」从页内 `subview` 升级为真页面：URL、标题栏、逐级返回都归壳；页内那颗重复的返回键在详情页收起 | `pages/AiSettingsPage/{providers,types,index}.tsx` |
+| 主页从 `children()` 特例改成路由出口（`case "home"`），壳与其它页一致 | `routes.tsx`、`App.tsx` |
+| `SUBPAGE_LABEL` 删除：二级页名字只写注册表 `title`，`navLabel` 兜底读它 | `src/demo/shell.ts` |
+
+**没有做（有意留下）**：
+
+- **插件明细 / 番茄钟预设仍走「左二栏选中态」**：它们在桌面本来就是 list+detail 两栏，
+  不是页面层级；硬改成路由页会把桌面的两栏拆开。所以只保留 `/plugins/:id` 与
+  `/timer/presets/:id` 的选中语义。
+- **两张注册表没有合并**：`leftPanes.ts`（左二栏投影）与 `shell/registry.ts`（页面壳）
+  关心的是两件事，合并会把「左二栏」也塞进页面壳，反而更难改；两者的一致性由
+  `tests/page-shell.test.mjs` 交叉校验（漏登记会点名）。
+- **`FitnessPage` 的卡片抬头没有换成 `PageHeader`**：那是卡片内的小节标题（18px + 行内
+  按钮），不是页级抬头；换过去会连字号一起变，属于视觉改动而不是收口。
+
 ## 三、验证
 
 ```bash

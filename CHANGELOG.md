@@ -2,6 +2,42 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；版本号遵循语义化版本。
 
+## [Unreleased]
+
+### 新增（基础选择器：滚轮与日期字段）
+
+- **一套滚轮**（新增 `src/components/picker/{WheelPicker,TimeWheel,DateField,index}.tsx`、`src/lib/wheelModel.ts`；删除 `src/components/TimeWheel.tsx` 311 行）：程序里「选一个数」原本有四种写法（`±` 按钮、数字键盘、手写步进器、纯文本输入框），现在只有一种手感——上下拖、中间那行就是值，点一行同样选中，桌面走鼠标滚轮，读屏按行播报。纯数学单独一层（`wheelModel.ts` 不 import `nsh`）：一行 40pt、视口 5 行、上下各多画 1 行；环形列回绕（`-1` 落回 `count-1`，两层取模避开 JS 负数 `%`），有序列到端夹住；松手按位移取整、原地一甩（≥1200 pt/s）补一格，**刻意不模拟惯性**——离散控件上按速度预测会让手指和结果对不上。
+- **接入三处**（`components/FocusPlanSheet.tsx`、`pages/agenda/ItemSheet/edit.tsx`、`pages/timetable/TimetableSheets/editorExam.tsx`、`App.tsx`）：番茄钟「安排专注 · 到点」只留滚轮，`untilEditing` / `untilDraft` / `onUntilDigit` / `onUntilBackspace` / `onUntilCommit` 整条数字键盘草稿态随旧组件一起删掉；日程与考试的「日期」从「左右箭头 ±1 天」换成日历（`DateField` 包 `nsh/base` 的 `DatePicker`，点一下就能跳到下周，清除给出 `null`）；具体时刻仍走 `nsh/base` 的 `TimeField`。越远越淡用主题三级文字色而不是手写 alpha，深浅两套主题各自达标。
+
+### 变更（页面壳 PageShell 二期：注册表、三级页、宿主去分叉）
+
+- **页面壳**（新增 `src/shell/{types,registry,pageStack,PageShell,TitleBar,PageHeader}.tsx` 与 `src/shell/toolbars/*.ts`）：标题栏、标题按钮区、主内容区（`scroll` / `fill` / `composer`）、底部页签四个控件各有唯一实现，数据全部来自 `registry.ts` 一条登记。`src/toolbar.ts` 从 417 行「`page === "..."` if 链（桌面与窄屏各写一遍）」收成 85 行管线（清单屏只留标题、窄屏收掉搜索与分段、按注册表把返回胶囊插在最左）。
+- **宿主里不再有「按页面名分叉」**（`App.tsx`、`src/app.tsx`）：`applyRoute` 的七页「窄屏先落哪一屏」、`toggleMobileSearch` / `closeSearch` 的 `agenda | fitness-stats` 特判、`children()` 的十七项白名单、同步胶囊的 `agenda | timetable` 特判，改读注册表新增的 `chrome.pane` / `searchDrivesPane` / `hideSyncWhenCramped` / `render`。
+- **三级页 `ai-provider`**（`src/routeTable.ts`、`src/shell/registry.ts`、`src/routes.tsx`、`pages/AiSettingsPage/{providers,types,index}.tsx`）：AI 控制中心的「服务商详情」从页内 `subview` 升级成真页面 `/ai/settings/providers/:id`，父页 `ai-settings`——URL、标题栏、逐级返回都归壳，页内那颗重复的返回键在详情页收起（表单的取消仍留着）。主页也从 `children()` 特例改成路由出口（`case "home"`）；`SUBPAGE_LABEL` 删除，二级页名字只写注册表 `title`。
+- **返回键只有一个入口**（`src/shell/pageStack.ts`、`App.tsx`）：标题栏那颗 `backToList` → `planShellBack()`，判定顺序为「注册表语义 → 层级栈上一页 → 声明的父页 → 回本页根路由」。**层级栈与浏览历史分开记**：历史里混着同一页的列表屏 / 详情屏与详情浮层（`/agenda/items/:id`），拿它当层级用会退回一个用户看不见的状态。宽屏二级页在标题栏左侧直接给「返回父页」，不再由页面在内容区自绘；设置页标题栏固定写「设置」，当前分区交给内容区的分区胶囊与左二栏选中态。
+- **没有合并两张注册表**（`src/leftPanes.ts` 与 `src/shell/registry.ts`）：它们分别管「左二栏投影」与「页面壳」，一致性由 `tests/page-shell.test.mjs` 交叉校验；插件明细与番茄钟预设仍走左二栏选中态，硬改成路由页会把桌面的两栏拆开。
+
+### 变更（液态玻璃统一为 Kimi 材质）
+
+- **一套参数**（新增 `src/lib/glassKimi.ts`；`src/lib/glass.ts` 305 行改动、`glassRuntime.ts`、`glassShader.ts`）：`key` / `bar` / `sheet` / `pill` 四类浮动面收敛到同一份配置——10% 内阴影（画在染色之前）、恒定染色（深/浅 α 0.68 / 0.52）、1px 方向性高光（35°、`pow(|dot(n,dir)|, 3)`）、深色无外影只留发丝边。内容面板（`panel`）仍按 HIG 走标准材质。此前底部搜索胶囊与圆键 / 条 / 抽屉是两套玻璃，同一个界面里并排出现。
+- **三处实现错误**（`glassShader.ts`）：① 折射带高一直是 `refract * 2`，而参考是「带高 10%、位移 20%」，62pt 的胶囊上有 48pt 落在折射区、整块成了放大镜——新增 `refractBand` uniform，浮动面传 `refract * 0.5`；② 内阴影整层画在染色之上，把顶部压暗 5/255，与实机「顶部比中部亮 15/255」正好相反，移到染色之前；③ 删掉边缘 4.5pt 内那道 0.16~0.28 的菲涅尔弧形高光，它在圆弧上糊出塑料倒角。
+- **噪点：先压点数，最后切成真高斯**：采样核半径从 10pt 抬到 16pt 后 12 点盘出现可见颗粒（同一块正文区域 σ 7.3），先提到 32 点（σ 2.9），仍与参考差一个量级——根因是构造不同。于是改成两段式：`GlassSurface` 在着色器**下面**先铺一层只做 `backdropFilter: saturate(150%) blur(24px)` 的兄弟节点（渲染器侧真高斯），着色器只做折射位移 + 四层材质，采样从 **32 次降到 1 次**（`blurPass` 分支，`maxSampleOffset = 0` 不变），高频残差 0.35 → **0.10**。Android 窄屏的共用采图档（§17）不吃这条：那份快照是模糊前的像素，仍走 32 点盘。
+- **对照工具**（新增 `apps/nsh-shell/tools/glass-compare.html`、`tools/glass-reference.jpg`）：WGSL 逐行直译成 JS，三块画布并排（我们 / 参考 / 实机）+ 像素探针 + `window.__run({blurDp,taps,refractDp,bandDp,fresScale})`，上面三个错误都是靠它定位的。
+
+### 文档
+
+- `docs/design/shell-ui-spec.md` 新增 §2.6「页面壳（PageShell）」：四个控件对应哪四个注册表字段、层级与逐级返回的判定顺序、宽屏返回键、新增一页的三步走。
+- `docs/design/apple-hig-liquid-glass-review.md` 新增 §6「玻璃材质统一为 Kimi 风格」：四层配方表、三个实现错误、噪点量化与两条路径的取舍。
+- `docs/modularization.md` 补 `src/shell` 模块职责表、二期变更清单与「有意留下」的三项；`docs/performance.md` §3 同步真高斯两段式与 32 点盘读数。
+- 新增 `docs/verification/2026-12-20-base-pickers.md`（`UI-PICKER-001`）：滚轮 / 日历的步骤、截图证据、未验证项（真机拖动、鼠标 `onWheel`）。
+
+### 验证（本轮）
+
+- `node --test apps/nsh-shell/tests/*.mjs`：**531 passed / 0 failed**（上一版 501；新增 `page-shell.test.mjs` 13 项、`page-stack.test.mjs` 9 项，材质统一与折射带由 `glass-material` / `glass-refraction` 覆盖）。
+- `nsh check`：无类型错误（只有 `rein-ble` 的既有 warning）。
+- `nsh test` 新增用例：`base-picker` **4 passed**、`home-page` **1 passed**、`shell-back` **3 passed**；受选择器接入影响的 `timer-plan-sheet` **8 passed**、`timer-plan` **21 passed**、`agenda-sheet` **6 passed**、`timetable-ui` **5 passed**，均 0 failed。
+- `node scripts/check-modularity.mjs`（288 文件、41 条基线内违规、0 条新增）、`node scripts/check-layering.mjs`（19 crates 通过）、`node scripts/release-version.mjs --check` 通过。
+
 ## [0.22.0] - 2026-12-19
 
 ### 新增（番茄钟页面与交互重设计 v1）

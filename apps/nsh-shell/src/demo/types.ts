@@ -309,6 +309,11 @@ export interface DemoState {
    */
   readonly pendingWipe: boolean;
   readonly selTimer: string;
+  /**
+   * 当前打开的模型服务商（二级页 `ai-provider` 的路由参数）。
+   * 空串表示没打开详情页。
+   */
+  readonly selAiProvider: string;
   readonly selPlugin: string;
   readonly selSetting: string;
   readonly items: readonly DemoItem[];

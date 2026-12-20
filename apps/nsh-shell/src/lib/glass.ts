@@ -18,28 +18,27 @@
 // `node --test` 直接断言（`tests/glass-material.test.mjs`）——光泽的透明度
 // 区间、边缘对比度这类「肉眼很难复检」的数值必须由测试守住。
 //
-// ## 三个档位
+// ## 档位只决定「能不能画」
 //
-// | 档位 | 背景 | 背景滤镜 | 额外图层 |
-// |---|---|---|---|
-// | `low`    | **不透明**底色（`glassSolid`） | 无 | 无 |
-// | `medium` | 半透明 `glassBg` | `saturate + blur` | 无 |
-// | `high`   | 更低透明度的底色（让背景透进来） | `saturate + brightness + blur` | 顶部镜面渐变 + 上下内描边（倒角） |
+// | 档位 | 材质 |
+// |---|---|
+// | `low` | **不透明**底色（`glassSolid`）+ 常规投影 |
+// | `medium` | 半透明染色 + `saturate(150%) blur()` |
+// | `high` | 同上；折射着色器可用时再叠折射层（`GlassSurface` 决定） |
 //
-// `high` 的额外图层是「液态玻璃」的全部可见内容：顶部一层由亮到透明的镜面，
-// 再加**三条**内描边——顶缘的一条强高光、整圈的一层厚度、下缘的一条倒角。
-// 只加白边在浅色底上等于没画，只有上下两条边又会让左右两条边看着像贴纸
-// （见 `glossTone()` 与 `liquidShadow()` 的注释）。外影分「接触影 + 环境影」两层，
-// 一条中等模糊的投影会让玻璃既不像立起来的、也不像浮着的。
+// 旧实现把 `medium` / `high` 画成两套不同图层，结果「设置页换一档，同一个键长得
+// 不一样」。现在**浮动玻璃只有一种材质**（Kimi 风格，见 `glassKimi.ts`）：
+// 恒定染色 + 顶部镜面 + 1px 方向性高光 + 轻内阴影 + 深色不投外影。
+// 两档的差别只剩「有没有折射着色器」，CSS 出来的东西必须逐字段相同
+// （`tests/glass-material.test.mjs` 有一条 `deepEqual` 守着）。
 //
-// ## 分层：Liquid Glass 只属于功能层
+// ## 分层：玻璃只属于功能层
 //
-// Apple HIG《Materials》要求 Liquid Glass 浮在内容之上、只用于控件与导航这类
-// **功能层**；「Don't use Liquid Glass in the content layer」——内容层元素改用
-// **标准材质**（半透明底，不带镜面渐变与倒角高光）。所以表面类型 `panel`
-// （内容卡片、列表行、页面容器）在 `medium` 与 `high` 档一律是标准材质：
-// `glassBg` 底 + 常规投影，不叠逐卡 `backdropFilter`、不画镜面、不画内描边。
-// 只有 `key` / `bar` / `sheet` 这三类悬浮控制面才吃 `high` 的液态玻璃图层。
+// Apple HIG《Materials》要求玻璃浮在内容之上、只用于控件与导航这类**功能层**；
+// 「Don't use Liquid Glass in the content layer」——内容层元素改用**标准材质**。
+// 所以表面类型 `panel`（内容卡片、列表行、页面容器）一律是 `glassBg` 底 +
+// 常规投影：不挂逐卡 `backdropFilter`、不画镜面。只有 `key` / `bar` / `sheet` /
+// `pill` 这四类浮动面才吃玻璃（四类的差别只有模糊半径与内阴影的软度）。
 //
 // ## 分辨率除数
 //
@@ -48,7 +47,8 @@
 // 除数越大越省电、背景越清透（24px → 6px）。这一点在设置页的脚注里写清楚，
 // 不把它说成「真的按 1/N 渲染再放大」。
 
-import { blendOver, parseColor, relativeLuminance, type Rgb } from "./contrast";
+import { parseColor, type Rgb } from "./contrast";
+import { kimiTone } from "./glassKimi";
 
 /** 画面档位。`low` = 不透明，`medium` = 模糊，`high` = 液态玻璃。 */
 export type GlassQuality = "low" | "medium" | "high";
@@ -59,8 +59,8 @@ export type GlassDivisor = 1 | 2 | 4;
 /** 解析档位之后的实际材质（降级后可能低于用户选的那一档）。 */
 export type GlassTier = "opaque" | "blur" | "liquid";
 
-/** 表面类型：只影响投影强弱与默认模糊半径。 */
-export type GlassSurfaceKind = "key" | "bar" | "panel" | "sheet";
+/** 表面类型：只影响投影强弱与默认模糊半径。`pill` 是搜索胶囊（见 `glassPill.ts`）。 */
+export type GlassSurfaceKind = "key" | "bar" | "panel" | "sheet" | "pill";
 
 /** 材质要用到的调色板子集。 */
 export interface GlassColors {
@@ -111,6 +111,8 @@ export const GLASS_RADIUS: Readonly<Record<GlassSurfaceKind, number>> = {
   bar: 24,
   panel: 18,
   sheet: 30,
+  // Kimi 的胶囊是 24dp（52dp 高的胶囊上，模糊半径约等于半个高度）。
+  pill: 24,
 };
 
 /** 设置项可选的除数。顺序即设置页里的排列顺序。 */
@@ -119,10 +121,6 @@ export const GLASS_DIVISORS: readonly GlassDivisor[] = [1, 2, 4];
 /** 除数的硬边界：模糊半径不会低于 2px（再小就不像玻璃了）也不会超过 48px。 */
 const MIN_RADIUS = 2;
 const MAX_RADIUS = 48;
-
-/** 光泽透明度的硬边界：上限防「塑料反光」，下限防「完全看不见」。 */
-const MAX_GLOSS_ALPHA = 0.82;
-const MIN_GLOSS_ALPHA = 0.06;
 
 /**
  * 用户档位 → 实际材质。
@@ -185,22 +183,6 @@ export function glassFilter(tier: GlassTier, base: number, divisor: GlassDivisor
     : `saturate(180%) brightness(1.06) blur(${radius}px)`;
 }
 
-/** 一束光泽的四个色标 + 三条边（上缘 / 整圈 / 下缘）。 */
-export interface GlassGloss {
-  /** 顶部镜面（渐变起点）。 */
-  readonly sheen: string;
-  /** 镜面衰减到几乎透明的中段。 */
-  readonly sheenMid: string;
-  /** 底部反光：玻璃下缘把光弹回来的一点点亮。 */
-  readonly bounce: string;
-  /** 上缘内描边（`inset 0 1px 0`）：受光最强的一条。 */
-  readonly rimTop: string;
-  /** 整圈内描边（`inset 0 0 0 1px`）：玻璃的厚度本身，比上缘弱一档。 */
-  readonly rimRing: string;
-  /** 下缘内倒角（`inset 0 -1px 1px`）：浅色底上的那条**深色倒角**。 */
-  readonly rimBottom: string;
-}
-
 function toCss(rgb: Rgb, alpha: number): string {
   const clamped = Math.min(1, Math.max(0, alpha));
   return `rgba(${Math.round(rgb[0])},${Math.round(rgb[1])},${Math.round(rgb[2])},${Number(clamped.toFixed(3))})`;
@@ -209,9 +191,10 @@ function toCss(rgb: Rgb, alpha: number): string {
 /**
  * 把一个颜色换成给定 alpha（解析不了就原样返回）。
  *
- * 折射层要把 `glassBg` / `iosSel` 这类带 alpha 的令牌重新配一个 alpha，而它拿到的
- * 只是字符串。放在这里是因为「只认 `#rrggbb` 与 `rgb()` / `rgba()`」这条规则必须与
- * 材质引擎共享——两处各写一个正则，迟早会对同一个令牌给出不同答案。
+ * 折射层与 Kimi 材质都要把 `glassBg` / `iosSel` 这类带 alpha 的令牌重新配一个
+ * alpha，而它们拿到的只是字符串。放在这里是因为「只认 `#rrggbb` 与
+ * `rgb()` / `rgba()`」这条规则必须与材质引擎共享——两处各写一个正则，迟早会对
+ * 同一个令牌给出不同答案。
  */
 export function colorWithAlpha(color: string, alpha: number): string {
   const parsed = parseColor(color);
@@ -219,227 +202,77 @@ export function colorWithAlpha(color: string, alpha: number): string {
   return toCss(parsed.rgb, alpha);
 }
 
-function mixRgb(from: Rgb, to: Rgb, t: number): Rgb {
-  const k = Math.min(1, Math.max(0, t));
-  return [
-    from[0] + (to[0] - from[0]) * k,
-    from[1] + (to[1] - from[1]) * k,
-    from[2] + (to[2] - from[2]) * k,
-  ];
-}
-
-/** 颜色的彩度（max - min，0–255）。白 / 灰 / 黑都是 0。 */
-export function chromaOf(color: Rgb): number {
-  return Math.max(color[0], color[1], color[2]) - Math.min(color[0], color[1], color[2]);
-}
-
-const WHITE: Rgb = [255, 255, 255];
-const BLACK: Rgb = [0, 0, 0];
-
-function clampAlpha(value: number): number {
-  return Math.min(MAX_GLOSS_ALPHA, Math.max(MIN_GLOSS_ALPHA, value));
-}
-
 /**
- * 主体色 → 一束光泽。
- *
- * 三条规则，全部来自「一块玻璃压在什么颜色的东西上」这个场景：
- *
- * 1. **一白一暗两条边**。只有白边时，压在浅色主体（白卡、米色卡）上几乎看不见
- *    边缘，玻璃会「化」进背景；所以浅色主题下缘用一条深色倒角，深色主题下缘
- *    用比上缘弱一档的白边。两条边的亮度差本身就是「厚度」。
- * 2. **饱和主体掺色相**。纯白镜面压在饱和色卡上像贴纸；把镜面往主体色里掺
- *    28%（浅色）/ 34%（深色），高光就属于这块卡，而不是浮在它上面。
- * 3. **极端亮度单独处理**。近白主体（L ≥ 0.66）把镜面压暗、倒角换成主体色
- *    的加深版，否则白上白；近黑主体（L ≤ 0.06）把上缘提亮，否则黑上看不见。
- *
- * 所有透明度都夹在 `[0.06, 0.82]`：低于下限等于没画，高于上限是塑料膜。
- */
-export function glossTone(dark: boolean, tint?: string | null): GlassGloss {
-  // 基线：浅色玻璃的镜面本来就比底色亮，深色玻璃的镜面要收着。
-  let sheenAlpha = dark ? 0.22 : 0.58;
-  let sheenMidAlpha = dark ? 0.05 : 0.1;
-  let bounceAlpha = dark ? 0.1 : 0.2;
-  let rimTopAlpha = dark ? 0.3 : 0.72;
-  // 整圈那条边：比上缘弱，浅色取「薄薄一层白」，深色取「更弱的一层白」（深色玻璃
-  // 四周都受光，只是上缘更亮）。它的作用是让左右两条边也看得出玻璃有厚度——
-  // 只有上下两条内描边时，圆键看着像贴在背景上的贴纸。
-  let rimRingAlpha = dark ? 0.18 : 0.34;
-  // 深色玻璃不能用黑色倒角：#2b2b2f 上再压一条黑线等于没画。深色玻璃的两条边
-  // 都是「受光」的，只是下缘弱一档；浅色玻璃才是经典的一白一暗（上亮下暗）。
-  let rimBottomRgb = dark ? WHITE : BLACK;
-  let rimBottomAlpha = dark ? 0.14 : 0.1;
-  let sheenRgb = WHITE;
-
-  const subject = tint === undefined || tint === null ? null : parseColor(tint);
-  if (subject !== null) {
-    const luminance = relativeLuminance(subject.rgb);
-    const chroma = chromaOf(subject.rgb);
-    // 规则 2：饱和主体掺色相。
-    if (chroma >= 48) {
-      sheenRgb = mixRgb(WHITE, subject.rgb, dark ? 0.34 : 0.28);
-      // 整圈那条边跟着镜面掺一点，否则白圈压在饱和色玻璃上会「浮」出来一圈。
-      rimRingAlpha *= dark ? 0.9 : 0.8;
-    }
-    // 规则 3：浅色主体 —— 镜面收暗、倒角换成主体色的加深版。
-    if (luminance >= 0.66) {
-      sheenAlpha *= 0.62;
-      sheenMidAlpha *= 0.7;
-      rimRingAlpha *= 0.8;
-      if (dark) {
-        // 深色玻璃 + 浅色主体：下缘取主体色偏白的一点反光，亮度介于上缘与底色之间。
-        rimBottomRgb = mixRgb(WHITE, subject.rgb, 0.35);
-        rimBottomAlpha = 0.18;
-      } else {
-        rimBottomRgb = mixRgb(subject.rgb, BLACK, 0.45);
-        rimBottomAlpha = 0.22;
-      }
-    }
-    // 规则 3：近黑主体 —— 上缘提亮。
-    if (luminance <= 0.06) {
-      rimTopAlpha = dark ? 0.42 : 0.82;
-      rimRingAlpha = Math.max(rimRingAlpha, dark ? 0.24 : 0.42);
-      bounceAlpha = Math.max(bounceAlpha, 0.14);
-    }
-  }
-
-  return {
-    sheen: toCss(sheenRgb, clampAlpha(sheenAlpha)),
-    sheenMid: toCss(sheenRgb, clampAlpha(sheenMidAlpha)),
-    bounce: toCss(WHITE, clampAlpha(bounceAlpha)),
-    rimTop: toCss(WHITE, clampAlpha(rimTopAlpha)),
-    rimRing: toCss(sheenRgb, clampAlpha(rimRingAlpha)),
-    rimBottom: toCss(rimBottomRgb, clampAlpha(rimBottomAlpha)),
-  };
-}
-
-/**
- * 液态玻璃的投影：三条内描边 + 发丝描边 + 两层外影。
- *
- * 为什么要分两层外影，而不是原来的一条 `0 8px 15px`：
- *
- * 1. **接触影**（`0 1px 2px`）：贴着下缘、几乎不扩散。它让玻璃边缘「咬住」背景，
- *    没有它，再深的环境影也会让控件看着在飘。
- * 2. **环境影**（`0 10px 26px`）：更远、更散、更低。它说明这块玻璃浮在内容之上，
- *    圆键 / 抽屉比条 / 面板高一档（同样的圆角下，圆键面积小、需要更深的影才压得住）。
- *
- * 只有一条中等模糊的投影时玻璃像贴纸；只有内描边时它又像画在背景上——两者同时
- * 存在（视频里那圈圆键就是这样）才有「一块有厚度的玻璃浮着」的观感。
- *
- * 内描边三条各管一件事：
- * - `inset 0 1px 0 rimTop`：顶缘受光最强的一条，1px（0.5px 在高分屏上会被抗锯齿抹成灰）；
- * - `inset 0 0 0 1px rimRing`：整圈厚度，弱一档，让左右两条边也看得见玻璃边；
- * - `inset 0 -1px 2px rimBottom`：下缘倒角，浅色主题是暗线、深色主题是更弱的一条亮线。
- */
-function liquidShadow(input: GlassMaterialInput, gloss: GlassGloss): string {
-  return liquidFrameShadow({ kind: input.kind, dark: input.dark, colors: input.colors, gloss });
-}
-
-/**
- * 液态玻璃的外框投影（导出给折射层用）。
+ * 浮动面的外框投影（导出给折射层用）。
  *
  * 高档走 `<Shader>` 折射时，玻璃位图由着色器画，但**阴影仍挂在 `<Shader>` 自己的
- * 盒子上**（见 `GlassSurface.tsx` 的渲染结构注释）。那一路如果沿用
- * `glassKeyShadow` / `glassShadow` 这两个「一条中等模糊」的令牌，就会和 CSS 那一档
- * 长得不一样：一半设备上是视频里那种有厚度的玻璃，另一半是贴纸。所以这里把同一份
- * 分层阴影给出去，两档共用一套数值。
+ * 盒子上**（见 `GlassSurface.tsx` 的渲染结构注释）。所以 CSS 档与折射档必须共用
+ * 同一份数值，否则一半设备上是有厚度的玻璃、另一半是贴纸。
+ *
+ * Kimi 的规则：**深色不投外影**（实测胶囊外亮度与页面底色完全一致），只留半像素
+ * 发丝边收口；浅色才补接触影 + 环境影。内描边不在这里——它由着色器 / `backgroundImage`
+ * 画，再叠 `inset` 会在玻璃位图外面多压一条白线。
  */
-export function liquidFrameShadow(input: {
+export function frameShadow(input: {
   readonly kind: GlassSurfaceKind;
   readonly dark: boolean;
   readonly colors: GlassColors;
-  readonly gloss: GlassGloss;
 }): string {
-  const key = input.kind === "key" || input.kind === "sheet";
-  const contact = input.dark ? "0 1px 2px rgba(0,0,0,0.45)" : "0 1px 2px rgba(0,0,0,0.10)";
-  const ambient = key
-    ? input.dark
-      ? "0 10px 26px rgba(0,0,0,0.42)"
-      : "0 10px 26px rgba(0,0,0,0.12)"
-    : input.dark
-      ? "0 8px 20px rgba(0,0,0,0.34)"
-      : "0 8px 20px rgba(0,0,0,0.08)";
-  return [
-    `inset 0 1px 0 ${input.gloss.rimTop}`,
-    `inset 0 0 0 1px ${input.gloss.rimRing}`,
-    `inset 0 -1px 2px ${input.gloss.rimBottom}`,
-    `0 0 0 0.5px ${input.colors.glassHairline}`,
-    contact,
-    ambient,
-  ].join(", ");
-}
-
-/** 液态玻璃的底色：把 `glassBg` 的透明度压下来，让背景真的透进来。 */
-export function liquidBase(colors: GlassColors, dark: boolean): string {
-  return colorWithAlpha(colors.glassBg, dark ? 0.4 : 0.46);
+  const tone = kimiTone(input.dark);
+  const parts: string[] = [`0 0 0 0.5px ${input.colors.glassHairline}`];
+  if (tone.shadow.contact !== null) parts.push(tone.shadow.contact);
+  if (tone.shadow.ambient !== null) parts.push(tone.shadow.ambient);
+  return parts.join(", ");
 }
 
 /**
- * 液态玻璃的镜面渐变：顶部亮、中段几乎透明、下缘回一点光。
- *
- * 角度是 168° 而不是 180°：视频里的圆键高光偏左上，正上方的渐变会让整块玻璃
- * 看起来是「从上往下打光」的塑料，斜一点才像环境光从左上打过来。
- */
-export function liquidSheen(gloss: GlassGloss): string {
-  return `linear-gradient(168deg, ${gloss.sheen} 0%, ${gloss.sheenMid} 46%, rgba(255,255,255,0) 64%, ${gloss.bounce} 100%)`;
-}
-
-/**
- * 折射层用的底色：比 `liquidBase` 再低一点，因为背景已经被着色器采样过一遍，
- * 再压一层 46% 的灰会把折射看没了。取不到背景时仍由 `glassSolid` 兜底
- * （见 `glassShader.ts` 的 `solid` uniform）。
- */
-export function refractionTint(colors: GlassColors, dark: boolean): string {
-  return colorWithAlpha(colors.glassBg, dark ? 0.32 : 0.42);
-}
-
-/**
- * 材质主函数：档位 + 除数 + 明暗 + 主体色 → 可直接展开进 `style` 的一组值。
+ * 材质主函数：档位 + 除数 + 明暗 → 可直接展开进 `style` 的一组值。
  *
  * 返回的键永远包含 `backgroundColor` 与 `boxShadow`；`backdropFilter` /
  * `backgroundImage` 只在该档位需要时出现。组件不要自己再拼 `glassBg`，
  * 否则「低档位要实色」这条规则会在某一个组件上悄悄失守。
+ *
+ * 三类材质：
+ *
+ * | 档位 | 材质 |
+ * |---|---|
+ * | `opaque`（低档 / 没有背景滤镜） | 实色 `glassSolid` + 常规投影 |
+ * | `panel`（内容卡片） | 半透明 `glassBg`，标准材质，不画镜面、不挂模糊 |
+ * | 其余浮动面（`key` / `bar` / `sheet` / `pill`） | Kimi 浮动玻璃：恒定染色 + 顶部镜面 + 背景滤镜 |
  */
 export function glassSurface(input: GlassMaterialInput): GlassSurface {
-  const shadow =
-    input.kind === "key" || input.kind === "sheet"
-      ? input.colors.glassKeyShadow
-      : input.colors.glassShadow;
+  const flatShadow =
+    input.kind === "key" || input.kind === "sheet" ? input.colors.glassKeyShadow : input.colors.glassShadow;
   if (input.tier === "opaque") {
     return {
       backgroundColor: input.pressed === true ? input.colors.glassPress : input.colors.glassSolid,
-      boxShadow: shadow,
+      boxShadow: flatShadow,
     };
   }
-  // 内容层（`panel`）= 标准材质，不是液态玻璃（HIG《Materials》）。
-  // 半透明 `glassBg` 底 + 常规投影，足够托住内容又保持可读；不画液态玻璃的
-  // 镜面渐变与倒角内描边，也不挂逐卡 `backdropFilter`（卡片直接落在平滑渐变
-  // 窗口底上，不悬浮于滚动内容之上；省去的实时模糊面能把滚动页从 ~20 个压到 3–6 个）。
+  // 内容层（`panel`）= 标准材质，不是浮动玻璃（HIG《Materials》，Kimi 也这么分）。
+  // 半透明 `glassBg` 底 + 常规投影，足够托住内容又保持可读；不画镜面、不挂逐卡
+  // `backdropFilter`（省去的实时模糊面能把滚动页从 ~20 个压到 3–6 个）。
   if (input.kind === "panel") {
     return {
       backgroundColor: input.pressed === true ? input.colors.glassPress : input.colors.glassBg,
-      boxShadow: shadow,
+      boxShadow: flatShadow,
     };
   }
+  const tone = kimiTone(input.dark);
   const base = input.radius ?? GLASS_RADIUS[input.kind];
-  const blurFilter = glassFilter("blur", base, input.divisor, input.dark);
-  if (input.tier === "blur") {
-    return {
-      backgroundColor: input.pressed === true ? input.colors.glassPress : input.colors.glassBg,
-      boxShadow: shadow,
-      ...(blurFilter === undefined ? {} : { backdropFilter: blurFilter }),
-    };
-  }
-  const gloss = glossTone(input.dark, input.tint);
-  const liquidFilter = glassFilter("liquid", base, input.divisor, input.dark);
-  // 注意：`backdropFilter` 在悬浮控制面上**保留**。有折射层时它被折射层取代（见
-  // `glassRuntime.glassRefraction()`），没有折射层时它就是高档的兜底——
-  // 一份 CSS 渐变镜面 + 背景模糊，仍然比不透明底好看，也仍然是「玻璃」。
+  const radius = glassBlurRadius(base, input.divisor);
+  const sheen =
+    tone.sheenAlpha <= 0
+      ? {}
+      : {
+          backgroundImage: `linear-gradient(180deg, rgba(255,255,255,${tone.sheenAlpha}) 0%, rgba(255,255,255,0) 70%)`,
+        };
   return {
-    backgroundColor: input.pressed === true ? input.colors.glassPress : liquidBase(input.colors, input.dark),
-    backgroundImage: liquidSheen(gloss),
-    boxShadow: liquidShadow(input, gloss),
-    ...(liquidFilter === undefined ? {} : { backdropFilter: liquidFilter }),
+    backgroundColor:
+      input.pressed === true ? input.colors.glassPress : colorWithAlpha(input.colors.glassBg, tone.tintAlpha),
+    ...sheen,
+    boxShadow: frameShadow({ kind: input.kind, dark: input.dark, colors: input.colors }),
+    backdropFilter: `saturate(${Math.round(tone.saturation * 100)}%) blur(${radius}px)`,
   };
 }
 

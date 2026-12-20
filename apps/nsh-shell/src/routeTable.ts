@@ -10,6 +10,8 @@ export type ShellRouteName =
   | "agenda-item"
   | "ai"
   | "ai-settings"
+  /** 二级页：AI 控制中心里的「模型服务商」详情（`/ai/settings/providers/:id`）。 */
+  | "ai-provider"
   | "timer"
   | "timer-preset"
   | "timetable"
@@ -121,6 +123,17 @@ export function parseRoute(input: string): ShellRouteLocation {
     const courseId = decodeSegment(segments[2]);
     if (courseId) return route("timetable", path, { courseId });
   }
+  // `/ai/settings/providers/:providerId`：AI 控制中心下的二级页，必须是独立页面 id，
+  // 否则标题栏与返回键无法把它和「AI 控制中心」区分开（详情会被当成同一页的形态）。
+  if (
+    segments.length === 4 &&
+    segments[0] === "ai" &&
+    segments[1] === "settings" &&
+    segments[2] === "providers"
+  ) {
+    const providerId = decodeSegment(segments[3]);
+    if (providerId) return route("ai-provider", path, { providerId });
+  }
   if (segments.length === 2 && segments[0] === "plugins") {
     const pluginId = decodeSegment(segments[1]);
     if (pluginId) return route("plugin", path, { pluginId });
@@ -144,6 +157,7 @@ export function detailPath(page: string, id: string): string {
   if (page === "agenda") return `/agenda/items/${value}`;
   if (page === "timer") return `/timer/presets/${value}`;
   if (page === "plugins") return `/plugins/${value}`;
+  if (page === "ai-settings") return `/ai/settings/providers/${value}`;
   if (page === "settings") return `/settings/sections/${value}`;
   return rootPath(page);
 }
@@ -167,6 +181,8 @@ export function pageForRoute(location: ShellRouteLocation): string {
       return "ai";
     case "ai-settings":
       return "ai-settings";
+    case "ai-provider":
+      return "ai-provider";
     case "timer":
     case "timer-preset":
       return "timer";

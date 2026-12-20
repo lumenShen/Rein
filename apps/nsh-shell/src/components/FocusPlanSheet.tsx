@@ -20,8 +20,8 @@ import type { ViewStyle } from "nsh";
 
 import { createPresence } from "../lib/motionRuntime";
 import type { TimerPlanRound, TimerPlanView, TimerStatus } from "../pages/TimerPage";
-import { TimeWheel } from "./TimeWheel";
-import type { UntilValue } from "./TimeWheel";
+import { TimeWheel } from "./picker";
+import type { UntilValue } from "./picker";
 import { Icon } from "./Icon";
 import { GlassSurface } from "./GlassSurface";
 import { RhythmRail } from "./RhythmRail";
@@ -64,16 +64,7 @@ export interface FocusPlanSheetProps {
   readonly until: UntilValue;
   /** 选中的时刻已经过去了：不给计划，也不发请求。 */
   readonly untilPast: boolean;
-  /** 正在输入哪一列（`null` = 都是滚轮形态）。 */
-  readonly untilEditing: "hour" | "minute" | null;
-  readonly untilDraft: string;
   readonly onUntil: (next: UntilValue) => void;
-  readonly onUntilEdit: (column: "hour" | "minute" | null) => void;
-  /** 点数字键（0..9），由壳拼进草稿。 */
-  readonly onUntilDigit: (digit: string) => void;
-  /** 退格。 */
-  readonly onUntilBackspace: () => void;
-  readonly onUntilCommit: () => void;
   /** 今天已完成的整轮（长休按它偏移）。 */
   readonly cyclesDone: number;
   /** 请求在飞：按钮置灰，避免连点排出两份计划。 */
@@ -769,17 +760,7 @@ export function FocusPlanSheet(props: FocusPlanSheetProps) {
           </View>
 
           <View style={{ marginTop: 8 }}>
-            <TimeWheel
-              value={props.until}
-              minuteStep={5}
-              editing={props.untilEditing}
-              draft={props.untilDraft}
-              onChange={props.onUntil}
-              onEdit={props.onUntilEdit}
-              onDigit={props.onUntilDigit}
-              onBackspace={props.onUntilBackspace}
-              onCommit={props.onUntilCommit}
-            />
+            <TimeWheel value={props.until} minuteStep={5} onChange={props.onUntil} />
           </View>
 
           <View class="flex-row" style={{ gap: 6, marginTop: 10 }}>

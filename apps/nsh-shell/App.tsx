@@ -45,7 +45,6 @@ import { PeriodSwitch } from "./src/pages/agenda/PeriodSwitch";
 import { FITNESS_STATS_SCALES } from "./src/pages/FitnessStats";
 import { FitnessSidebarSummary } from "./src/pages/FitnessHome";
 import { DemoPlaceholderPage } from "./src/pages/DemoPlaceholder";
-import { HomePlaceholder } from "./src/pages/HomePlaceholder";
 import { PluginSurfacePage } from "./src/pages/PluginSurfacePage";
 import type { PluginNotice } from "./src/pages/PluginsPage";
 import {
@@ -57,6 +56,18 @@ import {
   type ManagedPlugin,
 } from "./src/lib/plugins";
 import { createRouter } from "./src/router";
+import {
+  createPageStack,
+  planShellBack,
+  syncPageStack,
+  type PageStack,
+} from "./src/shell/pageStack";
+import {
+  hideSyncWhenCramped,
+  initialPaneFor,
+  renderModeFor,
+  searchDrivesPane,
+} from "./src/shell/registry";
 import {
   detailPath,
   pageForRoute,
@@ -813,10 +824,6 @@ const TARGET_BY_NAME = new Map<string, string>();
     // 对齐到 5 分钟格子：分钟列是 5 分钟一格，默认值落在 24 分会让每动一格都跳。
     demo.snapUntilToStep(demo.untilFromMs(Date.now() + 60 * 60_000 + 5 * 60_000), 5),
   );
-  /** 正在输入哪一列（`null` = 滚轮形态）。 */
-  const untilEditing = signal<"hour" | "minute" | null>(null);
-  /** 输入框里的草稿。 */
-  const untilDraft = signal("");
   /** 抽屉里那份草案计划（与页面上那份分开：改参数时不该抖动正在显示的主计划）。 */
   const planDraft = signal<TimerPlanView | null>(null);
   const planBusy = signal(false);
@@ -980,6 +987,18 @@ const TARGET_BY_NAME = new Map<string, string>();
   };
 
   const router = createRouter("/agenda");
+  /**
+   * 页面层级栈：主页面 → 设置 → 模型配置 的逐级返回靠它（见 `src/shell/pageStack.ts`）。
+   *
+   * 它和 `router` 各管一段：路由记 URL 与深链（含详情浮层），层级栈只记「用户看见的
+   * 页面树」。返回键读的是栈，不再用浏览历史反推——历史里混着同一页的列表屏 / 详情屏
+   * 与 replace，拿去当层级用会退回一个用户看不见的状态。
+   *
+   * 每帧与路由对齐一次（`router.subscribe`），所以深链、系统后退、切页签都自动正确。
+   */
+  const pageStack = signal<PageStack>(
+    createPageStack({ page: "agenda", path: router.current.path }),
+  );
   const historyVersion = signal(0);
   const clock = signal(new Date());
   // 断点走 `computed`：窗口尺寸每帧都变，但这两个值只在跨过阈值时才变。直接读
@@ -1778,31 +1797,14 @@ const TARGET_BY_NAME = new Map<string, string>();
         // 手机上「健身/营养」直接落到内容页（概览 + 最近训练 + 播放键），
         // 而不是先给一屏 41 条记录——那正是用户说过不想要的样子。
         // 窄屏想翻全部记录仍可从顶部入口进列表。
-        pane:
-          // 没有列表投影的整页（AI / AI 控制中心 / 主页 / 课表设置等）在任何宽度下都直出内容页，
-          // 绝不因窗口缩放或首次路由时机落进「页面还没有列表投影」的空白清单屏。
-          !hasListPane(page) ||
-          page === "not-found" ||
-          routeHasDetail(location) ||
-          // 手机上「日程」必须直接落到视角页（日 / 周 / 月 / 四象限 / 浏览 + 前后翻页 + 今天）。
-          // 落到列表屏会让这五个视角与日期导航整体消失——用户看到的是「只有今天的一张清单」，
-          // 切一次标签就再也回不来。清单屏在窄屏日程里只作为「搜索」的结果屏存在。
-          //
-          // 「番茄钟」同理：它的列表屏是**预设列表**（经典 / 深度 / 冲刺 + 今日记录），而用户
-          // 在番茄钟标签下要看的是计时本身。落到列表屏的结果是——手机点了番茄钟只看到一串
-          // 预设，环形读数、计划条与「开始专注」全体消失，要再点一个预设才出现，看起来就像
-          // 「这个功能在手机上不存在」。预设仍然可达：再点一次标签会切回列表屏（见 navigate），
-          // 选一个预设又回到计时页。
-          (narrow() &&
-            (page === "agenda" ||
-              page === "fitness" ||
-              page === "fitness-stats" ||
-              page === "nutrition" ||
-              page === "timer" ||
-              page === "timetable" ||
-              page.startsWith("plugin:")))
-            ? "content"
-            : "list",
+        // 落哪一屏由页面壳注册表决定（`chrome.pane`）：没有清单投影的整页、深链进详情、
+        // 以及「窄屏必须直出内容页」的页面（日程视角 / 运动概览 / 番茄钟计时 / 课表 / 插件明细）。
+        // 以前这里是七页枚举，新增页面忘了加进去，手机上点进去就得到一张空白清单屏。
+        pane: initialPaneFor(page, {
+          narrow: narrow(),
+          hasList: hasListPane(page),
+          hasDetail: routeHasDetail(location),
+        }),
         query: "",
         moreOpen: false,
         mobileSearchOpen: false,
@@ -1848,6 +1850,10 @@ const TARGET_BY_NAME = new Map<string, string>();
           },
         };
       }
+      if (location.name === "ai-provider") {
+        // 三级页的入参：详情页一挂载就展开这个服务商（页面组件据此落在「详情」子视图）。
+        return { ...next, selAiProvider: location.params.providerId };
+      }
       if (location.name === "plugin") {
         const pluginId = location.params.pluginId;
         return s.plugins.some((plugin) => plugin.id === pluginId)
@@ -1872,6 +1878,9 @@ const TARGET_BY_NAME = new Map<string, string>();
       agendaSheetError.set(null);
     }
     applyRoute(location);
+    // 层级栈跟着路由走：目标是栈顶（换形态）→ 只同步 URL；目标在栈里更靠下 → 截断；
+    // 目标是二级页 → 压栈；一级页签 → 重置成新的根。
+    pageStack.update((stack) => syncPageStack(stack, { page: state().page, path: location.path }));
     // 深链 `/agenda/items/:itemId` 直接把详情面板打开。
     if (location.name === "agenda-item") {
       openAgendaItem(location.params.itemId, demo.dateKeyForOffset(state().dayOffset));
@@ -2283,29 +2292,55 @@ const TARGET_BY_NAME = new Map<string, string>();
     else router.push(target);
   };
 
+  /**
+   * 返回键的唯一入口：顶栏胶囊、页内返回按钮、工具栏动作 id `backToList` 都走这里。
+   *
+   * 去哪由 `planShellBack` 按页面壳注册表算（`src/shell/registry.ts`）：
+   * - `pane`：回本页清单屏（统计 / 营养：根屏就是内容页）；
+   * - `hierarchy`：回父页（AI 控制中心 → AI、课表设置 → 课表、全部记录 → 运动）；
+   * - `root`：父页不存在时的兜底，回本页根路由。
+   *
+   * 以前这里是两条硬编码（`ai-settings` → ai、`timetable-settings` → timetable）加一段
+   * 「用浏览历史猜上一页」——新增一个二级页就得回来改一次，还猜不准。
+   */
   const backToList = () => {
     const page = state().page;
-    if (page === "ai-settings") {
-      navigate("ai");
-      return;
-    }
-    if (page === "timetable-settings") {
-      navigate("timetable");
-      return;
-    }
-    const previous = router.entries[router.index - 1];
-    if (previous && pageForRoute(previous) === page && !routeHasDetail(previous)) router.back();
-    // 统计页的根屏是内容页（窄屏直接给统计）：返回键把人送到历史训练清单，
-    // 而不是 replace 回同一个根路由——那样看起来就是「点了没反应」。
-    else if (narrow() && page === "fitness-stats") {
+    const plan = planShellBack(page, pageStack());
+    if (plan === null) return;
+    if (plan.kind === "pane") {
       update((s) => ({ ...s, pane: "list", moreOpen: false }));
-    } else router.replace(rootPath(page));
+      return;
+    }
+    if (plan.kind === "root") {
+      router.replace(rootPath(page));
+      return;
+    }
+    const target = rootPath(plan.page);
+    const previous = router.entries[router.index - 1];
+    // 历史里上一条就是父页：按后退处理，让历史与层级保持一致（也不留一条「假前进」）。
+    if (previous && previous.path === target) router.back();
+    else router.replace(target);
+  };
+
+  /**
+   * 打开某个服务商的详情页（`/ai/settings/providers/:id`）。
+   *
+   * 这是「设置 → 模型配置 → 服务商」那类第三层页面的样板：以前详情是 AI 控制中心里
+   * 的一个 `subview` 状态，URL 不变、标题栏不变，返回键会从详情一口气跳回 AI。
+   * 现在它有独立的页面 id，壳按注册表给它标题栏与返回键，层级栈逐级退回。
+   */
+  const openAiProviderDetail = (providerId: string) => {
+    const path = detailPath("ai-settings", providerId);
+    if (router.current.path === path) router.replace(path);
+    else router.push(path);
   };
 
   const openAiSettings = (tab: AiSettingsTab) => {
     aiSettingsTab.set(tab);
     aiModelPickerOpen.set(false);
     aiMemoryOpen.set(false);
+    // 从详情页回到控制中心：清掉详情入参，别让它下次挂载时又展开同一个服务商。
+    update((s) => (s.selAiProvider ? { ...s, selAiProvider: "" } : s));
     navigate("ai-settings");
     update((s) =>
       s.page === "ai-settings" && s.pane !== "content"
@@ -3719,54 +3754,20 @@ const TARGET_BY_NAME = new Map<string, string>();
   };
 
   /**
-   * 把输入框里的数字落到目标时刻。
-   *
-   * 不合法（超出范围、分钟不在 5 的格子上）就**原样保留**并退出编辑，而不是悄悄改成最近的
-   * 值：用户输入 12 被改成 15，会以为这个输入框不听话。
-   */
-  const commitUntilInput = () => {
-    const column = untilEditing();
-    if (column === null) {
-      return;
-    }
-    const parsed = demo.parseWheelInput(column, untilDraft(), 5);
-    if (parsed !== null) {
-      const current = planUntil();
-      planUntil.set(column === "hour" ? { ...current, hour: parsed } : { ...current, minute: parsed });
-      void refreshPlanDraft();
-    }
-    untilEditing.set(null);
-  };
-
-  /**
    * 到点选择器的一组 props。
    *
    * 桌面左二栏与手机抽屉是同一个组件的两种形态，props 必须完全一致——两处各写一遍，
    * 「抽屉里能拖、栏里不能拖」这类差异迟早会冒出来。
+   *
+   * 滚轮自己负责「拖 / 点 / 读屏」，这里只需要收一个最终值：值一落地就重排计划。
    */
   const untilProps = () => ({
     until: planUntil(),
     untilPast: planUntilPast(),
-    untilEditing: untilEditing(),
-    untilDraft: untilDraft(),
     onUntil: (next: demo.UntilValueShape) => {
       planUntil.set(next);
-      untilEditing.set(null);
       void refreshPlanDraft();
     },
-    onUntilEdit: (column: "hour" | "minute" | null) => {
-      if (column === null) {
-        untilEditing.set(null);
-        return;
-      }
-      // 草稿从空开始：预填当前值会让「想输 09」变成「1709」再被截断成别的东西。
-      untilEditing.set(column);
-      untilDraft.set("");
-    },
-    // 最多两位：多点一位就把最早的那位挤掉，而不是让输入框无声地吞掉多余按键。
-    onUntilDigit: (digit: string) => untilDraft.set(`${untilDraft()}${digit}`.slice(-2)),
-    onUntilBackspace: () => untilDraft.set(untilDraft().slice(0, -1)),
-    onUntilCommit: commitUntilInput,
     onUntilOffset: setUntilOffset,
   });
 
@@ -6770,7 +6771,8 @@ const TARGET_BY_NAME = new Map<string, string>();
       const next = !s.mobileSearchOpen;
       // 窄屏日程 / 统计：搜索只对清单屏生效（视角页的周期投影不吃 query），所以开搜索要落到
       // 清单屏、关搜索回到视角页——否则搜索条是个点了没反应的死控件。
-      if (narrow() && (s.page === "agenda" || s.page === "fitness-stats")) {
+      // 这一条是注册表的 `chrome.searchDrivesPane`，不再按页面 id 写死。
+      if (narrow() && searchDrivesPane(s.page)) {
         return { ...s, mobileSearchOpen: next, pane: next ? "list" : "content", moreOpen: false };
       }
       return { ...s, mobileSearchOpen: next, moreOpen: false };
@@ -6825,7 +6827,7 @@ const TARGET_BY_NAME = new Map<string, string>();
           mobileSearchOpen: false,
           query: "",
           // 窄屏日程 / 统计的清单屏只因搜索而存在：关掉搜索就回到视角页。
-          pane: narrow() && (s.page === "agenda" || s.page === "fitness-stats") ? "content" : s.pane,
+          pane: narrow() && searchDrivesPane(s.page) ? "content" : s.pane,
         }));
       } else if (id === "toggleMobileSearch") {
         toggleMobileSearch();
@@ -7176,7 +7178,6 @@ const TARGET_BY_NAME = new Map<string, string>();
           if (tab === "approvals") refreshAiStanding();
           if (tab === "connectors") refreshAiConnectors();
         },
-        onBackToAi: () => navigate("ai"),
         providers: aiProviders() ?? undefined,
         providersError: aiModelError(),
         providerBusy: aiModelBusy(),
@@ -7190,6 +7191,8 @@ const TARGET_BY_NAME = new Map<string, string>();
         onSaveProvider: saveAiProvider,
         onDeleteProvider: deleteAiProvider,
         onRefreshProviders: refreshAiProviders,
+        // 一页两态：枚举进详情（真页面跳转）。
+        onOpenProviderDetail: openAiProviderDetail,
         memories: aiMemories() ?? undefined,
         memoriesError: aiMemoriesError(),
         memoryBusy: aiMemoryBusy(),
@@ -7236,6 +7239,17 @@ const TARGET_BY_NAME = new Map<string, string>();
       }
       );
     },
+    /**
+     * 三级页：服务商详情。复用 AI 控制中心的同一份 props 构造器，只多一个「展开谁」。
+     * 页面壳据此给它自己的标题栏（服务商详情）与返回键（AI 控制中心）。
+     */
+    "ai-provider": () => ({
+      ...pagePropBuilders["ai-settings"](),
+      initialProviderId: state().selAiProvider,
+      onOpenProviderDetail: openAiProviderDetail,
+      onExitProviderDetail: backToList,
+    }),
+    home: () => ({ narrow: narrow() }),
     timer: () => {
       const s = state();
       const isNarrow = narrow();
@@ -7663,9 +7677,11 @@ demo.demoCollectionProps(
    */
   const pageProps = (): RoutesViewProps => ({
     route: state().page as ShellRouteId,
+    get home() { return pagePropBuilders["home"](); },
     get agenda() { return pagePropBuilders["agenda"](); },
     get ai() { return pagePropBuilders["ai"](); },
     get "ai-settings"() { return pagePropBuilders["ai-settings"](); },
+    get "ai-provider"() { return pagePropBuilders["ai-provider"](); },
     get timer() { return pagePropBuilders["timer"](); },
     get timetable() { return pagePropBuilders["timetable"](); },
     get "timetable-settings"() { return pagePropBuilders["timetable-settings"](); },
@@ -7678,9 +7694,14 @@ demo.demoCollectionProps(
     get pluginError() { return pagePropBuilders["pluginError"](); },
   });
 
-  /** 只为当前路由页面构造 props（其余页面完全不计算）。 */
+  /**
+   * 只为当前路由页面构造 props（其余页面完全不计算）。
+   *
+   * 参数放宽到 `string`：调用点不再靠 `page === "..."` 的字面量比较做类型收窄
+   * （现在由注册表的 `render` 决定走不走这里），真页面集合由 `pagePropBuilders` 兜住。
+   */
   const pagePropsFor = (
-    page: ShellPageId,
+    page: string,
   ): Partial<RoutesViewProps> & { readonly route: ShellRouteId } => {
     const key = page as keyof Omit<RoutesViewProps, "route">;
     return {
@@ -7995,24 +8016,9 @@ demo.demoCollectionProps(
     const page = state().page;
     // 不再在渲染开头就 `pageProps()`：那会把全部页面 props 建出来（见 pagePropBuilders）。
     // 只有落到 RoutesView 时才按当前 page 构造这一页的 props。
-    if (page === "home") return <HomePlaceholder narrow={narrow()} />;
-    if (
-      page === "agenda" ||
-      page === "fitness" ||
-      // 二级页也得列在这里：pageProps 早就备好了 fitness-all，漏在这一行的话
-      // 点「全部记录」只会落到演示占位页（RoutesView 根本没被调用）。
-      page === "fitness-all" ||
-      page === "fitness-stats" ||
-      page === "nutrition" ||
-      page === "ai" ||
-      page === "ai-settings" ||
-      page === "timer" ||
-      page === "timetable" ||
-      // 课表设置也是真页面：漏在这一行会落到演示占位页。
-      page === "timetable-settings" ||
-      page === "plugins" ||
-      page === "settings"
-    ) {
+    // 「这一页是不是真页面」由注册表的 `chrome.render` 回答：以前是一张十七项白名单，
+    // 新增页面忘了加进来，点进去只会落到演示占位页（RoutesView 根本没被调用）。
+    if (renderModeFor(page) === "route") {
       return <RoutesView {...pagePropsFor(page)} />;
     }
     if (page.startsWith("plugin:")) {
