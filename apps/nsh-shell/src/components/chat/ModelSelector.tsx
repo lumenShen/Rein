@@ -6,13 +6,23 @@
 // - 二级 Sheet「选择供应商」；底部「管理模型配置」跳 AI 控制中心 providers tab；
 // - 思考强度持久化到 `ai-bulter:model-reasoning-efforts`，新会话模型偏好持久化到 `ai-bulter:new-session-model-preference`。
 
-import { Scroll, Storage, Text, View, cleanup, effect, signal } from "nsh";
+import { Scroll, Text, View, cleanup, effect, signal } from "nsh";
 import type { JSX } from "nsh";
 import { FloatingSheet } from "../FloatingSheet";
 import { Icon } from "../Icon";
 import { focusRing, palette } from "../../theme";
 import { EMPTY_MODEL_SELECTION, type ChatModelSelection } from "../../lib/chatDomain.ts";
 import { Input } from "nsh/base";
+import {
+  aliasesCache,
+  ensurePersistenceLoaded,
+  hiddenModelsCache,
+  modelDisplayLabel,
+  preferredEffortFor,
+  rememberModelEffort,
+  visibleModelsOf,
+} from "./modelSelectorPrefs.ts";
+import { ModelTriggerContent } from "./ModelTriggerContent.tsx";
 import {
   findEffectiveEffort,
   findModelSetting,
@@ -24,57 +34,12 @@ import {
   isReasoningEnabled,
   modelBrandMark,
   modelEffortKey,
-  parseModelEffortMap,
   pickModelTriggerTier,
-  serializeModelEffortMap,
-  STORAGE_KEY_MODEL_EFFORTS,
   STORAGE_KEY_NEW_SESSION_MODEL,
   type ProviderConfigLike,
 } from "../../lib/modelSelectorModel.ts";
 
-/* ── 进程内缓存 + Storage 持久化的强度/别名/隐藏模型状态 ── */
-
-const effortMapCache = signal<Record<string, string>>({});
-const aliasesCache = signal<Record<string, string>>({});
-const hiddenModelsCache = signal<Record<string, true>>({});
-let persistenceLoaded = false;
-
-export function rememberModelEffort(configId: string | null, model: string | null, effort: string | null): void {
-  const key = modelEffortKey(configId, model);
-  if (!key) return;
-  const next = { ...effortMapCache() };
-  if (effort === null) delete next[key];
-  else next[key] = effort;
-  effortMapCache.set(next);
-  void Storage.setItem(STORAGE_KEY_MODEL_EFFORTS, serializeModelEffortMap(next)).catch(() => undefined);
-}
-
-export function preferredEffortFor(configId: string | null, model: string | null): string | null {
-  const key = modelEffortKey(configId, model);
-  if (!key) return null;
-  return effortMapCache()[key] ?? null;
-}
-
-export function modelDisplayLabel(config: ProviderConfigLike | undefined, modelId: string): string {
-  if (!config) return modelId;
-  const alias = aliasesCache()[modelEffortKey(config.id, modelId) ?? ""];
-  if (alias) return alias;
-  const found = config.models.find((m) => m.id === modelId);
-  return found?.display_name || modelId;
-}
-
-function ensurePersistenceLoaded(): void {
-  if (persistenceLoaded) return;
-  persistenceLoaded = true;
-  void Storage.getItem(STORAGE_KEY_MODEL_EFFORTS)
-    .then((raw) => effortMapCache.set(parseModelEffortMap(raw)))
-    .catch(() => undefined);
-}
-
-function visibleModelsOf(config: ProviderConfigLike): ProviderConfigLike["models"] {
-  const hidden = hiddenModelsCache();
-  return config.models.filter((m) => !hidden[modelEffortKey(config.id, m.id) ?? ""]);
-}
+export { rememberModelEffort, preferredEffortFor, modelDisplayLabel, preferredEffortFor as resolvePreferredEffort } from "./modelSelectorPrefs.ts";
 
 export interface ModelSelectorProps {
   readonly providers: readonly ProviderConfigLike[];
@@ -264,57 +229,13 @@ export function ModelSelector(props: ModelSelectorProps): JSX.Element {
         activeStyle={{ transform: [{ scale: 0.98 }] }}
         focusVisibleStyle={focusRing()}
       >
-        <View
-          class="items-center justify-center"
-          style={{
-            width: 20,
-            height: 20,
-            borderRadius: 6,
-            backgroundColor: c().sheetBg,
-            flexShrink: 0,
-          }}
-        >
-          <Text style={{ color: c().accentText, fontSize: 10.5, fontWeight: "700" }}>
-            {modelBrandMark(selectedProviderLabel() || "M", selectedModelId())}
-          </Text>
-        </View>
-
-        <If when={tier() === 1}>
-          <View class="flex-row items-center" style={{ gap: 4, minWidth: 0, flexShrink: 1 }}>
-            <If when={selectedProviderLabel().length > 0}>
-              <Text class="truncate" style={{ color: c().label3, fontSize: 12.5 }}>
-                {selectedProviderLabel()}
-              </Text>
-              <Text style={{ color: c().label3, fontSize: 12 }}>·</Text>
-            </If>
-            <Text class="truncate" style={{ color: c().label1, fontSize: 12.5, fontWeight: "500" }}>
-              {selectedModelLabel()}
-            </Text>
-          </View>
-        </If>
-        <If when={tier() >= 2}>
-          <Text class="truncate" style={{ color: c().label1, fontSize: 12.5, fontWeight: "500" }}>
-            {selectedModelLabel()}
-          </Text>
-        </If>
-
-        <If when={selectedEffortLabel() !== null}>
-          <View
-            style={{
-              height: 20,
-              paddingLeft: 6,
-              paddingRight: 6,
-              borderRadius: 10,
-              backgroundColor: c().accentSoft,
-              justifyContent: "center",
-              flexShrink: 0,
-            }}
-          >
-            <Text style={{ color: c().accentText, fontSize: 11, fontWeight: "500" }}>
-              {selectedEffortLabel()}
-            </Text>
-          </View>
-        </If>
+        <ModelTriggerContent
+          tier={tier()}
+          providerLabel={selectedProviderLabel()}
+          modelId={selectedModelId()}
+          modelLabel={selectedModelLabel()}
+          effortLabel={selectedEffortLabel()}
+        />
         <Icon name="chevD" size={13} color={c().label3} />
       </View>
 
@@ -668,5 +589,4 @@ export function ModelSelector(props: ModelSelectorProps): JSX.Element {
   );
 }
 
-export { preferredEffortFor as resolvePreferredEffort };
 export { EMPTY_MODEL_SELECTION };
