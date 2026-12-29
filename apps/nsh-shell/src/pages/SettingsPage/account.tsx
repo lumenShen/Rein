@@ -1,28 +1,11 @@
 // 账号卡：身份、头像与首字母、昵称与简介编辑、登录状态、匿名与本机账号切换。
 
 import { Text, View, signal } from "nsh";
-import type { ViewStyle } from "nsh";
-import { Input } from "nsh/base";
-import { GlassSurface } from "../../components/GlassSurface";
-import { Icon } from "../../components/Icon";
-import type { ServerProbeResult } from "../../host/http";
-import {
-  DEFAULT_LOCAL_ACCOUNT_ID,
-  DEFAULT_LOCAL_DEVICE_ID,
-  SERVER_PRESETS,
-  generateAccountId,
-  generateDeviceId,
-  normalizeServerUrl,
-  serverHostLabel,
-  validateProfileDraft,
-  type ServerAuthMode,
-  type ServerProfile,
-  type ServerProfileDraft,
-} from "../../host/serverProfiles";
-import { focusRing, inputThemeColors, METRICS, palette } from "../../theme";
+import { serverHostLabel } from "../../host/serverProfiles";
+import { palette } from "../../theme";
 import { cardStyle, MONO_FONT } from "../../ui/surfaces";
+import { AppleButton, IosBadge } from "../../ui/controls";
 import type { SettingsServerPanelProps } from "./types";
-import { CardFootnote, CardHead, NoticeBanner, buttonStyle, inputStyle } from "./shared";
 
 export function AccountHeroCard(props: {
   readonly accountLabel: string;
@@ -118,47 +101,31 @@ export function AccountHeroCard(props: {
               >
                 {props.accountLabel}
               </Text>
-              <View
-                class="flex-row items-center"
-                style={{
-                  height: 20,
-                  paddingLeft: 8,
-                  paddingRight: 8,
-                  borderRadius: 10,
-                  gap: 5,
-                  backgroundColor: props.server.connected
-                    ? c().successSoft
+              <IosBadge
+                label={
+                  props.server.connected
+                    ? "已连接"
                     : props.server.localMode === true
-                      ? c().fill3
-                      : c().warningSoft,
-                }}
-              >
-                <View
-                  style={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: 3,
-                    backgroundColor: props.server.connected
-                      ? c().success
-                      : props.server.localMode === true
-                        ? c().label2
-                        : c().warning,
-                  }}
-                />
-                <Text
-                  style={{
-                    color: props.server.connected
-                      ? c().success
-                      : props.server.localMode === true
-                        ? c().label2
-                        : c().warning,
-                    fontSize: 11,
-                    fontWeight: 600,
-                  }}
-                >
-                  {props.server.connected ? "已连接" : props.server.localMode === true ? "本机模式" : "未连接"}
-                </Text>
-              </View>
+                      ? "本机模式"
+                      : "未连接"
+                }
+                variant="soft"
+                size="compact"
+                tone={
+                  props.server.connected
+                    ? "success"
+                    : props.server.localMode === true
+                      ? "neutral"
+                      : "warning"
+                }
+                dotColor={
+                  props.server.connected
+                    ? c().success
+                    : props.server.localMode === true
+                      ? c().label2
+                      : c().warning
+                }
+              />
             </View>
             <Text style={{ color: c().label2, fontSize: 12 }}>
               {activeProfile()
@@ -194,84 +161,56 @@ export function AccountHeroCard(props: {
         </If>
 
         <View class="flex-row items-center" style={{ gap: 8, flexWrap: "wrap" }}>
-          <View focusVisibleStyle={focusRing()}
-            role="button"
+          <AppleButton
+            label={showFullId() ? "收起 ID" : "完整 ID"}
             accessibilityLabel={showFullId() ? "收起完整身份标识" : "查看完整身份标识"}
+            narrow={props.narrow}
             onPress={() => showFullId.set(!showFullId())}
-            class="flex-row items-center justify-center"
-            style={buttonStyle(props.narrow)}
-            hoverStyle={{ backgroundColor: c().fill2 }}
-          >
-            <Text style={{ color: c().label1, fontSize: 12 }}>
-              {showFullId() ? "收起 ID" : "完整 ID"}
-            </Text>
-          </View>
+          />
           {props.server.onSyncNow ? (
-            <View focusVisibleStyle={focusRing()}
-              role="button"
-              accessibilityLabel={props.server.connected ? "立即同步本机与服务器" : "连接服务器并同步"}
-              disabled={props.server.switching === true}
-              onPress={props.server.onSyncNow}
-              class="flex-row items-center justify-center"
-              style={buttonStyle(props.narrow)}
-              hoverStyle={{ backgroundColor: c().fill2 }}
-              disabledStyle={{ opacity: 0.45 }}
-            >
-              <Icon name="sync" size={13} color={c().label1} />
-              <Text style={{ color: c().label1, fontSize: 12 }}>
-                {props.server.switching
+            <AppleButton
+              label={
+                props.server.switching
                   ? "同步中…"
                   : props.server.connected
                     ? "立即同步"
-                    : "连接并同步"}
-              </Text>
-            </View>
+                    : "连接并同步"
+              }
+              icon="sync"
+              accessibilityLabel={props.server.connected ? "立即同步本机与服务器" : "连接服务器并同步"}
+              disabled={props.server.switching === true}
+              narrow={props.narrow}
+              onPress={props.server.onSyncNow}
+            />
           ) : null}
           {props.server.connected && props.server.onDisconnectLocal ? (
-            <View focusVisibleStyle={focusRing()}
-              role="button"
+            <AppleButton
+              label="仅本机使用"
               accessibilityLabel="断开服务器并仅本机使用"
               disabled={props.server.switching === true}
+              narrow={props.narrow}
               onPress={props.server.onDisconnectLocal}
-              class="flex-row items-center justify-center"
-              style={buttonStyle(props.narrow)}
-              hoverStyle={{ backgroundColor: c().fill2 }}
-              disabledStyle={{ opacity: 0.45 }}
-            >
-              <Text style={{ color: c().label2, fontSize: 12 }}>仅本机使用</Text>
-            </View>
+            />
           ) : null}
           {props.onOpenServer ? (
-            <View focusVisibleStyle={focusRing()}
-              role="button"
+            <AppleButton
+              label="切换服务器"
+              icon="link"
+              tone="primary"
               accessibilityLabel="切换或配置服务器"
+              narrow={props.narrow}
               onPress={props.onOpenServer}
-              class="flex-row items-center justify-center"
-              style={buttonStyle(props.narrow, "primary")}
-              hoverStyle={{ opacity: 0.9 }}
-            >
-              <Icon name="link" size={13} color={c().accentContrast} />
-              <Text style={{ color: c().accentContrast, fontSize: 12, fontWeight: 600 }}>
-                切换服务器
-              </Text>
-            </View>
+            />
           ) : null}
           {props.onRefreshAll ? (
-            <View focusVisibleStyle={focusRing()}
-              role="button"
+            <AppleButton
+              label={props.syncing ? "刷新中…" : "刷新"}
+              icon="sync"
               accessibilityLabel="刷新连接与同步状态"
               disabled={props.syncing === true}
+              narrow={props.narrow}
               onPress={props.onRefreshAll}
-              class="flex-row items-center justify-center"
-              style={buttonStyle(props.narrow)}
-              hoverStyle={{ backgroundColor: c().fill2 }}
-              disabledStyle={{ opacity: 0.45 }}
-            >
-              <Icon name="sync" size={13} color={c().label1} />
-              <Text style={{ color: c().label1, fontSize: 12 }}>
-                {props.syncing ? "刷新中…" : "刷新"}
-              </Text>
-            </View>
+            />
           ) : null}
         </View>
       </View>
@@ -366,9 +305,9 @@ export function AccountHeroCard(props: {
             style={{
               color:
                 probe()?.ok === true
-                  ? c().success
+                  ? c().successText
                   : probe()?.ok === false
-                    ? c().danger
+                    ? c().dangerText
                     : c().label1,
               fontSize: 12,
               fontWeight: 600,

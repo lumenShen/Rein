@@ -1,27 +1,8 @@
 // 设置页的视图模型类型：设备 / 键值 / 动作 / 选项四类分段的形状，
 // 服务器面板 props，以及页面总 props。
 
-import { Text, View, signal } from "nsh";
-import type { ViewStyle } from "nsh";
-import { Input } from "nsh/base";
-import { GlassSurface } from "../../components/GlassSurface";
-import { Icon } from "../../components/Icon";
 import type { ServerProbeResult } from "../../host/http";
-import {
-  DEFAULT_LOCAL_ACCOUNT_ID,
-  DEFAULT_LOCAL_DEVICE_ID,
-  SERVER_PRESETS,
-  generateAccountId,
-  generateDeviceId,
-  normalizeServerUrl,
-  serverHostLabel,
-  validateProfileDraft,
-  type ServerAuthMode,
-  type ServerProfile,
-  type ServerProfileDraft,
-} from "../../host/serverProfiles";
-import { focusRing, inputThemeColors, METRICS, palette } from "../../theme";
-import { cardStyle, MONO_FONT } from "../../ui/surfaces";
+import type { ServerProfile, ServerProfileDraft } from "../../host/serverProfiles";
 
 export interface SettingsDeviceView {
   readonly id: string;

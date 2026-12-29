@@ -1,34 +1,37 @@
-// 「记忆与总结」分段：用户画像、每日 Reflect 卡片、手动添加记忆、记忆列表。
-
+// 「记忆与总结」分段：用户画像、每日 Reflect 卡片、手动添加记忆、
+// 时间分桶记忆列表（今天 / 近 7 天 / 近 30 天 / 更早）、PillTrack 筛选条与删除确认弹窗。
 
 import { Text, View, signal } from "nsh";
-import type { ViewStyle } from "nsh";
-import { Input } from "nsh/base";
-import { Icon } from "../../components/Icon";
-import type { IconName } from "../../icons";
+import { AlertDialog } from "../../components/AlertDialog";
 import type {
-  ConnectorsResponse,
   MemoriesResponse,
   ProfileResponse,
-  ProviderView,
-  ProvidersResponse,
   ReflectResponse,
-  StandingApprovalsResponse,
 } from "../../host/http";
-import { glass } from "../../lib/glassRuntime";
 import {
-  capabilityLabel,
-  formatTokenCount,
-  modelMeta,
-  providerCountLabel,
-  providerInitial,
-  providerIsUsable,
-} from "../../lib/aiModel";
-import { cardOutline, focusRing, inputThemeColors, METRICS, palette } from "../../theme";
+  bucketMemoriesByTime,
+  filterMemories,
+  type MemorySourceFilter,
+} from "../../lib/memoryBuckets";
+import { palette } from "../../theme";
+import {
+  AppleNoticeBanner,
+  AppleTextField,
+  IosButton,
+  IosEmptyState,
+  IosSearchField,
+  IosSegmentedControl,
+} from "../../ui/controls";
 import { cardStyle, MONO_FONT } from "../../ui/surfaces";
 import type { AiSettingsNotice } from "./types";
-import { NoticeBanner, buttonStyle, formatDate, inputStyle } from "./shared";
+import { formatDate } from "./shared";
 import { MemoryProfileView } from "./memoryProfile";
+
+const SOURCE_FILTER_ITEMS = [
+  { id: "all", label: "全部" },
+  { id: "user_explicit", label: "你指定的" },
+  { id: "model_candidate", label: "AI 总结的" },
+] as const;
 
 export function MemoryTab(props: {
   readonly view?: MemoriesResponse;
@@ -51,18 +54,13 @@ export function MemoryTab(props: {
   const c = () => palette();
   const narrow = () => props.narrow;
   const draftMemory = signal("");
-  const sourceFilter = signal<"all" | "user_explicit" | "model_candidate">("all");
+  const sourceFilter = signal<MemorySourceFilter>("all");
+  const searchQuery = signal("");
+  const pendingDelete = signal<{ readonly id: string; readonly content: string } | null>(null);
 
   const entries = () => props.view?.memories ?? [];
-  const filtered = () => {
-    const f = sourceFilter();
-    if (f === "all") return entries();
-    return entries().filter((item) =>
-      f === "user_explicit"
-        ? item.source === "user_explicit"
-        : item.source !== "user_explicit",
-    );
-  };
+  const filtered = () => filterMemories(entries(), sourceFilter(), searchQuery());
+  const buckets = () => bucketMemoriesByTime(filtered());
 
   const submitMemory = async () => {
     const content = draftMemory().trim();
@@ -71,13 +69,11 @@ export function MemoryTab(props: {
     if (ok) draftMemory.set("");
   };
 
-
   const sourceLabel = (source: string) => {
     if (source === "user_explicit") return "你指定的";
     if (source === "imported") return "导入的";
     return "AI 总结的";
   };
-
 
   return (
     <View class="flex-col" style={{ gap: 12 }}>
@@ -93,6 +89,7 @@ export function MemoryTab(props: {
         reflectError={props.reflectError}
         onRunReflect={props.onRunReflect}
       />
+
       {/* 手动添加记忆 */}
       <View class="flex-col" style={{ ...cardStyle(narrow()), gap: 8 }}>
         <Text style={{ color: c().label1, fontSize: 14, fontWeight: 600 }}>手动记一条</Text>
@@ -100,84 +97,66 @@ export function MemoryTab(props: {
           直接写下希望 AI 长期记住的偏好或约定（例如「晚上九点之后不安排会议」），置信度为 95%。
         </Text>
         <View class="flex-row items-center" style={{ gap: 8 }}>
-          <Input
-            class="flex-1"
+          <AppleTextField
+            grow
             value={draftMemory()}
             placeholder="输入要让 AI 记住的事实或偏好…"
             accessibilityLabel="新增记忆内容"
-            style={inputStyle(narrow())}
-            onChange={({ value }) => draftMemory.set(value)}
+            narrow={narrow()}
+            onChange={(value) => draftMemory.set(value)}
           />
-          <View focusVisibleStyle={focusRing()}
-            role="button"
+          <IosButton
+            label="记住"
             accessibilityLabel="记住这条"
+            size={narrow() ? "medium" : "small"}
+            variant="borderedProminent"
             disabled={props.busy || draftMemory().trim().length === 0}
             onPress={() => void submitMemory()}
-            class="items-center justify-center"
-            style={{
-              ...buttonStyle(narrow(), true),
-              opacity: props.busy || draftMemory().trim().length === 0 ? 0.5 : 1,
-            }}
-          >
-            <Text style={{ color: c().accentContrast, fontSize: 12, fontWeight: 600 }}>记住</Text>
-          </View>
+          />
         </View>
         <If when={props.notice !== null && props.notice !== undefined}>
-          <NoticeBanner notice={props.notice!} />
+          <AppleNoticeBanner
+            tone={props.notice!.ok ? "success" : "danger"}
+            text={props.notice!.text}
+            narrow={narrow()}
+          />
         </If>
       </View>
 
-      {/* 记忆列表 */}
-      <View class="flex-col" style={{ ...cardStyle(narrow()), gap: 10 }}>
+      {/* 记忆列表（含筛选条 + 时间分桶） */}
+      <View class="flex-col" style={{ ...cardStyle(narrow()), gap: 12 }}>
         <View class="flex-row items-center justify-between" style={{ gap: 8, flexWrap: "wrap" }}>
           <Text style={{ color: c().label1, fontSize: 14, fontWeight: 600 }}>
             {`已记住的事实（${entries().length}）`}
           </Text>
-          <View class="flex-row items-center" style={{ gap: 4 }}>
-            {(
-              [
-                { id: "all", label: "全部" },
-                { id: "user_explicit", label: "你指定的" },
-                { id: "model_candidate", label: "AI 总结的" },
-              ] as const
-            ).map((opt) => (
-              <View hitSlop={10} focusVisibleStyle={focusRing()}
-                role="button"
-                onPress={() => sourceFilter.set(opt.id)}
-                class="items-center justify-center"
-                style={{
-                  height: 24,
-                  paddingLeft: 9,
-                  paddingRight: 9,
-                  borderRadius: 12,
-                  backgroundColor: sourceFilter() === opt.id ? c().accentSoft : c().fill3,
-                }}
-              >
-                <Text
-                  style={{
-                    color: sourceFilter() === opt.id ? c().accentText : c().label2,
-                    fontSize: 11,
-                  }}
-                >
-                  {opt.label}
-                </Text>
-              </View>
-            ))}
-          </View>
+          <IosSegmentedControl
+            size="small"
+            variant="surface"
+            accessibilityLabel="记忆来源筛选"
+            items={SOURCE_FILTER_ITEMS}
+            activeId={sourceFilter()}
+            onChange={(id) => sourceFilter.set(id as MemorySourceFilter)}
+          />
         </View>
 
+        {/* 搜索框 */}
+        <If when={entries().length > 0}>
+          <IosSearchField
+            variant="filled"
+            height={narrow() ? 36 : 32}
+            value={searchQuery()}
+            placeholder="搜索记忆内容…"
+            accessibilityLabel="搜索记忆"
+            onChange={(value) => searchQuery.set(value)}
+          />
+        </If>
+
         <If when={(props.view?.corrupt_lines ?? 0) > 0}>
-          <View
-            style={{
-              padding: 9,
-              borderRadius: 8,
-              backgroundColor: c().warningSoft,
-            }}
-          >
-            <Text style={{ color: c().warningText, fontSize: 12 }}>
-              {`记忆文件中有 ${props.view?.corrupt_lines ?? 0} 行损坏无法解析，请检查下方文件位置。`}
-            </Text>
-          </View>
+          <AppleNoticeBanner
+            tone="warning"
+            text={`记忆文件中有 ${props.view?.corrupt_lines ?? 0} 行损坏无法解析，请检查下方文件位置。`}
+            narrow={narrow()}
+          />
         </If>
 
         <If when={props.error}>
@@ -187,56 +166,79 @@ export function MemoryTab(props: {
         </If>
 
         <If
-          when={filtered().length > 0}
+          when={buckets().length > 0}
           else={
-            <Text style={{ color: c().label2, fontSize: 12, paddingTop: 6, paddingBottom: 6 }}>
-              {entries().length === 0
-                ? "AI 还没记住任何事。你可以在上方手动添加一条，或运行今日总结。"
-                : "当前筛选条件下没有记忆条目。"}
-            </Text>
+            <IosEmptyState
+              title={
+                entries().length === 0
+                  ? "AI 还没记住任何事。你可以在上方手动添加一条，或运行今日总结。"
+                  : "当前筛选条件下没有记忆条目。"
+              }
+              variant="titleOnly"
+              density="inline"
+              style={{ paddingTop: 8, paddingBottom: 8 }}
+            />
           }
         >
-          <View class="flex-col" style={{ gap: 8 }}>
-            {filtered().map((entry) => (
-              <View
-                class="flex-row items-start justify-between"
-                style={{
-                  gap: 10,
-                  paddingTop: 8,
-                  paddingBottom: 8,
-                  borderBottomWidth: 1,
-                  borderBottomColor: c().separator,
-                }}
-              >
-                <View class="flex-col" style={{ gap: 4, flex: 1, minWidth: 0 }}>
-                  <Text style={{ color: c().label1, fontSize: 13 }}>{entry.content}</Text>
-                  <View class="flex-row items-center" style={{ gap: 8, flexWrap: "wrap" }}>
-                    <Text style={{ color: c().label3, fontSize: 11 }}>
-                      {`${sourceLabel(entry.source)} · 置信度 ${Math.round(entry.confidence * 100)}%`}
-                    </Text>
-                    <If when={entry.created_at > 0}>
-                      <Text style={{ color: c().label3, fontSize: 11 }}>
-                        {formatDate(entry.created_at)}
-                      </Text>
-                    </If>
-                  </View>
+          <View class="flex-col" style={{ gap: 14 }}>
+            {buckets().map((bucket) => (
+              <View class="flex-col" style={{ gap: 6 }}>
+                <View class="flex-row items-center" style={{ gap: 6 }}>
+                  <Text style={{ color: c().label3, fontSize: 11.5, fontWeight: 600 }}>
+                    {bucket.label}
+                  </Text>
+                  <Text style={{ color: c().label3, fontSize: 11 }}>
+                    {`· ${bucket.items.length}`}
+                  </Text>
                 </View>
-                <View hitSlop={9} focusVisibleStyle={focusRing()}
-                  role="button"
-                  accessibilityLabel={`删除记忆 ${entry.content}`}
-                  disabled={props.busy}
-                  onPress={() => props.onDelete(entry.memory_id)}
-                  class="items-center justify-center"
+
+                <View
+                  class="flex-col"
                   style={{
-                    height: 26,
-                    paddingLeft: 9,
-                    paddingRight: 9,
-                    borderRadius: 13,
-                    backgroundColor: c().fill3,
-                    opacity: props.busy ? 0.5 : 1,
+                    borderRadius: 14,
+                    backgroundColor: c().fill2,
+                    paddingLeft: 12,
+                    paddingRight: 12,
                   }}
                 >
-                  <Text style={{ color: c().dangerText, fontSize: 11 }}>删除</Text>
+                  {bucket.items.map((entry, idx) => (
+                    <View
+                      class="flex-row items-start justify-between"
+                      style={{
+                        gap: 10,
+                        paddingTop: 10,
+                        paddingBottom: 10,
+                        borderBottomWidth: idx < bucket.items.length - 1 ? 1 : 0,
+                        borderBottomColor: c().separator,
+                      }}
+                    >
+                      <View class="flex-col" style={{ gap: 4, flex: 1, minWidth: 0 }}>
+                        <Text style={{ color: c().label1, fontSize: 13 }}>{entry.content}</Text>
+                        <View class="flex-row items-center" style={{ gap: 8, flexWrap: "wrap" }}>
+                          <Text style={{ color: c().label3, fontSize: 11 }}>
+                            {`${sourceLabel(entry.source)} · 置信度 ${Math.round(entry.confidence * 100)}%`}
+                          </Text>
+                          <If when={entry.created_at > 0}>
+                            <Text style={{ color: c().label3, fontSize: 11 }}>
+                              {formatDate(entry.created_at)}
+                            </Text>
+                          </If>
+                        </View>
+                      </View>
+                      <IosButton
+                        label="删除"
+                        accessibilityLabel={`删除记忆 ${entry.content}`}
+                        size="small"
+                        variant="bordered"
+                        role="destructive"
+                        disabled={props.busy}
+                        onPress={() =>
+                          pendingDelete.set({ id: entry.memory_id, content: entry.content })
+                        }
+                        style={{ height: 26, borderRadius: 13 }}
+                      />
+                    </View>
+                  ))}
                 </View>
               </View>
             ))}
@@ -252,7 +254,33 @@ export function MemoryTab(props: {
           </View>
         </If>
       </View>
+
+      {/* 删除记忆二次确认（AlertDialog） */}
+      <AlertDialog
+        open={pendingDelete() !== null}
+        narrow={narrow()}
+        title="删除这条记忆？"
+        message={pendingDelete()?.content ?? ""}
+        onDismiss={() => pendingDelete.set(null)}
+        actions={[
+          {
+            id: "cancel",
+            label: "取消",
+            tone: "default",
+            onPress: () => pendingDelete.set(null),
+          },
+          {
+            id: "confirm",
+            label: "删除",
+            tone: "danger",
+            onPress: () => {
+              const target = pendingDelete();
+              pendingDelete.set(null);
+              if (target) props.onDelete(target.id);
+            },
+          },
+        ]}
+      />
     </View>
   );
 }
-

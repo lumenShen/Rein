@@ -4,7 +4,12 @@
 // 缺一个就要在别处找。
 
 import type { DemoPlugin, DemoState } from "./types";
-import type { AiPageProps } from "../pages/AiPage";
+export interface DemoAiPreviewProps {
+  readonly messages: DemoState["messages"];
+  readonly disabledHint?: string;
+  readonly emptyHint: string;
+  readonly narrow: boolean;
+}
 /**
  * 插件的「四态」是否全部满足：已安装 / 已启用 / 已授权 / 当前端受支持。
  */
@@ -28,7 +33,7 @@ export function aiPluginActive(state: DemoState): boolean {
   return plugin === undefined ? true : isPluginActive(plugin);
 }
 
-export function demoAiProps(state: DemoState, narrow: boolean): AiPageProps {
+export function demoAiProps(state: DemoState, narrow: boolean): DemoAiPreviewProps {
   const active = aiPluginActive(state);
   return {
     messages: state.messages.map((message) =>

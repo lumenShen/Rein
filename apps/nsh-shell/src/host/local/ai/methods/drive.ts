@@ -12,6 +12,7 @@ import { resolveActiveProvider } from "../model.ts";
 import { uuid } from "../../model.ts";
 import type { ActiveLocalRun, StepRecord } from "../shared.ts";
 import { localEnabledTools } from "../../../../lib/connectors.ts";
+import { renderRecallBlock, selectPreinjectMemories } from "../../../../lib/memorySelect.ts";
 
 export interface DriveMethods {
   pushEvent(run: ActiveLocalRun, kind: string, payload: unknown): void ;
@@ -143,10 +144,12 @@ export const driveMethods = {
     steps: StepRecord[],
   ): Promise<string> {
     const now = this.nowMs();
-    // 用户要求每次聊天都充分了解用户：画像与全部长期记忆完整注入，不做 top-k 截断。
-    const memories = snapshot.memories.map((memory) => memory.content);
+    // 画像完整注入；长期记忆改为两阶段：对话前选择性预注入（保守提醒块附加到当前用户消息），
+    // 对话中由模型按需调用免审批的 `search_memory` 走宽松 Top-K 查漏补缺。
+    const recallHits = selectPreinjectMemories(snapshot.memories, prompt);
+    const recallBlock = renderRecallBlock(recallHits);
     const enabledTools = localEnabledTools(snapshot.connectors);
-    const systemPrompt = buildSystemPrompt(now, memories, snapshot.profile, enabledTools);
+    const systemPrompt = buildSystemPrompt(now, snapshot.profile, enabledTools);
 
     const conversationMessages = snapshot.messages
       .filter((m) => m.conversation_id === run.conversationId)
@@ -165,7 +168,7 @@ export const driveMethods = {
     const messages: Record<string, unknown>[] = [
       { role: "system", content: systemPrompt },
       ...history,
-      { role: "user", content: prompt },
+      { role: "user", content: recallBlock ? `${prompt}\n\n${recallBlock}` : prompt },
     ];
     const tools = model.capabilities.includes("fc")
       ? OPENAI_TOOL_SCHEMAS.filter((schema) => {

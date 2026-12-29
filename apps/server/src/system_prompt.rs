@@ -85,6 +85,15 @@ pub fn build(
         }
     }
 
+    let has_search_memory = prompts.iter().any(|prompt| prompt.name == "search_memory");
+    if has_search_memory {
+        out.push_str("\n## 长期记忆使用准则（两阶段召回）\n");
+        out.push_str("- 系统在每轮用户消息末尾可能附带「相关长期记忆（自动召回，可能过时）」；若其中内容与当前问题无关，直接忽略，绝不强行关联。\n");
+        out.push_str("- 若与用户当前说法冲突，以用户当前说法为准。\n");
+        out.push_str("- 当需要了解用户过去的偏好、忌讳、经历或背景而当前上下文未涵盖时，主动调用 `search_memory` 检索；若首轮关键词未命中，可换用更宽泛的同义词再检索一次。\n");
+        out.push_str("- 不要向用户暴露记忆 ID、相似度分数或工具名。\n");
+    }
+
     if !prompts.is_empty() {
         out.push_str("\n你可以使用这些工具：\n");
         for prompt in prompts {

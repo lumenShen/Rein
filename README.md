@@ -18,7 +18,7 @@
 
 **📅 日程一轴串联全天　·　🤖 有审批边界的 AI 协同　·　💾 零遥测 · 数据 100% 自主**
 
-**[🚀 快速开始](#-快速开始)** ｜ **[🔄 从 v2 迁移](docs/v2-to-v3-migration-guide.md)** ｜ **[🏗️ 架构文档](docs/architecture.md)** ｜ **[📋 发布就绪度](docs/release-readiness.md)**
+**[🚀 快速开始](#-快速开始)** ｜ **[📚 文档索引](docs/README.md)** ｜ **[🔄 从 v2 迁移](docs/v2-to-v3-migration-guide.md)** ｜ **[🏗️ 架构文档](docs/architecture.md)** ｜ **[📋 发布就绪度（2026-12-12 快照）](docs/release-readiness.md)**
 
 </div>
 
@@ -96,9 +96,9 @@
 ## 🚀 快速开始
 
 > [!IMPORTANT]
-> **当前阶段说明（不伪造完成度）**：本仓库处于 **v3 开发预览阶段（`0.1.0-alpha`）**。
+> **当前阶段说明（不伪造完成度）**：本仓库处于 **v3 开发预览阶段（当前版本 `0.23.0`，演进见 [`CHANGELOG.md`](CHANGELOG.md)）**。
 > - **L1 核心框架（18 Crates）**：1200+ 条 Rust 测试、136 条 Node 单测与分层门禁全绿，达到预发布标准。
-> - **L2 服务端 / L3 客户端**：本机 SQLite 持久化、Windows 原生桌面壳（含 `Rein-setup.exe` 打包）、Android 15 模拟器签名 APK 及 AI 真模型全链路已跑通；但**尚未实现内置 TLS 与 PostgreSQL**，Android / 多平台**真机尚未全量验收**。逐项证据与阻塞项见 [`docs/release-readiness.md`](docs/release-readiness.md)。
+> - **L2 服务端 / L3 客户端**：本机 SQLite 持久化、Windows 原生桌面壳（含 `Rein-setup.exe` 打包）、Android 15 模拟器签名 APK 及 AI 真模型全链路已跑通；但**尚未实现内置 TLS 与 PostgreSQL**，Android / 多平台**真机尚未全量验收**。2026-12-12 的发布就绪度评估存档见 [`docs/release-readiness.md`](docs/release-readiness.md)（历史快照），后续实测证据见 [`docs/verification/`](docs/verification/) 与 [`CHANGELOG.md`](CHANGELOG.md)。
 
 ### 方式一 · 本地源码运行（服务端 + 原生桌面壳 ✅）
 
@@ -150,7 +150,7 @@ nsh run App.tsx    # 启动原生窗口（默认 1280×820，缩窄至 ≤820 �
   ```bash
   node scripts/build-android-apk.mjs
   ```
-  验证详情与已知边界见 [`docs/verification/2026-12-12-android-apk-and-system-bars.md`](docs/verification/2026-12-12-android-apk-and-system-bars.md)。
+  前置条件、签名材料与安装验证步骤见 [`docs/android-build.md`](docs/android-build.md)；验证详情与已知边界见 [`docs/verification/2026-12-12-android-apk-and-system-bars.md`](docs/verification/2026-12-12-android-apk-and-system-bars.md)。
 
 </details>
 
@@ -286,7 +286,7 @@ Rein_v3/
 ├── protocol/                   # 跨语言 JSON fixtures 黄金样本与 JSON Schema
 ├── web/storage-indexeddb/      # Web 端 IndexedDB 对象仓库草案
 ├── scripts/                    # 分层门禁、APK 构建、图标管线、备份恢复、动作库媒体同步与 GIF 帧率修正
-└── docs/                       # 架构说明、ADR 001..011、协议规范、UI 设计稿、迁移指南与实证验收记录
+└── docs/                       # 文档总索引 docs/README.md：架构、ADR、协议规范、UI 设计稿、构建/运维、迁移与验证记录（含 archive 归档）
 ```
 
 </details>
@@ -325,22 +325,25 @@ node --test apps/nsh-shell/tests/*.mjs
 
 | 类别 | 文档路径 | 说明 |
 | --- | --- | --- |
-| **总览与架构** | [`docs/architecture.md`](docs/architecture.md) | 六层边界、四类数据、写路径时序、每流 `seq/cursor`、事务规则与同步状态机 |
+| **总览与索引** | [`docs/README.md`](docs/README.md) | **文档总索引**：目录约定、全量文档一览、阅读路径与维护规则 |
+| | [`docs/architecture.md`](docs/architecture.md) | 六层边界、四类数据、写路径时序、每流 `seq/cursor`、事务规则与同步状态机 |
 | | [`docs/modularization.md`](docs/modularization.md) | 核心大文件拆解原则与模块职责地图 |
-| | [`docs/adr/README.md`](docs/adr/README.md) | 架构决策记录索引（ADR-001 至 ADR-011） |
+| | [`docs/adr/README.md`](docs/adr/README.md) | 架构决策记录索引（规范决策 ADR-001..011 + 工程 ADR 0001–0004） |
 | | [`docs/protocol/README.md`](docs/protocol/README.md) | WebSocket/HTTP 帧结构、`EventEnvelope`、错误码与版本兼容约定 |
-| **状态与路线** | [`docs/release-readiness.md`](docs/release-readiness.md) | **发布就绪度评估**：L1 / L2 / L3 逐项实测证据与阻塞清单 |
-| | [`docs/roadmap.md`](docs/roadmap.md) | M0–M5 里程碑目标与通过条件 |
-| | [`CHANGELOG.md`](CHANGELOG.md) | 未发布版本演进与问题修复记录 |
+| **状态与路线** | [`docs/release-readiness.md`](docs/release-readiness.md) | 发布就绪度评估（**2026-12-12 历史快照**；当前状态见 README / CHANGELOG / verification） |
+| | [`docs/roadmap.md`](docs/roadmap.md) | M0–M5 里程碑目标与通过条件（**2026-12-09 历史快照**） |
+| | [`CHANGELOG.md`](CHANGELOG.md) | 版本演进与问题修复记录（当前进度以本文件为准） |
 | **设计与体验** | [`docs/design/shell-ui-spec.md`](docs/design/shell-ui-spec.md) | 桌面三栏与移动悬浮壳层 UI 规范、Tab Bar 收纳与度量 |
 | | [`docs/design/agenda-item-slots.md`](docs/design/agenda-item-slots.md) | 日程详情插槽、三种同步归属模式与插件接入清单 |
 | | [`docs/design/workout-immersive.md`](docs/design/workout-immersive.md) | 力量训练沉浸页横竖屏版式与交互设计 |
 | | [`docs/design/run.md`](docs/design/run.md) / [`heart-rate.md`](docs/design/heart-rate.md) | 户外跑步引擎、地图兜底与蓝牙心率区间方案 |
 | **运维与迁移** | [`docs/v2-to-v3-migration-guide.md`](docs/v2-to-v3-migration-guide.md) | 从旧版 Rein v2 迁移到 v3 的完整操作手册 |
+| | [`docs/android-build.md`](docs/android-build.md) | Android APK 前置条件、签名材料、构建与安装验证 |
 | | [`docs/deployment.md`](docs/deployment.md) / [`backup-restore.md`](docs/backup-restore.md) | 生产环境变量门槛、TLS 前置代理、Prometheus 指标与一致性备份恢复 |
 | | [`docs/privacy.md`](docs/privacy.md) / [`performance.md`](docs/performance.md) | 数据存放位置、零遥测边界、导出/销户说明与 120Hz 性能优化实测 |
 | **实证记录** | [`docs/verification/2026-12-13-ai-system-final.md`](docs/verification/2026-12-13-ai-system-final.md) | AI 真模型、工具调用、审批卡、长记忆与每日 Reflect 端到端验收记录 |
 | | [`docs/verification/2026-12-12-android-apk-and-system-bars.md`](docs/verification/2026-12-12-android-apk-and-system-bars.md) | Android 15 签名 APK 构建、安装与系统栏/软键盘让位实测记录 |
+| | [`docs/archive/README.md`](docs/archive/README.md) | 归档的历史交接与快照（不再更新正文） |
 
 </details>
 

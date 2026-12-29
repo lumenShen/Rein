@@ -120,6 +120,22 @@ export const OPENAI_TOOL_SCHEMAS = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "search_memory",
+      description:
+        "按需检索用户长期记忆库（只读、免确认）。当问题可能涉及过去的偏好、禁忌、经历、人物关系等历史事实，而当前上下文与画像中未涵盖，或自动召回的记忆不足时调用；返回宽松 Top-K 候选，由你判断是否相关",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "要检索的记忆关键词或完整问题，例如「我对什么食物过敏」" },
+          limit: { type: "integer", description: "最多返回的记忆条数，默认 5，最大 20" },
+        },
+        required: ["query"],
+      },
+    },
+  },
 ];
 
 export function describeNow(nowMs: number): string {
@@ -131,7 +147,6 @@ export function describeNow(nowMs: number): string {
 
 export function buildSystemPrompt(
   nowMs: number,
-  memories: readonly string[],
   profile: string,
   enabledTools: ReadonlySet<string>,
 ): string {
@@ -146,6 +161,26 @@ export function buildSystemPrompt(
     "5. 不要复述这段说明，也不要逐条念工具名。",
     "",
     `现在是 ${describeNow(nowMs)}。`,
+  ];
+  const trimmedProfile = profile.trim();
+  if (trimmedProfile.length > 0) {
+    lines.push(
+      "",
+      "## 用户画像（用户维护的个人资料，本次对话完整注入）",
+      trimmedProfile,
+    );
+  }
+  if (enabledTools.has("search_memory")) {
+    lines.push(
+      "",
+      "## 长期记忆使用准则（两阶段召回）",
+      "- 当前用户消息末尾可能附带「相关长期记忆（自动召回，可能过时）」；若与当前问题无关，直接忽略，绝不强行关联。",
+      "- 若记忆与用户当前说法冲突，以用户当前说法为准。",
+      "- 当需要了解用户过去的偏好、忌讳、经历或背景而当前上下文未涵盖时，主动调用 `search_memory` 检索；若首轮关键词未命中，可换用更宽泛的同义词再检索一次。",
+      "- 不要向用户暴露记忆 ID、相似度分数或工具名。",
+    );
+  }
+  lines.push(
     "",
     "你可以使用这些工具：",
     ...registered.map((tool) => {
@@ -157,22 +192,6 @@ export function buildSystemPrompt(
             : "会修改数据，需要同意";
       return `- ${tool.name}（${risk}）：${tool.summary}`;
     }),
-  ];
-  const trimmedProfile = profile.trim();
-  if (trimmedProfile.length > 0) {
-    lines.push(
-      "",
-      "## 用户画像（用户维护的个人资料，本次对话完整注入）",
-      trimmedProfile,
-    );
-  }
-  if (memories.length > 0) {
-    lines.push(
-      "",
-      "## 你记得的关于用户的事实（全部注入，不是检索片段）",
-      "下面每一条都是用户允许你记住的事实，回答时可以自然使用，不要逐条复述：",
-      ...memories.map((m) => `- ${m}`),
-    );
-  }
+  );
   return lines.join("\n");
 }

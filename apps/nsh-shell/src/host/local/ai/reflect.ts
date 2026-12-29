@@ -133,5 +133,10 @@ export const LOCAL_REGISTERED_TOOLS: readonly RegisteredToolView[] = [
     summary: "把用户明确说出的长期事实写入用户画像（需要确认）",
     risk: "writes_own_data",
   },
+  {
+    name: "search_memory",
+    summary: "按需检索用户长期记忆库（只读、免确认；宽松 Top-K 候选供甄别）",
+    risk: "read_only",
+  },
 ];
 

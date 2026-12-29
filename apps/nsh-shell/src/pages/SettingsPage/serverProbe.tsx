@@ -3,29 +3,12 @@
 // 从 `SettingsPage.tsx`（2140 行）拆出时保留完整职责（约 720 行）。
 // 内部按「模式切换 / 个人服务器表单 / 本机模式 / 诊断」几块组织，下一层沿这些块切。
 
-import { Text, View, signal } from "nsh";
-import type { ViewStyle } from "nsh";
-import { Input } from "nsh/base";
-import { GlassSurface } from "../../components/GlassSurface";
-import { Icon } from "../../components/Icon";
+import { Text, View } from "nsh";
 import type { ServerProbeResult } from "../../host/http";
-import {
-  DEFAULT_LOCAL_ACCOUNT_ID,
-  DEFAULT_LOCAL_DEVICE_ID,
-  SERVER_PRESETS,
-  generateAccountId,
-  generateDeviceId,
-  normalizeServerUrl,
-  serverHostLabel,
-  validateProfileDraft,
-  type ServerAuthMode,
-  type ServerProfile,
-  type ServerProfileDraft,
-} from "../../host/serverProfiles";
-import { focusRing, inputThemeColors, METRICS, palette } from "../../theme";
+import { palette } from "../../theme";
 import { cardStyle, MONO_FONT } from "../../ui/surfaces";
-import type { SettingsServerPanelProps } from "./types";
-import { CardHead, NoticeBanner, buttonStyle, formatUptime, inputStyle } from "./shared";
+import { AppleCardHead, AppleNoticeBanner } from "../../ui/controls";
+import { formatUptime } from "./shared";
 
 /**
  * 服务端探测详情卡：只在拿到真实探测结果时展示。
@@ -44,7 +27,7 @@ export function ServerProbeCard(props: ServerProbeCardProps) {
       <If when={props.probe}>
         {(probe) => (
           <View style={cardStyle(props.narrow)}>
-            <CardHead
+            <AppleCardHead
               title="服务器探测详情"
               note={probe().baseUrl}
               narrow={props.narrow}
@@ -52,8 +35,10 @@ export function ServerProbeCard(props: ServerProbeCardProps) {
             <If
               when={probe().ok}
               else={
-                <NoticeBanner
-                  notice={{ ok: false, text: probe().error ?? "无法连接到目标服务器" }}
+                <AppleNoticeBanner
+                  tone="danger"
+                  narrow={props.narrow}
+                  text={probe().error ?? "无法连接到目标服务器"}
                 />
               }
             >

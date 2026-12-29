@@ -7,33 +7,17 @@
 
 
 import { Text, View, signal } from "nsh";
-import type { ViewStyle } from "nsh";
-import { Input } from "nsh/base";
-import { Icon } from "../../components/Icon";
-import type { IconName } from "../../icons";
 import type {
-  ConnectorsResponse,
-  MemoriesResponse,
-  ProfileResponse,
   ProviderView,
   ProvidersResponse,
-  ReflectResponse,
-  StandingApprovalsResponse,
+  RemoteProviderModel,
 } from "../../host/http";
-import { glass } from "../../lib/glassRuntime";
-import {
-  capabilityLabel,
-  formatTokenCount,
-  modelMeta,
-  providerCountLabel,
-  providerInitial,
-  providerIsUsable,
-} from "../../lib/aiModel";
-import { cardOutline, focusRing, inputThemeColors, METRICS, palette } from "../../theme";
-import { cardStyle, MONO_FONT } from "../../ui/surfaces";
+import { allowsKeylessBaseUrl, providerIsUsable } from "../../lib/aiModel";
+import { palette } from "../../theme";
+import { AppleButton, AppleNoticeBanner } from "../../ui/controls";
 import type { AiSettingsNotice, ProviderFormDraft } from "./types";
 import { PROVIDER_PRESETS } from "./constants";
-import { NoticeBanner, ProviderAvatar, buttonStyle, groupStyle, hostOf, inputStyle, serializeModelList } from "./shared";
+import { ProviderAvatar, hostOf, serializeModelList } from "./shared";
 import { ProviderListView } from "./providerList";
 import { ProviderDetailView } from "./providerDetail";
 import { ProviderEditorView } from "./providerEditor";
@@ -43,8 +27,13 @@ export function ProvidersTab(props: {
   readonly error?: string | null;
   readonly busy: boolean;
   readonly notice?: AiSettingsNotice | null;
-  readonly onSelectModel: (modelId: string) => void;
+  readonly onSelectModel: (modelId: string, providerId?: string) => void;
   readonly onTestProvider: (providerId: string) => void;
+  readonly onFetchProviderModels?: (input: {
+    id?: string;
+    baseUrl?: string;
+    apiKey?: string;
+  }) => Promise<RemoteProviderModel[]>;
   readonly onSaveProvider: (draft: ProviderFormDraft) => Promise<boolean>;
   readonly onDeleteProvider: (providerId: string) => void;
   readonly onRefresh: () => void;
@@ -77,6 +66,9 @@ export function ProvidersTab(props: {
   const draftBaseUrl = signal("");
   const draftApiKey = signal("");
   const draftModelList = signal("");
+  const draftApiFormat = signal("chat");
+  const draftReasoningDialect = signal("none");
+  const draftReasoningEffort = signal("off");
   const formError = signal<string | null>(null);
   const confirmDelete = signal(false);
 
@@ -135,6 +127,9 @@ export function ProvidersTab(props: {
     draftBaseUrl.set("");
     draftApiKey.set("");
     draftModelList.set("");
+    draftApiFormat.set("chat");
+    draftReasoningDialect.set("none");
+    draftReasoningEffort.set("off");
     formError.set(null);
     confirmDelete.set(false);
     selectedProviderId.set(null);
@@ -161,6 +156,9 @@ export function ProvidersTab(props: {
     draftBaseUrl.set(provider.base_url);
     draftApiKey.set("");
     draftModelList.set(serializeModelList(provider));
+    draftApiFormat.set(provider.api_format === "responses" ? "responses" : "chat");
+    draftReasoningDialect.set(provider.reasoning_dialect ?? "none");
+    draftReasoningEffort.set(provider.reasoning_effort ?? "off");
     formError.set(null);
     confirmDelete.set(false);
     selectedProviderId.set(provider.id);
@@ -168,10 +166,13 @@ export function ProvidersTab(props: {
   };
 
   const applyPreset = (preset: (typeof PROVIDER_PRESETS)[number]) => {
-    if (!editingId()) draftId.set(preset.id);
+    if (!editingId()) draftId.set(preset.id === "custom" ? "" : preset.id);
     draftName.set(preset.name);
     draftBaseUrl.set(preset.baseUrl);
     draftModelList.set(preset.modelList);
+    draftApiFormat.set(preset.apiFormat);
+    draftReasoningDialect.set(preset.reasoningDialect);
+    draftReasoningEffort.set("off");
     formError.set(null);
   };
 
@@ -183,7 +184,11 @@ export function ProvidersTab(props: {
       return;
     }
     if (!baseUrl) {
-      formError.set("请填写 API 地址（到 /v1 这一层，不要包含 /chat/completions）");
+      formError.set("请填写 API 地址（到 /v1 这一层，不要包含 /chat/completions 或 /responses）");
+      return;
+    }
+    if (!allowsKeylessBaseUrl(baseUrl) && !draftApiKey().trim() && !maskedKeyHint()) {
+      formError.set("云端服务商需要填写 API Key（本机 Ollama / LM Studio / vLLM 与局域网地址可免填）");
       return;
     }
     formError.set(null);
@@ -193,6 +198,9 @@ export function ProvidersTab(props: {
       baseUrl,
       apiKey: draftApiKey().trim(),
       modelList: draftModelList().trim(),
+      apiFormat: draftApiFormat(),
+      reasoningDialect: draftReasoningDialect(),
+      reasoningEffort: draftReasoningEffort(),
     });
     if (ok) returnToList();
   };
@@ -218,31 +226,27 @@ export function ProvidersTab(props: {
     <View class="flex-col" style={{ gap: 12 }}>
       {/* 错误与通知放在子视图判断之外：进入新建 / 编辑 / 详情后，读取失败提示与保存通知仍然可见。 */}
       <If when={props.error !== null && props.error !== undefined}>
-        <View
-          class="flex-row items-center justify-between"
-          style={{
-            gap: 10,
-            padding: 12,
-            borderRadius: 12,
-            backgroundColor: c().dangerSoft,
-          }}
-        >
-          <Text style={{ color: c().dangerText, fontSize: 12, flex: 1 }}>
-            {`读取服务商配置失败：${props.error ?? ""}`}
-          </Text>
-          <View hitSlop={8} focusVisibleStyle={focusRing()}
-            role="button"
-            onPress={props.onRefresh}
-            class="items-center justify-center"
-            style={buttonStyle(narrow())}
-          >
-            <Text style={{ color: c().label1, fontSize: 12 }}>重试</Text>
-          </View>
-        </View>
+        <AppleNoticeBanner
+          tone="danger"
+          text={`读取服务商配置失败：${props.error ?? ""}`}
+          narrow={narrow()}
+          action={
+            <AppleButton
+              label="重试"
+              narrow={narrow()}
+              size="small"
+              onPress={props.onRefresh}
+            />
+          }
+        />
       </If>
 
       <If when={props.notice !== null && props.notice !== undefined}>
-        <NoticeBanner notice={props.notice!} />
+        <AppleNoticeBanner
+          tone={props.notice!.ok ? "success" : "danger"}
+          text={props.notice!.text}
+          narrow={narrow()}
+        />
       </If>
 
       <ProviderListView
@@ -268,21 +272,18 @@ export function ProvidersTab(props: {
             表单（新建 / 编辑）仍然留着它，那是页内子视图的取消。
           */}
           <If when={!(shellOwnsDetail() && subview() === "detail")}>
-            <View focusVisibleStyle={focusRing()}
-              role="button"
+            <AppleButton
+              icon="chevL"
               accessibilityLabel={detailOpen() ? "返回服务商列表" : "返回"}
+              narrow={narrow()}
               onPress={detailOpen() ? returnToList : cancelForm}
-              class="items-center justify-center"
               style={{
                 width: narrow() ? 38 : 34,
                 height: narrow() ? 38 : 34,
                 borderRadius: narrow() ? 19 : 17,
-                backgroundColor: c().fill3,
                 flexShrink: 0,
               }}
-            >
-              <Icon name="chevL" size={17} color={c().label1} />
-            </View>
+            />
           </If>
           <If
             when={detailOpen()}
@@ -321,30 +322,27 @@ export function ProvidersTab(props: {
                 <Text class="truncate" style={{ color: c().label2, fontSize: 11.5 }}>
                   {selectedProvider() === undefined
                     ? ""
-                    : `${selectedUsable() ? "可用" : "未配置密钥"} · ${selectedHost()}`}
+                    : `${selectedUsable() ? "可用" : selectedProvider()?.has_key || allowsKeylessBaseUrl(selectedProvider()?.base_url ?? "") ? "待配置模型" : "未配置密钥"} · ${selectedHost()}`}
                 </Text>
               </View>
             </View>
           </If>
           <If when={detailOpen()}>
-            <View focusVisibleStyle={focusRing()}
-              role="button"
+            <AppleButton
+              icon="edit"
               accessibilityLabel="编辑服务商"
+              narrow={narrow()}
               onPress={() => {
                 const provider = selectedProvider();
                 if (provider) openEditForm(provider);
               }}
-              class="items-center justify-center"
               style={{
                 width: narrow() ? 38 : 34,
                 height: narrow() ? 38 : 34,
                 borderRadius: narrow() ? 19 : 17,
-                backgroundColor: c().fill3,
                 flexShrink: 0,
               }}
-            >
-              <Icon name="edit" size={15} color={c().label1} />
-            </View>
+            />
           </If>
         </View>
 
@@ -376,6 +374,10 @@ export function ProvidersTab(props: {
             draftBaseUrl={draftBaseUrl}
             draftApiKey={draftApiKey}
             draftModelList={draftModelList}
+            draftApiFormat={draftApiFormat}
+            draftReasoningDialect={draftReasoningDialect}
+            draftReasoningEffort={draftReasoningEffort}
+            onFetchProviderModels={props.onFetchProviderModels}
             onApplyPreset={applyPreset}
             onSubmitForm={() => { void submitForm(); }}
             onCancelForm={cancelForm}

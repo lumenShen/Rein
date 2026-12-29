@@ -115,7 +115,7 @@ node scripts/sync-exercise-media.mjs --check   # 检查缺多少
 ## 设计基线
 
 - 原型：`prototype/shell.html`（壳）与 `prototype/agenda.html`（日程页，单文件，演示数据）。
-- 日程交接：[docs/design/agenda-page-handoff.md](../../docs/design/agenda-page-handoff.md)——已落地项、待接入项、验收命令与未决决策。
+- 日程交接（已归档的 2026-12-09 快照）：[docs/archive/2026-12-09-agenda-page-handoff.md](../../docs/archive/2026-12-09-agenda-page-handoff.md)——当时的已落地项、待接入项与未决决策。
 - UI 规范：[docs/design/shell-ui-spec.md](../../docs/design/shell-ui-spec.md)——桌面三栏与手机悬浮式的度量、色值、Tab Bar 容量与收纳、AI 单一会话流与常驻输入框。
 - 落地时以该规范为准；NSH 版本、工具链哈希与三端构建依赖在 M0 锁定后再写入构建清单。
 
@@ -164,7 +164,7 @@ runner 按** exe 所在目录**下的 `nsh/` 找 bundle，与当前工作目录�
 
 - **指针交互**：本轮环境里合成的鼠标事件与 UI Automation 都到不了应用（键盘可以），因此点击、悬停、拖拽、滚动只做了代码层核对，没有真实指针验收。
 - **输入与焦点**：常驻输入框的聚焦跳转、历史搜索的即时过滤与跳回高亮、输入法顶起都未在真实输入下验证。
-- **动效**：唤出菜单 / 面板已统一走 `src/lib/motion.ts` + `createPresence()`（从触发键长出来、可打断、遵守减弱动态效果，见 `docs/design/motion.md`）；仍未做的是页面内展开卡片的渐进出现与列表项的级联入场。
+- **动效**：唤出菜单 / 面板已统一走 `src/lib/motion.ts` + `createPresence()`（从触发键长出来、可打断、遵守减弱动态效果，见 `docs/design/motion.md`）；控件按压、开关滑块、折叠箭头、Toast 与页面内卡片渐进入场统一走 `src/ui/motionTokens.ts` + `src/lib/componentMotionRuntime.ts`；组件/页面间切换的托举容器（容器遮罩）与共享元素过渡走 `src/ui/containerMotionTokens.ts` + `src/lib/containerMotionRuntime.ts` + `ContainerTransitionLayer`（`motion.md` §10）。
 - **三端**：macOS / Linux / Android / Web 未渲染；Windows 也只验证了单窗口，未验证多显示器与 DPI 切换。
 - **宿主边界**：全部为 `src/demo.tsx` 的演示数据，未接 Host API、插件宿主与 Rust 领域层。
 - **打包**：`nsh package --target windows` 未执行（`windows-linker` 组件下载超时），只按上面的方式手工组装出可独立运行的目录并验证过；图标嵌入、`.zip` 与 MSIX 产物都没有。

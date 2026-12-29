@@ -1,9 +1,9 @@
 // 运动主页纯计算小工具看板：配速/完赛换算、GAP、心率区间、周训练负荷速算。
-// 全部走 `src/lib/tools/calculators.ts` 纯函数，无网络请求。
+// 全部走 `src/lib/tools/calculators.ts` 纯函数，无网络请求；输入与切换控件统一委托至 Apple Design 原语。
 
-import { Input } from "nsh/base";
 import { Text, View, computed, signal } from "nsh";
 import type { JSX } from "nsh";
+import { formatPace } from "../../lib/run";
 import {
   estimateMaxHeartRate,
   gradeAdjustedPaceForGrade,
@@ -13,34 +13,17 @@ import {
   weeklyLoadFromSessions,
   type MaxHeartRateFormula,
 } from "../../lib/tools/calculators";
-import { formatPace } from "../../lib/run";
-import { focusRing, inputThemeColors, palette } from "../../theme";
+import { palette } from "../../theme";
+import { AppleButton, AppleTextField } from "../../ui/controls";
 import { insetCard } from "../../ui/surfaces";
 
 export interface CalculatorBoardProps {
   readonly narrow: boolean;
 }
 
-// modularity-allow: 计算器看板的输入框是紧凑口径（34 高固定、fill3 底、13 号字），
-// 与设置页 / AI 控制中心 / 训练编辑页的 40-42 高都不同。
-function inputStyle(narrow: boolean) {
-  const c = palette();
-  return {
-    height: 34,
-    borderRadius: 8,
-    paddingLeft: 10,
-    paddingRight: 10,
-    backgroundColor: c.fill3,
-    ...inputThemeColors("solid", narrow),
-    fontSize: 13,
-    color: c.label1,
-  } as const;
-}
-
 export function CalculatorBoard(props: CalculatorBoardProps): JSX.Element {
   const c = () => palette();
 
-  // 1) 配速 / 完赛时间换算
   const distanceKmText = signal("10");
   const targetTimeText = signal("50:00");
   const paceResult = computed(() => {
@@ -51,7 +34,6 @@ export function CalculatorBoard(props: CalculatorBoardProps): JSX.Element {
     return pace === null ? null : { pace, time: formatPace(pace) };
   });
 
-  // 2) GAP 计算器
   const gapPaceText = signal("5:30");
   const gapGradeText = signal("3");
   const gapResult = computed(() => {
@@ -62,7 +44,6 @@ export function CalculatorBoard(props: CalculatorBoardProps): JSX.Element {
     return gap === null ? null : { original: pace, gap };
   });
 
-  // 3) 最大心率 / 区间
   const ageText = signal("30");
   const hrFormula = signal<MaxHeartRateFormula>("tanaka");
   const hrResult = computed(() => {
@@ -73,7 +54,6 @@ export function CalculatorBoard(props: CalculatorBoardProps): JSX.Element {
     return { max, zones: heartRateZones(max) };
   });
 
-  // 4) 周训练负荷速算
   const loadDurationText = signal("45");
   const loadIntensityText = signal("1");
   const loadCountText = signal("4");
@@ -109,20 +89,28 @@ export function CalculatorBoard(props: CalculatorBoardProps): JSX.Element {
           <View class="flex-row" style={{ gap: 8 }}>
             <View class="flex-col" style={{ flex: 1, gap: 3 }}>
               <Text style={{ color: c().label3, fontSize: 10 }}>距离 km</Text>
-              <Input
+              <AppleTextField
                 value={distanceKmText()}
-                onChange={(event) => distanceKmText.set(event.value)}
+                onChange={(v) => distanceKmText.set(v)}
                 placeholder="10"
-                style={inputStyle(props.narrow)}
+                accessibilityLabel="距离 km"
+                narrow={props.narrow}
+                size="compact"
+                variant="filled"
+                mono
               />
             </View>
             <View class="flex-col" style={{ flex: 1, gap: 3 }}>
               <Text style={{ color: c().label3, fontSize: 10 }}>目标时间 mm:ss</Text>
-              <Input
+              <AppleTextField
                 value={targetTimeText()}
-                onChange={(event) => targetTimeText.set(event.value)}
+                onChange={(v) => targetTimeText.set(v)}
                 placeholder="50:00"
-                style={inputStyle(props.narrow)}
+                accessibilityLabel="目标时间"
+                narrow={props.narrow}
+                size="compact"
+                variant="filled"
+                mono
               />
             </View>
           </View>
@@ -138,20 +126,28 @@ export function CalculatorBoard(props: CalculatorBoardProps): JSX.Element {
           <View class="flex-row" style={{ gap: 8 }}>
             <View class="flex-col" style={{ flex: 1, gap: 3 }}>
               <Text style={{ color: c().label3, fontSize: 10 }}>实际配速 mm:ss</Text>
-              <Input
+              <AppleTextField
                 value={gapPaceText()}
-                onChange={(event) => gapPaceText.set(event.value)}
+                onChange={(v) => gapPaceText.set(v)}
                 placeholder="5:30"
-                style={inputStyle(props.narrow)}
+                accessibilityLabel="实际配速"
+                narrow={props.narrow}
+                size="compact"
+                variant="filled"
+                mono
               />
             </View>
             <View class="flex-col" style={{ flex: 1, gap: 3 }}>
               <Text style={{ color: c().label3, fontSize: 10 }}>坡度 %（上坡为正）</Text>
-              <Input
+              <AppleTextField
                 value={gapGradeText()}
-                onChange={(event) => gapGradeText.set(event.value)}
+                onChange={(v) => gapGradeText.set(v)}
                 placeholder="3"
-                style={inputStyle(props.narrow)}
+                accessibilityLabel="坡度百分比"
+                narrow={props.narrow}
+                size="compact"
+                variant="filled"
+                mono
               />
             </View>
           </View>
@@ -171,48 +167,36 @@ export function CalculatorBoard(props: CalculatorBoardProps): JSX.Element {
           <View class="flex-row items-center" style={{ gap: 8 }}>
             <View class="flex-col" style={{ flex: 1, gap: 3 }}>
               <Text style={{ color: c().label3, fontSize: 10 }}>年龄</Text>
-              <Input
+              <AppleTextField
                 value={ageText()}
-                onChange={(event) => ageText.set(event.value)}
+                onChange={(v) => ageText.set(v)}
                 placeholder="30"
-                style={inputStyle(props.narrow)}
+                accessibilityLabel="年龄"
+                narrow={props.narrow}
+                size="compact"
+                variant="filled"
+                mono
               />
             </View>
             <View class="flex-row" style={{ gap: 6, alignItems: "flex-end", paddingBottom: 4 }}>
-              <View hitSlop={7} focusVisibleStyle={focusRing()}
-                role="button"
+              <AppleButton
+                label="208-0.7×年龄"
                 accessibilityLabel="Tanaka 公式"
+                narrow={props.narrow}
+                size="small"
+                tone={hrFormula() === "tanaka" ? "primary" : "default"}
+                selected={hrFormula() === "tanaka"}
                 onPress={() => hrFormula.set("tanaka")}
-                class="items-center justify-center"
-                style={{
-                  height: 30,
-                  paddingLeft: 9,
-                  paddingRight: 9,
-                  borderRadius: 15,
-                  backgroundColor: hrFormula() === "tanaka" ? c().accent : c().fill3,
-                }}
-              >
-                <Text style={{ color: hrFormula() === "tanaka" ? c().accentContrast : c().label2, fontSize: 10.5 }}>
-                  208-0.7×年龄
-                </Text>
-              </View>
-              <View hitSlop={7} focusVisibleStyle={focusRing()}
-                role="button"
+              />
+              <AppleButton
+                label="220-年龄"
                 accessibilityLabel="220 减年龄公式"
+                narrow={props.narrow}
+                size="small"
+                tone={hrFormula() === "classic" ? "primary" : "default"}
+                selected={hrFormula() === "classic"}
                 onPress={() => hrFormula.set("classic")}
-                class="items-center justify-center"
-                style={{
-                  height: 30,
-                  paddingLeft: 9,
-                  paddingRight: 9,
-                  borderRadius: 15,
-                  backgroundColor: hrFormula() === "classic" ? c().accent : c().fill3,
-                }}
-              >
-                <Text style={{ color: hrFormula() === "classic" ? c().accentContrast : c().label2, fontSize: 10.5 }}>
-                  220-年龄
-                </Text>
-              </View>
+              />
             </View>
           </View>
           <Text style={{ color: c().accentText, fontSize: 20, fontWeight: "600", fontVariant: ["tabular-nums"] }}>
@@ -241,29 +225,41 @@ export function CalculatorBoard(props: CalculatorBoardProps): JSX.Element {
           <View class="flex-row" style={{ gap: 6 }}>
             <View class="flex-col" style={{ flex: 1, gap: 3 }}>
               <Text style={{ color: c().label3, fontSize: 10 }}>每次分钟</Text>
-              <Input
+              <AppleTextField
                 value={loadDurationText()}
-                onChange={(event) => loadDurationText.set(event.value)}
+                onChange={(v) => loadDurationText.set(v)}
                 placeholder="45"
-                style={inputStyle(props.narrow)}
+                accessibilityLabel="每次分钟"
+                narrow={props.narrow}
+                size="compact"
+                variant="filled"
+                mono
               />
             </View>
             <View class="flex-col" style={{ flex: 0.8, gap: 3 }}>
               <Text style={{ color: c().label3, fontSize: 10 }}>强度系数</Text>
-              <Input
+              <AppleTextField
                 value={loadIntensityText()}
-                onChange={(event) => loadIntensityText.set(event.value)}
+                onChange={(v) => loadIntensityText.set(v)}
                 placeholder="1"
-                style={inputStyle(props.narrow)}
+                accessibilityLabel="强度系数"
+                narrow={props.narrow}
+                size="compact"
+                variant="filled"
+                mono
               />
             </View>
             <View class="flex-col" style={{ flex: 0.7, gap: 3 }}>
               <Text style={{ color: c().label3, fontSize: 10 }}>每周次数</Text>
-              <Input
+              <AppleTextField
                 value={loadCountText()}
-                onChange={(event) => loadCountText.set(event.value)}
+                onChange={(v) => loadCountText.set(v)}
                 placeholder="4"
-                style={inputStyle(props.narrow)}
+                accessibilityLabel="每周次数"
+                narrow={props.narrow}
+                size="compact"
+                variant="filled"
+                mono
               />
             </View>
           </View>

@@ -89,6 +89,8 @@ pub struct AppState {
     ///
     /// 用 `Mutex` 而不是 `RwLock`：检索与写入都很短，且写入要落盘，串行化更省心。
     memory: Mutex<crate::memory_store::MemoryStore>,
+    /// 记忆向量化引擎：本地 `multilingual-e5-small`（ONNX CPU）+ 服务商 `/embeddings` + 哈希兜底。
+    memory_embedder: Arc<crate::memory_embedder::ServerMemoryEmbedder>,
     /// 用户画像（每次聊天都完整注入的个人资料文本）。
     ///
     /// 与记忆分开：记忆可以按相关度检索，画像必须完整——少一段就会让模型对这个人
@@ -184,11 +186,14 @@ impl AppState {
                 let _ = tools.register(Box::new(rein_agent_core::GoalTool));
                 // 画像写入工具：放在可选连接器里，默认是否暴露由连接器开关决定。
                 let _ = tools.register(Box::new(rein_agent_core::ProfileRememberTool));
+                // 长期记忆按需检索工具（第二阶段：只读、免确认，走宽松 Top-K 检索）。
+                let _ = tools.register(Box::new(rein_agent_core::SearchMemoryTool));
                 tools
             },
             standing: Mutex::new(rein_agent_core::StandingTable::new()),
             approvals: crate::approval_desk::ApprovalDesk::new(),
             memory: Mutex::new(crate::memory_store::MemoryStore::load_from_env()),
+            memory_embedder: Arc::new(crate::memory_embedder::ServerMemoryEmbedder::from_env()),
             profile: Mutex::new(
                 if server_store == "memory" && std::env::var_os("REIN_CONFIG_DIR").is_none() {
                     crate::profile_store::ProfileStore::in_memory()
@@ -415,36 +420,114 @@ impl AppState {
         Ok(line)
     }
 
-    /// 某账号的全部长期记忆（不截断）。
+    /// 启动预热：只加载本地已完整缓存的 ONNX 向量模型，绝不触发静默下载。
+    pub fn warm_up_memory_embedding(&self) {
+        self.memory_embedder.warm_up_cached();
+    }
+
+    /// 第一阶段：对话前选择性记忆预注入（纯库内居中语义门控 + N<4 冷启动直通）。
     ///
-    /// 用户要求“每次聊天都充分了解用户”，所以这里不按相关度只取几条；排序仍把
-    /// 高置信度、较早建立的事实放前面，避免模型只读开头时漏掉重要信息。
-    pub(crate) fn memory_all(&self, account: AccountId) -> Vec<rein_agent_core::MemorySnippet> {
-        let store = self.memory.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut views = store.list(account);
-        views.sort_by(|left, right| {
-            right
-                .confidence
-                .total_cmp(&left.confidence)
-                .then_with(|| left.created_at_ms.cmp(&right.created_at_ms))
-        });
-        views
-            .into_iter()
-            .map(|view| rein_agent_core::MemorySnippet {
-                memory_id: view.memory_id,
-                kind: match view.kind {
-                    "working" => rein_agent_core::MemoryKind::Working,
-                    "episodic" => rein_agent_core::MemoryKind::Episodic,
-                    "profile" => rein_agent_core::MemoryKind::Profile,
-                    _ => rein_agent_core::MemoryKind::Semantic,
-                },
-                scope: "account".to_owned(),
-                content: view.content,
-                confidence: view.confidence,
-                sensitivity: rein_agent_core::MemorySensitivity::Normal,
-                status: rein_agent_core::MemoryStatus::Active,
-            })
-            .collect()
+    /// 只返回跨过严格语义阈值的条目（最多 5 条）；无命中返回空集，杜绝不相关记忆串台。
+    pub(crate) fn memory_preinject(
+        &self,
+        account: AccountId,
+        query: &str,
+    ) -> Vec<rein_agent_core::MemoryMatch> {
+        let items = self
+            .memory
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .items_snapshot(account);
+        rein_agent_core::select_preinject(
+            &items,
+            account,
+            Timestamp::system_now(),
+            query,
+            self.memory_embedder.as_ref(),
+        )
+    }
+
+    /// 第二阶段：对话中 `search_memory` 工具使用的宽松 Top-K 语义检索。
+    ///
+    /// 与第一阶段显式解耦：不套用 0.45 死线，让模型自己甄别候选记忆。
+    pub(crate) fn memory_search_relaxed(
+        &self,
+        account: AccountId,
+        query: &str,
+        limit: usize,
+    ) -> Vec<rein_agent_core::MemoryMatch> {
+        let items = self
+            .memory
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .items_snapshot(account);
+        rein_agent_core::search_top_k(
+            &items,
+            account,
+            Timestamp::system_now(),
+            query,
+            limit,
+            self.memory_embedder.as_ref(),
+        )
+    }
+
+    /// 读取记忆向量模型当前状态快照。
+    pub(crate) fn memory_embedding_status(
+        &self,
+        account: AccountId,
+    ) -> crate::memory_embedder::MemoryEmbeddingStatusView {
+        let count = self
+            .memory
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .list(account)
+            .len();
+        self.memory_embedder.status(count)
+    }
+
+    /// 保存记忆词嵌入模型配置（`local` 或 `remote`）并清空旧向量缓存。
+    pub(crate) fn save_memory_embedding_config(
+        &self,
+        draft: &rein_model_openai::StoredEmbeddingConfig,
+    ) -> Result<rein_model_openai::StoredEmbeddingConfig, String> {
+        let store = rein_model_openai::JsonFileStore::from_env();
+        let saved = rein_model_openai::ProviderRegistry::save_embedding_config(&store, draft)?;
+        self.memory_embedder.clear_cache();
+        Ok(saved)
+    }
+
+    /// 显式下载并加载本地 `multilingual-e5-small` ONNX 模型（阻塞操作）。
+    pub(crate) fn load_local_memory_embedding(&self) -> Result<(), String> {
+        self.memory_embedder.download_and_load_local()
+    }
+
+    /// 离线导入本地 `multilingual-e5-small` 模型（支持 `.zip` 或目录）。
+    pub(crate) fn import_local_memory_embedding(
+        &self,
+        source: &std::path::Path,
+    ) -> Result<Vec<String>, String> {
+        self.memory_embedder.import_local_from(source)
+    }
+
+    /// 测试本地或远程词嵌入接口连通性与维度。
+    pub(crate) fn test_memory_embedding(
+        &self,
+        source: &str,
+        provider_id: Option<&str>,
+        model: Option<&str>,
+    ) -> crate::memory_embedder::EmbeddingTestResult {
+        self.memory_embedder
+            .test_embedding(source, provider_id, model)
+    }
+
+    /// 预热并重建当前账号活跃记忆的向量缓存。
+    pub(crate) fn rebuild_memory_embeddings(&self, account: AccountId) -> Result<usize, String> {
+        let contents = self
+            .memory
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .active_contents(account);
+        self.memory_embedder.rebuild_cache(&contents)
     }
 
     /* ───────────────────── 目标循环 ───────────────────── */

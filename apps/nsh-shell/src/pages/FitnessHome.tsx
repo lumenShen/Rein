@@ -7,17 +7,20 @@
 //   课程行 44px 圆润播放键与清晰层级；桌面端在三栏结构下保持紧凑、首屏信息密度均衡。
 
 import { Text, View, colorScheme } from "nsh";
-import type { ViewRef, ViewStyle } from "nsh";
+import type { ViewRef } from "nsh";
 import { Icon } from "../components/Icon";
 import type { IconName } from "../icons";
-import { cardOutline, focusRing, METRICS, palette, sourceColor, withAlpha } from "../theme";
-import { glass } from "../lib/glassRuntime";
+import { focusRing, METRICS, palette, sourceColor, withAlpha } from "../theme";
 import { readableOn } from "../lib/contrast";
+import { AppleButton, IosBadge, IosButton } from "../ui/controls";
+import { cardStyle } from "../ui/surfaces";
 import { BodyHeatmap } from "../components/BodyHeatmap";
 import type { HeatGroupView } from "../components/BodyHeatmap";
 import { CalculatorBoard } from "../components/fitness/CalculatorBoard";
 import { measureOrigin } from "./session/origin";
 import type { SessionOrigin } from "./session/origin";
+import { measureMotionRect } from "../lib/containerMotionRuntime";
+import type { MotionRect } from "../ui/containerMotionTokens";
 
 export interface WeekBarView {
   /** 一二三四五六日 */
@@ -64,7 +67,8 @@ export interface FitnessHomeProps {
   } | null;
   readonly emptyHint: string;
   readonly footnote: string;
-  readonly onQuickAction?: (id: string) => void;
+  /** 快捷入口：带被点格子的矩形，壳用它起托举容器过渡（没有时退回即时跳转）。 */
+  readonly onQuickAction?: (id: string, origin?: MotionRect | null) => void;
   /** 收起后的进行中训练：点一下回到场上。 */
   readonly resume?: { readonly name: string; readonly progress: string } | null;
   readonly onResume?: () => void;
@@ -72,13 +76,13 @@ export interface FitnessHomeProps {
    * 点播放键：带上被点的那张课程卡片的矩形，沉浸浮层从它长到全屏。
    */
   readonly onPlay?: (id: string, origin: SessionOrigin | null) => void;
-  readonly onAllCourses?: () => void;
+  readonly onAllCourses?: (origin?: MotionRect | null) => void;
   /** 新建课程：打开复用训练编辑页的课程编辑页。 */
-  readonly onNewCourse?: () => void;
+  readonly onNewCourse?: (origin?: MotionRect | null) => void;
   /** 编辑某一门自己存的课程。 */
-  readonly onEditCourse?: (id: string) => void;
-  /** 二级页 2：健身历史统计（日 / 周 / 月 / 年 / 总）。 */
-  readonly onStats?: () => void;
+  readonly onEditCourse?: (id: string, origin?: MotionRect | null) => void;
+  /** 二级页 2：健身历史统计（日 / 周 / 月 / 年 / 总）；origin = 统计卡片的矩形。 */
+  readonly onStats?: (origin?: MotionRect | null) => void;
 }
 
 interface ParsedMetric {
@@ -156,44 +160,31 @@ function actionVisual(id: string): ActionVisual {
   }
 }
 
-function panelCard(narrow: boolean): ViewStyle {
-  const c = palette();
-  return {
-    padding: narrow ? METRICS.cardPadNarrow : METRICS.cardPad,
-    borderRadius: narrow ? METRICS.cardRadiusNarrow : METRICS.radiusCard,
-    ...(narrow ? glass("panel") : { backgroundColor: c.panelBg }),
-    boxShadow: narrow ? c.hairlineShadow : cardOutline(),
-  };
-}
+const panelCard = cardStyle;
 
-/** 柔和语义圆键：统一使用矢量 play 图标与品牌强调色，告别粗黑圆块。 */
+/** 柔和语义圆键：统一委托至 Apple iOS 27 `IosButton`。 */
 function PlayButton(props: {
   readonly label: string;
   readonly narrow: boolean;
   readonly onPress?: () => void;
 }) {
-  const c = palette();
   const size = props.narrow ? 44 : 38;
   return (
-    <View focusVisibleStyle={focusRing()}
-      role="button"
+    <IosButton
+      icon="play"
+      variant="bordered"
+      size={props.narrow ? "large" : "medium"}
       accessibilityLabel={props.label}
       onPress={() => props.onPress?.()}
-      class="items-center justify-center"
       style={{
         width: size,
         height: size,
         borderRadius: size / 2,
-        backgroundColor: c.accentSoft,
-        boxShadow: `inset 0 0 0 0.5px ${withAlpha(c.accent, 0.22)}`,
+        paddingLeft: 2,
+        paddingRight: 0,
         flexShrink: 0,
       }}
-      hoverStyle={{ backgroundColor: withAlpha(c.accent, 0.22) }}
-    >
-      <View style={{ marginLeft: 2 }}>
-        <Icon name="play" size={props.narrow ? 17 : 15} color={c.accent} strokeWidth={2} />
-      </View>
-    </View>
+    />
   );
 }
 
@@ -207,6 +198,14 @@ export function FitnessHome(props: FitnessHomeProps) {
 
   /** 每张课程卡片的引用：点播放键时量它的矩形。 */
   const rowRefs = new Map<string, ViewRef>();
+  /** 快捷入口格子 / 统计卡 / 课程入口的引用：容器遮罩过渡从被点的元素起跳。 */
+  const quickRefs = new Map<string, ViewRef>();
+  let statsCardRef: ViewRef | undefined;
+  let newCourseRef: ViewRef | undefined;
+  let allCoursesRef: ViewRef | undefined;
+  const measureThen = (node: ViewRef | undefined, done: (origin: MotionRect | null) => void): void => {
+    void measureMotionRect(node).then(done, () => done(null));
+  };
   const play = async (id: string) => {
     props.onPlay?.(id, await measureOrigin(rowRefs.get(id)));
   };
@@ -407,47 +406,35 @@ export function FitnessHome(props: FitnessHomeProps) {
       )}
 
       {/* ① 本周运动概览 */}
-      <View class="flex-col" style={[panelCard(narrow), { gap: narrow ? 12 : 12 }]}>
+      <View
+        testID="fitness-week-card"
+        ref={(node: ViewRef | null) => {
+          statsCardRef = node ?? undefined;
+        }}
+        class="flex-col"
+        style={[panelCard(narrow), { gap: narrow ? 12 : 12 }]}
+      >
         <View class="flex-row items-center justify-between" style={{ gap: 8 }}>
           <View class="flex-row items-center" style={{ gap: 8 }}>
             <Text style={{ color: c.label1, fontSize: narrow ? 16 : 15, fontWeight: 600 }}>
               本周运动
             </Text>
             {activeDays > 0 ? (
-              <View
-                style={{
-                  paddingLeft: 7,
-                  paddingRight: 7,
-                  paddingTop: 2,
-                  paddingBottom: 2,
-                  borderRadius: 999,
-                  backgroundColor: c.successSoft,
-                }}
-              >
-                <Text style={{ color: fitnessTone, fontSize: 10.5, fontWeight: 600 }}>
-                  {`已练 ${activeDays} 天`}
-                </Text>
-              </View>
+              <IosBadge label={`已练 ${activeDays} 天`} variant="soft" tone="success" size="compact" />
             ) : null}
           </View>
-          <View focusVisibleStyle={focusRing()}
-            role="button"
+          <IosButton
+            label="统计"
+            trailingIcon="chevR"
+            size="small"
+            variant="bordered"
             accessibilityLabel="历史统计"
-            onPress={() => props.onStats?.()}
-            class="flex-row items-center"
-            style={{
-              gap: 2,
-              height: narrow ? 28 : 26,
-              paddingLeft: 10,
-              paddingRight: 8,
-              borderRadius: 999,
-              backgroundColor: c.accentSoft,
+            testID="fitness-stats-button"
+            onPress={() => {
+              const handler = props.onStats;
+              if (handler !== undefined) measureThen(statsCardRef, handler);
             }}
-            hoverStyle={{ backgroundColor: withAlpha(c.accent, 0.20) }}
-          >
-            <Text style={{ color: c.accent, fontSize: 12, fontWeight: 600 }}>统计</Text>
-            <Icon name="chevR" size={12} color={c.accent} strokeWidth={2} />
-          </View>
+          />
         </View>
 
         {narrow ? (
@@ -481,9 +468,19 @@ export function FitnessHome(props: FitnessHomeProps) {
             const spanFull = narrow && props.quickActions.length === 3 && index === 0;
             return (
               <View focusVisibleStyle={focusRing()}
+                testID={`fitness-quick-${action.id}`}
+                ref={(node: ViewRef | null) => {
+                  if (node === null) quickRefs.delete(action.id);
+                  else quickRefs.set(action.id, node);
+                }}
                 role="button"
                 accessibilityLabel={action.label}
-                onPress={() => props.onQuickAction?.(action.id)}
+                onPress={() => {
+                  const handler = props.onQuickAction;
+                  if (handler === undefined) return;
+                  const id = action.id;
+                  measureThen(quickRefs.get(id), (origin) => handler(id, origin));
+                }}
                 class="flex-row items-center"
                 style={[
                   panelCard(narrow),
@@ -543,29 +540,38 @@ export function FitnessHome(props: FitnessHomeProps) {
             <Text style={{ color: c.label1, fontSize: narrow ? 16 : 15, fontWeight: 600 }}>
               训练课程
             </Text>
-            <View focusVisibleStyle={focusRing()}
-              role="button"
-              accessibilityLabel="新建课程"
-              onPress={() => props.onNewCourse?.()}
-              class="flex-row items-center"
-              style={{
-                gap: 3,
-                height: narrow ? 28 : 24,
-                paddingLeft: 9,
-                paddingRight: 10,
-                borderRadius: 999,
-                backgroundColor: c.accentSoft,
+            <View
+              ref={(node: ViewRef | null) => {
+                newCourseRef = node ?? undefined;
               }}
-              hoverStyle={{ backgroundColor: withAlpha(c.accent, 0.20) }}
+              class="flex-row"
             >
-              <Icon name="plus" size={11} color={c.accent} strokeWidth={2.2} />
-              <Text style={{ color: c.accent, fontSize: 11.5, fontWeight: 600 }}>新建</Text>
+              <IosButton
+                label="新建"
+                icon="plus"
+                size="small"
+                variant="bordered"
+                accessibilityLabel="新建课程"
+                testID="fitness-new-course"
+                onPress={() => {
+                  const handler = props.onNewCourse;
+                  if (handler !== undefined) measureThen(newCourseRef, handler);
+                }}
+                style={{ flexShrink: 0 }}
+              />
             </View>
           </View>
           <View focusVisibleStyle={focusRing()}
+            ref={(node: ViewRef | null) => {
+              allCoursesRef = node ?? undefined;
+            }}
             role="button"
             accessibilityLabel="全部课程"
-            onPress={() => props.onAllCourses?.()}
+            testID="fitness-all-courses"
+            onPress={() => {
+              const handler = props.onAllCourses;
+              if (handler !== undefined) measureThen(allCoursesRef, handler);
+            }}
             class="flex-row items-center"
             style={{ gap: 2, height: narrow ? 28 : 24, paddingLeft: 6 }}
           >
@@ -623,66 +629,34 @@ export function FitnessHome(props: FitnessHomeProps) {
                     {course.recent === undefined ? "" : ` · ${course.recent}`}
                   </Text>
                   <View class="flex-row items-center" style={{ gap: 6, flexWrap: "wrap" }}>
-                    <View
-                      style={{
-                        paddingLeft: 7,
-                        paddingRight: 7,
-                        paddingTop: 2,
-                        paddingBottom: 2,
-                        borderRadius: 6,
-                        backgroundColor: c.fill2,
-                      }}
-                    >
-                      <Text
-                        style={{
-                          color: c.label2,
-                          fontSize: 11,
-                          fontVariant: ["tabular-nums"],
-                        }}
-                      >
-                        {course.exerciseCount} 个动作
-                      </Text>
-                    </View>
-                    <View
-                      style={{
-                        paddingLeft: 7,
-                        paddingRight: 7,
-                        paddingTop: 2,
-                        paddingBottom: 2,
-                        borderRadius: 6,
-                        backgroundColor: c.fill2,
-                      }}
-                    >
-                      <Text
-                        style={{
-                          color: c.label2,
-                          fontSize: 11,
-                          fontVariant: ["tabular-nums"],
-                        }}
-                      >
-                        约 {course.minutes} 分钟
-                      </Text>
-                    </View>
+                    <IosBadge
+                      label={`${course.exerciseCount} 个动作`}
+                      tone="neutral"
+                      variant="soft"
+                      size="micro"
+                    />
+                    <IosBadge
+                      label={`约 ${course.minutes} 分钟`}
+                      tone="neutral"
+                      variant="soft"
+                      size="micro"
+                    />
                   </View>
                 </View>
                 {course.editable === true ? (
-                  <View focusVisibleStyle={focusRing()}
-                    role="button"
+                  <IosButton
+                    label="编辑"
+                    size="small"
+                    variant="bordered"
                     accessibilityLabel={`编辑课程 ${course.name}`}
-                    onPress={() => props.onEditCourse?.(course.id)}
-                    class="items-center justify-center"
-                    style={{
-                      height: narrow ? 32 : 28,
-                      paddingLeft: 10,
-                      paddingRight: 10,
-                      borderRadius: 999,
-                      backgroundColor: c.fill3,
-                      flexShrink: 0,
+                    onPress={() => {
+                      const handler = props.onEditCourse;
+                      if (handler !== undefined) {
+                        measureThen(rowRefs.get(course.id), (origin) => handler(course.id, origin));
+                      }
                     }}
-                    hoverStyle={{ backgroundColor: c.fill4 }}
-                  >
-                    <Text style={{ color: c.label1, fontSize: 12, fontWeight: 500 }}>编辑</Text>
-                  </View>
+                    style={{ flexShrink: 0 }}
+                  />
                 ) : null}
                 <PlayButton
                   label={`开始 ${course.name}`}
@@ -722,10 +696,10 @@ export function FitnessHome(props: FitnessHomeProps) {
 export interface FitnessSidebarSummaryProps {
   readonly weekSummary: string;
   readonly courseCount: number;
-  readonly onStartWorkout: () => void;
-  readonly onStartRun: () => void;
-  readonly onAllCourses: () => void;
-  readonly onNewCourse: () => void;
+  readonly onStartWorkout: (origin?: MotionRect | null) => void;
+  readonly onStartRun: (origin?: MotionRect | null) => void;
+  readonly onAllCourses: (origin?: MotionRect | null) => void;
+  readonly onNewCourse: (origin?: MotionRect | null) => void;
 }
 
 /**
@@ -735,6 +709,13 @@ export interface FitnessSidebarSummaryProps {
 export function FitnessSidebarSummary(props: FitnessSidebarSummaryProps) {
   const c = palette();
   const fitnessTone = sourceColor("rein.fitness", c);
+  let workoutRef: ViewRef | undefined;
+  let runRef: ViewRef | undefined;
+  let allCoursesRef: ViewRef | undefined;
+  let newCourseRef: ViewRef | undefined;
+  const measureThen = (node: ViewRef | undefined, done: (origin: MotionRect | null) => void): void => {
+    void measureMotionRect(node).then(done, () => done(null));
+  };
 
   return (
     <View class="flex-col" style={{ gap: 10, paddingLeft: 4, paddingRight: 4, paddingBottom: 6 }}>
@@ -769,37 +750,49 @@ export function FitnessSidebarSummary(props: FitnessSidebarSummaryProps) {
         </Text>
 
         <View class="flex-row" style={{ gap: 6 }}>
-          <View hitSlop={7} focusVisibleStyle={focusRing()}
-            role="button"
-            accessibilityLabel="从侧栏开始力量训练"
-            onPress={props.onStartWorkout}
-            class="flex-row items-center justify-center"
-            style={{
-              flex: 1,
-              height: 30,
-              gap: 5,
-              borderRadius: 7,
-              backgroundColor: c.accent,
+          <View
+            ref={(node: ViewRef | null) => {
+              workoutRef = node ?? undefined;
             }}
+            class="flex-row"
+            style={{ flex: 1, minWidth: 0 }}
           >
-            <Icon name="dumbbell" size={13} color={c.accentContrast} />
-            <Text style={{ color: c.accentContrast, fontSize: 12, fontWeight: 600 }}>力量训练</Text>
+            <AppleButton
+              label="力量训练"
+              icon="dumbbell"
+              accessibilityLabel="从侧栏开始力量训练"
+              narrow={false}
+              size="small"
+              tone="primary"
+              grow
+              onPress={() => {
+                const handler = props.onStartWorkout;
+                measureThen(workoutRef, handler);
+              }}
+              style={{ height: 30, borderRadius: 7 }}
+            />
           </View>
-          <View hitSlop={7} focusVisibleStyle={focusRing()}
-            role="button"
-            accessibilityLabel="从侧栏开始户外跑步"
-            onPress={props.onStartRun}
-            class="flex-row items-center justify-center"
-            style={{
-              flex: 1,
-              height: 30,
-              gap: 5,
-              borderRadius: 7,
-              backgroundColor: c.successSoft,
+          <View
+            ref={(node: ViewRef | null) => {
+              runRef = node ?? undefined;
             }}
+            class="flex-row"
+            style={{ flex: 1, minWidth: 0 }}
           >
-            <Icon name="activity" size={13} color={fitnessTone} />
-            <Text style={{ color: fitnessTone, fontSize: 12, fontWeight: 600 }}>户外跑步</Text>
+            <AppleButton
+              label="户外跑步"
+              icon="activity"
+              accessibilityLabel="从侧栏开始户外跑步"
+              narrow={false}
+              size="small"
+              tone="tinted"
+              grow
+              onPress={() => {
+                const handler = props.onStartRun;
+                measureThen(runRef, handler);
+              }}
+              style={{ height: 30, borderRadius: 7, backgroundColor: c.successSoft }}
+            />
           </View>
         </View>
       </View>
@@ -819,9 +812,15 @@ export function FitnessSidebarSummary(props: FitnessSidebarSummaryProps) {
         }}
       >
         <View hitSlop={10} focusVisibleStyle={focusRing()}
+          ref={(node: ViewRef | null) => {
+            allCoursesRef = node ?? undefined;
+          }}
           role="button"
           accessibilityLabel="从侧栏管理全部课程"
-          onPress={props.onAllCourses}
+          onPress={() => {
+            const handler = props.onAllCourses;
+            measureThen(allCoursesRef, handler);
+          }}
           class="flex-col"
           style={{ flex: 1, minWidth: 0, gap: 1 }}
         >
@@ -830,23 +829,25 @@ export function FitnessSidebarSummary(props: FitnessSidebarSummaryProps) {
             {`${props.courseCount} 门可用 · 查看全部 ↗`}
           </Text>
         </View>
-        <View hitSlop={10} focusVisibleStyle={focusRing()}
-          role="button"
-          accessibilityLabel="从侧栏新建课程"
-          onPress={props.onNewCourse}
-          class="flex-row items-center"
-          style={{
-            gap: 3,
-            height: 24,
-            paddingLeft: 8,
-            paddingRight: 8,
-            borderRadius: 6,
-            backgroundColor: c.accentSoft,
-            flexShrink: 0,
+        <View
+          ref={(node: ViewRef | null) => {
+            newCourseRef = node ?? undefined;
           }}
+          class="flex-row"
         >
-          <Icon name="plus" size={11} color={c.accent} strokeWidth={2.2} />
-          <Text style={{ color: c.accent, fontSize: 11, fontWeight: 600 }}>新建</Text>
+          <AppleButton
+            label="新建"
+            icon="plus"
+            accessibilityLabel="从侧栏新建课程"
+            narrow={false}
+            size="small"
+            tone="tinted"
+            onPress={() => {
+              const handler = props.onNewCourse;
+              measureThen(newCourseRef, handler);
+            }}
+            style={{ flexShrink: 0 }}
+          />
         </View>
       </View>
     </View>

@@ -12,6 +12,8 @@ import { Text, View } from "nsh";
 import { Icon } from "../../components/Icon";
 import { GlassSurface } from "../../components/GlassSurface";
 import { focusRing, palette } from "../../theme";
+import { IosSegmentedControl, ios27 } from "../../ui/ios27";
+import { BottomBarItem } from "../../shell/BottomBarItem.tsx";
 import type { AgendaScale } from "./types";
 
 export interface PeriodSwitchItem<T extends string> {
@@ -87,9 +89,8 @@ function GlassKey(props: {
   );
 }
 
-/** 页面内联形态：四块并列（上一段 / 下一段 / 分段 / 今天）。 */
+/** 页面内联形态：上一段 / 下一段 / iOS 27 分段控件 / 今天。 */
 function InlineSwitch<T extends string>(props: PeriodSwitchProps<T>) {
-  const c = () => palette();
   const steppable = () => props.steppable !== false;
   const showToday = () => props.showToday !== false;
   return (
@@ -97,56 +98,15 @@ function InlineSwitch<T extends string>(props: PeriodSwitchProps<T>) {
       {steppable() ? <GlassKey icon="chevL" onPress={props.onPrev} /> : null}
       {steppable() ? <GlassKey icon="chevR" onPress={props.onNext} /> : null}
 
-      <View
-        class="flex-row items-center"
-        role="group"
+      <IosSegmentedControl
+        size="small"
+        variant="surface"
         accessibilityLabel="周期视角"
-        style={{
-          flexGrow: 1,
-          flexShrink: 1,
-          minWidth: 0,
-          gap: 1,
-          padding: 2,
-          height: 34,
-          borderRadius: 17,
-          backgroundColor: c().fill3,
-        }}
-      >
-        {props.items.map((item) => {
-          const active = () => props.view === item.id;
-          return (
-            <View focusVisibleStyle={focusRing()}
-              role="button"
-              accessibilityLabel={item.label}
-              accessibilityState={{ pressed: active() }}
-              onPress={() => props.onViewChange(item.id)}
-              class="items-center justify-center"
-              style={{
-                flexGrow: 1,
-                flexShrink: 1,
-                flexBasis: 0,
-                minWidth: 0,
-                height: 30,
-                borderRadius: 15,
-                backgroundColor: active() ? c().ctlBg : "transparent",
-                boxShadow: active() ? c().ctlShadow : undefined,
-              }}
-              hoverStyle={{ backgroundColor: active() ? c().ctlBg : c().fill4 }}
-            >
-              <Text
-                style={{
-                  color: active() ? c().label1 : c().label2,
-                  fontSize: labelSize(item.label, 12),
-                  fontWeight: active() ? 600 : 400,
-                  numberOfLines: 1,
-                }}
-              >
-                {item.label}
-              </Text>
-            </View>
-          );
-        })}
-      </View>
+        items={props.items}
+        activeId={props.view}
+        onChange={(id) => props.onViewChange(id as T)}
+        style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}
+      />
 
       {showToday() ? <GlassKey label="今天" onPress={props.onToday} /> : null}
     </View>
@@ -182,12 +142,14 @@ function RoundKey(props: {
  */
 function FloatingSwitch<T extends string>(props: PeriodSwitchProps<T>) {
   const c = () => palette();
+  const k = () => ios27();
   const steppable = () => props.steppable !== false;
   const showToday = () => props.showToday !== false;
   return (
     <View class="flex-row items-center" style={{ gap: 8, pointerEvents: "auto" }}>
       <GlassSurface
         sharedBackdrop
+        emitLight
         kind="bar"
         class="flex-row items-center"
         role="group"
@@ -202,7 +164,10 @@ function FloatingSwitch<T extends string>(props: PeriodSwitchProps<T>) {
           borderRadius: 22,
         }}
       >
-        {steppable() ? <RoundKey icon="chevL" label="上一段" onPress={props.onPrev} /> : null}
+        {/* 翻页键与「今天」键的添加 / 移除走 presence 退场后再卸载；首次挂载直接落位。 */}
+        <BottomBarItem visible={steppable()}>
+          <RoundKey icon="chevL" label="上一段" onPress={props.onPrev} />
+        </BottomBarItem>
 
         {props.items.map((item) => {
           const active = () => props.view === item.id;
@@ -220,17 +185,17 @@ function FloatingSwitch<T extends string>(props: PeriodSwitchProps<T>) {
                 minWidth: 0,
                 height: 36,
                 borderRadius: 18,
-                // 选中态与 Tab Bar 的选中键同一套（iosSel + label1）：两条底栏挨着放，
-                // 一个白药丸一个灰底会像两套控件；玻璃底上的白药丸还会糊成一片。
-                backgroundColor: active() ? c().iosSel : "transparent",
+                // 对齐 iOS 27 Tab Bar 激活胶囊语法：`fills.secondary` 胶囊底 + `iosAccent` 蓝字。
+                backgroundColor: active() ? k().fills.secondary : "transparent",
               }}
-              hoverStyle={{ backgroundColor: active() ? c().iosSel : c().fill4 }}
+              hoverStyle={{ backgroundColor: active() ? k().fills.secondary : c().fill4 }}
+              activeStyle={{ transform: [{ scale: 0.95 }] }}
             >
               <Text
                 style={{
-                  color: active() ? c().label1 : c().label2,
+                  color: active() ? c().iosAccent : k().labels.glassPrimary,
                   fontSize: labelSize(item.label, 13),
-                  fontWeight: active() ? 600 : 400,
+                  fontWeight: active() ? 600 : 500,
                   numberOfLines: 1,
                 }}
               >
@@ -240,11 +205,13 @@ function FloatingSwitch<T extends string>(props: PeriodSwitchProps<T>) {
           );
         })}
 
-        {steppable() ? <RoundKey icon="chevR" label="下一段" onPress={props.onNext} /> : null}
+        <BottomBarItem visible={steppable()}>
+          <RoundKey icon="chevR" label="下一段" onPress={props.onNext} />
+        </BottomBarItem>
       </GlassSurface>
 
-      {showToday() ? (
-        <GlassSurface sharedBackdrop focusVisibleStyle={focusRing()}
+      <BottomBarItem visible={showToday()}>
+        <GlassSurface sharedBackdrop emitLight focusVisibleStyle={focusRing()}
           kind="bar"
           role="button"
           accessibilityLabel="今天"
@@ -258,10 +225,11 @@ function FloatingSwitch<T extends string>(props: PeriodSwitchProps<T>) {
             borderRadius: 22,
           }}
           hoverStyle={{ backgroundColor: c().iosSel }}
+          activeStyle={{ transform: [{ scale: 0.94 }] }}
         >
-          <Text style={{ color: c().iosAccent, fontSize: 13, fontWeight: 600 }}>今天</Text>
+          <Text style={{ color: c().iosAccent, fontSize: 13.5, fontWeight: 600 }}>今天</Text>
         </GlassSurface>
-      ) : null}
+      </BottomBarItem>
     </View>
   );
 }

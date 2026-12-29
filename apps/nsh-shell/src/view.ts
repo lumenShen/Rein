@@ -15,6 +15,8 @@ export type ShellPageId =
   | "fitness-stats"
   | "nutrition"
   | "ai"
+  /** 二级页：全部历史聊天合成页（与主页构成上下楼两层）。 */
+  | "ai-history"
   | "ai-settings"
   /** 三级页：AI 控制中心里的模型服务商详情。 */
   | "ai-provider"
@@ -182,6 +184,24 @@ export interface AiComposerAttachmentView {
   readonly name: string;
   readonly mime: string;
   readonly size: number;
+  /** 图片预览地址（data URL / asset URL）；没有时显示文件图标。 */
+  readonly previewUrl?: string | null;
+  /** 附件解析状态：pending 期间禁发送/禁加号/不响应提及点击。 */
+  readonly status?: "pending" | "ready";
+  /** 文本类附件正文（发送时注入 prompt）。 */
+  readonly text?: string;
+  readonly sourcePath?: string | null;
+}
+
+/** 输入框粘贴 / 拖入的文件最小形状（NSH 的 File 与 RichEditor 粘贴结果都归一到这里）。 */
+export interface PastedFileLike {
+  readonly name: string;
+  readonly type: string;
+  readonly size: number;
+  readonly file?: File | null;
+  readonly data?: Uint8Array;
+  readonly uris?: readonly string[];
+  readonly status?: "read" | "tooLarge";
 }
 
 export interface AiDockView {
@@ -194,6 +214,19 @@ export interface AiDockView {
   readonly model?: AiDockModelView;
   /** 待发送的附件（图片 / 视频 / 文件）。 */
   readonly attachments?: readonly AiComposerAttachmentView[];
+  /** 模型选择 Sheet 是否正在展开（展开期间输入条保持两行形态）。 */
+  readonly modelMenuOpen?: boolean;
+  /** 模型选择器完整数据源与受控状态（提供时在输入条内嵌三级模型选择器）。 */
+  readonly providers?: readonly import("./lib/modelSelectorModel.ts").ProviderConfigLike[];
+  readonly selection?: import("./lib/chatDomain.ts").ChatModelSelection;
+  readonly onSelectionChange?: (selection: import("./lib/chatDomain.ts").ChatModelSelection) => void;
+  readonly onManageConfigs?: () => void;
+  /** 点击输入条「+」时若有 pending 附件等拒绝原因的提示回调。 */
+  readonly onNotify?: (message: string) => void;
+  /** 递增时触发输入框聚焦（发送失败回填草稿后恢复焦点）。 */
+  readonly focusRequestToken?: number;
+  /** 原生相机桥可用时才显示「拍摄」入口。 */
+  readonly cameraAvailable?: boolean;
 }
 
 /* ── 历史记录搜索 ── */

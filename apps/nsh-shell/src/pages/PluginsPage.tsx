@@ -1,15 +1,13 @@
 // 插件管理页：插件开关、四态生命周期、显示能力与插槽可视化、配置面板、
 // 能力授权与 Host API 实时鉴权、产出统计，以及自定义插件安装/卸载。
+// 所有按钮、输入框、开关、步进器、分段控件、徽标与横幅均统一委托至 Apple Design 原语。
 
 import { Text, View, signal } from "nsh";
-import type { ViewStyle } from "nsh";
-import { Input } from "nsh/base";
 import { Icon } from "../components/Icon";
 import type {
   HostApiSummaryDto,
   InstallPluginRequestDto,
   PluginCapabilityDto,
-  PluginConfigFieldDto,
   PluginSlotDto,
 } from "../host/http";
 import {
@@ -17,7 +15,17 @@ import {
   safePluginIcon,
   type ManagedPlugin,
 } from "../lib/plugins";
-import { focusRing, METRICS, inputThemeColors, palette } from "../theme";
+import { METRICS, palette } from "../theme";
+import {
+  AppleButton,
+  AppleNoticeBanner,
+  AppleStepper,
+  AppleTextField,
+  IosBadge,
+  IosSegmentedControl,
+  ToggleSwitch,
+  type Ios27BadgeTone,
+} from "../ui/controls";
 import { cardStyle, MONO_FONT } from "../ui/surfaces";
 
 export type PluginStateKey = "installed" | "enabled" | "entitled" | "supported";
@@ -60,79 +68,16 @@ export interface PluginsPageProps {
   readonly narrow?: boolean;
 }
 
-function buttonStyle(narrow: boolean, tone: "default" | "primary" | "danger" = "default"): ViewStyle {
-  const c = palette();
-  const bg =
-    tone === "primary" ? c.accent : tone === "danger" ? c.dangerSoft : c.ctlBg;
-  return {
-    height: narrow ? 38 : 28,
-    paddingLeft: narrow ? 14 : 11,
-    paddingRight: narrow ? 14 : 11,
-    gap: 5,
-    borderRadius: narrow ? 19 : METRICS.radiusCtl,
-    backgroundColor: bg,
-    boxShadow: tone === "default" ? c.ctlShadow : undefined,
-  };
-}
-
-function buttonTextColor(tone: "default" | "primary" | "danger" = "default"): string {
-  const c = palette();
-  if (tone === "primary") return c.accentContrast;
-  if (tone === "danger") return c.danger;
-  return c.label1;
-}
-
-/** 胶囊开关控件：视觉状态与点击反馈清晰可感知。 */
-function ToggleSwitch(props: {
-  readonly on: boolean;
-  readonly disabled?: boolean;
-  readonly ariaLabel: string;
-  readonly onToggle: () => void;
-}) {
-  const c = () => palette();
-  return (
-    <View hitSlop={10} focusVisibleStyle={focusRing()}
-      role="button"
-      accessibilityLabel={props.ariaLabel}
-      accessibilityState={{ checked: props.on, disabled: props.disabled === true }}
-      disabled={props.disabled === true}
-      onPress={props.disabled ? undefined : props.onToggle}
-      class="flex-row items-center"
-      style={{
-        width: 42,
-        height: 24,
-        borderRadius: 12,
-        paddingLeft: props.on ? 20 : 2,
-        paddingRight: 2,
-        backgroundColor: props.on ? c().accent : c().fill3,
-        opacity: props.disabled ? 0.5 : 1,
-        flexShrink: 0,
-      }}
-    >
-      <View
-        style={{
-          width: 20,
-          height: 20,
-          borderRadius: 10,
-          backgroundColor: "#ffffff",
-          boxShadow: "0 1px 3px rgba(0,0,0,0.22)",
-        }}
-      />
-    </View>
-  );
-}
-
-function riskMeta(risk: PluginCapabilityDto["risk"]): { label: string; bg: string; fg: string } {
-  const c = palette();
+function riskMeta(risk: PluginCapabilityDto["risk"]): { readonly label: string; readonly tone: Ios27BadgeTone } {
   switch (risk) {
     case "read":
-      return { label: "只读", bg: c.fill3, fg: c.label2 };
+      return { label: "只读", tone: "neutral" };
     case "write":
-      return { label: "写入", bg: c.accentSoft, fg: c.accent };
+      return { label: "写入", tone: "accent" };
     case "sensitive_read":
-      return { label: "敏感读取", bg: c.warningSoft, fg: c.warning };
+      return { label: "敏感读取", tone: "warning" };
     case "high_risk_write":
-      return { label: "高危写入", bg: c.dangerSoft, fg: c.danger };
+      return { label: "高危写入", tone: "danger" };
   }
 }
 
@@ -160,7 +105,11 @@ function relevantHostApis(plugin: ManagedPlugin): readonly HostApiSummaryDto[] {
   const declared = new Set(plugin.capabilities.map((c) => c.id));
   const matched = plugin.host_apis.filter((api) => declared.has(api.capability));
   const extras = plugin.host_apis.filter(
-    (api) => !declared.has(api.capability) && (api.name === "agenda.project" || api.name === "agenda.write" || api.name === "notification.request"),
+    (api) =>
+      !declared.has(api.capability) &&
+      (api.name === "agenda.project" ||
+        api.name === "agenda.write" ||
+        api.name === "notification.request"),
   );
   const combined = [...matched, ...extras];
   return combined.length > 0 ? combined.slice(0, 6) : plugin.host_apis.slice(0, 4);
@@ -170,7 +119,6 @@ export function PluginsPage(props: PluginsPageProps) {
   const narrow = () => props.narrow === true;
   const plugin = () => props.plugin;
 
-  // 自定义插件安装表单状态
   const customId = signal("rein.custom_notes");
   const customName = signal("随手记");
   const customRoute = signal("/custom-notes");
@@ -199,7 +147,9 @@ export function PluginsPage(props: PluginsPageProps) {
       entry: "ui/App.tsx",
       platforms: ["web", "windows", "android"],
       capabilities: caps,
-      routes: route ? [{ path: route.startsWith("/") ? route : `/${route}`, platforms: ["web", "windows", "android"] }] : [],
+      routes: route
+        ? [{ path: route.startsWith("/") ? route : `/${route}`, platforms: ["web", "windows", "android"] }]
+        : [],
       sync_streams: streams,
       migration_version: 1,
     };
@@ -225,20 +175,11 @@ export function PluginsPage(props: PluginsPageProps) {
       {/* 操作反馈横幅 */}
       <If when={props.notice}>
         {(notice) => (
-          <View
-            style={{
-              paddingLeft: 12,
-              paddingRight: 12,
-              paddingTop: 9,
-              paddingBottom: 9,
-              borderRadius: 10,
-              backgroundColor: notice().ok ? palette().successSoft : palette().dangerSoft,
-            }}
-          >
-            <Text style={{ color: notice().ok ? palette().successText : palette().dangerText, fontSize: 12 }}>
-              {notice().text}
-            </Text>
-          </View>
+          <AppleNoticeBanner
+            tone={notice().ok ? "success" : "danger"}
+            text={notice().text}
+            narrow={narrow()}
+          />
         )}
       </If>
 
@@ -255,16 +196,13 @@ export function PluginsPage(props: PluginsPageProps) {
                   安装后立即持久化到账号配置，并自动注册导航入口、日程投影与同步流插槽。
                 </Text>
               </View>
-              <View focusVisibleStyle={focusRing()}
-                role="button"
+              <AppleButton
+                label="收起"
                 accessibilityLabel="关闭安装面板"
+                narrow={narrow()}
+                size="small"
                 onPress={() => props.onToggleInstall?.()}
-                class="flex-row items-center justify-center"
-                style={buttonStyle(narrow())}
-                hoverStyle={{ backgroundColor: palette().fill2 }}
-              >
-                <Text style={{ color: palette().label1, fontSize: 12 }}>收起</Text>
-              </View>
+              />
             </View>
 
             {/* 一键扩展模板 */}
@@ -274,8 +212,7 @@ export function PluginsPage(props: PluginsPageProps) {
             <View class="flex-col" style={{ gap: 8, marginBottom: 14 }}>
               <Each of={PLUGIN_EXTENSION_TEMPLATES} key={(tpl) => tpl.id}>
                 {(tpl) => {
-                  const alreadyInstalled = () =>
-                    props.allPlugins.some((p) => p.id === tpl().id);
+                  const alreadyInstalled = () => props.allPlugins.some((p) => p.id === tpl().id);
                   return (
                     <View
                       class="flex-row items-center justify-between"
@@ -312,11 +249,14 @@ export function PluginsPage(props: PluginsPageProps) {
                           </Text>
                         </View>
                       </View>
-                      <View focusVisibleStyle={focusRing()}
-                        role="button"
+                      <AppleButton
+                        label={alreadyInstalled() ? "已安装" : "安装并挂载"}
                         accessibilityLabel={alreadyInstalled() ? `${tpl().name}已安装` : `安装${tpl().name}`}
                         accessibilityState={{ disabled: alreadyInstalled() || props.busy }}
                         disabled={alreadyInstalled() || props.busy}
+                        narrow={narrow()}
+                        size="small"
+                        tone={alreadyInstalled() ? "default" : "primary"}
                         onPress={() => {
                           if (alreadyInstalled() || props.busy) return;
                           props.onInstallPlugin?.({
@@ -326,22 +266,8 @@ export function PluginsPage(props: PluginsPageProps) {
                             icon: tpl().icon,
                           });
                         }}
-                        class="flex-row items-center justify-center"
-                        style={{
-                          ...buttonStyle(narrow(), alreadyInstalled() ? "default" : "primary"),
-                          opacity: alreadyInstalled() || props.busy ? 0.6 : 1,
-                          flexShrink: 0,
-                        }}
-                      >
-                        <Text
-                          style={{
-                            color: buttonTextColor(alreadyInstalled() ? "default" : "primary"),
-                            fontSize: 12,
-                          }}
-                        >
-                          {alreadyInstalled() ? "已安装" : "安装并挂载"}
-                        </Text>
-                      </View>
+                        style={{ flexShrink: 0 }}
+                      />
                     </View>
                   );
                 }}
@@ -358,53 +284,40 @@ export function PluginsPage(props: PluginsPageProps) {
               <View class="flex-row" style={{ gap: 8, flexWrap: "wrap" }}>
                 <View class="flex-col" style={{ gap: 4, flex: 1, minWidth: 180 }}>
                   <Text style={{ color: palette().label2, fontSize: 11 }}>插件 ID（namespace.name）</Text>
-                  <Input
+                  <AppleTextField
                     value={customId()}
-                    onChange={(e) => customId.set(e.value)}
+                    onChange={(v) => customId.set(v)}
                     placeholder="例如 rein.custom_notes"
-                    style={{
-                      height: 30,
-                      paddingLeft: 8,
-                      paddingRight: 8,
-                      borderRadius: 6,
-                      backgroundColor: palette().fill2,
-                      ...inputThemeColors("solid", false),
-                      fontSize: 12,
-                    }}
+                    accessibilityLabel="插件 ID"
+                    narrow={narrow()}
+                    size="compact"
+                    variant="filled"
+                    mono
                   />
                 </View>
                 <View class="flex-col" style={{ gap: 4, flex: 1, minWidth: 140 }}>
                   <Text style={{ color: palette().label2, fontSize: 11 }}>显示名称</Text>
-                  <Input
+                  <AppleTextField
                     value={customName()}
-                    onChange={(e) => customName.set(e.value)}
+                    onChange={(v) => customName.set(v)}
                     placeholder="例如 随手记"
-                    style={{
-                      height: 30,
-                      paddingLeft: 8,
-                      paddingRight: 8,
-                      borderRadius: 6,
-                      backgroundColor: palette().fill2,
-                      ...inputThemeColors("solid", false),
-                      fontSize: 12,
-                    }}
+                    accessibilityLabel="显示名称"
+                    narrow={narrow()}
+                    size="compact"
+                    variant="filled"
                   />
                 </View>
                 <View class="flex-col" style={{ gap: 4, flex: 1, minWidth: 140 }}>
                   <Text style={{ color: palette().label2, fontSize: 11 }}>挂载路由</Text>
-                  <Input
+                  <AppleTextField
                     value={customRoute()}
-                    onChange={(e) => customRoute.set(e.value)}
+                    onChange={(v) => customRoute.set(v)}
                     placeholder="/custom-notes"
-                    style={{
-                      height: 30,
-                      paddingLeft: 8,
-                      paddingRight: 8,
-                      borderRadius: 6,
-                      backgroundColor: palette().fill2,
-                      ...inputThemeColors("solid", false),
-                      fontSize: 12,
-                    }}
+                    accessibilityLabel="挂载路由"
+                    narrow={narrow()}
+                    size="compact"
+                    variant="filled"
+                    mono
                   />
                 </View>
               </View>
@@ -412,71 +325,56 @@ export function PluginsPage(props: PluginsPageProps) {
               <View class="flex-row" style={{ gap: 8, flexWrap: "wrap" }}>
                 <View class="flex-col" style={{ gap: 4, flex: 2, minWidth: 220 }}>
                   <Text style={{ color: palette().label2, fontSize: 11 }}>声明能力（逗号分隔）</Text>
-                  <Input
+                  <AppleTextField
                     value={customCaps()}
-                    onChange={(e) => customCaps.set(e.value)}
+                    onChange={(v) => customCaps.set(v)}
                     placeholder="agenda.project, plugin.data.read"
-                    style={{
-                      height: 30,
-                      paddingLeft: 8,
-                      paddingRight: 8,
-                      borderRadius: 6,
-                      backgroundColor: palette().fill2,
-                      ...inputThemeColors("solid", false),
-                      fontSize: 12,
-                    }}
+                    accessibilityLabel="声明能力"
+                    narrow={narrow()}
+                    size="compact"
+                    variant="filled"
+                    mono
                   />
                 </View>
                 <View class="flex-col" style={{ gap: 4, flex: 1, minWidth: 140 }}>
                   <Text style={{ color: palette().label2, fontSize: 11 }}>独立同步流</Text>
-                  <Input
+                  <AppleTextField
                     value={customStreams()}
-                    onChange={(e) => customStreams.set(e.value)}
+                    onChange={(v) => customStreams.set(v)}
                     placeholder="custom_notes"
-                    style={{
-                      height: 30,
-                      paddingLeft: 8,
-                      paddingRight: 8,
-                      borderRadius: 6,
-                      backgroundColor: palette().fill2,
-                      ...inputThemeColors("solid", false),
-                      fontSize: 12,
-                    }}
+                    accessibilityLabel="独立同步流"
+                    narrow={narrow()}
+                    size="compact"
+                    variant="filled"
+                    mono
                   />
                 </View>
               </View>
 
               <View class="flex-col" style={{ gap: 4 }}>
                 <Text style={{ color: palette().label2, fontSize: 11 }}>简介</Text>
-                <Input
+                <AppleTextField
                   value={customDesc()}
-                  onChange={(e) => customDesc.set(e.value)}
+                  onChange={(v) => customDesc.set(v)}
                   placeholder="说明插件提供的能力与插槽"
-                  style={{
-                    height: 30,
-                    paddingLeft: 8,
-                    paddingRight: 8,
-                    borderRadius: 6,
-                    backgroundColor: palette().fill2,
-                    ...inputThemeColors("solid", false),
-                    fontSize: 12,
-                  }}
+                  accessibilityLabel="插件简介"
+                  narrow={narrow()}
+                  size="compact"
+                  variant="filled"
                 />
               </View>
 
               <View class="flex-row items-center justify-end" style={{ gap: 8, marginTop: 4 }}>
-                <View focusVisibleStyle={focusRing()}
-                  role="button"
+                <AppleButton
+                  label="注册并安装"
+                  icon="plus"
                   accessibilityLabel="注册并安装自定义插件"
                   accessibilityState={{ disabled: props.busy }}
                   disabled={props.busy}
+                  narrow={narrow()}
+                  tone="primary"
                   onPress={props.busy ? undefined : submitCustomInstall}
-                  class="flex-row items-center justify-center"
-                  style={{ ...buttonStyle(narrow(), "primary"), opacity: props.busy ? 0.5 : 1 }}
-                >
-                  <Icon name="plus" size={14} color={palette().accentContrast} />
-                  <Text style={{ color: palette().accentContrast, fontSize: 12 }}>注册并安装</Text>
-                </View>
+                />
               </View>
             </View>
           </View>
@@ -545,40 +443,18 @@ export function PluginsPage(props: PluginsPageProps) {
                         >
                           {current().name}
                         </Text>
-                        <View
-                          style={{
-                            paddingLeft: 6,
-                            paddingRight: 6,
-                            paddingTop: 1,
-                            paddingBottom: 1,
-                            borderRadius: 999,
-                            backgroundColor: current().active ? palette().accentSoft : palette().warningSoft,
-                          }}
-                        >
-                          <Text
-                            style={{
-                              color: current().active ? palette().accentText : palette().warningText,
-                              fontSize: 10,
-                              fontWeight: 600,
-                            }}
-                          >
-                            {current().active ? "活跃" : "未激活"}
-                          </Text>
-                        </View>
-                        <View
-                          style={{
-                            paddingLeft: 6,
-                            paddingRight: 6,
-                            paddingTop: 1,
-                            paddingBottom: 1,
-                            borderRadius: 999,
-                            backgroundColor: palette().fill3,
-                          }}
-                        >
-                          <Text style={{ color: palette().label2, fontSize: 10 }}>
-                            {current().builtin ? "官方内置" : "自定义扩展"}
-                          </Text>
-                        </View>
+                        <IosBadge
+                          label={current().active ? "活跃" : "未激活"}
+                          tone={current().active ? "accent" : "warning"}
+                          variant="soft"
+                          size="micro"
+                        />
+                        <IosBadge
+                          label={current().builtin ? "官方内置" : "自定义扩展"}
+                          tone="neutral"
+                          variant="soft"
+                          size="micro"
+                        />
                       </View>
                       <Text style={{ color: palette().label2, fontSize: 11, fontFamily: MONO_FONT }}>
                         {`${current().id} · v${current().version} · Host API v${current().host_api}`}
@@ -593,6 +469,7 @@ export function PluginsPage(props: PluginsPageProps) {
                     </Text>
                     <ToggleSwitch
                       on={current().states.enabled}
+                      narrow={narrow()}
                       disabled={props.busy}
                       ariaLabel={current().states.enabled ? `停用 ${current().name}` : `启用 ${current().name}`}
                       onToggle={() => props.onToggleState?.(current().id, "enabled")}
@@ -608,25 +485,12 @@ export function PluginsPage(props: PluginsPageProps) {
                 <View class="flex-row" style={{ flexWrap: "wrap", gap: 6, marginTop: 12 }}>
                   <Each of={states()} key={(s) => s.key}>
                     {(s) => (
-                      <View
-                        style={{
-                          paddingLeft: 8,
-                          paddingRight: 8,
-                          paddingTop: 3,
-                          paddingBottom: 3,
-                          borderRadius: 6,
-                          backgroundColor: s().on ? palette().successSoft : palette().dangerSoft,
-                        }}
-                      >
-                        <Text
-                          style={{
-                            color: s().on ? palette().successText : palette().dangerText,
-                            fontSize: 11,
-                          }}
-                        >
-                          {`${s().label} ${s().on ? "✓" : "✕"}`}
-                        </Text>
-                      </View>
+                      <IosBadge
+                        label={`${s().label} ${s().on ? "✓" : "✕"}`}
+                        tone={s().on ? "success" : "danger"}
+                        variant="soft"
+                        size="compact"
+                      />
                     )}
                   </Each>
                 </View>
@@ -634,61 +498,42 @@ export function PluginsPage(props: PluginsPageProps) {
                 {/* 未激活阻塞原因 */}
                 <If when={current().blockers.length > 0}>
                   {() => (
-                    <View
-                      style={{
-                        marginTop: 10,
-                        paddingLeft: 10,
-                        paddingRight: 10,
-                        paddingTop: 7,
-                        paddingBottom: 7,
-                        borderRadius: 8,
-                        backgroundColor: palette().warningSoft,
-                      }}
-                    >
-                      <Text style={{ color: palette().warningText, fontSize: 11 }}>
-                        {`未激活原因：${current().blockers.join("；")}`}
-                      </Text>
-                    </View>
+                    <AppleNoticeBanner
+                      tone="warning"
+                      text={`未激活原因：${current().blockers.join("；")}`}
+                      narrow={narrow()}
+                      style={{ marginTop: 10 }}
+                    />
                   )}
                 </If>
 
                 {/* 快捷操作行：账号授权、跳转页面、卸载 */}
                 <View class="flex-row items-center" style={{ flexWrap: "wrap", gap: 8, marginTop: 12 }}>
-                  <View focusVisibleStyle={focusRing()}
-                    role="button"
+                  <AppleButton
+                    label={current().states.entitled ? "撤销账号授权" : "授予账号授权"}
                     accessibilityLabel={current().states.entitled ? "撤销账号授权" : "授予账号授权"}
                     accessibilityState={{ disabled: props.busy }}
                     disabled={props.busy}
+                    narrow={narrow()}
+                    size="small"
                     onPress={
-                      props.busy
-                        ? undefined
-                        : () => props.onToggleState?.(current().id, "entitled")
+                      props.busy ? undefined : () => props.onToggleState?.(current().id, "entitled")
                     }
-                    class="flex-row items-center justify-center"
-                    style={{ ...buttonStyle(narrow()), opacity: props.busy ? 0.5 : 1 }}
-                    hoverStyle={{ backgroundColor: palette().fill2 }}
-                  >
-                    <Text style={{ color: palette().label1, fontSize: 12 }}>
-                      {current().states.entitled ? "撤销账号授权" : "授予账号授权"}
-                    </Text>
-                  </View>
+                  />
 
                   <If when={primaryNavSlot()}>
                     {(navSlot) => (
-                      <View focusVisibleStyle={focusRing()}
-                        role="button"
+                      <AppleButton
+                        label={`打开 ${current().name} ↗`}
                         accessibilityLabel={`打开${current().name}页面`}
+                        narrow={narrow()}
+                        size="small"
+                        tone="primary"
                         onPress={() => {
                           const route = navSlot().route;
                           if (route) props.onNavigateRoute?.(route);
                         }}
-                        class="flex-row items-center justify-center"
-                        style={buttonStyle(narrow(), "primary")}
-                      >
-                        <Text style={{ color: palette().accentContrast, fontSize: 12 }}>
-                          {`打开 ${current().name} ↗`}
-                        </Text>
-                      </View>
+                      />
                     )}
                   </If>
 
@@ -696,9 +541,13 @@ export function PluginsPage(props: PluginsPageProps) {
                     {() => {
                       const confirming = () => confirmUninstallId() === current().id;
                       return (
-                        <View focusVisibleStyle={focusRing()}
-                          role="button"
+                        <AppleButton
+                          label={confirming() ? "再点一次确认卸载" : "卸载插件"}
                           accessibilityLabel={confirming() ? "确认卸载插件" : "卸载插件"}
+                          narrow={narrow()}
+                          size="small"
+                          tone={confirming() ? "dangerSolid" : "danger"}
+                          disabled={props.busy}
                           onPress={() => {
                             if (props.busy) return;
                             if (confirming()) {
@@ -708,13 +557,7 @@ export function PluginsPage(props: PluginsPageProps) {
                               confirmUninstallId.set(current().id);
                             }
                           }}
-                          class="flex-row items-center justify-center"
-                          style={buttonStyle(narrow(), "danger")}
-                        >
-                          <Text style={{ color: palette().dangerText, fontSize: 12 }}>
-                            {confirming() ? "再点一次确认卸载" : "卸载插件"}
-                          </Text>
-                        </View>
+                        />
                       );
                     }}
                   </If>
@@ -732,26 +575,12 @@ export function PluginsPage(props: PluginsPageProps) {
                       实时展示该插件在应用壳中占用的插槽；切换开关立即生效并反映到侧栏、底栏与日程。
                     </Text>
                   </View>
-                  <View
-                    style={{
-                      paddingLeft: 8,
-                      paddingRight: 8,
-                      paddingTop: 2,
-                      paddingBottom: 2,
-                      borderRadius: 999,
-                      backgroundColor: mountedCount() > 0 ? palette().accentSoft : palette().fill3,
-                      flexShrink: 0,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: mountedCount() > 0 ? palette().accentText : palette().label2,
-                        fontSize: 11,
-                      }}
-                    >
-                      {`已挂载 ${mountedCount()} / ${current().slots.length}`}
-                    </Text>
-                  </View>
+                  <IosBadge
+                    label={`已挂载 ${mountedCount()} / ${current().slots.length}`}
+                    tone={mountedCount() > 0 ? "accent" : "neutral"}
+                    variant="soft"
+                    size="compact"
+                  />
                 </View>
 
                 <View class="flex-col">
@@ -781,20 +610,12 @@ export function PluginsPage(props: PluginsPageProps) {
                             <Text style={{ color: palette().label1, fontSize: 12, fontWeight: 600 }}>
                               {slot().label}
                             </Text>
-                            <View
-                              style={{
-                                paddingLeft: 6,
-                                paddingRight: 6,
-                                paddingTop: 1,
-                                paddingBottom: 1,
-                                borderRadius: 5,
-                                backgroundColor: palette().fill3,
-                              }}
-                            >
-                              <Text style={{ color: palette().label2, fontSize: 10 }}>
-                                {slotKindLabel(slot().kind)}
-                              </Text>
-                            </View>
+                            <IosBadge
+                              label={slotKindLabel(slot().kind)}
+                              tone="neutral"
+                              variant="soft"
+                              size="micro"
+                            />
                             <Text style={{ color: palette().label3, fontSize: 11, fontFamily: MONO_FONT }}>
                               {slot().target}
                             </Text>
@@ -807,21 +628,14 @@ export function PluginsPage(props: PluginsPageProps) {
                         <View class="flex-row items-center" style={{ gap: 8, flexShrink: 0 }}>
                           <If when={slot().mounted ? (slot().route ?? null) : null}>
                             {(route) => (
-                              <View hitSlop={10} focusVisibleStyle={focusRing()}
-                                role="button"
+                              <AppleButton
+                                label="查看 ↗"
                                 accessibilityLabel={`前往${slot().label}`}
+                                narrow={narrow()}
+                                size="small"
+                                tone="tinted"
                                 onPress={() => props.onNavigateRoute?.(route())}
-                                class="flex-row items-center justify-center"
-                                style={{
-                                  height: 24,
-                                  paddingLeft: 8,
-                                  paddingRight: 8,
-                                  borderRadius: 6,
-                                  backgroundColor: palette().accentSoft,
-                                }}
-                              >
-                                <Text style={{ color: palette().accentText, fontSize: 11 }}>查看 ↗</Text>
-                              </View>
+                              />
                             )}
                           </If>
                           <If when={slot().config_key}>
@@ -830,6 +644,7 @@ export function PluginsPage(props: PluginsPageProps) {
                               return (
                                 <ToggleSwitch
                                   on={cfgOn()}
+                                  narrow={narrow()}
                                   disabled={props.busy || !current().active}
                                   ariaLabel={`切换${slot().label}`}
                                   onToggle={() =>
@@ -891,6 +706,7 @@ export function PluginsPage(props: PluginsPageProps) {
                                   return (
                                     <ToggleSwitch
                                       on={on()}
+                                      narrow={narrow()}
                                       disabled={props.busy}
                                       ariaLabel={field().label}
                                       onToggle={() =>
@@ -905,65 +721,31 @@ export function PluginsPage(props: PluginsPageProps) {
                               <If when={field().kind === "number"}>
                                 {() => {
                                   const num = () => Number(rawValue() ?? 0);
-                                  const step = () => (field().max && field().max! >= 100 ? 15 : field().max && field().max! >= 30 ? 5 : 1);
+                                  const step = () =>
+                                    field().max && field().max! >= 100
+                                      ? 15
+                                      : field().max && field().max! >= 30
+                                        ? 5
+                                        : 1;
                                   const min = () => field().min ?? 0;
                                   const max = () => field().max ?? 9999;
                                   return (
-                                    <View class="flex-row items-center" style={{ gap: 6, flexShrink: 0 }}>
-                                      <View hitSlop={9} focusVisibleStyle={focusRing()}
-                                        role="button"
-                                        accessibilityLabel={`减少${field().label}`}
-                                        onPress={() => {
-                                          if (props.busy) return;
-                                          const next = Math.max(min(), num() - step());
-                                          if (next !== num()) {
-                                            props.onUpdateConfig?.(current().id, field().key, next);
-                                          }
-                                        }}
-                                        class="items-center justify-center"
-                                        style={{
-                                          width: 26,
-                                          height: 26,
-                                          borderRadius: 6,
-                                          backgroundColor: palette().ctlBg,
-                                          boxShadow: palette().ctlShadow,
-                                        }}
-                                      >
-                                        <Text style={{ color: palette().label1, fontSize: 14 }}>−</Text>
-                                      </View>
-                                      <Text
-                                        style={{
-                                          color: palette().label1,
-                                          fontSize: 12,
-                                          fontFamily: MONO_FONT,
-                                          minWidth: 52,
-                                          textAlign: "center",
-                                        }}
-                                      >
-                                        {`${num()}${field().unit ? ` ${field().unit}` : ""}`}
-                                      </Text>
-                                      <View hitSlop={9} focusVisibleStyle={focusRing()}
-                                        role="button"
-                                        accessibilityLabel={`增加${field().label}`}
-                                        onPress={() => {
-                                          if (props.busy) return;
-                                          const next = Math.min(max(), num() + step());
-                                          if (next !== num()) {
-                                            props.onUpdateConfig?.(current().id, field().key, next);
-                                          }
-                                        }}
-                                        class="items-center justify-center"
-                                        style={{
-                                          width: 26,
-                                          height: 26,
-                                          borderRadius: 6,
-                                          backgroundColor: palette().ctlBg,
-                                          boxShadow: palette().ctlShadow,
-                                        }}
-                                      >
-                                        <Text style={{ color: palette().label1, fontSize: 14 }}>＋</Text>
-                                      </View>
-                                    </View>
+                                    <AppleStepper
+                                      value={num()}
+                                      valueText={`${num()}${field().unit ? ` ${field().unit}` : ""}`}
+                                      min={min()}
+                                      max={max()}
+                                      step={step()}
+                                      disabled={props.busy}
+                                      mono
+                                      accessibilityLabel={field().label}
+                                      decrementLabel={`减少${field().label}`}
+                                      incrementLabel={`增加${field().label}`}
+                                      onChange={(next) => {
+                                        if (props.busy || next === num()) return;
+                                        props.onUpdateConfig?.(current().id, field().key, next);
+                                      }}
+                                    />
                                   );
                                 }}
                               </If>
@@ -971,49 +753,20 @@ export function PluginsPage(props: PluginsPageProps) {
                               {/* Select 分段选择 */}
                               <If when={field().kind === "select"}>
                                 {() => (
-                                  <View class="flex-row items-center" style={{ gap: 4, flexShrink: 0 }}>
-                                    <Each of={field().options ?? []} key={(opt) => opt.value}>
-                                      {(opt) => {
-                                        const selected = () => String(rawValue()) === opt().value;
-                                        return (
-                                          <View focusVisibleStyle={focusRing()}
-                                            role="button"
-                                            accessibilityLabel={opt().label}
-                                            onPress={() => {
-                                              if (props.busy || selected()) return;
-                                              props.onUpdateConfig?.(
-                                                current().id,
-                                                field().key,
-                                                opt().value,
-                                              );
-                                            }}
-                                            style={{
-                                              paddingLeft: 9,
-                                              paddingRight: 9,
-                                              paddingTop: 4,
-                                              paddingBottom: 4,
-                                              borderRadius: 7,
-                                              backgroundColor: selected()
-                                                ? palette().accentSoft
-                                                : palette().fill3,
-                                            }}
-                                          >
-                                            <Text
-                                              style={{
-                                                color: selected()
-                                                  ? palette().accent
-                                                  : palette().label2,
-                                                fontSize: 11,
-                                                fontWeight: selected() ? 600 : 400,
-                                              }}
-                                            >
-                                              {opt().label}
-                                            </Text>
-                                          </View>
-                                        );
-                                      }}
-                                    </Each>
-                                  </View>
+                                  <IosSegmentedControl
+                                    size="small"
+                                    variant="surface"
+                                    accessibilityLabel={field().label}
+                                    items={(field().options ?? []).map((opt) => ({
+                                      id: opt.value,
+                                      label: opt.label,
+                                    }))}
+                                    activeId={String(rawValue())}
+                                    onChange={(next) => {
+                                      if (props.busy || next === String(rawValue())) return;
+                                      props.onUpdateConfig?.(current().id, field().key, next);
+                                    }}
+                                  />
                                 )}
                               </If>
 
@@ -1025,33 +778,27 @@ export function PluginsPage(props: PluginsPageProps) {
                                     stringDrafts()[draftKey()] ?? String(rawValue() ?? "");
                                   return (
                                     <View class="flex-row items-center" style={{ gap: 6, flexShrink: 0 }}>
-                                      <Input
+                                      <AppleTextField
                                         value={value()}
-                                        onChange={(e) =>
-                                          stringDrafts.update((m) => ({ ...m, [draftKey()]: e.value }))
+                                        onChange={(next) =>
+                                          stringDrafts.update((m) => ({ ...m, [draftKey()]: next }))
                                         }
-                                        style={{
-                                          width: 140,
-                                          height: 28,
-                                          paddingLeft: 8,
-                                          paddingRight: 8,
-                                          borderRadius: 6,
-                                          backgroundColor: palette().fill2,
-                                          ...inputThemeColors("solid", false),
-                                          fontSize: 12,
-                                        }}
+                                        accessibilityLabel={field().label}
+                                        narrow={false}
+                                        size="compact"
+                                        variant="filled"
+                                        style={{ width: 140 }}
                                       />
-                                      <View focusVisibleStyle={focusRing()}
-                                        role="button"
+                                      <AppleButton
+                                        label="保存"
                                         accessibilityLabel={`保存${field().label}`}
+                                        narrow={false}
+                                        size="small"
+                                        disabled={props.busy}
                                         onPress={() =>
                                           props.onUpdateConfig?.(current().id, field().key, value())
                                         }
-                                        class="items-center justify-center"
-                                        style={buttonStyle(false)}
-                                      >
-                                        <Text style={{ color: palette().label1, fontSize: 11 }}>保存</Text>
-                                      </View>
+                                      />
                                     </View>
                                   );
                                 }}
@@ -1078,21 +825,18 @@ export function PluginsPage(props: PluginsPageProps) {
                   </View>
                   <If when={anyCapGranted()}>
                     {() => (
-                      <View focusVisibleStyle={focusRing()}
-                        role="button"
+                      <AppleButton
+                        label="撤销全部"
                         accessibilityLabel="一键撤销全部授权"
                         accessibilityState={{ disabled: props.busy }}
                         disabled={props.busy}
+                        narrow={false}
+                        size="small"
+                        tone="danger"
                         onPress={
-                          props.busy
-                            ? undefined
-                            : () => props.onRevokeAllCapabilities?.(current().id)
+                          props.busy ? undefined : () => props.onRevokeAllCapabilities?.(current().id)
                         }
-                        class="flex-row items-center justify-center"
-                        style={{ ...buttonStyle(false, "danger"), opacity: props.busy ? 0.5 : 1 }}
-                      >
-                        <Text style={{ color: palette().dangerText, fontSize: 11 }}>撤销全部</Text>
-                      </View>
+                      />
                     )}
                   </If>
                 </View>
@@ -1125,20 +869,12 @@ export function PluginsPage(props: PluginsPageProps) {
                               >
                                 {cap().id}
                               </Text>
-                              <View
-                                style={{
-                                  paddingLeft: 6,
-                                  paddingRight: 6,
-                                  paddingTop: 1,
-                                  paddingBottom: 1,
-                                  borderRadius: 5,
-                                  backgroundColor: risk().bg,
-                                }}
-                              >
-                                <Text style={{ color: risk().fg, fontSize: 10 }}>
-                                  {risk().label}
-                                </Text>
-                              </View>
+                              <IosBadge
+                                label={risk().label}
+                                tone={risk().tone}
+                                variant="soft"
+                                size="micro"
+                              />
                             </View>
                             <Text style={{ color: palette().label2, fontSize: 11 }}>
                               {cap().label}
@@ -1147,6 +883,7 @@ export function PluginsPage(props: PluginsPageProps) {
 
                           <ToggleSwitch
                             on={cap().granted}
+                            narrow={narrow()}
                             disabled={props.busy}
                             ariaLabel={`${cap().granted ? "撤销" : "授予"} ${cap().id}`}
                             onToggle={() =>
@@ -1168,26 +905,14 @@ export function PluginsPage(props: PluginsPageProps) {
                 <View class="flex-row" style={{ flexWrap: "wrap", gap: 6 }}>
                   <Each of={apis()} key={(api) => api.name}>
                     {(api) => (
-                      <View focusVisibleStyle={focusRing()}
-                        role="button"
+                      <AppleButton
+                        label={api().name}
                         accessibilityLabel={`探测 ${api().name}`}
+                        narrow={false}
+                        size="small"
+                        tone={api().authorized ? "tinted" : "danger"}
                         onPress={() => props.onHostApiTest?.(current().id, api().name)}
-                        class="flex-row items-center"
-                        style={buttonStyle(false)}
-                        hoverStyle={{ backgroundColor: palette().fill2 }}
-                      >
-                        <View
-                          style={{
-                            width: 6,
-                            height: 6,
-                            borderRadius: 3,
-                            backgroundColor: api().authorized ? palette().success : palette().danger,
-                          }}
-                        />
-                        <Text style={{ color: palette().label1, fontSize: 11, fontFamily: MONO_FONT }}>
-                          {api().name}
-                        </Text>
-                      </View>
+                      />
                     )}
                   </Each>
                 </View>

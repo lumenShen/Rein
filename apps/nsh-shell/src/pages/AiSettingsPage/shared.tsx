@@ -1,64 +1,13 @@
-// 各分段共用的小件：按钮 / 输入框度量、日期与风险徽标、提供商头像、通知横幅。
+// AI 控制中心各分段共用的域辅助：日期与风险语义映射、模型序列化、连接器图标、服务商头像。
 //
-// `cardStyle` 与 `MONO_FONT` 已上移到 `../../ui/surfaces`（全仓唯一来源），
-// 这里只 import 使用。
+// 通用控件（按钮、输入框、横幅、分组卡片容器）均已统一收口至 `../../ui/controls` 与 `../../ui/surfaces`。
 
-
-import { Text, View, signal } from "nsh";
-import type { ViewStyle } from "nsh";
-import { Input } from "nsh/base";
-import { Icon } from "../../components/Icon";
+import { Text, View } from "nsh";
 import type { IconName } from "../../icons";
-import type {
-  ConnectorsResponse,
-  MemoriesResponse,
-  ProfileResponse,
-  ProviderView,
-  ProvidersResponse,
-  ReflectResponse,
-  StandingApprovalsResponse,
-} from "../../host/http";
-import { glass } from "../../lib/glassRuntime";
-import {
-  capabilityLabel,
-  formatTokenCount,
-  modelMeta,
-  providerCountLabel,
-  providerInitial,
-  providerIsUsable,
-} from "../../lib/aiModel";
-import { cardOutline, focusRing, inputThemeColors, METRICS, palette } from "../../theme";
-import { cardStyle, MONO_FONT } from "../../ui/surfaces";
-import type { AiSettingsNotice } from "./types";
-
-export function buttonStyle(narrow: boolean, primary = false): ViewStyle {
-  const c = palette();
-  return {
-    height: narrow ? 38 : 30,
-    paddingLeft: narrow ? 14 : 12,
-    paddingRight: narrow ? 14 : 12,
-    gap: 6,
-    borderRadius: narrow ? 19 : METRICS.radiusCtl,
-    backgroundColor: primary ? c.accent : c.ctlBg,
-    boxShadow: primary ? undefined : c.ctlShadow,
-  };
-}
-
-// modularity-allow: AI 控制中心的输入框度量（40/34 高、fill2 底、14/13 字），
-// 与设置页（42/32、ctlBg）、EditPane（40/34、fill3）都不同，合并会改视觉。
-export function inputStyle(narrow: boolean) {
-  const c = palette();
-  return {
-    height: narrow ? 40 : 34,
-    paddingLeft: 10,
-    paddingRight: 10,
-    borderRadius: narrow ? 10 : 8,
-    backgroundColor: c.fill2,
-    boxShadow: `0 0 0 0.5px ${c.separator}`,
-    ...inputThemeColors("solid", narrow),
-    fontSize: narrow ? 14 : 13,
-  };
-}
+import type { ProviderView } from "../../host/http";
+import { providerInitial } from "../../lib/aiModel";
+import { palette } from "../../theme";
+import type { Ios27BadgeTone } from "../../ui/controls";
 
 export function formatDate(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "";
@@ -67,15 +16,14 @@ export function formatDate(ms: number): string {
   return `${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export function riskBadge(risk: string): { label: string; color: string; bg: string } {
-  const c = palette();
+export function riskBadge(risk: string): { readonly label: string; readonly tone: Ios27BadgeTone } {
   if (risk === "destructive") {
-    return { label: "不可撤销", color: c.danger, bg: c.dangerSoft };
+    return { label: "不可撤销", tone: "danger" };
   }
   if (risk === "writes_own_data") {
-    return { label: "写入你的数据", color: c.warning, bg: c.warningSoft };
+    return { label: "写入你的数据", tone: "warning" };
   }
-  return { label: "只读", color: c.success, bg: c.successSoft };
+  return { label: "只读", tone: "success" };
 }
 
 export function serializeModelList(provider: ProviderView): string {
@@ -90,29 +38,6 @@ export function serializeModelList(provider: ProviderView): string {
     return `+${m.id}${deploy}${alias}${meta}`;
   });
   return `-all,${entries.join(",")}`;
-}
-
-export function NoticeBanner(props: { readonly notice: AiSettingsNotice }) {
-  const c = () => palette();
-  const tone = () => (props.notice.ok ? c().success : c().danger);
-  const bg = () => (props.notice.ok ? c().successSoft : c().dangerSoft);
-  return (
-    <View
-      class="flex-row items-center"
-      style={{
-        gap: 8,
-        paddingLeft: 12,
-        paddingRight: 12,
-        paddingTop: 9,
-        paddingBottom: 9,
-        borderRadius: 10,
-        backgroundColor: bg(),
-      }}
-    >
-      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: tone() }} />
-      <Text style={{ color: tone(), fontSize: 12, flex: 1 }}>{props.notice.text}</Text>
-    </View>
-  );
 }
 
 export function hostOf(url: string): string {
@@ -163,15 +88,3 @@ export function ProviderAvatar(props: {
     </View>
   );
 }
-
-export function groupStyle(narrow: boolean): ViewStyle {
-  const c = palette();
-  return narrow
-    ? { borderRadius: 16, ...glass("panel"), boxShadow: c.hairlineShadow }
-    : {
-        borderRadius: 12,
-        backgroundColor: c.fill1,
-        boxShadow: `0 0 0 0.5px ${c.separator}`,
-      };
-}
-

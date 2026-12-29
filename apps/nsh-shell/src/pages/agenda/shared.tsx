@@ -9,6 +9,7 @@ import type { JSX } from "nsh";
 import type { AgendaChipView } from "./types";
 import { focusRing, palette, sourceColor } from "../../theme";
 import { readableOn } from "../../lib/contrast";
+import { IosBadge, IosButton, IosEmptyState } from "../../ui/ios27";
 
 export { cardStyle, MONO_FONT } from "../../ui/surfaces";
 export { pad2, percent } from "../../ui/format";
@@ -41,7 +42,7 @@ export function ItemFlag(props: {
   );
 }
 
-/** `.rein-badge` + `.rein-swatch`：来源 / 冲突 / 建议 胶囊。 */
+/** `.rein-badge` + `.rein-swatch`：来源 / 冲突 / 建议 胶囊（统一委托至 iOS 27 `IosBadge`）。 */
 export function AgendaChip(props: {
   readonly chip: () => AgendaChipView;
   readonly narrow: () => boolean;
@@ -50,40 +51,39 @@ export function AgendaChip(props: {
 }) {
   const c = () => palette();
   const chip = () => props.chip();
-  const colors = () => {
+  const badgeTone = () => {
     const tone = chip().tone;
-    if (tone === "danger") return { bg: c().dangerSoft, fg: c().dangerText };
-    if (tone === "accent") return { bg: c().accentSoft, fg: c().accentText };
-    if (tone === "warn") return { bg: c().warningSoft, fg: c().warningText };
-    return { bg: c().fill4, fg: c().label2 };
+    if (tone === "danger") return "danger" as const;
+    if (tone === "accent") return "accent" as const;
+    if (tone === "warn") return "warning" as const;
+    return "neutral" as const;
   };
-  return (
-    <View
-      role={props.onPress ? "button" : undefined}
-      onPress={props.onPress}
-      class="flex-row items-center"
+  const badge = () => (
+    <IosBadge
+      label={chip().label}
+      variant="soft"
+      size="compact"
+      tone={badgeTone()}
+      dotColor={chip().sourceId ? sourceColor(chip().sourceId!, c()) : undefined}
       style={{
         height: props.narrow() ? 22 : 16,
-        gap: 5,
+        minWidth: props.narrow() ? 22 : 16,
         paddingLeft: props.narrow() ? 9 : 6,
         paddingRight: props.narrow() ? 9 : 6,
-        borderRadius: 999,
-        backgroundColor: colors().bg,
       }}
-      activeStyle={props.onPress ? { opacity: 0.6 } : undefined}
+    />
+  );
+  if (!props.onPress) return badge();
+  return (
+    <View
+      role="button"
+      focusVisibleStyle={focusRing()}
+      accessibilityLabel={chip().label}
+      onPress={props.onPress}
+      style={{ borderRadius: 999 }}
+      activeStyle={{ opacity: 0.6 }}
     >
-      {chip().sourceId ? (
-        <View
-          style={{
-            width: 6,
-            height: 6,
-            borderRadius: 3,
-            flexShrink: 0,
-            backgroundColor: sourceColor(chip().sourceId!, c()),
-          }}
-        />
-      ) : null}
-      <Text style={{ color: colors().fg, fontSize: props.narrow() ? 12 : 10 }}>{chip().label}</Text>
+      {badge()}
     </View>
   );
 }
@@ -105,73 +105,46 @@ export function SourceDot(props: { readonly sourceId: string; readonly size?: nu
   );
 }
 
-/** 空态文案。 */
+/** 空态文案（统一委托至 iOS 27 `IosEmptyState`）。 */
 export function EmptyHint(props: { readonly text: string; readonly narrow: boolean }) {
-  const c = () => palette();
   return (
-    <View
+    <IosEmptyState
+      title={props.text}
+      variant="titleOnly"
+      density="inline"
       style={{
         paddingTop: props.narrow ? 24 : 18,
         paddingBottom: props.narrow ? 24 : 18,
-        paddingLeft: 12,
-        paddingRight: 12,
       }}
-    >
-      <Text
-        style={{
-          color: c().label2,
-          fontSize: props.narrow ? 13 : 12,
-          textAlign: "center",
-        }}
-      >
-        {props.text}
-      </Text>
-    </View>
+    />
   );
 }
 
-/** 胶囊按钮：视角与布局切换共用。 */
+/** 胶囊按钮：视角与布局切换共用（统一委托至 iOS 27 `IosButton`）。 */
 export function PillButton(props: {
   readonly label: string;
   readonly active: boolean;
   readonly narrow: boolean;
   readonly onPress: () => void;
 }) {
-  const c = () => palette();
   return (
-    <View focusVisibleStyle={focusRing()}
-      role="button"
-      accessibilityState={{ pressed: props.active }}
+    <IosButton
+      label={props.label}
+      size="small"
+      variant={props.active ? "bordered" : "borderless"}
+      selected={props.active}
       onPress={props.onPress}
-      class="items-center justify-center"
       style={{
         height: props.narrow ? 28 : 24,
         paddingLeft: props.narrow ? 11 : 9,
         paddingRight: props.narrow ? 11 : 9,
-        borderRadius: 999,
-        backgroundColor: props.active ? c().ctlBg : "transparent",
-        boxShadow: props.active ? c().ctlShadow : undefined,
       }}
-      hoverStyle={{ backgroundColor: props.active ? c().ctlBg : c().fill3 }}
-    >
-      <Text
-        style={{
-          color: props.active ? c().label1 : c().label2,
-          fontSize: props.narrow ? 12 : 11,
-          fontWeight: props.active ? 600 : 400,
-        }}
-      >
-        {props.label}
-      </Text>
-    </View>
+    />
   );
 }
 
 /**
- * 面板里的操作键：46pt 高、按下即反馈。
- *
- * 原来的详情浮层用的是 28px 的小按钮，手机上够不着也容易误触；破坏性操作单独用
- * 红色调，和「编辑」「完成」在颜色上就分得开。桌面端用同一套。
+ * 面板里的操作键：统一委托至 iOS 27 `IosButton`（46pt/50pt 大胶囊）。
  */
 export function SheetButton(props: {
   readonly label: string;
@@ -181,34 +154,17 @@ export function SheetButton(props: {
   readonly grow?: boolean;
   readonly onPress: () => void;
 }) {
-  const c = () => palette();
-  const colors = () => {
-    if (props.tone === "primary") return { bg: c().accent, fg: c().accentContrast };
-    if (props.tone === "danger") return { bg: c().dangerSoft, fg: c().dangerText };
-    return { bg: c().accentSoft, fg: c().accentText };
-  };
   return (
-    <View focusVisibleStyle={focusRing()}
-      role="button"
-      accessibilityState={{ disabled: props.disabled === true }}
-      onPress={props.disabled === true ? undefined : props.onPress}
-      class="items-center justify-center"
-      style={{
-        height: 46,
-        minWidth: 0,
-        flexGrow: props.grow ? 1 : 0,
-        flexShrink: 1,
-        flexBasis: props.grow ? 0 : undefined,
-        paddingLeft: 14,
-        paddingRight: 14,
-        borderRadius: 14,
-        backgroundColor: colors().bg,
-        opacity: props.disabled === true ? 0.5 : 1,
-      }}
-      activeStyle={{ opacity: 0.65 }}
-    >
-      <Text style={{ color: colors().fg, fontSize: 16, fontWeight: 600 }}>{props.label}</Text>
-    </View>
+    <IosButton
+      label={props.label}
+      size="large"
+      variant={props.tone === "primary" ? "borderedProminent" : "bordered"}
+      role={props.tone === "danger" ? "destructive" : "default"}
+      disabled={props.disabled === true}
+      grow={props.grow === true}
+      onPress={props.onPress}
+      style={{ height: 46, borderRadius: 23 }}
+    />
   );
 }
 

@@ -27,6 +27,7 @@ fn ctx<'a>(account: AccountId, device: DeviceId) -> ToolContext<'a> {
         agenda: None,
         agenda_write: None,
         profile: None,
+        memory_search: None,
     }
 }
 

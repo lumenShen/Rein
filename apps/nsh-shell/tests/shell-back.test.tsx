@@ -14,12 +14,12 @@ import { open, expect, test } from "nsh/test";
 type App = Awaited<ReturnType<typeof open>>;
 
 /** 点返回键，并确认回到了上一页（二级页独有的标题与按钮都消失了）。 */
-async function pressBack(app: App, goneTitle: string, backKeyId: string): Promise<void> {
+async function pressBack(app: App, goneTitle: string, backSelector: string): Promise<void> {
   expect(app.layout("id:tb-backToList") === null).toBe(false);
   await app.press("id:tb-backToList");
   await app.wait(300);
   expect(app.texts()).not.toContain(goneTitle);
-  expect(app.shows(`id:tb-${backKeyId}`)).toBe(true);
+  expect(app.shows(backSelector)).toBe(true);
 }
 
 test("窄屏：AI → AI 控制中心 → 返回胶囊回到 AI", async () => {
@@ -27,12 +27,16 @@ test("窄屏：AI → AI 控制中心 → 返回胶囊回到 AI", async () => {
   await app.wait(400);
 
   await app.press("AI");
-  await app.waitFor("label:AI 设置");
-  await app.press("label:AI 设置");
+  await app.waitFor("id:ai-proactive-shell");
+  await app.press("id:composer-editor");
+  await app.waitFor("id:ai-dock-collapse");
+  await app.press("id:model-selector-trigger");
+  await app.waitFor("管理模型配置");
+  await app.press("管理模型配置");
   await app.waitFor("AI 控制中心");
   // 控制中心自己不画返回按钮：标题与返回都在标题栏里。
   expect(app.shows("label:返回对话")).toBe(false);
-  await pressBack(app, "AI 控制中心", "aiSettings");
+  await pressBack(app, "AI 控制中心", "id:ai-proactive-shell");
 });
 
 test("窄屏：课表 → 课表设置 → 返回胶囊回到课表", async () => {
@@ -49,7 +53,7 @@ test("窄屏：课表 → 课表设置 → 返回胶囊回到课表", async () =
   // 二级页上没有课表页的齿轮键了。
   expect(app.shows("id:tb-timetable:settings")).toBe(false);
   expect(app.texts()).toContain("时间校准");
-  await pressBack(app, "时间校准", "timetable:settings");
+  await pressBack(app, "时间校准", "id:tb-timetable:settings");
 });
 
 test("宽屏：二级页标题栏左侧就是返回键（不再由页面自绘）", async () => {
@@ -57,8 +61,12 @@ test("宽屏：二级页标题栏左侧就是返回键（不再由页面自绘�
   await app.wait(500);
 
   await app.press("AI");
-  await app.waitFor("label:AI 设置");
-  await app.press("label:AI 设置");
+  await app.waitFor("id:ai-proactive-shell");
+  await app.press("id:composer-editor");
+  await app.waitFor("id:ai-dock-collapse");
+  await app.press("id:model-selector-trigger");
+  await app.waitFor("管理模型配置");
+  await app.press("管理模型配置");
   await app.waitFor("AI 控制中心");
-  await pressBack(app, "AI 控制中心", "aiSettings");
+  await pressBack(app, "AI 控制中心", "id:ai-proactive-shell");
 });

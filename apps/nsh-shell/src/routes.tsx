@@ -9,8 +9,8 @@ import type { FitnessHomeProps } from "./pages/FitnessHome";
 import type { FitnessPageProps } from "./pages/FitnessPage";
 import { FitnessStatsPage } from "./pages/FitnessStats";
 import type { FitnessStatsPageProps } from "./pages/FitnessStats";
-import { AiPage } from "./pages/AiPage";
-import type { AiPageProps } from "./pages/AiPage";
+import { AiProactiveShell } from "./components/ai/AiProactiveShell";
+import type { AiProactiveShellProps } from "./components/ai/AiProactiveShell";
 import { AiSettingsPage } from "./pages/AiSettingsPage";
 import type { AiSettingsPageProps } from "./pages/AiSettingsPage";
 import { TimerPage } from "./pages/TimerPage";
@@ -42,7 +42,9 @@ export interface RoutesViewProps {
   /** 二级页 2：健身历史统计（日 / 周 / 月 / 年 / 总）。 */
   readonly "fitness-stats": FitnessStatsPageProps;
   readonly nutrition: FitnessPageProps;
-  readonly ai: AiPageProps;
+  readonly ai: AiProactiveShellProps;
+  /** 负一层：全部历史聊天合成页（与正一层共用持久舞台组件类型）。 */
+  readonly "ai-history": AiProactiveShellProps;
   /** 二级页：AI 控制中心（模型服务商 / 记忆与每日 Reflect / 自动放行）。 */
   readonly "ai-settings": AiSettingsPageProps;
   /** 三级页：AI 控制中心里的模型服务商详情（壳同一个，标题栏写「服务商详情」）。 */
@@ -80,7 +82,9 @@ export function RoutesView(props: Partial<RoutesViewProps> & { readonly route: S
     case "nutrition":
       return <FitnessPage {...props.nutrition!} />;
     case "ai":
-      return <AiPage {...props.ai!} />;
+      return <AiProactiveShell {...props.ai!} activeLayer="home" />;
+    case "ai-history":
+      return <AiProactiveShell {...props["ai-history"]!} activeLayer="history" />;
     case "ai-settings":
       return <AiSettingsPage {...props["ai-settings"]!} />;
     case "ai-provider":

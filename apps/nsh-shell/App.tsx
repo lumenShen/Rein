@@ -3,7 +3,8 @@
 
 // 启动埋点放第一个 import：它先于所有其它模块求值，`module-eval-done` 才涵盖全部模块初始化。
 import { bootPerf } from "./src/lib/bootPerf";
-import { ErrorBoundary, Notifications, Picker, Storage, Text, View, computed, effect, keymap, mount, openUrl, setColorScheme, signal, windowSize } from "nsh";
+import { ErrorBoundary, Notifications, Picker, Storage, Text, View, computed, effect, keymap, mount, openUrl, reduceMotion, setColorScheme, signal, windowSize } from "nsh";
+import type { ViewRef } from "nsh";
 import { Window } from "nsh/desktop";
 import { AlertDialog } from "nsh/base";
 import { AppShell } from "./src/app";
@@ -41,7 +42,7 @@ import {
 import type { ShellActions } from "./src/app";
 import { RoutesView } from "./src/routes";
 import type { RoutesViewProps, ShellRouteId } from "./src/routes";
-import { PeriodSwitch } from "./src/pages/agenda/PeriodSwitch";
+import type { BottomBarModel } from "./src/shell/bottomBar";
 import { FITNESS_STATS_SCALES } from "./src/pages/FitnessStats";
 import { FitnessSidebarSummary } from "./src/pages/FitnessHome";
 import { DemoPlaceholderPage } from "./src/pages/DemoPlaceholder";
@@ -66,6 +67,7 @@ import {
   hideSyncWhenCramped,
   initialPaneFor,
   renderModeFor,
+  resolveShell,
   searchDrivesPane,
 } from "./src/shell/registry";
 import {
@@ -224,9 +226,26 @@ import type {
   AiComposerAttachmentView,
   AiDockModelView,
   HistHitView,
+  PastedFileLike,
   ShellPageId,
 } from "./src/view";
-import type { AiPart } from "./src/pages/AiPage";
+import type { AiAttachment, AiMessageView, AiPart } from "./src/lib/aiChatTypes";
+import { composerAttachmentToConversation, MAX_ATTACHMENT_COUNT } from "./src/lib/attachmentDisplay";
+import { flight_attachment_kind } from "./src/lib/messageFlightMath";
+import {
+  cancel_message_flight,
+  setMessageFlightReducedMotionResolver,
+  start_message_flight,
+} from "./src/lib/messageFlight";
+import { measureComposerSource } from "./src/lib/flightRegistry";
+import { STORAGE_KEY_NEW_SESSION_MODEL } from "./src/lib/modelSelectorModel";
+import {
+  configureChatRuntime,
+  getChatRuntime,
+  type RuntimeApiLike,
+} from "./src/lib/chatRuntime";
+import type { ChatModelSelection, ConversationAttachment } from "./src/lib/chatDomain";
+import { MessageFlightLayer } from "./src/components/chat/MessageFlightLayer";
 import { activeModelPair, formatTokenCount } from "./src/lib/aiModel";
 import { ModelPickerSheet } from "./src/components/ModelPickerSheet";
 import type { AiSettingsTab, ProviderFormDraft } from "./src/pages/AiSettingsPage";
@@ -274,6 +293,9 @@ import { CourseEditorPage } from "./src/pages/course/CourseEditorPage";
 import type { CourseEditorView } from "./src/pages/course/CourseEditorPage";
 import { CourseListPage } from "./src/pages/course/CourseListPage";
 import type { CourseListView } from "./src/pages/course/CourseListPage";
+import { ContainerTransitionLayer } from "./src/components/ContainerTransitionLayer";
+import { createContainerTransition, measureMotionRect } from "./src/lib/containerMotionRuntime";
+import type { ContainerPresetName, MotionRect } from "./src/ui/containerMotionTokens";
 import {
   AcademicSessionError,
   TIMETABLE_STORE_KEY,
@@ -302,7 +324,6 @@ import {
 } from "./src/lib/timetable";
 import type { TimetableNotice } from "./src/pages/TimetablePage";
 import type { TimetableTab } from "./src/pages/timetable/palette";
-import { TimetableBottomBar } from "./src/pages/timetable/TimetableBottomBar";
 import { TimetableListPane } from "./src/pages/timetable/TimetableListPane";
 import {
   TimetableDetailSheet,
@@ -907,6 +928,95 @@ const TARGET_BY_NAME = new Map<string, string>();
   // 待发送的 AI 附件（通过输入条左侧「+」按钮或粘贴添加）。
   const aiAttachments = signal<readonly AiComposerAttachmentView[]>([]);
   let aiAttachmentSeq = 0;
+  /**
+   * 生成中继续输入排队等待的后续消息（1:1 复刻 AI-Bulter 待发送队列）：
+   * 本轮 Run 结束后自动转正依次发送，用户可在队列里单条取消。
+   */
+  interface PendingAiOutgoing {
+    readonly id: string;
+    readonly text: string;
+    readonly promptText: string;
+    readonly attachments: readonly AiComposerAttachmentView[];
+  }
+  const aiPendingQueue = signal<readonly PendingAiOutgoing[]>([]);
+  let aiPendingSeq = 0;
+  // 会话树 / 发送 / 分支 / 队列统一运行时：订阅其变更驱动壳 JSX 重算。
+  const chatRuntimeVersion = signal(0);
+  const composerFocusToken = signal(0);
+  const chatRuntime = configureChatRuntime({
+    getApi: () => {
+      const api = createHostApi();
+      return api ? (api as unknown as RuntimeApiLike) : null;
+    },
+    runStream: (api, runId, onChunk, onReplace, onStepStarted, onStepCompleted) =>
+      runStream(
+        api as unknown as Parameters<typeof runStream>[0],
+        runId,
+        onChunk,
+        onReplace,
+        onStepStarted,
+        onStepCompleted,
+      ),
+    storage: {
+      getItem: (key) => Storage.getItem(key),
+      setItem: (key, value) => Storage.setItem(key, value),
+    },
+    pollPendingApproval: async (runId) => {
+      const api = createHostApi();
+      if (!api) return null;
+      const list = await api.listApprovals(runId);
+      const first = list[0];
+      return first
+        ? { request_id: first.request_id, tool: first.tool, title: first.title, risk: first.risk }
+        : null;
+    },
+    onToast: (message, kind) => showToast(message, kind === "error" ? "error" : "info", 3200),
+    onAgendaMutated: () => {
+      const api = createHostApi();
+      if (api) void refreshFromBackend(api, { replaceEmpty: true });
+      void refreshLocalPending();
+    },
+    onConversationsChanged: (rows) => {
+      aiConversations.set(
+        rows.map((row) => ({
+          conversation_id: row.conversation_id,
+          title: row.title,
+          created_at: row.created_at,
+          updated_at: row.updated_at,
+          last_message_preview: row.last_message_preview ?? null,
+        })) as unknown as ConversationRow[],
+      );
+    },
+  });
+  setMessageFlightReducedMotionResolver(() => {
+    try {
+      return reduceMotion() === true;
+    } catch {
+      return false;
+    }
+  });
+  effect(() => {
+    const unsubscribe = chatRuntime.subscribe(() => chatRuntimeVersion.update((v) => v + 1));
+    return unsubscribe;
+  });
+  void chatRuntime.hydrate().then(() => {
+    void Storage.getItem(STORAGE_KEY_NEW_SESSION_MODEL).then((raw) => {
+      if (!raw) return;
+      try {
+        const parsed = JSON.parse(raw) as Partial<ChatModelSelection>;
+        if (parsed && typeof parsed === "object") {
+          chatRuntime.sessionSelection = {
+            config_id: typeof parsed.config_id === "string" ? parsed.config_id : null,
+            model: typeof parsed.model === "string" ? parsed.model : null,
+            reasoning_effort: typeof parsed.reasoning_effort === "string" ? parsed.reasoning_effort : null,
+          };
+        }
+      } catch {
+        // 偏好损坏时忽略
+      }
+    });
+    void chatRuntime.refreshConversations();
+  });
   // 模型面板的请求状态与结果。`notice.ok=false` 时显示的是**上游原文**，
   // 不是"操作失败"——用户要的是"401 invalid api key"这句话。
   const aiModelBusy = signal(false);
@@ -1031,6 +1141,98 @@ const TARGET_BY_NAME = new Map<string, string>();
     const dock = demo.demoDock(state()).enabled ? METRICS.composerDockHNarrow : 0;
     const floatTask = taskFloatVisible() ? METRICS.taskFloatH + FLOAT_STACK_GAP : 0;
     return METRICS.tabBarH + METRICS.periodBarH + 8 + dock + floatTask + 8;
+  };
+
+  /**
+   * 底部悬浮操作行的纯数据模型（不传 JSX、不在这里决定显隐）。
+   *
+   * 控件种类来自注册表 `bottomBar.kind`；窄屏 / 清单屏 / 搜索 / 收纳 / 键盘 / 全屏任务
+   * 等显隐条件由壳按声明统一判定，所有出现、消失、移除、替换都由壳的 presence 播动画。
+   */
+  const bottomBarModel = (): BottomBarModel | undefined => {
+    const kind = resolveShell(state().page).bottomBar?.kind;
+    if (kind === "period-switch") {
+      if (state().page === "fitness-stats") {
+        // 这里只投底部切换条需要的值，不为它构造其余页面 props（统计页 props 很大时同样适用）。
+        const stats = pageProps()["fitness-stats"];
+        return {
+          kind: "period-switch",
+          items: FITNESS_STATS_SCALES,
+          view: stats.view,
+          onViewChange: (next) => stats.onViewChange(next as typeof stats.view),
+          onPrev: () => stats.onStep(-1),
+          onNext: () => stats.onStep(1),
+          onToday: stats.onToday,
+          // 「总」没有前后可翻，也没有「今天」可回（它不属于某一天）。
+          steppable: stats.view !== "total",
+          showToday: stats.view !== "total",
+        };
+      }
+      // 日程只需要视角与翻页回调：不要为底部切换条重建整份日程页 props。
+      const view = agendaViewFor(state(), narrow());
+      return {
+        kind: "period-switch",
+        items: AGENDA_PERIOD_ITEMS,
+        view,
+        onViewChange: (next) =>
+          update((current) => ({
+            ...current,
+            agendaView: next as AgendaScale,
+            selAgenda: null,
+            selAgendaDate: null,
+          })),
+        onNext: () =>
+          update((current) => ({
+            ...current,
+            dayOffset: demo.stepAgendaOffset(current.agendaView, current.dayOffset, 1),
+            selAgenda: null,
+            selAgendaDate: null,
+          })),
+        onPrev: () =>
+          update((current) => ({
+            ...current,
+            dayOffset: demo.stepAgendaOffset(current.agendaView, current.dayOffset, -1),
+            selAgenda: null,
+            selAgendaDate: null,
+          })),
+        onToday: () =>
+          update((current) => ({
+            ...current,
+            dayOffset: 0,
+            selAgenda: null,
+            selAgendaDate: null,
+          })),
+        // 浏览的前后跳与「今天」在列表自己的时间跳转器里，浮层这一组不再重复。
+        steppable: view !== "browse",
+        showToday: view !== "browse",
+      };
+    }
+    if (kind === "timetable") {
+      // 课表的周次与视图导航数据：只算底部条需要的值，不构建整份课表页 props。
+      const doc = timetableDoc();
+      const activeSem = activeSemesterOf(doc);
+      const total = Math.max(1, activeSem?.totalWeeks ?? 18);
+      const weekStatus = activeSem ? computeCurrentWeek(activeSem, new Date()) : null;
+      const exams = timetableActiveExams();
+      return {
+        kind: "timetable",
+        tab: timetableTab(),
+        week: timetableSelectedWeek(),
+        totalWeeks: total,
+        currentWeek: weekStatus?.inTerm ? weekStatus.week : null,
+        examCount: exams.filter((exam) => exam.status !== "finished").length,
+        onTabChange: (tab: TimetableTab) => timetableTab.set(tab),
+        onPrevWeek: () =>
+          timetableSelectedWeek.update((w) => Math.max(1, Math.min(total, w - 1))),
+        onNextWeek: () =>
+          timetableSelectedWeek.update((w) => Math.max(1, Math.min(total, w + 1))),
+        onCurrentWeek: () =>
+          timetableSelectedWeek.set(
+            activeSem ? computeCurrentWeek(activeSem, new Date()).week : 1,
+          ),
+      };
+    }
+    return undefined;
   };
 
   /**
@@ -1290,6 +1492,16 @@ const TARGET_BY_NAME = new Map<string, string>();
       aiStandingError.set(null);
     }
   };
+
+  // 全部历史合成页由 `AiHistoryPage` 直接从 `chatRuntime` 合成并加载分页；
+  // 壳侧只在进入 AI 正/负一层时刷新会话列表（供首页三态与话题延续判断）。
+  const activePage = computed(() => state().page);
+  effect(() => {
+    const page = activePage();
+    if (page === "ai" || page === "ai-history") {
+      void chatRuntime.refreshConversations();
+    }
+  });
 
   /**
    * 把某个后端的真实数据读进界面。
@@ -2292,6 +2504,117 @@ const TARGET_BY_NAME = new Map<string, string>();
     else router.push(target);
   };
 
+  /* ───────────── 托举容器 / 容器遮罩过渡（共享组件动画，motion.md §10） ───────────── */
+
+  /** 壳级托举容器：运动主页卡片 / 快捷格 → 二级页与全屏浮层、历史统计记录 → 跑步详情。 */
+  const containerMorph = createContainerTransition();
+  /** 本轮过渡是否为全屏浮层（true：旧页保持淡出，浮层自己用 inOpacity 淡入）。 */
+  const morphOverlay = signal(false);
+  /** 过渡代次：换轮次时旧 Promise 回调不再清状态。 */
+  let morphSeq = 0;
+  /** 壳主内容区（AppShell 的 children 容器）：量得的目标矩形与透明度载体。 */
+  let contentAreaRef: ViewRef | undefined;
+
+  /** 全屏浮层根节点的入场透明度（只在浮层过渡期间跟随 inOpacity，平时为 1）。 */
+  const overlayMorphOpacity = (): number =>
+    containerMorph.active() && morphOverlay() ? containerMorph.inOpacity() : 1;
+
+  /** 壳页面内容的透明度：去程淡出旧页；到 commit 后路由页淡入 / 浮层下保持淡出。 */
+  const pageContentOpacity = (): number => {
+    if (!containerMorph.active()) return 1;
+    if (morphOverlay()) return containerMorph.outOpacity();
+    return containerMorph.committed() ? containerMorph.inOpacity() : containerMorph.outOpacity();
+  };
+
+  /**
+   * 全屏浮层 / 页面级托举过渡：从被点元素矩形起跳，托举壳铺到全屏，在 commit 点再挂载目标。
+   * 没量到起点矩形（深链 / 无 ref 的调用方）时直接执行 commit，不假装做过过渡。
+   */
+  const morphOpenOverlay = (
+    origin: MotionRect | null | undefined,
+    commit: () => void,
+    options: {
+      readonly preset?: ContainerPresetName;
+      readonly sourceRadius?: number;
+    } = {},
+  ): void => {
+    if (origin === null || origin === undefined) {
+      commit();
+      return;
+    }
+    const size = windowSize();
+    morphSeq += 1;
+    const mine = morphSeq;
+    morphOverlay.set(true);
+    void containerMorph
+      .run({
+        sourceRect: origin,
+        targetRect: { x: 0, y: 0, width: size.width, height: size.height },
+        preset: options.preset ?? "page",
+        kind: "crossfade",
+        sourceRadius: options.sourceRadius ?? 16,
+        targetRadius: 0,
+        surfaceFrom: palette().panelBg,
+        surfaceTo: palette().winBg,
+        onCommit: commit,
+      })
+      .then(() => {
+        if (mine === morphSeq) morphOverlay.set(false);
+      });
+  };
+
+  /** 路由页级托举过渡（运动主页 → 历史统计 / 全部记录）：commit 时再切路由。 */
+  const morphOpenPage = (
+    page: string,
+    origin: MotionRect | null | undefined,
+    options: {
+      readonly preset?: ContainerPresetName;
+      readonly sourceRadius?: number;
+    } = {},
+  ): void => {
+    if (origin === null || origin === undefined) {
+      navigate(page);
+      return;
+    }
+    morphSeq += 1;
+    const mine = morphSeq;
+    morphOverlay.set(false);
+    void (async () => {
+      const size = windowSize();
+      const measured = await measureMotionRect(contentAreaRef).catch(() => null);
+      const target =
+        measured === null
+          ? null
+          : {
+              x: measured.x,
+              y: measured.y,
+              width: measured.width,
+              // 内容列可能比视口高（可滚动）：托举壳只铺到当前可见内容区底部。
+              height: Math.max(1, Math.min(measured.height, size.height - Math.max(0, measured.y))),
+            };
+      if (target === null) {
+        if (mine === morphSeq) morphOverlay.set(false);
+        navigate(page);
+        return;
+      }
+      if (mine !== morphSeq) return;
+      void containerMorph.run({
+        sourceRect: origin,
+        targetRect: target,
+        preset: options.preset ?? "component",
+        kind: "crossfade",
+        sourceRadius: options.sourceRadius ?? 16,
+        targetRadius: 0,
+        surfaceFrom: palette().panelBg,
+        surfaceTo: palette().panelBg,
+        onCommit: () => navigate(page),
+      });
+    })();
+  };
+
+  /** 卡片圆角（窄屏圆角更大）：让托举壳起点贴合卡片外形。 */
+  const cardMorphRadius = (): number => (narrow() ? METRICS.cardRadiusNarrow : METRICS.radiusCard);
+
   /**
    * 返回键的唯一入口：顶栏胶囊、页内返回按钮、工具栏动作 id `backToList` 都走这里。
    *
@@ -2360,12 +2683,12 @@ const TARGET_BY_NAME = new Map<string, string>();
    *
    * 成功后收起 Sheet；失败时把上游原文交给 Toast，Sheet 留着让用户换一个模型。
    */
-  const selectAiModel = (modelId: string) => {
+  const selectAiModel = (modelId: string, providerId?: string) => {
     const api = createHostApi();
     if (!api) return;
     aiModelBusy.set(true);
     void api
-      .setActiveModel(modelId)
+      .setActiveModel(modelId, providerId)
       .then((view) => {
         aiProviders.set(view);
         aiModelError.set(null);
@@ -2414,6 +2737,16 @@ const TARGET_BY_NAME = new Map<string, string>();
     } finally {
       aiModelBusy.set(false);
     }
+  };
+
+  const fetchAiProviderModels = async (input: {
+    id?: string;
+    baseUrl?: string;
+    apiKey?: string;
+  }) => {
+    const api = createHostApi();
+    if (!api) throw new Error("宿主连接未就绪");
+    return await api.fetchProviderModels(input);
   };
 
   const deleteAiProvider = (providerId: string) => {
@@ -2669,6 +3002,8 @@ const TARGET_BY_NAME = new Map<string, string>();
         parts: syncTextInParts(m.parts, finalText),
         streaming: false,
         stopped,
+        status: stopped ? "stopped" : "final",
+        state: stopped ? "stopped" : "final",
       };
     });
 
@@ -2682,17 +3017,73 @@ const TARGET_BY_NAME = new Map<string, string>();
     return "file";
   };
 
-  const appendAiAttachments = (items: readonly Omit<AiComposerAttachmentView, "id">[]) => {
-    if (items.length === 0) return;
-    aiAttachments.update((current) => [
-      ...current,
-      ...items.map((item) => {
-        aiAttachmentSeq += 1;
-        return { ...item, id: `att_${Date.now()}_${aiAttachmentSeq}` };
-      }),
-    ]);
-    if (state().page !== "ai") {
+  const appendAiAttachments = (
+    items: readonly Omit<AiComposerAttachmentView, "id">[],
+  ): AiComposerAttachmentView[] => {
+    if (items.length === 0) return [];
+    const room = Math.max(0, MAX_ATTACHMENT_COUNT - aiAttachments().length);
+    if (items.length > room) {
+      showToast(`最多同时添加 ${MAX_ATTACHMENT_COUNT} 个附件`, "warning", 2800);
+    }
+    const accepted = items.slice(0, room);
+    if (accepted.length === 0) return [];
+    const created: AiComposerAttachmentView[] = accepted.map((item) => {
+      aiAttachmentSeq += 1;
+      return { ...item, id: `att_${Date.now()}_${aiAttachmentSeq}` };
+    });
+    aiAttachments.update((current) => [...current, ...created]);
+    if (state().page !== "ai" && state().page !== "ai-history") {
       navigate("ai");
+    }
+    return created;
+  };
+
+  const isTextLikeAttachment = (mime: string, name: string): boolean => {
+    const lower = mime.toLowerCase();
+    if (lower.startsWith("text/") || lower === "application/json" || lower === "application/xml") return true;
+    const ext = name.split(".").pop()?.toLowerCase() ?? "";
+    return [
+      "txt", "md", "markdown", "json", "jsonl", "csv", "tsv", "ts", "tsx", "js", "jsx",
+      "py", "rs", "go", "java", "c", "h", "cpp", "toml", "yaml", "yml", "xml", "html",
+      "css", "sql", "sh", "log", "ini",
+    ].includes(ext);
+  };
+
+  const fileToDataUrl = async (file: File, mime: string): Promise<string> => {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    }
+    return `data:${mime || "application/octet-stream"};base64,${btoa(binary)}`;
+  };
+
+  const enrichAiAttachmentFile = async (
+    id: string,
+    file: File | null | undefined,
+    kind: AiComposerAttachmentKind,
+    mime: string,
+    name: string,
+  ): Promise<void> => {
+    if (!file) {
+      aiAttachments.update((cur) => cur.map((it) => (it.id === id ? { ...it, status: "ready" } : it)));
+      return;
+    }
+    try {
+      let text: string | undefined;
+      let previewUrl: string | null | undefined;
+      if (kind === "image") {
+        previewUrl = await fileToDataUrl(file, mime || "image/jpeg");
+      } else if (kind === "file" && isTextLikeAttachment(mime, name)) {
+        text = (await file.text()).slice(0, 120_000);
+      }
+      aiAttachments.update((cur) =>
+        cur.map((it) => (it.id === id ? { ...it, text, previewUrl, status: "ready" } : it)),
+      );
+    } catch {
+      aiAttachments.update((cur) =>
+        cur.map((it) => (it.id === id ? { ...it, status: "ready" } : it)),
+      );
     }
   };
 
@@ -2700,59 +3091,82 @@ const TARGET_BY_NAME = new Map<string, string>();
     aiAttachments.update((current) => current.filter((item) => item.id !== id));
   };
 
-  const pasteAiFiles = (files: readonly File[]) => {
-    appendAiAttachments(
-      files.map((file) => {
-        const name = file.name || "粘贴文件";
-        const mime = file.type || "application/octet-stream";
-        return {
-          kind: inferAttachmentKind(mime, name),
-          name,
-          mime,
-          size: file.size ?? 0,
-        };
-      }),
-    );
+  const pasteAiFiles = (files: readonly PastedFileLike[], uris?: readonly string[]) => {
+    const inputs = files.slice(0, MAX_ATTACHMENT_COUNT).map((file, index) => {
+      const name = file.name || `粘贴文件-${index + 1}`;
+      const mime = file.type || "application/octet-stream";
+      const kind = inferAttachmentKind(mime, name);
+      return {
+        kind,
+        name,
+        mime,
+        size: file.size ?? 0,
+        status: "pending" as const,
+        sourcePath: uris?.[index] ?? null,
+      };
+    });
+    const created = appendAiAttachments(inputs);
+    created.forEach((item, index) => {
+      const src = files[index];
+      const fileObj = src.file ?? (src.data ? new File([src.data as BlobPart], item.name, { type: item.mime }) : null);
+      void enrichAiAttachmentFile(item.id, fileObj, item.kind, item.mime, item.name);
+    });
   };
 
   const pickAiAttachment = (kind: AiComposerAttachmentKind) => {
+    if (aiAttachments().some((it) => it.status === "pending")) {
+      showToast("附件仍在解析，请稍候", "info", 2200);
+      return;
+    }
+    const remaining = Math.max(1, MAX_ATTACHMENT_COUNT - aiAttachments().length);
     const run = async () => {
       if (kind === "image") {
-        const picked = await Picker.pickImages({ multiple: true, limit: 9, maxDimension: 2048 });
-        appendAiAttachments(
-          picked.map((item) => ({
-            kind: "image",
-            name: item.file.name || "图片.jpg",
-            mime: item.file.type || "image/jpeg",
-            size: item.file.size ?? 0,
-          })),
-        );
+        const picked = await Picker.pickImages({ multiple: true, limit: Math.min(9, remaining), maxDimension: 2048 });
+        const inputs = picked.map((item) => ({
+          kind: "image" as const,
+          name: item.file.name || "图片.jpg",
+          mime: item.file.type || "image/jpeg",
+          size: item.file.size ?? 0,
+          status: "pending" as const,
+        }));
+        const created = appendAiAttachments(inputs);
+        created.forEach((entry, i) => {
+          void enrichAiAttachmentFile(entry.id, picked[i]?.file, "image", entry.mime, entry.name);
+        });
         return;
       }
       const picked = await Picker.pickFiles({
         multiple: true,
-        limit: kind === "video" ? 4 : 10,
+        limit: Math.min(kind === "video" ? 4 : 10, remaining),
         filters:
           kind === "video"
             ? [{ name: "视频", extensions: ["mp4", "mov", "webm", "mkv", "avi", "m4v"] }]
             : undefined,
       });
-      const ready: Omit<AiComposerAttachmentView, "id">[] = [];
+      const accepted: { file: File | null; input: Omit<AiComposerAttachmentView, "id"> }[] = [];
       const oversized: string[] = [];
       for (const item of picked) {
-        if (item.status === "tooLarge") {
+        if (item.status === "tooLarge" || !item.file) {
           oversized.push(item.name);
           continue;
         }
         const resolvedKind = kind === "video" ? "video" : inferAttachmentKind(item.type, item.name);
-        ready.push({
-          kind: resolvedKind,
-          name: item.name || "未命名文件",
-          mime: item.type || "application/octet-stream",
-          size: item.size ?? 0,
+        accepted.push({
+          file: item.file,
+          input: {
+            kind: resolvedKind,
+            name: item.name || "未命名文件",
+            mime: item.type || "application/octet-stream",
+            size: item.size ?? 0,
+            status: "pending",
+          },
         });
       }
-      appendAiAttachments(ready);
+      const created = appendAiAttachments(accepted.map((entry) => entry.input));
+      created.forEach((entry, index) => {
+        const src = accepted[index]?.file;
+        void enrichAiAttachmentFile(entry.id, src, entry.kind, entry.mime, entry.name);
+      });
       if (oversized.length > 0) {
         aiModelNotice.set({ ok: false, text: `以下文件超出大小限制，未添加：${oversized.join("、")}` });
       }
@@ -2762,36 +3176,45 @@ const TARGET_BY_NAME = new Map<string, string>();
     });
   };
 
-  const send = async () => {
-    const text = state().composer.trim();
-    const attachments = aiAttachments();
-    if (!text && attachments.length === 0) return;
+  const clearAiComposer = () => {
+    update((s) => ({ ...s, composer: "" }));
+    aiAttachments.set([]);
+  };
 
-    // 生成中再提交 = 插话。宿主现在已支持步边界注入（`steerRun`），但壳还只有
-    // 单条 assistant 气泡：真插话会让后续增量跑到用户气泡上面。这里先保留
-    // 「取消当前 Run + 发新 Run」的行为（已生成的部分保留并标「已停止」），
-    // 等服务端/local 的插话能分段渲染后再切换；不是假排队。
-    if (state().aiStreaming) {
-      const api = createHostApi();
-      if (api && aiRunId) {
-        void api.cancelRun(aiRunId).catch(() => {
-          // 取消失败不阻塞插话：旧 Run 的后续回调会按代次丢弃。
-        });
-      }
-      const current = aiMessages() ?? state().messages;
-      aiMessages.set(
-        current.map((message) =>
-          message.streaming ? { ...message, streaming: false, stopped: true } : message,
-        ),
-      );
-      // 先让旧 Run 的代次失效；旧 Run 的 finally 不会再清掉新 Run 的 loading。
-      aiRunToken += 1;
-      aiRunId = null;
-      aiActiveRunId.set(null);
-      aiApproval.set(null);
-      aiApprovalConfirming.set(false);
-    }
+  /** 生成中提交 = 加入待发送队列（step / 本轮结束后自动转正发送）。 */
+  const enqueueAiPending = (text: string, attachments: readonly AiComposerAttachmentView[]) => {
+    aiPendingSeq += 1;
+    const display = text || attachments.map((item) => item.name).join("、");
+    aiPendingQueue.update((queue) => [
+      ...queue,
+      {
+        id: `pq_${Date.now()}_${aiPendingSeq}`,
+        text: display,
+        promptText: text,
+        attachments: [...attachments],
+      },
+    ]);
+    clearAiComposer();
+  };
 
+  const cancelPendingAi = (id: string) => {
+    aiPendingQueue.update((queue) => queue.filter((item) => item.id !== id));
+  };
+
+  const drainAiQueue = () => {
+    if (state().aiStreaming) return;
+    const queue = aiPendingQueue();
+    if (queue.length === 0) return;
+    const [next, ...rest] = queue;
+    aiPendingQueue.set(rest);
+    void dispatchAiMessage(next.promptText, next.attachments);
+  };
+
+  /** 真正发起一轮对话：写入用户消息 + 流式助手占位，创建 Run 并消费事件流。 */
+  const dispatchAiMessage = async (
+    text: string,
+    attachments: readonly AiComposerAttachmentView[],
+  ) => {
     const token = aiRunToken + 1;
     aiRunToken = token;
     const now = new Date();
@@ -2809,6 +3232,14 @@ const TARGET_BY_NAME = new Map<string, string>();
         size: item.size,
       })),
     ];
+    const userAttachments: AiAttachment[] = attachments.map((item, index) => ({
+      id: item.id || `${userId}_att_${index}`,
+      name: item.name,
+      kind: item.kind,
+      mime: item.mime,
+      size: item.size,
+      previewUrl: item.previewUrl ?? null,
+    }));
     const attachmentSummary = attachments
       .map((item) => {
         const sizeLabel =
@@ -2831,8 +3262,29 @@ const TARGET_BY_NAME = new Map<string, string>();
     // 增量到达时只改它的 text，不再"等全部生成完再追加一条"。
     aiMessages.set([
       ...base,
-      { id: userId, role: "user", text: displayText, parts: userParts, timeLabel: at, dayLabel },
-      { id: assistantId, role: "assistant", text: "", timeLabel: at, dayLabel, streaming: true },
+      {
+        id: userId,
+        role: "user",
+        text: displayText,
+        parts: userParts,
+        attachments: userAttachments.length > 0 ? userAttachments : undefined,
+        state: "final",
+        status: "final",
+        timeLabel: at,
+        dayLabel,
+        createdAt: stamp,
+      },
+      {
+        id: assistantId,
+        role: "assistant",
+        text: "",
+        timeLabel: at,
+        dayLabel,
+        streaming: true,
+        status: "streaming",
+        state: "streaming",
+        createdAt: stamp,
+      },
     ]);
     aiAttachments.set([]);
     if (state().page !== "ai") {
@@ -2914,7 +3366,102 @@ const TARGET_BY_NAME = new Map<string, string>();
         aiApproval.set(null);
         aiApprovalConfirming.set(false);
         update((s) => ({ ...s, aiStreaming: false }));
+        // 历史页数据失效：同步运行时会话列表。
+        void chatRuntime.refreshConversations();
+        // 本轮结束 → 队列里的下一条自动转正发送。
+        void Promise.resolve().then(drainAiQueue);
       }
+    }
+  };
+
+  /** 常驻输入条提交：单会话 ChatPage 内走 `sendInChatPage`，HOME/历史共用 `submitFromShell`；
+   * 失败恢复草稿文档与附件并重新聚焦，入队/正式发送分别触发对应飞行变体。 */
+  const send = async () => {
+    const attachments = aiAttachments();
+    if (attachments.some((item) => item.status === "pending")) {
+      showToast("附件仍在解析，请稍候再发送", "info", 2400);
+      return;
+    }
+    const rawText = state().composer;
+    if (!rawText.trim() && attachments.length === 0) return;
+
+    // 在清空输入框之前测量飞行起点矩形
+    const source = await measureComposerSource();
+    const selection = currentDockSelection();
+    const convAttachments: ConversationAttachment[] = attachments.map((item) =>
+      composerAttachmentToConversation(item),
+    );
+
+    const toFlightAttachments = (atts: readonly ConversationAttachment[]) =>
+      atts.map((a) => ({
+        name: a.name,
+        kind: flight_attachment_kind(a),
+        image_count: a.images?.length ?? 0,
+        preview_url: a.previewUrl ?? null,
+      }));
+
+    clearAiComposer();
+
+    const hooks = {
+      onStartFlight: (
+        convId: string | null,
+        content: string,
+        atts: readonly ConversationAttachment[],
+        baselineIds: ReadonlySet<string>,
+      ) => {
+        start_message_flight({
+          conversation_id: convId,
+          content: content.trim(),
+          attachments: toFlightAttachments(atts),
+          source: { text: source.text, attachments: source.attachments },
+          baseline_ids: baselineIds,
+          variant: "sent",
+        });
+      },
+      onStartPendingFlight: (
+        convId: string,
+        pendingId: string,
+        content: string,
+        atts: readonly ConversationAttachment[],
+      ) => {
+        start_message_flight({
+          conversation_id: convId,
+          content: content.trim() || "请阅读以下附件内容。",
+          attachments: toFlightAttachments(atts),
+          source: { text: source.text, attachments: source.attachments },
+          baseline_ids: [],
+          variant: "pending",
+          target_pending_id: pendingId,
+        });
+      },
+    };
+
+    let ok = false;
+    try {
+      const chatPageConv = chatRuntime.chatPageConversationId;
+      if (chatPageConv !== null) {
+        ok = await chatRuntime.sendInChatPage(chatPageConv, rawText, convAttachments, selection, hooks);
+      } else {
+        const res = await chatRuntime.submitFromShell(rawText, convAttachments, selection, {
+          ...hooks,
+          onEnterHistory: () => {
+            update((s) => ({ ...s, pane: "content", moreOpen: false }));
+            navigate("ai-history");
+          },
+          onCancelFlight: () => cancel_message_flight(),
+        });
+        ok = res.ok;
+      }
+    } catch (error) {
+      showToast(`发送失败：${String(error)}`, "error", 3200);
+      ok = false;
+    }
+
+    if (!ok) {
+      cancel_message_flight();
+      aiAttachments.set(attachments);
+      update((s) => ({ ...s, composer: rawText }));
+      composerFocusToken.update((token) => token + 1);
     }
   };
 
@@ -4031,14 +4578,54 @@ const TARGET_BY_NAME = new Map<string, string>();
   // 1. `system` 角色被静默降级成 `user`（于是系统提示会显示成"你"说的话）；
   // 2. 日期标签恒为"今天"（历史消息全挤在同一天）；
   // 3. `parts` 完全没被读取（结构化内容永远渲染不出来）。
-  const toAiMessage = (message: MessageDto): DemoState["messages"][number] => ({
-    id: message.message_id,
-    role: message.role,
-    text: message.text,
-    parts: toAiParts(message.parts),
-    timeLabel: formatClock(message.created_at),
-    dayLabel: dayLabelFor(message.created_at),
-  });
+  const toAiAttachments = (
+    messageId: string,
+    parts: readonly MessagePartDto[] | undefined,
+  ): AiAttachment[] | undefined => {
+    if (!parts || parts.length === 0) return undefined;
+    const attachments: AiAttachment[] = [];
+    let index = 0;
+    for (const part of parts) {
+      if (part.kind !== "attachment") continue;
+      index += 1;
+      attachments.push({
+        id: `${messageId}_att_${index}`,
+        name: part.attachment.name,
+        kind: part.attachment.kind === "image" ? "image" : "file",
+        mime: "application/octet-stream",
+        size: part.attachment.size,
+      });
+    }
+    return attachments.length > 0 ? attachments : undefined;
+  };
+
+  const toAiMessage = (message: MessageDto): DemoState["messages"][number] => {
+    const state = message.state;
+    const status =
+      state === "streaming"
+        ? ("streaming" as const)
+        : state === "failed"
+          ? ("error" as const)
+          : state === "stopped"
+            ? ("stopped" as const)
+            : ("final" as const);
+    return {
+      id: message.message_id,
+      role: message.role,
+      text: message.text,
+      parts: toAiParts(message.parts),
+      attachments: toAiAttachments(message.message_id, message.parts),
+      state: status,
+      status,
+      streaming: state === "streaming",
+      stopped: state === "stopped",
+      error: state === "failed" ? message.text : null,
+      timeLabel: formatClock(message.created_at),
+      dayLabel: dayLabelFor(message.created_at),
+      createdAt: message.created_at,
+      conversationId: message.conversation_id,
+    };
+  };
 
   // 协议 part → 页面 part。未知 kind 直接丢掉：宁可少显示一段，
   // 也不要把"工具调用"当成正文念给用户（服务端加了新 part 时旧壳不会崩）。
@@ -5079,6 +5666,55 @@ const TARGET_BY_NAME = new Map<string, string>();
     });
   };
 
+  /* ───────────── 运动入口的托举容器过渡封装（motion.md §10） ───────────── */
+
+  /** 「全部课程」全屏浮层：从被点入口展开。 */
+  const openCourseListFromMorph = (origin?: MotionRect | null): void => {
+    morphOpenOverlay(origin, () => courseListOpen.set(true), {
+      preset: "component",
+      sourceRadius: cardMorphRadius(),
+    });
+  };
+
+  /** 「新建课程」编辑页：从被点入口展开。 */
+  const openNewCourseFromMorph = (origin?: MotionRect | null): void => {
+    morphOpenOverlay(origin, newCourse, { preset: "component", sourceRadius: 14 });
+  };
+
+  /** 「编辑课程」编辑页：从被点课程行展开。 */
+  const openEditCourseFromMorph = (id: string, origin?: MotionRect | null): void => {
+    morphOpenOverlay(origin, () => editCourse(id), {
+      preset: "component",
+      sourceRadius: cardMorphRadius(),
+    });
+  };
+
+  /** 开始力量训练（自选动作）：自选页没有 origin 缩放，用托举容器从入口长成全屏。 */
+  const openSessionFromMorph = (origin?: MotionRect | null): void => {
+    if (isRunActive()) {
+      openSession();
+      return;
+    }
+    morphOpenOverlay(origin, openSession, { preset: "page", sourceRadius: cardMorphRadius() });
+  };
+
+  /** 开始户外跑步：从被点入口长成全屏 RunPage。 */
+  const openRunFromMorph = (origin?: MotionRect | null): void => {
+    if (!isRunActive() && (sessionMounted() || sessionMachine() !== null)) {
+      openRun();
+      return;
+    }
+    morphOpenOverlay(origin, openRun, { preset: "page", sourceRadius: cardMorphRadius() });
+  };
+
+  /** 历史统计里点某条跑步记录：从被点卡片展开跑步详情。 */
+  const openRunDetailFromMorph = (summary: RunSummary, origin?: MotionRect | null): void => {
+    morphOpenOverlay(origin, () => void openRunDetail(summary), {
+      preset: "component",
+      sourceRadius: 10,
+    });
+  };
+
   const saveCourseDraft = () => {
     const draft = courseDraft();
     if (draft === null) {
@@ -5286,10 +5922,10 @@ const TARGET_BY_NAME = new Map<string, string>();
   /** 课程浮层：编辑页优先于列表（列表里点「新建」要能顶上来）。 */
   const courseOverlay = () => {
     if (courseEditorOpen()) {
-      return <CourseEditorPage view={courseEditorView} />;
+      return <CourseEditorPage view={courseEditorView} opacity={overlayMorphOpacity} />;
     }
     if (courseListOpen()) {
-      return <CourseListPage view={courseListView} />;
+      return <CourseListPage view={courseListView} opacity={overlayMorphOpacity} />;
     }
     return null;
   };
@@ -5961,8 +6597,6 @@ const TARGET_BY_NAME = new Map<string, string>();
   };
 
   const appToastOverlay = () => {
-    const current = appToast();
-    if (current === null) return null;
     const isNarrow = narrow();
     const s = state();
     const dockEnabled = demo.demoDock(s, managedPlugins()).enabled;
@@ -5993,7 +6627,7 @@ const TARGET_BY_NAME = new Map<string, string>();
 
     return (
       <ToastOverlay
-        toast={current}
+        toast={appToast()}
         narrow={isNarrow}
         leftInset={leftInset}
         bottomOffset={bottomOffset}
@@ -6785,7 +7419,7 @@ const TARGET_BY_NAME = new Map<string, string>();
       navigate("settings");
     },
     onToggleRail: () => update((s) => ({ ...s, railCollapsed: !s.railCollapsed })),
-    onToolbarAction: (id) => {
+    onToolbarAction: (id, origin) => {
       if (id === "newAgenda") {
         // 打开新建面板，而不是直接写一条叫「新日程」的条目：用户得先能填标题和时间。
         // 今天从下一个整点开始，其他日子从 9 点开始。
@@ -6820,7 +7454,8 @@ const TARGET_BY_NAME = new Map<string, string>();
       } else if (id === "aiSettings") {
         openAiSettings("providers");
       } else if (id === "aiHistory") {
-        update((s) => ({ ...s, aiHistOpen: !s.aiHistOpen }));
+        // 工具栏「历史」进入全部历史聊天合成页（与主页构成上下楼两层）。
+        navigate("ai-history");
       } else if (id === "closeSearch") {
         update((s) => ({
           ...s,
@@ -6856,13 +7491,13 @@ const TARGET_BY_NAME = new Map<string, string>();
       } else if (id === "timetable:settings") {
         navigate("timetable-settings");
       } else if (id === "fitness:start") {
-        openSession();
+        openSessionFromMorph(origin);
       } else if (id === "fitness:run") {
-        openRun();
+        openRunFromMorph(origin);
       } else if (id === "fitness:newCourse") {
-        newCourse();
+        openNewCourseFromMorph(origin);
       } else if (id === "fitness:stats") {
-        navigate("fitness-stats");
+        morphOpenPage("fitness-stats", origin, { preset: "component", sourceRadius: 12 });
       }
     },
     onToolbarSegment: (id) => {
@@ -6885,16 +7520,16 @@ const TARGET_BY_NAME = new Map<string, string>();
       }
     },
     onSearchChange: (value) => update((s) => ({ ...s, query: value })),
-    onListRow: (row: ListRowView) => {
+    onListRow: (row: ListRowView, origin?: MotionRect | null) => {
       const page = state().page;
       if (page === "agenda") {
         // 清单屏（窄屏下只有搜索结果会落到这里）点一行，和视角页点条目一样：打开详情面板。
         openAgendaItem(row.id, demo.dateKeyForOffset(state().dayOffset));
         update((s) => ({ ...s, pane: "content" }));
       } else if (page === "fitness" && row.id === "__all_records") {
-        navigate("fitness-all");
+        morphOpenPage("fitness-all", origin, { preset: "component", sourceRadius: 12 });
       } else if (page === "fitness" && row.id === "__stats") {
-        navigate("fitness-stats");
+        morphOpenPage("fitness-stats", origin, { preset: "component", sourceRadius: 12 });
       } else if (page === "fitness-stats") {
         // 左栏是历史训练：点一条 = 看那一天。
         const entry = demo
@@ -6933,17 +7568,18 @@ const TARGET_BY_NAME = new Map<string, string>();
     onComposerChange: (value) => update((s) => ({ ...s, composer: value })),
     onComposerSubmit: send,
     onComposerFocus: () => {
-      if (state().page !== "ai") {
-        navigate("ai");
-      }
+      // 常驻输入框聚焦不强制跳页：在全部历史层或单会话内继续输入属于当前上下文。
     },
     onOpenModelPicker: openModelPicker,
     onPickAttachment: pickAiAttachment,
     onRemoveAttachment: removeAiAttachment,
-    onPasteFiles: pasteAiFiles,
+    onPasteFiles: (files, uris) => pasteAiFiles(files, uris),
     // 停止：先请服务端取消（幂等），再改本地状态。
     // 只改本地会得到"界面说停了、服务端还在烧 token"的假象——这正是修复前的问题。
     onStopRun: () => {
+      const stopConv = chatRuntime.chatPageConversationId ?? chatRuntime.boundConversationId;
+      void chatRuntime.stopGeneration(stopConv);
+      cancel_message_flight();
       const api = createHostApi();
       const runId = aiRunId;
       if (api && runId) {
@@ -6963,6 +7599,7 @@ const TARGET_BY_NAME = new Map<string, string>();
       aiActiveRunId.set(null);
       aiApproval.set(null);
       aiApprovalConfirming.set(false);
+      aiPendingQueue.set([]);
       update((s) => ({ ...s, aiStreaming: false }));
     },
     onHistQueryChange: (query) => update((s) => ({ ...s, aiHistQuery: query })),
@@ -7003,6 +7640,84 @@ const TARGET_BY_NAME = new Map<string, string>();
   const agendaFilteredItems = computed(() =>
     filterAgendaItemsByPlugins(agendaItems() ?? state().items, managedPlugins()),
   );
+
+  const currentDockSelection = (): ChatModelSelection => {
+    chatRuntimeVersion();
+    const convId =
+      chatRuntime.chatPageConversationId ??
+      (state().page === "ai-history" ? chatRuntime.boundConversationId : null);
+    const cur = chatRuntime.getSelection(convId);
+    if (cur.config_id && cur.model) return cur;
+    const active = aiProviders()?.active;
+    if (active && active.model) {
+      return {
+        config_id: active.provider,
+        model: active.model,
+        reasoning_effort: cur.reasoning_effort,
+      };
+    }
+    return cur;
+  };
+
+  const handleDockSelectionChange = (selection: ChatModelSelection): void => {
+    const convId =
+      chatRuntime.chatPageConversationId ??
+      (state().page === "ai-history" ? chatRuntime.boundConversationId : null);
+    chatRuntime.setSelection(convId, selection);
+    void Storage.setItem(STORAGE_KEY_NEW_SESSION_MODEL, JSON.stringify(selection)).catch(
+      () => undefined,
+    );
+    if (selection.model) {
+      const api = createHostApi();
+      if (api) {
+        void api
+          .setActiveModel(selection.model, selection.config_id ?? undefined)
+          .then((view) => aiProviders.set(view))
+          .catch(() => undefined);
+      }
+    }
+  };
+
+  const dockModelProviders = () => {
+    const view = aiProviders();
+    if (!view) return undefined;
+    return view.providers.map((p) => ({
+      id: p.id,
+      name: p.name,
+      enabled: p.enabled,
+      models: p.models,
+    }));
+  };
+
+  const buildAiStageProps = (layer: "home" | "history") => {
+    chatRuntimeVersion();
+    const todayItems = (agendaItems() ?? []).filter((item) => item.day === 0);
+    return {
+      activeLayer: layer,
+      narrow: narrow(),
+      onNavigateHome: () => {
+        chatRuntime.openChatPage(null);
+        update((s) => ({ ...s, pane: "content", moreOpen: false }));
+        navigate("ai");
+      },
+      onNavigateHistory: () => {
+        chatRuntime.openChatPage(null);
+        update((s) => ({ ...s, pane: "content", moreOpen: false }));
+        navigate("ai-history");
+      },
+      agendaItems: todayItems.map((item) => ({
+        id: item.id,
+        title: item.title,
+        start: item.start,
+        end: item.end,
+        status: item.status,
+        done: item.done,
+        need: item.need,
+      })),
+      onNotify: (message: string) => showToast(message, "info", 2600),
+      onOpenItem: (id: string) => openAgendaItem(id, demo.dateKeyForOffset(0)),
+    };
+  };
 
   const aiDockModel = (): AiDockModelView | undefined => {
     const view = aiProviders();
@@ -7087,84 +7802,8 @@ const TARGET_BY_NAME = new Map<string, string>();
       }
       );
     },
-    ai: () => {
-      const s = state();
-      const isNarrow = narrow();
-      return (
-{
-        ...demo.demoAiProps(
-          aiMessages() ? { ...s, messages: aiMessages() ?? s.messages } : s,
-          isNarrow,
-        ),
-        memories: aiMemories() ?? undefined,
-        memoryOpen: aiMemoryOpen(),
-        memoryBusy: aiMemoryBusy(),
-        memoryNotice: null,
-        onToggleMemory: () => {
-          aiMemoryOpen.set(!aiMemoryOpen());
-          aiMemoryNotice.set(null);
-        },
-        onCreateMemory: createAiMemory,
-        onRunReflect: runAiReflect,
-        reflectBusy: aiReflectBusy(),
-        onOpenAiSettings: openAiSettings,
-        onDeleteMemory: (memoryId: string) => {
-          const api = createHostApi();
-          if (!api) return;
-          aiMemoryBusy.set(true);
-          void api
-            .deleteMemory(memoryId)
-            .then(() => api.listMemories())
-            .then((view) => {
-              aiMemories.set(view);
-              aiMemoryNotice.set(null);
-            })
-            .catch((error: unknown) => {
-              // 删不掉也要说清楚：静默失败会让用户以为已经删了。
-              aiMemoryNotice.set(`删除失败：${String(error)}`);
-            })
-            .finally(() => aiMemoryBusy.set(false));
-        },
-        approval: aiApproval(),
-        approvalConfirming: aiApprovalConfirming(),
-        approvalBusy: aiApprovalBusy(),
-        onCancelApprovalConfirm: () => aiApprovalConfirming.set(false),
-        onApproval: (decision: "once" | "always" | "deny") => {
-          // 「以后都不用问」是账号级且覆盖任何参数，必须先过一层确认：
-          // 误点一次的代价远大于多点一次的成本。
-          if (decision === "always" && !aiApprovalConfirming()) {
-            aiApprovalConfirming.set(true);
-            return;
-          }
-          aiApprovalConfirming.set(false);
-          const api = createHostApi();
-          const runId = aiActiveRunId();
-          const request = aiApproval();
-          if (!api || !runId || !request) return;
-          aiApprovalBusy.set(true);
-          void api
-            .decideApproval(runId, request.request_id, decision)
-            .then(() => {
-              aiApproval.set(null);
-            })
-            .catch(() => {
-              // 409（已处理/已超时）也算"清掉"：让下一轮轮询反映真实状态。
-              aiApproval.set(null);
-            })
-            .finally(() => aiApprovalBusy.set(false));
-        },
-        // 会话切换条：只显示最近 6 个，再多就挤占消息区。
-        conversations: aiConversations()
-          .slice(0, 6)
-          .map((row) => ({
-            id: row.conversation_id,
-            title: row.title ?? "未命名会话",
-            active: row.conversation_id === aiConversation,
-          })),
-        onSelectConversation: (conversationId: string) => void switchConversation(conversationId),
-      }
-      );
-    },
+    ai: () => buildAiStageProps("home"),
+    "ai-history": () => buildAiStageProps("history"),
     "ai-settings": () => {
       const s = state();
       const isNarrow = narrow();
@@ -7184,6 +7823,7 @@ const TARGET_BY_NAME = new Map<string, string>();
         providerNotice: null,
         onSelectModel: selectAiModel,
         onTestProvider: testAiProvider,
+        onFetchProviderModels: fetchAiProviderModels,
         onOpenModelPicker: openModelPicker,
     onPickAttachment: pickAiAttachment,
     onRemoveAttachment: removeAiAttachment,
@@ -7249,7 +7889,14 @@ const TARGET_BY_NAME = new Map<string, string>();
       onOpenProviderDetail: openAiProviderDetail,
       onExitProviderDetail: backToList,
     }),
-    home: () => ({ narrow: narrow() }),
+    home: () => ({
+      narrow: narrow(),
+      onPullOpenHistory: () => {
+        update((s) => ({ ...s, pane: "content" }));
+        navigate("ai-history");
+      },
+      layerDirection: "to_home" as const,
+    }),
     timer: () => {
       const s = state();
       const isNarrow = narrow();
@@ -7498,9 +8145,9 @@ const TARGET_BY_NAME = new Map<string, string>();
             fitnessStatsDate: dateKey,
             pane: "content",
           })),
-        onOpenRun: (itemId: string) => {
+        onOpenRun: (itemId: string, origin?: MotionRect | null) => {
           const target = (agendaItems() ?? state().items).find((item) => item.id === itemId);
-          if (target?.run) void openRunDetail(target.run);
+          if (target?.run) openRunDetailFromMorph(target.run, origin);
         },
       }
       );
@@ -7517,25 +8164,30 @@ const TARGET_BY_NAME = new Map<string, string>();
           s.heatmap,
           narrow(),
         ),
-        onQuickAction: (id: string) => {
+        onQuickAction: (id: string, origin?: MotionRect | null) => {
           if (id === "run") {
-            openRun();
+            openRunFromMorph(origin);
             return;
           }
           if (id === "records") {
-            navigate("fitness-all");
+            const quickRadius = narrow() ? 14 : METRICS.radiusCard;
+            morphOpenPage("fitness-all", origin, { preset: "component", sourceRadius: quickRadius });
             return;
           }
-          openSession();
+          openSessionFromMorph(origin);
         },
         // 课程：用户存的 + 从记录派生的，混在一起按「最近用过」排，首页只放三门。
         courses: courseRows(),
         emptyHint: "还没有课程。点「＋ 新建」，或到一条训练记录里点「存为课程」。",
         onPlay: playCourse,
-        onNewCourse: newCourse,
-        onEditCourse: editCourse,
-        onAllCourses: () => courseListOpen.set(true),
-        onStats: () => navigate("fitness-stats"),
+        onNewCourse: openNewCourseFromMorph,
+        onEditCourse: openEditCourseFromMorph,
+        onAllCourses: openCourseListFromMorph,
+        onStats: (origin?: MotionRect | null) =>
+          morphOpenPage("fitness-stats", origin, {
+            preset: "component",
+            sourceRadius: cardMorphRadius(),
+          }),
         resume: sessionResume(),
         onResume: resumeSession,
       }
@@ -7680,6 +8332,7 @@ demo.demoCollectionProps(
     get home() { return pagePropBuilders["home"](); },
     get agenda() { return pagePropBuilders["agenda"](); },
     get ai() { return pagePropBuilders["ai"](); },
+    get "ai-history"() { return pagePropBuilders["ai-history"](); },
     get "ai-settings"() { return pagePropBuilders["ai-settings"](); },
     get "ai-provider"() { return pagePropBuilders["ai-provider"](); },
     get timer() { return pagePropBuilders["timer"](); },
@@ -7800,7 +8453,7 @@ demo.demoCollectionProps(
 
   /** 沉浸浮层：盖在壳之上；自选动作与训练中走同一个容器。 */
   const sessionOverlay = () =>
-    sessionMounted() ? <SessionPage view={sessionView} /> : null;
+    sessionMounted() ? <SessionPage view={sessionView} opacity={overlayMorphOpacity} /> : null;
 
   /**
    * 跑步浮层：与 `sessionView` 同理，`computed` 保证每秒 GPS/心率 tick
@@ -7881,7 +8534,7 @@ demo.demoCollectionProps(
   }));
 
   const runOverlay = () =>
-    runMounted() ? <RunPage view={runView} /> : null;
+    runMounted() ? <RunPage view={runView} opacity={overlayMorphOpacity} /> : null;
 
   const openFocusPage = () => {
     if (state().page === "timer") {
@@ -8476,10 +9129,10 @@ demo.demoCollectionProps(
                 ).weekSummary
               }
               courseCount={courseEntries().length}
-              onStartWorkout={() => openSession()}
-              onStartRun={() => openRun()}
-              onAllCourses={() => courseListOpen.set(true)}
-              onNewCourse={() => newCourse()}
+              onStartWorkout={(origin) => openSessionFromMorph(origin)}
+              onStartRun={(origin) => openRunFromMorph(origin)}
+              onAllCourses={(origin) => openCourseListFromMorph(origin)}
+              onNewCourse={(origin) => openNewCourseFromMorph(origin)}
             />
           ) : undefined
         }
@@ -8488,8 +9141,22 @@ demo.demoCollectionProps(
         tabbar={demo.demoTabBar(state(), managedPlugins())}
         dock={{
           ...demo.demoDock(state(), managedPlugins()),
+          placeholder: "发送消息…",
           model: aiDockModel(),
           attachments: aiAttachments(),
+          modelMenuOpen: aiModelPickerOpen(),
+          streaming:
+            (chatRuntimeVersion() >= 0 &&
+              chatRuntime.isGenerating(
+                chatRuntime.chatPageConversationId ?? chatRuntime.boundConversationId,
+              )) ||
+            state().aiStreaming,
+          providers: dockModelProviders(),
+          selection: currentDockSelection(),
+          onSelectionChange: handleDockSelectionChange,
+          onManageConfigs: () => openAiSettings("providers"),
+          onNotify: (message: string) => showToast(message, "info", 2600),
+          focusRequestToken: composerFocusToken(),
         }}
         hist={(() => {
           const base = demo.demoHist(state());
@@ -8502,120 +9169,8 @@ demo.demoCollectionProps(
         })()}
         inspector={demo.demoInspector(state())}
         inspectorContent={demo.demoInspectorContent(state(), update)}
-        bottomBar={(() => {
-          // 窄屏：视角切换与前后翻页放在底部悬浮行（Tab Bar 之上），拇指够得到。
-          // 日程与健身历史统计共用这一颗切换条，只是视角清单不同。
-          // 清单屏（搜索）、收纳面板打开时都不显示——那两种状态下底部已经被占满。
-          // 详情面板是模态的，盖在上面，不需要为了它把这一行收起来。
-          if (
-            !narrow() ||
-            state().pane !== "content" ||
-            state().mobileSearchOpen ||
-            state().moreOpen ||
-            sessionMounted() ||
-            runMounted()
-          ) {
-            return undefined;
-          }
-          if (state().page === "agenda") {
-            // 这里只需要视角与翻页回调：不要为底部切换条重建整份日程页 props。
-            // 原来调用 pageProps().agenda 会把 demoAgendaProps（日/周/月/列表的整块投影）
-            // 再算一遍——手机上日程页每次渲染的成本直接翻倍。
-            const s = state();
-            const view = agendaViewFor(s, narrow());
-            return (
-              <PeriodSwitch
-                variant="floating"
-                items={AGENDA_PERIOD_ITEMS}
-                view={view}
-                onViewChange={(next: AgendaScale) =>
-                  update((current) => ({
-                    ...current,
-                    agendaView: next,
-                    selAgenda: null,
-                    selAgendaDate: null,
-                  }))
-                }
-                onNext={() =>
-                  update((current) => ({
-                    ...current,
-                    dayOffset: demo.stepAgendaOffset(current.agendaView, current.dayOffset, 1),
-                    selAgenda: null,
-                    selAgendaDate: null,
-                  }))
-                }
-                onPrev={() =>
-                  update((current) => ({
-                    ...current,
-                    dayOffset: demo.stepAgendaOffset(current.agendaView, current.dayOffset, -1),
-                    selAgenda: null,
-                    selAgendaDate: null,
-                  }))
-                }
-                onToday={() =>
-                  update((current) => ({
-                    ...current,
-                    dayOffset: 0,
-                    selAgenda: null,
-                    selAgendaDate: null,
-                  }))
-                }
-                // 浏览的前后跳与「今天」在列表自己的时间跳转器里，浮层这一组不再重复。
-                steppable={view !== "browse"}
-                showToday={view !== "browse"}
-              />
-            );
-          }
-          if (state().page === "fitness-stats") {
-            const stats = pageProps()["fitness-stats"];
-            return (
-              <PeriodSwitch
-                variant="floating"
-                items={FITNESS_STATS_SCALES}
-                view={stats.view}
-                onViewChange={stats.onViewChange}
-                onPrev={() => stats.onStep(-1)}
-                onNext={() => stats.onStep(1)}
-                onToday={stats.onToday}
-                // 「总」没有前后可翻，也没有「今天」可回（它不属于某一天）。
-                steppable={stats.view !== "total"}
-                showToday={stats.view !== "total"}
-              />
-            );
-          }
-          if (state().page === "timetable") {
-            // 课表的周次与视图导航：与日程「浏览」页的底部条同款（玻璃胶囊 + 分段），
-            // 放在底部第四行。放顶部时拇指够不到，而翻周是课表最高频的动作。
-            // 只算底部条需要的值，不为它构建整份课表页 props（与日程底部条同一处理）。
-            const doc = timetableDoc();
-            const activeSem = activeSemesterOf(doc);
-            const total = Math.max(1, activeSem?.totalWeeks ?? 18);
-            const weekStatus = activeSem ? computeCurrentWeek(activeSem, new Date()) : null;
-            const exams = timetableActiveExams();
-            return (
-              <TimetableBottomBar
-                tab={timetableTab()}
-                week={timetableSelectedWeek()}
-                totalWeeks={total}
-                currentWeek={weekStatus?.inTerm ? weekStatus.week : null}
-                examCount={exams.filter((exam) => exam.status !== "finished").length}
-                onTabChange={(tab: TimetableTab) => timetableTab.set(tab)}
-                onPrevWeek={() =>
-                  timetableSelectedWeek.update((w) => Math.max(1, Math.min(total, w - 1)))
-                }
-                onNextWeek={() =>
-                  timetableSelectedWeek.update((w) => Math.max(1, Math.min(total, w + 1)))
-                }
-                onCurrentWeek={() =>
-                  timetableSelectedWeek.set(
-                    activeSem ? computeCurrentWeek(activeSem, new Date()).week : 1,
-                  )
-                }
-              />
-            );
-          }
-          return undefined;
-        })()}
+        bottomBar={bottomBarModel()}
+        taskOverlayActive={sessionMounted() || runMounted()}
         floatingTaskVisible={taskFloatVisible()}
         floatingTask={<TaskFloatWindow view={taskFloatView} />}
         actions={actions}
@@ -8693,6 +9248,7 @@ demo.demoCollectionProps(
               onRefresh={refreshAiProviders}
               onClose={() => aiModelPickerOpen.set(false)}
             />
+            <MessageFlightLayer />
           </View>
         }
       >
@@ -8709,13 +9265,21 @@ demo.demoCollectionProps(
             />
           )}
         >
-          <View class="flex-col" style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+          <View
+            ref={(node: ViewRef | null) => {
+              contentAreaRef = node ?? undefined;
+            }}
+            testID="shell-page-content"
+            class="flex-col"
+            style={{ flex: 1, minWidth: 0, minHeight: 0, opacity: pageContentOpacity() }}
+          >
             {children()}
           </View>
         </ErrorBoundary>
       </AppShell>
       )}
       </View>
+      <ContainerTransitionLayer controller={containerMorph} />
       {sessionOverlay()}
       {runOverlay()}
       {runDetail() === null ? null : (
@@ -8725,6 +9289,7 @@ demo.demoCollectionProps(
           loading={runDetailLoading()}
           error={runDetailError()}
           narrow={narrow()}
+          opacity={overlayMorphOpacity}
           onClose={() => {
             runDetail.set(null);
             runDetailPoints.set([]);

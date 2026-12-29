@@ -1,27 +1,31 @@
 // 编辑表单：顶栏（取消 / 保存）+ 基础字段 + 重复规则 + 附件。
-//
-// 从 `ItemSheet.tsx` 拆出。**本文件仍是全文件里最大的一块（约 590 行）**，
-// 下一个拆分点是「基础字段 / 重复规则 / 附件编辑器」三段各自独立成组件；
-// 它们目前共用 8 个闭包（palette、draft、onChange 派生的 setter），
-// 拆的时候要么把这些闭包改成参数，要么一并搬进子组件，不能只搬 JSX。
+// 开关、步进器、分段控件、输入框与动作按钮统一委托至 Apple Design 原语（零原始 `<Switch>`）。
 
 import { Scroll, Text, View } from "nsh";
-import { Input, Switch, TimeField } from "nsh/base";
+import { TimeField } from "nsh/base";
 import { parseDateKey } from "../../../agenda/model";
 import { DateField } from "../../../components/picker";
 import { Icon } from "../../../components/Icon";
+import { PRIORITY_LABEL } from "../../../lib/agendaPriority";
 import {
   JS_DOW_LABEL,
+  describeRecurrence,
   draftToRule,
   toggleWeekday,
   withMode,
 } from "../../../lib/agendaRecurrence";
-import { focusRing, inputThemeColors, palette } from "../../../theme";
-import { FieldRow, SheetButton, pad2 } from "../shared";
+import { focusRing, palette } from "../../../theme";
+import {
+  AppleButton,
+  AppleNoticeBanner,
+  AppleStepper,
+  AppleTextField,
+  IosSegmentedControl,
+  IosToggle,
+} from "../../../ui/controls";
+import { FieldRow } from "../shared";
 import type { AgendaAttachmentDraft, AgendaSheetDraft } from "../types";
-import { PRIORITY_LABEL } from "../../../lib/agendaPriority";
-import { describeRecurrence } from "../../../lib/agendaRecurrence";
-import { LockedRow, ToggleButton } from "./cards";
+import { LockedRow } from "./cards";
 import {
   PRIORITIES,
   RECURRENCE_MODES,
@@ -31,6 +35,16 @@ import {
   parseMinute,
   relativeLabel,
 } from "./shared";
+
+const PRIORITY_ITEMS = PRIORITIES.map((value) => ({
+  id: value,
+  label: PRIORITY_LABEL[value],
+}));
+
+const RECURRENCE_ITEMS = RECURRENCE_MODES.map((entry) => ({
+  id: entry.mode,
+  label: entry.label,
+}));
 
 export function EditBody(props: {
   readonly draft: () => AgendaSheetDraft;
@@ -45,17 +59,8 @@ export function EditBody(props: {
   const card = () => ({ borderRadius: 14, backgroundColor: c().fill2, overflow: "hidden" as const });
   const business = () => draft().businessEditable;
   const annotations = () => draft().annotationsEditable;
-  /** 星期几的显示顺序是周一到周日，但点击值仍是 JS 0..6。 */
   const weekdayOrder = [1, 2, 3, 4, 5, 6, 0] as const;
   const fallbackDay = () => parseDateKey(draft().dateKey).getDay();
-  const intervalStep = (delta: number) =>
-    props.onChange({
-      recurrence: {
-        ...draft().recurrence,
-        mode: "weekly",
-        intervalWeeks: Math.max(1, draft().recurrence.intervalWeeks + delta),
-      },
-    });
   const setAttachments = (next: readonly AgendaAttachmentDraft[]) =>
     props.onChange({ attachments: next });
   const patchAttachment = (index: number, patch: Partial<AgendaAttachmentDraft>) =>
@@ -68,7 +73,8 @@ export function EditBody(props: {
     <View class="flex-col" style={{ flex: 1, minHeight: 0 }}>
       {/* 顶栏：取消 / 标题 / 保存。保存键一直在拇指够得到的位置。 */}
       <View class="flex-row items-center" style={{ height: 52, paddingLeft: 8, paddingRight: 8 }}>
-        <View focusVisibleStyle={focusRing()}
+        <View
+          focusVisibleStyle={focusRing()}
           role="button"
           accessibilityLabel="取消"
           onPress={props.onCancel}
@@ -81,7 +87,8 @@ export function EditBody(props: {
         <Text style={{ color: c().label1, fontSize: 16, fontWeight: 600, flex: 1, textAlign: "center" }}>
           {draft().mode === "create" ? "新建日程" : "编辑日程"}
         </Text>
-        <View focusVisibleStyle={focusRing()}
+        <View
+          focusVisibleStyle={focusRing()}
           role="button"
           accessibilityLabel="保存"
           accessibilityState={{ disabled: draft().saving }}
@@ -103,9 +110,11 @@ export function EditBody(props: {
       </View>
 
       <If when={(props.error() ?? "").length > 0}>
-        <Text style={{ color: c().dangerText, fontSize: 13, paddingLeft: 16, paddingRight: 16, paddingBottom: 8 }}>
-          {props.error()}
-        </Text>
+        <AppleNoticeBanner
+          tone="danger"
+          text={props.error() ?? ""}
+          style={{ marginLeft: 16, marginRight: 16, marginBottom: 8 }}
+        />
       </If>
 
       <Scroll
@@ -114,23 +123,23 @@ export function EditBody(props: {
         contentStyle={{ gap: 12, paddingLeft: 16, paddingRight: 16, paddingBottom: 16 }}
       >
         <View class="flex-col" style={card()}>
-          <Input
+          <AppleTextField
+            variant="grouped"
             value={draft().title}
             placeholder="标题"
             accessibilityLabel="标题"
             autoFocus={draft().mode === "create"}
             readonly={!business()}
-            onChange={(event) => props.onChange({ title: event.value })}
-            style={{ height: 50, paddingLeft: 14, paddingRight: 14, fontSize: 17, ...inputThemeColors("solid", false) }}
+            onChange={(value) => props.onChange({ title: value })}
+            style={{ minHeight: 50 }}
+            inputStyle={{ height: 50, fontSize: 17 }}
           />
         </View>
 
-        {/* 业务字段：插件拥有时整体换成只读行 + 一句原因，而不是让用户白改一次。 */}
+        {/* 业务字段：插件拥有时整体换成只读行 + 一句原因 */}
         <If when={business()}>
           <View class="flex-col" style={card()}>
             <FieldRow label="日期">
-              {/* 日期走日历（`nsh/base` 的 `DatePicker`）：点一下就能跳到下周，
-                  左右箭头 ±1 天带到下个月要点三十次。 */}
               <DateField
                 value={draft().dateKey}
                 onChange={(next) => {
@@ -146,20 +155,10 @@ export function EditBody(props: {
               </If>
             </FieldRow>
             <FieldRow label="全天">
-              <Switch
+              <IosToggle
                 checked={draft().allDay}
                 accessibilityLabel="全天"
-                onChange={({ checked }) => props.onChange({ allDay: checked })}
-                style={{ width: 44, height: 26, padding: 2, borderRadius: 13, backgroundColor: c().fill5 }}
-                checkedStyle={{ backgroundColor: c().accent }}
-                thumbStyle={{
-                  width: 22,
-                  height: 22,
-                  borderRadius: 11,
-                  backgroundColor: "#ffffff",
-                  // 滑块位置跟着 `checked` 走：组件本身不替我们挪，得自己给。
-                  transform: draft().allDay ? "translateX(18px)" : "translateX(0px)",
-                }}
+                onChange={(checked) => props.onChange({ allDay: checked })}
               />
             </FieldRow>
             <If when={!draft().allDay}>
@@ -171,7 +170,6 @@ export function EditBody(props: {
                     onChange={({ value }) => {
                       const start = parseMinute(value);
                       if (start === null) return;
-                      // 改开始时间时保持时长不变；顶到当天末尾时至少留 15 分钟。
                       const duration = Math.max(15, draft().endMinute - draft().startMinute);
                       props.onChange({ startMinute: start, endMinute: Math.min(1440, start + duration) });
                     }}
@@ -187,7 +185,6 @@ export function EditBody(props: {
                     onChange={({ value }) => {
                       const end = parseMinute(value);
                       if (end === null) return;
-                      // 结束不能早于开始：夹到开始之后 15 分钟。
                       props.onChange({ endMinute: Math.max(end, draft().startMinute + 15) });
                     }}
                     style={{ height: 36, paddingLeft: 8, paddingRight: 8, borderRadius: 8, backgroundColor: c().fill4 }}
@@ -223,41 +220,31 @@ export function EditBody(props: {
 
         <View class="flex-col" style={card()}>
           <FieldRow label="优先级" last>
-            <View
-              class="flex-row"
-              style={{ flex: 1, gap: 2, padding: 2, borderRadius: 10, backgroundColor: c().fill4 }}
-            >
-              {PRIORITIES.map((value) => (
-                <ToggleButton
-                  label={PRIORITY_LABEL[value]}
-                  active={draft().priority === value}
-                  onPress={() => props.onChange({ priority: value })}
-                />
-              ))}
-            </View>
+            <IosSegmentedControl
+              items={PRIORITY_ITEMS}
+              activeId={draft().priority}
+              size="small"
+              variant="surface"
+              accessibilityLabel="优先级"
+              style={{ flex: 1 }}
+              onChange={(next) => props.onChange({ priority: next as AgendaSheetDraft["priority"] })}
+            />
           </FieldRow>
         </View>
 
         {/* 位置：注解字段，插件投影也能改。 */}
         <View class="flex-col" style={card()}>
           <FieldRow label="位置" last>
-            <Input
+            <AppleTextField
+              grow
+              variant="filled"
               value={draft().location}
               placeholder="教室 / 房间 / 线上会议"
               accessibilityLabel="位置"
               readonly={!annotations()}
-              onChange={(event) => props.onChange({ location: event.value })}
-              style={{
-                height: 40,
-                flex: 1,
-                minWidth: 0,
-                paddingLeft: 10,
-                paddingRight: 10,
-                borderRadius: 8,
-                backgroundColor: c().fill4,
-                fontSize: 15,
-                ...inputThemeColors("solid", false),
-              }}
+              onChange={(value) => props.onChange({ location: value })}
+              style={{ minHeight: 40, backgroundColor: c().fill4 }}
+              inputStyle={{ height: 40, fontSize: 15 }}
             />
           </FieldRow>
         </View>
@@ -269,19 +256,22 @@ export function EditBody(props: {
               <Icon name="repeat" size={13} color={c().label2} />
               <Text style={{ color: c().label3, fontSize: 11, fontWeight: 600 }}>重复</Text>
             </View>
-            <View
-              class="flex-row"
-              style={{ gap: 2, margin: 12, marginTop: 0, padding: 2, borderRadius: 10, backgroundColor: c().fill4 }}
-            >
-              {RECURRENCE_MODES.map((entry) => (
-                <ToggleButton
-                  label={entry.label}
-                  active={draft().recurrence.mode === entry.mode}
-                  onPress={() =>
-                    props.onChange({ recurrence: withMode(draft().recurrence, entry.mode) })
-                  }
-                />
-              ))}
+            <View style={{ paddingLeft: 12, paddingRight: 12, paddingBottom: 12 }}>
+              <IosSegmentedControl
+                items={RECURRENCE_ITEMS}
+                activeId={draft().recurrence.mode}
+                size="small"
+                variant="surface"
+                accessibilityLabel="重复频率"
+                onChange={(next) =>
+                  props.onChange({
+                    recurrence: withMode(
+                      draft().recurrence,
+                      next as AgendaSheetDraft["recurrence"]["mode"],
+                    ),
+                  })
+                }
+              />
             </View>
             <If when={draft().recurrence.mode === "weekly"}>
               <View class="flex-col" style={{ gap: 10, paddingLeft: 12, paddingRight: 12, paddingBottom: 12 }}>
@@ -289,64 +279,44 @@ export function EditBody(props: {
                   {weekdayOrder.map((day) => {
                     const active = () => draft().recurrence.weekdays.includes(day);
                     return (
-                      <View hitSlop={6} focusVisibleStyle={focusRing()}
-                        role="button"
+                      <AppleButton
+                        label={JS_DOW_LABEL[day].slice(1)}
                         accessibilityLabel={`选择${JS_DOW_LABEL[day]}`}
-                        accessibilityState={{ selected: active() }}
+                        size="small"
+                        tone={active() ? "primary" : "default"}
+                        selected={active()}
+                        grow
                         onPress={() =>
                           props.onChange({
                             recurrence: toggleWeekday(draft().recurrence, day, fallbackDay()),
                           })
                         }
-                        class="items-center justify-center"
-                        style={{
-                          flex: 1,
-                          height: 32,
-                          borderRadius: 9,
-                          backgroundColor: active() ? c().accent : c().fill4,
-                        }}
-                        activeStyle={{ opacity: 0.7 }}
-                      >
-                        <Text
-                          style={{
-                            color: active() ? c().accentContrast : c().label2,
-                            fontSize: 13,
-                            fontWeight: active() ? 600 : 400,
-                          }}
-                        >
-                          {JS_DOW_LABEL[day].slice(1)}
-                        </Text>
-                      </View>
+                        style={{ height: 32, borderRadius: 9, paddingLeft: 0, paddingRight: 0 }}
+                      />
                     );
                   })}
                 </View>
-                <View class="flex-row items-center" style={{ gap: 8 }}>
+                <View class="flex-row items-center justify-between" style={{ gap: 8 }}>
                   <Text style={{ color: c().label2, fontSize: 13 }}>间隔</Text>
-                  <View hitSlop={6} focusVisibleStyle={focusRing()}
-                    role="button"
-                    accessibilityLabel="减少间隔"
-                    accessibilityState={{ disabled: draft().recurrence.intervalWeeks <= 1 }}
-                    onPress={draft().recurrence.intervalWeeks <= 1 ? undefined : () => intervalStep(-1)}
-                    class="items-center justify-center"
-                    style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: c().fill4 }}
-                    activeStyle={{ opacity: 0.6 }}
-                  >
-                    <Icon name="chevL" size={13} color={c().label1} />
-                  </View>
-                  <Text style={{ color: c().label1, fontSize: 15, fontWeight: 600, minWidth: 56, textAlign: "center" }}>
-                    {`每 ${draft().recurrence.intervalWeeks} 周`}
-                  </Text>
-                  <View hitSlop={6} focusVisibleStyle={focusRing()}
-                    role="button"
-                    accessibilityLabel="增加间隔"
-                    onPress={() => intervalStep(1)}
-                    class="items-center justify-center"
-                    style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: c().fill4 }}
-                    activeStyle={{ opacity: 0.6 }}
-                  >
-                    <Icon name="chevR" size={13} color={c().label1} />
-                  </View>
-                  <View style={{ flex: 1 }} />
+                  <AppleStepper
+                    value={draft().recurrence.intervalWeeks}
+                    valueText={`每 ${draft().recurrence.intervalWeeks} 周`}
+                    min={1}
+                    max={52}
+                    step={1}
+                    accessibilityLabel="重复间隔周数"
+                    decrementLabel="减少间隔"
+                    incrementLabel="增加间隔"
+                    onChange={(next) =>
+                      props.onChange({
+                        recurrence: {
+                          ...draft().recurrence,
+                          mode: "weekly",
+                          intervalWeeks: Math.max(1, next),
+                        },
+                      })
+                    }
+                  />
                 </View>
               </View>
             </If>
@@ -355,8 +325,6 @@ export function EditBody(props: {
               style={{ gap: 6, paddingLeft: 12, paddingRight: 12, paddingBottom: 12 }}
             >
               <Text style={{ color: c().label2, fontSize: 13 }}>截止</Text>
-              {/* 截止日期同样走日历，并且可清除：反复横跳的「不设截止 / 提前一天 / 延后一天」
-                  三个胶囊合成了一个「选一天」加一个「清除」。 */}
               <DateField
                 value={draft().recurrence.untilKey}
                 onChange={(next) =>
@@ -370,84 +338,56 @@ export function EditBody(props: {
           </View>
         </If>
 
-        {/* 打卡：注解字段。目标次数可调，已打卡次数只能靠「打卡」按钮累加。 */}
+        {/* 打卡：注解字段 */}
         <If when={annotations()}>
           <View class="flex-col" style={card()}>
             <FieldRow label="打卡">
-              <Switch
+              <IosToggle
                 checked={draft().checkIn.enabled}
                 accessibilityLabel="打卡"
-                onChange={({ checked }) =>
+                onChange={(checked) =>
                   props.onChange({
                     checkIn: { enabled: checked, need: Math.max(1, draft().checkIn.need) },
                   })
                 }
-                style={{ width: 44, height: 26, padding: 2, borderRadius: 13, backgroundColor: c().fill5 }}
-                checkedStyle={{ backgroundColor: c().accent }}
-                thumbStyle={{
-                  width: 22,
-                  height: 22,
-                  borderRadius: 11,
-                  backgroundColor: "#ffffff",
-                  transform: draft().checkIn.enabled ? "translateX(18px)" : "translateX(0px)",
-                }}
               />
             </FieldRow>
             <If when={draft().checkIn.enabled}>
               <FieldRow label="目标" last>
-                <View hitSlop={6} focusVisibleStyle={focusRing()}
-                  role="button"
-                  accessibilityLabel="减少目标次数"
-                  accessibilityState={{ disabled: draft().checkIn.need <= 1 }}
-                  onPress={
-                    draft().checkIn.need <= 1
-                      ? undefined
-                      : () =>
-                          props.onChange({
-                            checkIn: { ...draft().checkIn, need: draft().checkIn.need - 1 },
-                          })
-                  }
-                  class="items-center justify-center"
-                  style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: c().fill4 }}
-                  activeStyle={{ opacity: 0.6 }}
-                >
-                  <Icon name="chevL" size={13} color={c().label1} />
-                </View>
-                <Text style={{ color: c().label1, fontSize: 15, fontWeight: 600, minWidth: 72, textAlign: "center" }}>
-                  {`${draft().checkIn.need} 次`}
-                </Text>
-                <View hitSlop={6} focusVisibleStyle={focusRing()}
-                  role="button"
-                  accessibilityLabel="增加目标次数"
-                  onPress={() =>
+                <AppleStepper
+                  value={draft().checkIn.need}
+                  valueText={`${draft().checkIn.need} 次`}
+                  min={1}
+                  max={999}
+                  step={1}
+                  accessibilityLabel="打卡目标次数"
+                  decrementLabel="减少目标次数"
+                  incrementLabel="增加目标次数"
+                  onChange={(next) =>
                     props.onChange({
-                      checkIn: { ...draft().checkIn, need: Math.min(999, draft().checkIn.need + 1) },
+                      checkIn: { ...draft().checkIn, need: Math.max(1, Math.min(999, next)) },
                     })
                   }
-                  class="items-center justify-center"
-                  style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: c().fill4 }}
-                  activeStyle={{ opacity: 0.6 }}
-                >
-                  <Icon name="chevR" size={13} color={c().label1} />
-                </View>
+                />
               </FieldRow>
             </If>
           </View>
         </If>
 
         <View class="flex-col" style={card()}>
-          <Input
+          <AppleTextField
+            variant="grouped"
             multiline
             value={draft().note}
             placeholder="备注"
             accessibilityLabel="备注"
             readonly={!annotations()}
-            onChange={(event) => props.onChange({ note: event.value })}
-            style={{ minHeight: 76, padding: 14, fontSize: 15, ...inputThemeColors("solid", false) }}
+            onChange={(value) => props.onChange({ note: value })}
+            inputStyle={{ minHeight: 76, paddingTop: 12, paddingBottom: 12, fontSize: 15 }}
           />
         </View>
 
-        {/* 附件：名称 + 地址。内容不进日程，只存「怎么找到它」。 */}
+        {/* 附件：名称 + 地址 */}
         <If when={annotations()}>
           <View class="flex-col" style={card()}>
             <View class="flex-row items-center" style={{ gap: 6, padding: 12 }}>
@@ -456,35 +396,23 @@ export function EditBody(props: {
                 {`附件 · ${String(draft().attachments.length)}`}
               </Text>
               <View style={{ flex: 1 }} />
-              <View hitSlop={8} focusVisibleStyle={focusRing()}
-                role="button"
+              <AppleButton
+                label="添加"
+                icon="plus"
                 accessibilityLabel="添加附件"
+                size="small"
+                tone="tinted"
                 onPress={() =>
                   setAttachments([
                     ...draft().attachments,
                     {
-                      // 用时间戳派生一个本地 id：写进服务端后它就是稳定键，
-                      // 重复点「添加」不会互相覆盖。
                       id: `att-${String(Date.now())}-${String(draft().attachments.length)}`,
                       name: "",
                       uri: "",
                     },
                   ])
                 }
-                class="flex-row items-center justify-center"
-                style={{
-                  height: 28,
-                  gap: 4,
-                  paddingLeft: 10,
-                  paddingRight: 10,
-                  borderRadius: 8,
-                  backgroundColor: c().accentSoft,
-                }}
-                activeStyle={{ opacity: 0.6 }}
-              >
-                <Icon name="plus" size={11} color={c().accent} />
-                <Text style={{ color: c().accentText, fontSize: 12, fontWeight: 600 }}>添加</Text>
-              </View>
+              />
             </View>
             {draft().attachments.map((attachment, index) => (
               <View
@@ -499,51 +427,35 @@ export function EditBody(props: {
                 }}
               >
                 <View class="flex-row items-center" style={{ gap: 6 }}>
-                  <Input
+                  <AppleTextField
+                    grow
+                    variant="filled"
+                    size="compact"
                     value={attachment.name}
                     placeholder="名称（必填）"
                     accessibilityLabel={`附件名称 ${String(index + 1)}`}
-                    onChange={(event) => patchAttachment(index, { name: event.value })}
-                    style={{
-                      flex: 1,
-                      height: 34,
-                      minWidth: 0,
-                      paddingLeft: 8,
-                      paddingRight: 8,
-                      borderRadius: 7,
-                      backgroundColor: c().fill4,
-                      fontSize: 14,
-                      ...inputThemeColors("solid", false),
-                    }}
+                    onChange={(value) => patchAttachment(index, { name: value })}
+                    style={{ backgroundColor: c().fill4 }}
                   />
-                  <View hitSlop={6} focusVisibleStyle={focusRing()}
-                    role="button"
+                  <AppleButton
+                    icon="x"
                     accessibilityLabel={`删除附件 ${String(index + 1)}`}
+                    tone="danger"
+                    size="small"
                     onPress={() =>
                       setAttachments(draft().attachments.filter((_, current) => current !== index))
                     }
-                    class="items-center justify-center"
-                    style={{ width: 32, height: 32, borderRadius: 16 }}
-                    activeStyle={{ backgroundColor: c().fill4 }}
-                  >
-                    <Icon name="x" size={13} color={c().danger} />
-                  </View>
+                  />
                 </View>
-                <Input
+                <AppleTextField
+                  variant="filled"
+                  size="compact"
                   value={attachment.uri}
                   placeholder="链接（https:// / file:// / 插件路由）"
                   accessibilityLabel={`附件地址 ${String(index + 1)}`}
-                  onChange={(event) => patchAttachment(index, { uri: event.value })}
-                  style={{
-                    height: 34,
-                    paddingLeft: 8,
-                    paddingRight: 8,
-                    borderRadius: 7,
-                    backgroundColor: c().fill4,
-                    fontSize: 13,
-                    ...inputThemeColors("solid", false),
-                    color: c().label2,
-                  }}
+                  onChange={(value) => patchAttachment(index, { uri: value })}
+                  style={{ backgroundColor: c().fill4 }}
+                  inputStyle={{ color: c().label2 }}
                 />
               </View>
             ))}
@@ -558,4 +470,3 @@ export function EditBody(props: {
     </View>
   );
 }
-

@@ -368,12 +368,14 @@ test("src 下所有 role=\"button\" 的 View / GlassSurface 都带 focusVisibleS
   assert.deepEqual(missing, [], `这些 role=button 控件键盘聚焦时看不到焦点环:\n${missing.join("\n")}`);
 });
 
-test("AiPage：小字不再用 label4 当文字色；删除记忆键有标签与扩大命中区", () => {
-  const source = read("pages/AiPage.tsx");
+test("记忆页：小字不用 label4 当文字色；删除记忆键有标签与统一按钮", () => {
+  // 记忆列表与删除键已从早期单页 AiPage 收敛到 AI 控制中心记忆页。
+  const source = read("pages/AiSettingsPage/memory.tsx");
   assert.ok(!source.includes("c().label4"), "label4 是填充色（约 1.25:1），文字必须用 label3 / label2");
-  const deleteAt = source.indexOf("删除这条记忆");
-  assert.notEqual(deleteAt, -1, "删除记忆键缺少 accessibilityLabel");
-  assert.ok(source.includes("hitSlop={12}"), "22pt 删除键需要 hitSlop 扩到 ≥44pt 命中区");
+  assert.ok(source.includes("删除记忆 ${entry.content}") || source.includes("删除这条记忆"), "删除记忆键缺少无障碍名称");
+  assert.ok(source.includes("IosButton"), "删除键统一委托 IosButton（含触控反馈与禁用态）");
+  const aiSource = read("pages/AiPage.tsx");
+  assert.ok(!aiSource.includes("c().label4"), "ChatPage 小字同样不使用 label4");
 });
 
 test("ModelPickerSheet：窄屏底部 Sheet 有可见把手并让出手势条", () => {
@@ -465,8 +467,10 @@ test("theme：对外暴露 *Text / *Contrast / onAccentMuted 令牌并配对", (
     const defs = theme.match(new RegExp(`\\b${key}:\\s*"#[0-9a-fA-F]{6}"`, "gu")) ?? [];
     assert.equal(defs.length, 2, `${key} 应同时定义在 LIGHT / DARK`);
   }
-  assert.ok(theme.includes("accentContrast: \"#05080d\""), "accentContrast 改为深墨字（压在 accent 上 4.72:1）");
-  assert.ok(!theme.includes('accentContrast: "#ffffff"'), "accentContrast 不应再是白字（白压 accent 浅 4.25 / 深 2.99）");
+  // 蓝色实底改用压深后的 accent + 白字：深墨压亮蓝虽然公式能过线，人眼看上去发闷发糊。
+  const accentWhites = theme.match(/accentContrast:\s*"#ffffff"/gu) ?? [];
+  assert.equal(accentWhites.length, 2, "accentContrast 浅 / 深两套都应为白字");
+  assert.ok(!theme.includes('accentContrast: "#05080d"'), "accentContrast 不应再是深墨字");
 });
 
 /* ───────── 8. 第六轮：触控目标扩命中区、渐变 / 区间条上的文字 ───────── */
@@ -488,17 +492,18 @@ test("品牌 / 头像渐变走 theme 令牌，不再硬编码浅天蓝渐变 + �
   assert.ok(!settings.includes("linear-gradient(155deg,#"), "不应再硬编码渐变");
 });
 
-test("心率区间条文字用深墨（vivid 五段填充上白字只有 2.3–4.25:1）", () => {
+test("心率区间条文字按底色取对比色（蓝底白字 / 其余亮色深墨）", () => {
   const source = read("components/HeartRateZoneBar.tsx");
-  assert.ok(source.includes("color: c().accentContrast"), "区间名文字应用深墨对比色");
-  assert.ok(!source.includes('color: "#ffffff"'), "区间名不应再是白字");
-  assert.ok(!source.includes("textShadow"), "深墨字不再需要为白字补的阴影");
+  assert.ok(source.includes("color: readableOn(zoneColor(index(), c()))"), "区间名文字应按当段填充色走 readableOn");
+  assert.match(source, /import\s*\{[^}]*\breadableOn\b[^}]*\}\s*from\s*"\.\.\/lib\/contrast"/u, "需要引入 readableOn");
+  assert.ok(!source.includes('color: "#ffffff"'), "区间名不应写死白字");
+  assert.ok(!source.includes("textShadow"), "对比色文字不需要补阴影");
 });
 
 test("窄屏小触控目标补 hitSlop 扩到 ~44pt 命中区", () => {
   const checks = [
     ["components/Panels.tsx", "搜索关闭 30→44", /hitSlop=\{7\}/u],
-    ["components/Toolbar.tsx", "关闭搜索 30→44", /hitSlop=\{7\}/u],
+    ["shell/mobile/MobileNavBar.tsx", "关闭搜索升级为 44×44 原生液态玻璃圆键", /width:\s*MOBILE_NAV_KEY/u],
     ["components/TaskFloatWindow.tsx", "返回键 24→44", /hitSlop=\{10\}/u],
     ["components/ModelPickerSheet.tsx", "重试键 28→44", /hitSlop=\{8\}/u],
     ["components/run/RunMapLibre.tsx", "跟随 / 全览 24→44", /hitSlop=\{10\}/u],
@@ -513,11 +518,34 @@ test("窄屏小触控目标补 hitSlop 扩到 ~44pt 命中区", () => {
     const source = read(path);
     assert.match(source, pattern, `${path}（${what}）缺少对应 hitSlop`);
   }
-  const total = listTsx(SRC).reduce(
+  const files = listTsx(SRC);
+  const literalHitSlops = files.reduce(
     (sum, file) => sum + (readFileSync(file, "utf8").match(/hitSlop=\{/gu)?.length ?? 0),
     0,
   );
-  assert.ok(total >= 120, `全 src 的 hitSlop 应覆盖 120+ 处小目标（实际 ${total}）`);
+  // 共享 Apple 交互原语内置自动 44pt hitSlop 扩展，调用它们无需在业务页重复抄写 hitSlop
+  for (const primitive of [
+    "ui/apple/Button.tsx",
+    "ui/ios27/Button.tsx",
+    "ui/ios27/Toggle.tsx",
+    "ui/ios27/Stepper.tsx",
+    "ui/macos27/SelectionControls.tsx",
+  ]) {
+    assert.match(read(primitive), /hitSlop=\{/u, `${primitive} 必须内置 44pt hitSlop 扩展`);
+  }
+  const applePrimitiveCalls = files.reduce(
+    (sum, file) =>
+      sum +
+      (readFileSync(file, "utf8").match(
+        /<(?:AppleButton|IosButton|AppleToggle|IosToggle|AppleStepper|IosStepper|MacCheckbox|MacRadioButton)\b/gu,
+      )?.length ?? 0),
+    0,
+  );
+  assert.ok(literalHitSlops >= 100, `非共享控件的显式 hitSlop 覆盖不应流失（实际 ${literalHitSlops}）`);
+  assert.ok(
+    literalHitSlops + applePrimitiveCalls >= 200,
+    `全 src 受 44pt 命中区保护的小目标（显式 hitSlop + 共享 Apple 原语）应 >= 200（实际 ${literalHitSlops} + ${applePrimitiveCalls}）`,
+  );
 });
 
 /* ───────── 9. 第七轮：禁用 / 忙碌态语义、AiSettings 错误态 ───────── */
@@ -532,12 +560,16 @@ test("禁用 / 忙碌态有 disabled + accessibilityState，不只是清 onPress
   const settings = read("pages/SettingsPage.tsx");
   assert.ok(settings.includes("accessibilityState={{ disabled: u().checking === true }}"), "检查更新需要 disabled 状态");
   assert.ok(settings.includes("disabled={u().checking === true}"), "检查更新需要 disabled");
-  const ai = read("pages/AiPage.tsx");
+  // 工具审批卡已抽至 components/chat/ApprovalCard.tsx，并委托 AppleButton 走统一对比度令牌。
+  const ai = readUnion("pages/AiPage.tsx", "components/chat/ApprovalCard.tsx");
   assert.ok(ai.includes("accessibilityState={{ disabled: props.busy }}"), "审批胶囊需要 disabled 状态");
   assert.ok(ai.includes("disabled={props.busy}"), "审批胶囊需要 disabled");
   assert.ok(ai.includes("正在提交…"), "忙碌时审批区应有「正在提交…」文字");
-  assert.ok(ai.includes('{pill("同意这一次", c().accentText'), "审批胶囊文字应走 *Text 令牌");
-  assert.ok(ai.includes('{pill("拒绝", c().dangerText'), "拒绝胶囊文字应走 dangerText");
+  assert.ok(ai.includes('actionButton("同意这一次", "primary"'), "同意审批按钮应走 AppleButton primary 语义色");
+  assert.ok(ai.includes('actionButton("拒绝", "danger"'), "拒绝审批按钮应走 AppleButton danger 语义色");
+  const appleBtn = read("ui/apple/Button.tsx");
+  assert.ok(appleBtn.includes("fg: c().accentContrast"), "AppleButton primary 文字应走 accentContrast");
+  assert.ok(appleBtn.includes("fg: c().dangerText"), "AppleButton danger 文字应走 dangerText");
 });
 
 test("AiSettingsPage：错误 / 通知横幅在子视图判断之外，连接器错误带重试", () => {
@@ -604,10 +636,10 @@ test("RunPage：关闭键独立成玻璃圆键，同一玻璃胶囊不混放纯�
   assert.ok(source.includes("? c().accentText"), "跟随激活文字用 accentText");
 });
 
-test("TimeWheel：accent 实底上的选中文字走 accentContrast（白字浅色仅 4.25）", () => {
+test("TimeWheel：accent 实底上的选中文字走 accentContrast（压深蓝底上的白字）", () => {
   const source = read("components/picker/TimeWheel.tsx");
-  assert.ok(!source.includes("color: c().winBg"), "今天/明天选中态不应是 winBg 白字");
-  assert.ok(source.includes("? c().accentContrast"), "选中态文字走 accentContrast 深墨字");
+  assert.ok(!source.includes("color: c().winBg"), "今天/明天选中态不应直接用 winBg 顶替文字令牌");
+  assert.ok(source.includes("? c().accentContrast"), "选中态文字走 accentContrast 白字");
   assert.ok(source.includes("? c().accent :"), "选中态底走 accent 实底");
 });
 

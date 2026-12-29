@@ -79,6 +79,16 @@ pub const LIBRARY: &[ConnectorDef] = &[
         is_loop: false,
     },
     ConnectorDef {
+        id: "rein.memory",
+        name: "长期记忆检索",
+        description: "允许 AI 在对话中按需搜索长期记忆（只读、免确认），配合对话前选择性预注入。",
+        icon: "spark",
+        tools: &["search_memory"],
+        default_installed: true,
+        default_enabled: true,
+        is_loop: false,
+    },
+    ConnectorDef {
         id: "rein.goal",
         name: "目标循环",
         description: "把一句话目标交给 AI 自动一轮接一轮推进，直到它报告完成、需要你处理或你停止。没有轮次上限。",
@@ -319,6 +329,7 @@ mod tests {
         all.insert("agenda.add_item");
         all.insert("goal");
         all.insert("profile.remember");
+        all.insert("search_memory");
         for def in LIBRARY {
             for tool in def.tools {
                 assert!(all.contains(tool), "{} 引用了不存在的工具 {tool}", def.id);

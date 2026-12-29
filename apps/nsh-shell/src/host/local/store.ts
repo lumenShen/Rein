@@ -109,11 +109,17 @@ export interface StoredLocalProvider {
   readonly api_key: string;
   readonly model_list: string;
   readonly enabled: boolean;
+  /** 协议格式：`chat` 或 `responses`，缺省按 `chat` 处理。 */
+  readonly api_format?: string;
+  readonly reasoning_dialect?: string;
+  readonly reasoning_effort?: string;
+  readonly custom_headers?: readonly { readonly key: string; readonly value: string }[];
 }
 
 export interface LocalProvidersDoc {
   readonly providers: readonly StoredLocalProvider[];
   readonly active_model: string | null;
+  readonly active_provider?: string | null;
 }
 
 export interface LocalReflectMarker {
@@ -312,7 +318,7 @@ export function parseSnapshot(
 
 function parseProvidersDoc(value: unknown): LocalProvidersDoc {
   if (typeof value !== "object" || value === null) {
-    return { providers: [], active_model: null };
+    return { providers: [], active_model: null, active_provider: null };
   }
   const obj = value as Record<string, unknown>;
   const providers = Array.isArray(obj.providers)
@@ -328,7 +334,11 @@ function parseProvidersDoc(value: unknown): LocalProvidersDoc {
     typeof obj.active_model === "string" && obj.active_model.trim().length > 0
       ? obj.active_model.trim()
       : null;
-  return { providers, active_model };
+  const active_provider =
+    typeof obj.active_provider === "string" && obj.active_provider.trim().length > 0
+      ? obj.active_provider.trim()
+      : null;
+  return { providers, active_model, active_provider };
 }
 
 function parseReflectMarker(value: unknown): LocalReflectMarker | null {

@@ -1,31 +1,14 @@
 // AI 控制中心的公共类型：分段、通知、服务商表单草稿与页面 props。
 
-
-import { Text, View, signal } from "nsh";
-import type { ViewStyle } from "nsh";
-import { Input } from "nsh/base";
-import { Icon } from "../../components/Icon";
-import type { IconName } from "../../icons";
 import type {
   ConnectorsResponse,
   MemoriesResponse,
   ProfileResponse,
-  ProviderView,
   ProvidersResponse,
   ReflectResponse,
+  RemoteProviderModel,
   StandingApprovalsResponse,
 } from "../../host/http";
-import { glass } from "../../lib/glassRuntime";
-import {
-  capabilityLabel,
-  formatTokenCount,
-  modelMeta,
-  providerCountLabel,
-  providerInitial,
-  providerIsUsable,
-} from "../../lib/aiModel";
-import { cardOutline, focusRing, inputThemeColors, METRICS, palette } from "../../theme";
-import { cardStyle, MONO_FONT } from "../../ui/surfaces";
 
 export type AiSettingsTab = "providers" | "memory" | "approvals" | "connectors";
 
@@ -40,6 +23,10 @@ export interface ProviderFormDraft {
   readonly baseUrl: string;
   readonly apiKey: string;
   readonly modelList: string;
+  readonly enabled?: boolean;
+  readonly apiFormat?: string;
+  readonly reasoningDialect?: string;
+  readonly reasoningEffort?: string;
 }
 
 export interface AiSettingsPageProps {
@@ -50,8 +37,13 @@ export interface AiSettingsPageProps {
   readonly providersError?: string | null;
   readonly providerBusy?: boolean;
   readonly providerNotice?: AiSettingsNotice | null;
-  readonly onSelectModel: (modelId: string) => void;
+  readonly onSelectModel: (modelId: string, providerId?: string) => void;
   readonly onTestProvider: (providerId: string) => void;
+  readonly onFetchProviderModels?: (input: {
+    id?: string;
+    baseUrl?: string;
+    apiKey?: string;
+  }) => Promise<RemoteProviderModel[]>;
   readonly onOpenModelPicker?: () => void;
   readonly onSaveProvider: (draft: ProviderFormDraft) => Promise<boolean>;
   readonly onDeleteProvider: (providerId: string) => void;

@@ -968,6 +968,22 @@ impl rein_agent_core::NotesPort for FileNotes {
     }
 }
 
+/// 长期记忆检索端口：把 `search_memory` 工具接到第二阶段宽松 Top-K 语义检索。
+struct ServerMemorySearchPort {
+    state: Arc<AppState>,
+}
+
+impl rein_agent_core::MemorySearchPort for ServerMemorySearchPort {
+    fn search(
+        &self,
+        account_id: AccountId,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<rein_agent_core::MemoryMatch>, rein_agent_core::AgentError> {
+        Ok(self.state.memory_search_relaxed(account_id, query, limit))
+    }
+}
+
 /// 画像端口：把 `profile.remember` 的追加写到该账号的画像存储。
 struct ProfileWrites {
     state: Arc<AppState>,
@@ -1092,17 +1108,27 @@ async fn run_tool_rounds(
         prompts.iter().map(|prompt| prompt.name.clone()).collect();
     let mut steps: Vec<StepRecord> = Vec::new();
 
-    // 每次模型调用都看到**完整**画像与**全部**长期记忆，不做 top-k 检索。
-    // 这比"检索最相关的 5 条"慢一点，但不会在用户换话题时突然忘记他是谁。
+    // 用户画像保持静态完整注入；长期记忆改为两阶段选择性召回：
+    // 1. 首轮预注入：纯库内居中语义门控（N<4 冷启动直通），仅把过线条目以保守提醒模板
+    //    临时附加到当前轮用户消息末尾（不落库、不污染静态系统提示）；
+    // 2. 工具检索：模型可随时调用免审批的 `search_memory` 走宽松 Top-K 查漏补缺。
     let profile = state.profile_view(account).profile;
-    let memories = state.memory_all(account);
+    let preinject_hits = run_blocking(|| state.memory_preinject(account, prompt));
+    let recall_block = rein_agent_core::render_recall_block(&preinject_hits);
+    if !preinject_hits.is_empty() {
+        tracing::info!(
+            run_id = %run_id,
+            recalled = preinject_hits.len(),
+            "首轮选择性记忆预注入命中"
+        );
+    }
     let mut system = crate::system_prompt::build(
         Timestamp::system_now(),
         tools,
         &prompts,
         &crate::system_prompt::skills_dir_from_env(),
         &profile,
-        &memories,
+        &[],
     );
     if let Some(goal) = &active_goal {
         system.push_str("\n\n");
@@ -1117,6 +1143,15 @@ async fn run_tool_rounds(
         .is_none_or(|message| message.content.trim() != prompt.trim())
     {
         history.push(rein_agent_core::LoopMessage::user(prompt));
+    }
+    if let Some(block) = recall_block {
+        if let Some(last_user) = history
+            .iter_mut()
+            .rev()
+            .find(|message| message.role == rein_agent_core::LoopRole::User)
+        {
+            last_user.content = format!("{}\n\n{block}", last_user.content);
+        }
     }
     let mut agent = AgentLoop::with_messages(Some(system), history, prompts);
 
@@ -1360,6 +1395,9 @@ async fn execute_tool(
     let profile = ProfileWrites {
         state: Arc::clone(state),
     };
+    let memory_search = ServerMemorySearchPort {
+        state: Arc::clone(state),
+    };
     let agenda = crate::agenda_port::ProjectionAgendaPort::new(Arc::clone(state));
     let context = rein_agent_core::ToolContext {
         account_id: account,
@@ -1370,11 +1408,15 @@ async fn execute_tool(
         agenda: Some(&agenda),
         agenda_write: Some(&agenda),
         profile: Some(&profile),
+        memory_search: Some(&memory_search),
     };
     let standing = state.standing_snapshot();
-    tools
-        .call_with_standing(call, &context, &standing, manual_grant.as_mut())
-        .map_err(|error| error.to_string())
+    // `search_memory` 可能触发本地 ONNX / 远程 `/embeddings` 阻塞推理，放到阻塞段执行。
+    run_blocking(|| {
+        tools
+            .call_with_standing(call, &context, &standing, manual_grant.as_mut())
+            .map_err(|error| error.to_string())
+    })
 }
 
 /// 把工具返回值压成一行人话，供事件与回灌使用。
@@ -1468,9 +1510,10 @@ impl rein_agent_core::ModelClient for OnceModel {
 }
 
 pub(crate) fn build_model() -> Result<Box<dyn rein_agent_core::ModelClient + Send>, String> {
-    // 一律走注册表：这样 `REIN_AI_MODEL_LIST` 里声明了哪些模型、哪些支持工具，
-    // 与 `/v1/providers` 展示给用户的**是同一份数据**，不会出现"界面说支持、实际不支持"。
-    let registry = rein_model_openai::ProviderRegistry::from_env()?;
+    // 一律走注册表（环境变量 + providers.json）：与 `/v1/providers` 展示给用户的是同一份配置，
+    // 包括界面上保存的云端/本地模型、协议格式（chat/responses）、推理方言与自定义头。
+    let store = rein_model_openai::JsonFileStore::from_env();
+    let registry = rein_model_openai::ProviderRegistry::load(&store)?;
     let active = registry.resolve_active();
     let (Some(provider), Some(model)) = (active.provider, active.model) else {
         tracing::info!("未配置模型服务商，使用回显模型（链路验证用）");
@@ -1487,12 +1530,19 @@ pub(crate) fn build_model() -> Result<Box<dyn rein_agent_core::ModelClient + Sen
         );
     }
 
+    let wire_model = model.deployment.clone().unwrap_or_else(|| model.id.clone());
+    let reasoning = rein_model_openai::ReasoningParams::from_config(
+        &provider.reasoning_dialect,
+        &provider.reasoning_effort,
+    );
     let config = OpenAiConfig {
         base_url: provider.base_url.clone(),
         api_key: provider.api_key.clone(),
-        model: model.id.clone(),
-        extra_headers: default_headers(&provider.base_url),
+        model: wire_model,
+        api_format: provider.api_format,
+        extra_headers: provider.merged_headers(),
         max_tokens: output_token_budget(),
+        reasoning,
         timeout: std::time::Duration::from_secs(rein_model_openai::DEFAULT_TIMEOUT_SECS),
         chunk_chars: rein_model_openai::DEFAULT_CHUNK_CHARS,
     };
@@ -1500,26 +1550,12 @@ pub(crate) fn build_model() -> Result<Box<dyn rein_agent_core::ModelClient + Sen
         provider = %provider.id,
         model = %config.model,
         base_url = %config.base_url,
+        api_format = config.api_format.as_str(),
+        local = provider.is_local(),
         tools = model.supports_tools(),
-        "使用远端模型"
+        "使用已配置模型"
     );
     Ok(Box::new(OpenAiModel::new(config)))
-}
-
-/// 服务商特定的固定请求头。
-///
-/// 只对**已知需要**的网关加：`opencode.ai` 要求 `x-opencode-session`（缺了直接 400）。
-/// 按域名判断而不是"永远带上"——给不相干的网关塞私有头，是一种隐私与兼容风险。
-fn default_headers(base_url: &str) -> Vec<(String, String)> {
-    if base_url.contains("opencode.ai") {
-        let session = std::env::var("REIN_AI_SESSION")
-            .ok()
-            .map(|value| value.trim().to_owned())
-            .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| format!("rein-{}", std::process::id()));
-        return vec![("x-opencode-session".to_owned(), session)];
-    }
-    Vec::new()
 }
 
 /// 输出 token 预算。

@@ -10,7 +10,6 @@
 // 不做假数据：没有有效海拔/心率/定位时如实显示「—」，演示模式带「演示」角标。
 
 import { Text, View, computed, effect, signal } from "nsh";
-import { Input } from "nsh/base";
 import { workoutTopInset } from "../lib/systemBars";
 import { Icon } from "../components/Icon";
 import { ElevationChart, PaceTrendChart } from "../components/run/RunCharts";
@@ -42,7 +41,18 @@ import {
   placementLabel,
 } from "../lib/runMetrics";
 import type { SheetDetent } from "../lib/runSheet";
-import { focusRing, inputThemeColors, palette } from "../theme";
+import { focusRing, palette } from "../theme";
+import {
+  AppleNoticeBanner,
+  AppleTextField,
+  IosBadge,
+  IosButton,
+  IosProgressBar,
+  IosSegmentedControl,
+  IosToggle,
+  type Ios27BadgeTone,
+} from "../ui/controls";
+import { insetCard } from "../ui/surfaces";
 
 export type RunPhase = "ready" | "running" | "paused" | "summary";
 
@@ -94,16 +104,8 @@ export interface RunPageProps {
   readonly onMapReady?: (api: RunMapApi | null) => void;
 }
 
-/** 抽屉内部卡片：用中性实底与极细描边，在淡灰抽屉面上层次清晰且不叠双层模糊。 */
-function drawerCard() {
-  const c = palette();
-  return {
-    padding: 12,
-    borderRadius: 14,
-    backgroundColor: c.panelBg,
-    boxShadow: `0 0 0 0.5px ${c.separator}`,
-  } as const;
-}
+/** 抽屉内部卡片：委托至 `src/ui/surfaces` 唯一内嵌卡片配方。 */
+const drawerCard = insetCard;
 
 function SectionLabel(props: { children: string }) {
   const c = () => palette();
@@ -156,38 +158,15 @@ function MetricCell(props: {
   );
 }
 
-/** 目标选择：自由 / 时长 / 距离；数值用 −/+ 步进（与 v2 的 5 分钟/0.5 km 一致）。 */
+/** 目标选择：自由 / 时长 / 距离；数值用 iOS 27 胶囊步进（与 v2 的 5 分钟/0.5 km 一致）。 */
 function GoalPicker(props: RunPageProps) {
   const c = () => palette();
   const goal = () => props.goal;
-  const chip = (key: RunGoalConfig["kind"], label: string) => (
-    <View hitSlop={5} focusVisibleStyle={focusRing()}
-      role="button"
-      accessibilityLabel={label}
-      onPress={() => {
-        if (key === "open") props.onGoal({ kind: "open" });
-        else if (key === "time") props.onGoal({ kind: "time", minutes: 30 });
-        else props.onGoal({ kind: "distance", km: 5 });
-      }}
-      class="items-center justify-center"
-      style={{
-        flex: 1,
-        height: 34,
-        borderRadius: 8,
-        backgroundColor: goal().kind === key ? c().accent : c().fill3,
-      }}
-    >
-      <Text
-        style={{
-          color: goal().kind === key ? c().accentContrast : c().label2,
-          fontSize: 12,
-          fontWeight: "600",
-        }}
-      >
-        {label}
-      </Text>
-    </View>
-  );
+  const selectKind = (key: string) => {
+    if (key === "open") props.onGoal({ kind: "open" });
+    else if (key === "time") props.onGoal({ kind: "time", minutes: 30 });
+    else props.onGoal({ kind: "distance", km: 5 });
+  };
   const step = (delta: number) => {
     const current = goal();
     if (current.kind === "time") {
@@ -198,22 +177,27 @@ function GoalPicker(props: RunPageProps) {
   };
   return (
     <View class="flex-col" style={{ gap: 10 }}>
-      <View class="flex-row" style={{ gap: 6 }}>
-        {chip("open", "自由跑")}
-        {chip("time", "时长")}
-        {chip("distance", "距离")}
-      </View>
+      <IosSegmentedControl
+        size="small"
+        accessibilityLabel="跑步目标类型"
+        items={[
+          { id: "open", label: "自由跑" },
+          { id: "time", label: "时长" },
+          { id: "distance", label: "距离" },
+        ]}
+        activeId={goal().kind}
+        onChange={selectKind}
+      />
       <If when={goal().kind !== "open"}>
         <View class="flex-row items-center" style={{ gap: 12, paddingTop: 4 }}>
-          <View focusVisibleStyle={focusRing()}
-            role="button"
+          <IosButton
+            variant="bordered"
+            size="medium"
+            icon="minus"
             accessibilityLabel="减少目标"
             onPress={() => step(-1)}
-            class="items-center justify-center"
-            style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: c().fill3 }}
-          >
-            <Text style={{ color: c().label1, fontSize: 20 }}>−</Text>
-          </View>
+            style={{ width: 42, height: 42, borderRadius: 21 }}
+          />
           <View class="flex-col items-center" style={{ flex: 1 }}>
             <Text
               style={{
@@ -231,15 +215,14 @@ function GoalPicker(props: RunPageProps) {
               {goal().kind === "time" ? "分钟" : "公里"}
             </Text>
           </View>
-          <View focusVisibleStyle={focusRing()}
-            role="button"
+          <IosButton
+            variant="bordered"
+            size="medium"
+            icon="plus"
             accessibilityLabel="增加目标"
             onPress={() => step(1)}
-            class="items-center justify-center"
-            style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: c().fill3 }}
-          >
-            <Text style={{ color: c().label1, fontSize: 20 }}>＋</Text>
-          </View>
+            style={{ width: 42, height: 42, borderRadius: 21 }}
+          />
         </View>
       </If>
     </View>
@@ -420,7 +403,7 @@ function SplitsTable(props: {
 
 export type RunPageInput = RunPageProps | { readonly view: () => RunPageProps };
 
-export function RunPage(rawProps: RunPageInput) {
+export function RunPage(rawProps: RunPageInput & { readonly opacity?: () => number }) {
   const p = (): RunPageProps =>
     "view" in rawProps && typeof rawProps.view === "function"
       ? rawProps.view()
@@ -476,16 +459,16 @@ export function RunPage(rawProps: RunPageInput) {
     return 480;
   };
 
-  const intensityBadge = () => {
+  const intensityBadge = (): { readonly label: string; readonly tone: Ios27BadgeTone } | null => {
     const pace = p().paceSPerKm ?? metrics().avgPaceSPerKm;
     if (pace === null) return null;
     switch (intensityOf(pace)) {
       case "high":
-        return { label: "高强度", color: c().dangerText, bg: c().dangerSoft };
+        return { label: "高强度", tone: "danger" };
       case "low":
-        return { label: "轻松", color: c().successText, bg: c().successSoft };
+        return { label: "轻松", tone: "success" };
       default:
-        return { label: "中等", color: c().accentText, bg: c().accentSoft };
+        return { label: "中等", tone: "accent" };
     }
   };
 
@@ -514,25 +497,17 @@ export function RunPage(rawProps: RunPageInput) {
               不限时长与距离，随时结束并保存
             </Text>
           </View>
-          <View
-            style={{
-              paddingLeft: 8,
-              paddingRight: 8,
-              height: 24,
-              borderRadius: 12,
-              backgroundColor: c().fill3,
-            }}
-            class="items-center justify-center"
-          >
-            <Text style={{ color: c().label2, fontSize: 10 }}>
-              {(() => {
-                const g = p().goal;
-                if (g.kind === "open") return "自由跑";
-                if (g.kind === "time") return `${g.minutes} 分钟`;
-                return `${g.km.toFixed(1)} 公里`;
-              })()}
-            </Text>
-          </View>
+          <IosBadge
+            label={(() => {
+              const g = p().goal;
+              if (g.kind === "open") return "自由跑";
+              if (g.kind === "time") return `${g.minutes} 分钟`;
+              return `${g.km.toFixed(1)} 公里`;
+            })()}
+            tone="neutral"
+            variant="soft"
+            size="compact"
+          />
         </View>
       </If>
 
@@ -571,16 +546,13 @@ export function RunPage(rawProps: RunPageInput) {
         {/* 目标进度条 + 完赛预估 */}
         <If when={progress() !== null}>
           <View class="flex-col" style={{ gap: 4 }}>
-            <View style={{ height: 5, borderRadius: 3, backgroundColor: c().fill4 }}>
-              <View
-                style={{
-                  width: `${Math.round((progress() ?? 0) * 100)}%`,
-                  height: 5,
-                  borderRadius: 3,
-                  backgroundColor: c().accent,
-                }}
-              />
-            </View>
+            <IosProgressBar
+              progress={progress() ?? 0}
+              height={5}
+              color={c().accent}
+              trackColor={c().fill4}
+              accessibilityLabel="跑步目标进度"
+            />
             <If when={metrics().goalProjection !== null}>
               <View class="flex-row items-center">
                 <Text style={{ color: c().label2, fontSize: 10, fontVariant: ["tabular-nums"] }}>
@@ -599,23 +571,11 @@ export function RunPage(rawProps: RunPageInput) {
 
         {/* 暂停 / 自动暂停即时提示条 */}
         <If when={phase() === "paused" || p().autoPaused}>
-          <View
-            class="flex-row items-center"
-            style={{
-              paddingLeft: 10,
-              paddingRight: 10,
-              paddingTop: 5,
-              paddingBottom: 5,
-              borderRadius: 8,
-              backgroundColor: c().warningSoft,
-              gap: 6,
-            }}
-          >
-            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: c().warning }} />
-            <Text style={{ color: c().warningText, fontSize: 11, fontWeight: "600" }}>
-              {p().autoPaused ? "自动暂停 · 继续移动即自动恢复" : "已暂停 · 计时停止"}
-            </Text>
-          </View>
+          <AppleNoticeBanner
+            tone="warning"
+            text={p().autoPaused ? "自动暂停 · 继续移动即自动恢复" : "已暂停 · 计时停止"}
+            narrow={p().narrow}
+          />
         </If>
       </If>
     </View>
@@ -701,6 +661,7 @@ export function RunPage(rawProps: RunPageInput) {
         bottom: 0,
         zIndex: 20,
         backgroundColor: c().winBg,
+        opacity: rawProps.opacity?.() ?? 1,
       }}
     >
       {/* 1. 全屏沉浸式地图背景（与 v2 一致铺满整个视图） */}
@@ -775,40 +736,15 @@ export function RunPage(rawProps: RunPageInput) {
         >
           <Text style={{ color: c().label1, fontSize: 14, fontWeight: "600" }}>户外跑</Text>
           <If when={p().demo}>
-            <View
-              style={{
-                paddingLeft: 6,
-                paddingRight: 6,
-                height: 18,
-                borderRadius: 9,
-                backgroundColor: c().fill4,
-              }}
-              class="items-center justify-center"
-            >
-              <Text style={{ color: c().label2, fontSize: 9, fontWeight: "600" }}>演示</Text>
-            </View>
+            <IosBadge label="演示" tone="neutral" variant="soft" size="micro" />
           </If>
           <If when={(running() || phase() === "summary") && intensityBadge() !== null}>
-            <View
-              style={{
-                paddingLeft: 6,
-                paddingRight: 6,
-                height: 18,
-                borderRadius: 9,
-                backgroundColor: intensityBadge()?.bg ?? c().fill4,
-              }}
-              class="items-center justify-center"
-            >
-              <Text
-                style={{
-                  color: intensityBadge()?.color ?? c().label2,
-                  fontSize: 9,
-                  fontWeight: "600",
-                }}
-              >
-                {intensityBadge()?.label ?? ""}
-              </Text>
-            </View>
+            <IosBadge
+              label={intensityBadge()?.label ?? ""}
+              tone={intensityBadge()?.tone ?? "neutral"}
+              variant="soft"
+              size="micro"
+            />
           </If>
         </View>
 
@@ -1010,22 +946,11 @@ export function RunPage(rawProps: RunPageInput) {
             />
             <View style={{ height: 0.5, backgroundColor: c().separator }} />
             <View class="flex-row items-center" style={{ gap: 10 }}>
-              <View
-                role="switch"
+              <IosToggle
+                checked={p().autoPause}
                 accessibilityLabel="自动暂停"
-                accessibilityState={{ checked: p().autoPause }}
-                onPress={() => p().onAutoPause(!p().autoPause)}
-                style={{
-                  width: 40,
-                  height: 24,
-                  borderRadius: 12,
-                  padding: 2,
-                  backgroundColor: p().autoPause ? c().success : c().fill4,
-                  alignItems: p().autoPause ? "flex-end" : "flex-start",
-                }}
-              >
-                <View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: "#fff" }} />
-              </View>
+                onChange={(checked) => p().onAutoPause(checked)}
+              />
               <Text style={{ color: c().label2, fontSize: 12 }}>自动暂停</Text>
               <View style={{ flex: 1 }} />
               <Text style={{ color: c().label3, fontSize: 10 }}>慢于 10'00"/km 自动停表</Text>
@@ -1080,16 +1005,13 @@ export function RunPage(rawProps: RunPageInput) {
                   {`${metrics().currentKm?.metersInKm ?? 0} m · 配速 ${formatPace(metrics().currentKm?.paceSPerKm)}`}
                 </Text>
               </View>
-              <View style={{ height: 6, borderRadius: 3, backgroundColor: c().fill4 }}>
-                <View
-                  style={{
-                    width: `${Math.min(100, Math.round(((metrics().currentKm?.metersInKm ?? 0) / 1_000) * 100))}%`,
-                    height: 6,
-                    borderRadius: 3,
-                    backgroundColor: c().accent,
-                  }}
-                />
-              </View>
+              <IosProgressBar
+                progress={(metrics().currentKm?.metersInKm ?? 0) / 1_000}
+                height={6}
+                color={c().accent}
+                trackColor={c().fill4}
+                accessibilityLabel={`第 ${metrics().currentKm?.kmIndex ?? 1} 公里进度`}
+              />
             </View>
           </If>
 
@@ -1153,8 +1075,8 @@ export function RunPage(rawProps: RunPageInput) {
                   metrics().elevation.gradeRatio !== null &&
                   Math.abs(metrics().elevation.gradeRatio ?? 0) >= 0.04
                     ? (metrics().elevation.gradeRatio ?? 0) > 0
-                      ? c().warning
-                      : c().success
+                      ? c().warningText
+                      : c().successText
                     : undefined
                 }
               />
@@ -1323,19 +1245,16 @@ export function RunPage(rawProps: RunPageInput) {
               </If>
               <View class="flex-row items-center" style={{ gap: 8, paddingTop: 2 }}>
                 <Text style={{ color: c().label2, fontSize: 11 }}>距离（公里）</Text>
-                <Input
+                <AppleTextField
+                  grow
+                  variant="filled"
+                  size="compact"
+                  narrow={p().narrow}
+                  mono
                   value={p().manualKm}
-                  onChange={(event) => p().onManualKm(event.value)}
+                  onChange={(value) => p().onManualKm(value)}
                   placeholder="可补填"
-                  style={{
-                    flex: 1,
-                    height: 34,
-                    borderRadius: 8,
-                    paddingLeft: 10,
-                    backgroundColor: c().fill3,
-                    ...inputThemeColors("solid", p().narrow),
-                    fontSize: 13,
-                  }}
+                  accessibilityLabel="补填跑步距离（公里）"
                 />
               </View>
             </View>

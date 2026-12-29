@@ -12,7 +12,7 @@ node scripts/build-android-apk.mjs --abi x86_64      # 模拟器
 ```
 
 - 包名固定 `com.gozaoo.rein.v3`，写在脚本里，不在命令行临时拼；换包名等于换应用身份，升级安装与数据继承全部作废。
-- 签名材料在 `secrets/android/`（`rein-v3-release.jks` + `keystore.properties`），`secrets/` 已进 `.gitignore`，**不入库**。新建密钥库的步骤见验证记录 `docs/verification/2026-12-12-android-apk-and-system-bars.md`。
+- 签名材料在 `secrets/android/`（`rein-v3-release.jks` + `keystore.properties`），`secrets/` 已进 `.gitignore`，**不入库**。新建密钥库与完整构建步骤见 [`docs/android-build.md`](../../docs/android-build.md)；模拟器与真机验收见验证记录 `docs/verification/2026-12-12-android-apk-and-system-bars.md`。
 - 产物默认在 `dist/android/Rein.apk`，脚本会打印路径、体积与 SHA-256。
 - 构建告警「the app's own library did not build，使用预编译运行时」是 TSX-only 应用的预期路径：`libnsh.so` 用 NSH 自带的官方运行时；要自建原生库需另配 cargo + NDK 的 android target。
 

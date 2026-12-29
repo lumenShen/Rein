@@ -20,6 +20,8 @@ export interface RunDetailProps {
   readonly onClose: () => void;
   /** 轨迹拉取失败时重试。 */
   readonly onRetry?: () => void;
+  /** 托举容器过渡期间由壳注入的入场不透明度（0..1）；平时不传或为 1。 */
+  readonly opacity?: () => number;
 }
 
 export function RunDetail(props: RunDetailProps) {
@@ -38,6 +40,7 @@ export function RunDetail(props: RunDetailProps) {
 
   return (
     <View
+      testID="run-detail-page"
       style={{
         position: "absolute",
         left: 0,
@@ -52,6 +55,7 @@ export function RunDetail(props: RunDetailProps) {
         paddingLeft: sideInsets().left,
         paddingRight: sideInsets().right,
         boxSizing: "border-box",
+        opacity: props.opacity?.() ?? 1,
       }}
     >
       <View

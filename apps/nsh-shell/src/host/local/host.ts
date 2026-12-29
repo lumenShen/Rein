@@ -561,8 +561,17 @@ export class LocalHostApi implements HostApi {
     return await this.ai.deleteProvider(id);
   }
 
-  async setActiveModel(model: string): Promise<ApiResult<"setActiveModel">> {
-    return await this.ai.setActiveModel(model);
+  async setActiveModel(
+    model: string,
+    provider?: string,
+  ): Promise<ApiResult<"setActiveModel">> {
+    return await this.ai.setActiveModel(model, provider);
+  }
+
+  async fetchProviderModels(
+    input: ApiInput<"fetchProviderModels">,
+  ): Promise<ApiResult<"fetchProviderModels">> {
+    return await this.ai.fetchProviderModels(input);
   }
 
   async testProvider(id: string): Promise<ApiResult<"testProvider">> {

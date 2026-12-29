@@ -1,6 +1,8 @@
 # 日程页底层架构设计
 
-状态：**设计提案 + 2026-12-09 首轮展示层落地**。本文以 2026-12-09 仓库代码为准；`现有` 表示代码/测试已存在，`原型` 表示 `apps/nsh-shell/prototype/agenda.html` 的可交互演示，`提案` 表示本文新增设计，需排期与评审。展示层已接纯模型与 mock 数据，Host API、写路径与路由深链仍未接。接手交接见 [agenda-page-handoff.md](./agenda-page-handoff.md)。
+> **历史状态提示（2026-12-28 整理）**：正文中的“生产接线未完成 / 未落地”等状态描述是 **2026-12-09** 的快照，后续实现已有变化；当前状态以 [`README.md`](../../README.md)、[`CHANGELOG.md`](../../CHANGELOG.md) 与 [`agenda-item-slots.md`](./agenda-item-slots.md) 为准。本文保留作为架构与 D1–D13 决策记录；首轮交接快照见 [`archive/2026-12-09-agenda-page-handoff.md`](../archive/2026-12-09-agenda-page-handoff.md)。
+
+状态：**设计提案 + 2026-12-09 首轮展示层落地**。本文以 2026-12-09 仓库代码为准；`现有` 表示代码/测试已存在，`原型` 表示 `apps/nsh-shell/prototype/agenda.html` 的可交互演示，`提案` 表示本文新增设计，需排期与评审。展示层已接纯模型与 mock 数据，Host API、写路径与路由深链仍未接。接手交接见 [2026-12-09-agenda-page-handoff.md](../archive/2026-12-09-agenda-page-handoff.md)。
 
 核心结论：
 

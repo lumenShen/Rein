@@ -9,8 +9,8 @@
 // - 页面级（AppShell 的 children 出口）：单个页面崩溃时，导航、底栏与其他页面仍然可用。
 
 import { Text, View } from "nsh";
-import type { ViewStyle } from "nsh";
-import { focusRing, METRICS, palette } from "../theme";
+import { palette } from "../theme";
+import { AppleButton } from "../ui/controls";
 import { cardStyle, MONO_FONT } from "../ui/surfaces";
 
 export interface AppCrashViewProps {
@@ -52,19 +52,7 @@ export function describeError(error: unknown): { name: string; message: string }
   return { name: typeof name === "string" && name.length > 0 ? name : "Error", message };
 }
 
-function buttonStyle(narrow: boolean): ViewStyle {
-  const c = palette();
-  return {
-    height: narrow ? 44 : 32,
-    paddingLeft: narrow ? 16 : 14,
-    paddingRight: narrow ? 16 : 14,
-    borderRadius: narrow ? 22 : METRICS.radiusCtl,
-    backgroundColor: c.ctlBg,
-    boxShadow: c.ctlShadow,
-  };
-}
-
-/** 崩溃恢复视图：只依赖最基础的 View/Text，避免自己再次抛错。 */
+/** 崩溃恢复视图：最小依赖 + 统一 AppleButton。 */
 export function AppCrashView(props: AppCrashViewProps) {
   const narrow = () => props.narrow === true;
   const detail = () => {
@@ -113,30 +101,22 @@ export function AppCrashView(props: AppCrashViewProps) {
 
         <View class="flex-row items-center" style={{ flexWrap: "wrap", gap: 8, marginTop: 12 }}>
           {props.onRetry ? (
-            <View focusVisibleStyle={focusRing()}
-              role="button"
+            <AppleButton
               testID="crash-retry"
+              label="重试"
               accessibilityLabel="重试"
+              narrow={narrow()}
               onPress={() => props.onRetry?.()}
-              class="flex-row items-center justify-center"
-              style={buttonStyle(narrow())}
-              hoverStyle={{ backgroundColor: palette().fill2 }}
-            >
-              <Text style={{ color: palette().label1, fontSize: narrow() ? 15 : 12 }}>重试</Text>
-            </View>
+            />
           ) : null}
           {props.onHome ? (
-            <View focusVisibleStyle={focusRing()}
-              role="button"
+            <AppleButton
               testID="crash-home"
+              label="回到首页"
               accessibilityLabel="回到首页"
+              narrow={narrow()}
               onPress={() => props.onHome?.()}
-              class="flex-row items-center justify-center"
-              style={buttonStyle(narrow())}
-              hoverStyle={{ backgroundColor: palette().fill2 }}
-            >
-              <Text style={{ color: palette().label1, fontSize: narrow() ? 15 : 12 }}>回到首页</Text>
-            </View>
+            />
           ) : null}
         </View>
       </View>

@@ -24,6 +24,7 @@ import {
 } from "../../http.ts";
 import { applyAgendaInput, dateKeyOf, expandRecord, startOfDay, uuid } from "../model.ts";
 import { localEnabledTools } from "../../../lib/connectors.ts";
+import { allowsKeylessBaseUrl } from "../../../lib/aiModel.ts";
 import { focusEntityId, focusTitle } from "../timer.ts";
 import type {
   LocalMemory,
@@ -204,19 +205,11 @@ export function maskApiKey(raw: string): string {
 }
 
 export function isLocalEndpoint(baseUrl: string): boolean {
-  try {
-    const host = new URL(baseUrl).hostname.toLowerCase();
-    return (
-      host === "localhost" ||
-      host === "127.0.0.1" ||
-      host === "::1" ||
-      host.startsWith("192.168.") ||
-      host.startsWith("10.")
-    );
-  } catch {
-    return false;
-  }
+  return allowsKeylessBaseUrl(baseUrl);
 }
+
+const VALID_API_FORMATS = new Set(["chat", "responses"]);
+const VALID_REASONING_DIALECTS = new Set(["none", "openai", "deepseek", "anthropic", "gemini"]);
 
 export function validateProviderDraft(draft: {
   readonly id: string;
@@ -224,6 +217,11 @@ export function validateProviderDraft(draft: {
   readonly baseUrl: string;
   readonly apiKey: string;
   readonly modelList: string;
+  readonly enabled?: boolean;
+  readonly apiFormat?: string;
+  readonly reasoningDialect?: string;
+  readonly reasoningEffort?: string;
+  readonly customHeaders?: readonly { readonly key: string; readonly value: string }[];
 }): { ok: true; value: StoredLocalProvider } | { ok: false; error: string } {
   const id = draft.id.trim().toLowerCase();
   if (id.length === 0) {
@@ -236,13 +234,23 @@ export function validateProviderDraft(draft: {
   if (!/^https?:\/\//.test(baseUrl)) {
     return { ok: false, error: "服务商地址必须以 http:// 或 https:// 开头" };
   }
-  if (baseUrl.endsWith("/chat/completions")) {
+  if (baseUrl.endsWith("/chat/completions") || baseUrl.endsWith("/responses")) {
     return {
       ok: false,
-      error: "服务商地址不要带 /chat/completions：这里要填到 /v1 这一层（例如 https://host/v1）",
+      error: "服务商地址不要带 /chat/completions 或 /responses：这里要填到 /v1 这一层（例如 https://host/v1）",
     };
   }
+  const apiFormat = (draft.apiFormat ?? "chat").trim().toLowerCase() || "chat";
+  if (!VALID_API_FORMATS.has(apiFormat)) {
+    return { ok: false, error: `不支持的 API 协议格式：${apiFormat}（可选 chat 或 responses）` };
+  }
+  const dialect = (draft.reasoningDialect ?? "none").trim().toLowerCase() || "none";
+  const reasoningDialect = VALID_REASONING_DIALECTS.has(dialect) ? dialect : "none";
+  const effort = (draft.reasoningEffort ?? "off").trim().toLowerCase() || "off";
   const name = draft.name.trim() || id;
+  const customHeaders = (draft.customHeaders ?? [])
+    .map((header) => ({ key: header.key.trim(), value: header.value }))
+    .filter((header) => header.key.length > 0);
   return {
     ok: true,
     value: {
@@ -251,7 +259,11 @@ export function validateProviderDraft(draft: {
       base_url: baseUrl,
       api_key: draft.apiKey.trim(),
       model_list: draft.modelList.trim(),
-      enabled: true,
+      enabled: draft.enabled ?? true,
+      api_format: apiFormat,
+      reasoning_dialect: reasoningDialect,
+      reasoning_effort: effort,
+      custom_headers: customHeaders,
     },
   };
 }
@@ -274,9 +286,20 @@ export function resolveActiveProvider(doc: LocalProvidersDoc): ResolvedActiveMod
   const enabled = doc.providers.filter((p) => p.enabled);
   if (enabled.length === 0) return null;
 
+  const requestedProviderId = doc.active_provider?.trim() || null;
+  const explicitProvider = requestedProviderId
+    ? enabled.find((p) => p.id === requestedProviderId)
+    : undefined;
+
   const requested = doc.active_model?.trim() || null;
   if (requested !== null) {
-    // 优先在所有已启用服务商中查找被点名的模型（支持多服务商切换）。
+    // 指定了服务商归属时先看该服务商；否则按模型名在已启用服务商中匹配（支持跨服务商切换）。
+    if (explicitProvider) {
+      const found = parseProviderModels(explicitProvider).models.find((m) => m.id === requested);
+      if (found) {
+        return { provider: explicitProvider, model: found, requestedMissing: null };
+      }
+    }
     for (const provider of enabled) {
       const outcome = parseProviderModels(provider);
       const found = outcome.models.find((m) => m.id === requested);
@@ -284,15 +307,15 @@ export function resolveActiveProvider(doc: LocalProvidersDoc): ResolvedActiveMod
         return { provider, model: found, requestedMissing: null };
       }
     }
-    const first = enabled[0];
+    const fallback = explicitProvider ?? enabled[0];
     return {
-      provider: first,
-      model: defaultModelOf(parseProviderModels(first).models),
+      provider: fallback,
+      model: defaultModelOf(parseProviderModels(fallback).models),
       requestedMissing: requested,
     };
   }
 
-  const first = enabled[0];
+  const first = explicitProvider ?? enabled[0];
   return {
     provider: first,
     model: defaultModelOf(parseProviderModels(first).models),
@@ -313,13 +336,22 @@ export function buildProvidersResponse(doc: LocalProvidersDoc): ProvidersRespons
       supports_tools: m.capabilities.includes("fc"),
       capabilities: [...m.capabilities],
     }));
+    const baseUrl = stored.base_url;
     return {
       id: stored.id,
       name: stored.name || stored.id,
-      base_url: stored.base_url,
+      base_url: baseUrl,
       enabled: stored.enabled,
+      is_local: allowsKeylessBaseUrl(baseUrl),
       has_key: stored.api_key.trim().length > 0,
       api_key: maskApiKey(stored.api_key),
+      api_format: stored.api_format === "responses" ? "responses" : "chat",
+      reasoning_dialect: stored.reasoning_dialect ?? "none",
+      reasoning_effort: stored.reasoning_effort ?? "off",
+      custom_headers: (stored.custom_headers ?? []).map((header) => ({
+        key: header.key,
+        value: header.value,
+      })),
       models,
     };
   });
@@ -350,7 +382,61 @@ export function providerHeaders(provider: StoredLocalProvider): Record<string, s
   if (provider.base_url.includes("opencode.ai")) {
     headers["x-opencode-session"] = "rein-local";
   }
+  for (const header of provider.custom_headers ?? []) {
+    const key = header.key.trim();
+    if (key.length === 0) continue;
+    const existing = Object.keys(headers).find((name) => name.toLowerCase() === key.toLowerCase());
+    if (existing) delete headers[existing];
+    headers[key] = header.value;
+  }
   return headers;
+}
+
+/** 从上游 `GET {base}/models` 拉取模型列表（本地免 Key 可用）。 */
+export async function listLocalProviderModels(
+  baseUrl: string,
+  headers: Record<string, string>,
+  fetchFn: typeof fetch = fetch,
+): Promise<{ id: string; context_window: number | null; supports_tools: boolean }[]> {
+  const response = await fetchFn(`${baseUrl.trim().replace(/\/+$/, "")}/models`, {
+    method: "GET",
+    headers,
+  });
+  const text = await response.text();
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}：${text.slice(0, 180)}`);
+  }
+  interface RawRemoteModel {
+    id?: unknown;
+    name?: unknown;
+    context_length?: unknown;
+    context_window?: unknown;
+  }
+  const parsed = JSON.parse(text) as {
+    data?: RawRemoteModel[];
+    models?: RawRemoteModel[];
+  };
+  const rawList: RawRemoteModel[] = Array.isArray(parsed.data)
+    ? parsed.data
+    : Array.isArray(parsed.models)
+      ? parsed.models
+      : [];
+  const seen = new Set<string>();
+  const out: { id: string; context_window: number | null; supports_tools: boolean }[] = [];
+  for (const item of rawList) {
+    const rawId = typeof item.id === "string" ? item.id : typeof item.name === "string" ? item.name : "";
+    const id = rawId.trim();
+    if (id.length === 0 || seen.has(id)) continue;
+    seen.add(id);
+    const ctx = item.context_length ?? item.context_window;
+    out.push({
+      id,
+      context_window: typeof ctx === "number" && Number.isFinite(ctx) && ctx > 0 ? ctx : null,
+      supports_tools: true,
+    });
+  }
+  out.sort((a, b) => a.id.localeCompare(b.id));
+  return out;
 }
 
 export async function testLocalProvider(

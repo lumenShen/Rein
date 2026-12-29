@@ -22,7 +22,9 @@
 //! **密钥只以打码形式离开这个模块**（[`Provider::masked_key`]）。任何返回给界面的结构
 //! 都不含明文密钥——包括错误信息，因为错误信息常常被贴到工单里。
 
+use crate::ApiFormat;
 use crate::model_list::{ModelSpec, parse_model_list};
+use crate::presets::allows_keyless_base_url;
 
 /// 一个服务商。
 #[derive(Debug, Clone)]
@@ -31,17 +33,63 @@ pub struct Provider {
     pub id: String,
     /// 显示名。
     pub name: String,
-    /// API 基址，**不含** `/chat/completions`。
+    /// API 基址，**不含** `/chat/completions` 或 `/responses`。
     pub base_url: String,
-    /// 明文密钥。**只在进程内使用**。
+    /// 明文密钥。**只在进程内使用**；本地模型可为空串（不发 Authorization 头）。
     pub api_key: String,
     /// 可用的模型。
     pub models: Vec<ModelSpec>,
     /// 是否启用。
     pub enabled: bool,
+    /// 对话协议格式。
+    pub api_format: ApiFormat,
+    /// 推理参数方言。
+    pub reasoning_dialect: String,
+    /// 推理档位（`off` 表示不发送）。
+    pub reasoning_effort: String,
+    /// 自定义固定请求头。
+    pub custom_headers: Vec<(String, String)>,
 }
 
 impl Provider {
+    /// 是否本机/局域网免鉴权 OpenAI 兼容服务（本机免 Key 直接可用）。
+    #[must_use]
+    pub fn is_local(&self) -> bool {
+        allows_keyless_base_url(&self.base_url)
+    }
+
+    /// 网关默认头 + 用户自定义头（自定义头不覆盖同名的网关必需头）。
+    #[must_use]
+    pub fn merged_headers(&self) -> Vec<(String, String)> {
+        let mut headers = Vec::new();
+        if self.base_url.contains("opencode.ai")
+            && !self
+                .custom_headers
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("x-opencode-session"))
+        {
+            let session = std::env::var("REIN_AI_SESSION")
+                .ok()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| format!("rein-{}", std::process::id()));
+            headers.push(("x-opencode-session".to_owned(), session));
+        }
+        for (name, value) in &self.custom_headers {
+            if name.trim().is_empty() {
+                continue;
+            }
+            if let Some(pos) = headers
+                .iter()
+                .position(|(key, _)| key.eq_ignore_ascii_case(name))
+            {
+                headers[pos].1 = value.clone();
+            } else {
+                headers.push((name.clone(), value.clone()));
+            }
+        }
+        headers
+    }
     /// 打码后的密钥，形如 `oc_s••••••waGcS`。
     ///
     /// 保留首尾各 4 个字符：够用户核对自己填的是哪一把钥匙，又不至于泄露。
@@ -94,40 +142,58 @@ pub struct ProviderRegistry {
     warnings: Vec<String>,
     /// 当前生效的模型 ID（可能来自环境变量，也可能由 `default_model` 推出）。
     active_model: Option<String>,
+    /// 当前生效的服务商标识（可选；缺省按模型归属或第一个启用的服务商）。
+    active_provider: Option<String>,
 }
 
 impl ProviderRegistry {
     /// 从环境变量装载。
     ///
     /// 没配 `REIN_AI_BASE_URL` 时返回**空注册表**（不是错误）：调用方据此退回回显模型。
-    /// 配了地址没配密钥是**错误**——那是配置写了一半，静默退回回显会让用户以为模型在工作。
+    /// 云端地址配了 base URL 却没配密钥是**错误**；本机地址（localhost / 127.x）允许免 Key。
     ///
     /// # Errors
     ///
-    /// 配了 base URL 但缺 API key 时返回人话错误。
+    /// 云端地址缺 API key 或 `REIN_AI_API_FORMAT` 不合法时返回人话错误。
     pub fn from_env() -> Result<Self, String> {
         let base_url = read_env("REIN_AI_BASE_URL");
         let Some(base_url) = base_url else {
             return Ok(Self::default());
         };
-        let api_key = read_env("REIN_AI_API_KEY").ok_or_else(|| {
-            "已配置 REIN_AI_BASE_URL，但缺少 REIN_AI_API_KEY：请补上密钥，或清空 base URL 以关闭模型"
-                .to_owned()
-        })?;
+        let api_key = match read_env("REIN_AI_API_KEY") {
+            Some(key) => key,
+            None if allows_keyless_base_url(&base_url) => String::new(),
+            None => {
+                return Err(
+                    "已配置 REIN_AI_BASE_URL，但缺少 REIN_AI_API_KEY：请补上密钥（本地 Ollama/vLLM 可填 http://127.0.0.1:... 免密地址），或清空 base URL 以关闭模型"
+                        .to_owned(),
+                );
+            }
+        };
+        let api_format = match read_env("REIN_AI_API_FORMAT") {
+            Some(raw) => ApiFormat::parse(&raw)?,
+            None => ApiFormat::Chat,
+        };
 
         let id = read_env("REIN_AI_PROVIDER").unwrap_or_else(|| "default".to_owned());
         let name = read_env("REIN_AI_PROVIDER_NAME").unwrap_or_else(|| id.clone());
-        let requested_model = read_env("REIN_AI_MODEL");
+        let requested_model = read_env("REIN_AI_MODEL")
+            .or_else(|| crate::presets::find_preset(&id).map(|p| p.model.to_owned()))
+            .filter(|model| !model.trim().is_empty());
 
-        // 基线清单：只有用户点名的那一个模型（以及列表语法里显式加的那些）。
-        // 不给"猜一批内置模型"——猜错了界面会展示一堆用不了的模型，比空列表更糟。
+        // 基线清单：用户点名的模型；若服务商 ID 命中内置预设（如 deepseek / opencode_go），
+        // 把预设默认模型也放进基线，避免只配了 key 和预设名时列表为空。
         let mut builtin: Vec<ModelSpec> = Vec::new();
         if let Some(model) = &requested_model {
             let mut spec = ModelSpec::bare(model);
-            // 默认假设支持工具：这一期只有 OpenAI 兼容端点，且我们能验证的模型都支持。
-            // 用户可以用 `MODEL_LIST` 里的 `<...:fc>` 精确覆盖，或干脆不写。
             spec.capabilities
                 .insert(crate::model_list::Capability::FunctionCall);
+            if let Some(context) = crate::presets::find_preset(&id)
+                .and_then(|p| p.context_window)
+                .and_then(|context| u32::try_from(context).ok())
+            {
+                spec.max_tokens = Some(context);
+            }
             builtin.push(spec);
         }
 
@@ -149,15 +215,41 @@ impl ProviderRegistry {
                 api_key,
                 models,
                 enabled: true,
+                api_format,
+                reasoning_dialect: read_env("REIN_AI_REASONING_DIALECT")
+                    .unwrap_or_else(|| "none".to_owned()),
+                reasoning_effort: read_env("REIN_AI_REASONING_EFFORT")
+                    .unwrap_or_else(|| "off".to_owned()),
+                custom_headers: Vec::new(),
             }],
             warnings,
             active_model: requested_model,
+            active_provider: None,
         })
     }
 
-    /// 当前生效的服务商（第一个启用的）。
+    /// 当前生效的服务商：优先显式指定的 `active_provider`，否则找拥有 `active_model` 的启用服务商，
+    /// 再退回第一个启用的服务商。
     #[must_use]
     pub fn active(&self) -> Option<&Provider> {
+        if let Some(id) = &self.active_provider {
+            if let Some(found) = self
+                .providers
+                .iter()
+                .find(|provider| provider.enabled && &provider.id == id)
+            {
+                return Some(found);
+            }
+        }
+        if let Some(model) = &self.active_model {
+            if let Some(found) = self
+                .providers
+                .iter()
+                .find(|provider| provider.enabled && provider.model(model).is_some())
+            {
+                return Some(found);
+            }
+        }
         self.providers.iter().find(|provider| provider.enabled)
     }
 
@@ -246,6 +338,10 @@ mod tests {
             api_key: key.to_owned(),
             models: vec![],
             enabled: true,
+            api_format: ApiFormat::Chat,
+            reasoning_dialect: "none".to_owned(),
+            reasoning_effort: "off".to_owned(),
+            custom_headers: Vec::new(),
         }
     }
 
@@ -277,21 +373,37 @@ mod tests {
 
     #[test]
     fn missing_requested_model_is_reported_not_silently_replaced() {
-        let mut provider = provider("k");
-        provider.models = vec![ModelSpec::bare("real")];
+        let mut p = provider("k");
+        p.models = vec![ModelSpec::bare("real")];
         let registry = ProviderRegistry {
-            providers: vec![provider],
+            providers: vec![p],
             warnings: Vec::new(),
             active_model: Some("imaginary".to_owned()),
+            active_provider: None,
         };
 
         let active = registry.resolve_active();
         assert_eq!(active.requested_missing, Some("imaginary"));
-        assert_eq!(
-            active.model.map(|model| model.id.as_str()),
-            Some("real"),
-            "仍然退回默认模型，保证系统可用"
-        );
+        assert_eq!(active.model.map(|model| model.id.as_str()), Some("real"));
+    }
+
+    #[test]
+    fn active_model_in_second_provider_selects_that_provider() {
+        let mut p1 = provider("k1");
+        p1.id = "first".to_owned();
+        p1.models = vec![ModelSpec::bare("m1")];
+        let mut p2 = provider("k2");
+        p2.id = "second".to_owned();
+        p2.models = vec![ModelSpec::bare("m2")];
+        let registry = ProviderRegistry {
+            providers: vec![p1, p2],
+            warnings: Vec::new(),
+            active_model: Some("m2".to_owned()),
+            active_provider: None,
+        };
+        let active = registry.resolve_active();
+        assert_eq!(active.provider.map(|p| p.id.as_str()), Some("second"));
+        assert_eq!(active.model.map(|m| m.id.as_str()), Some("m2"));
     }
 
     #[test]
@@ -308,7 +420,7 @@ mod tests {
 // 持久化：环境变量是基线，配置文件是覆盖层
 // ---------------------------------------------------------------------------
 
-use crate::store::{SecretStore, StoredProvider};
+use crate::store::{SecretStore, StoredEmbeddingConfig, StoredProvider};
 
 impl ProviderRegistry {
     /// 从**环境变量 + 配置文件**装载。
@@ -332,6 +444,18 @@ impl ProviderRegistry {
             // 保证"文件里写的"与"界面看到的"是同一件事。
             let outcome = crate::model_list::parse_model_list(&stored.model_list, &[]);
             registry.warnings.extend(outcome.warnings);
+            let api_format = ApiFormat::parse(&stored.api_format).unwrap_or_else(|reason| {
+                registry
+                    .warnings
+                    .push(format!("服务商 {}：{reason}", stored.id));
+                ApiFormat::Chat
+            });
+            let custom_headers: Vec<(String, String)> = stored
+                .custom_headers
+                .iter()
+                .map(|header| (header.key.trim().to_owned(), header.value.clone()))
+                .filter(|(key, _)| !key.is_empty())
+                .collect();
             let provider = Provider {
                 id: stored.id.clone(),
                 name: if stored.name.trim().is_empty() {
@@ -343,6 +467,10 @@ impl ProviderRegistry {
                 api_key: stored.api_key.clone(),
                 models: outcome.models,
                 enabled: stored.enabled,
+                api_format,
+                reasoning_dialect: stored.reasoning_dialect.clone(),
+                reasoning_effort: stored.reasoning_effort.clone(),
+                custom_headers,
             };
             match registry
                 .providers
@@ -370,6 +498,12 @@ impl ProviderRegistry {
         if let Some(active) = config.active_model.filter(|value| !value.trim().is_empty()) {
             registry.active_model = Some(active);
         }
+        if let Some(active_provider) = config
+            .active_provider
+            .filter(|value| !value.trim().is_empty())
+        {
+            registry.active_provider = Some(active_provider);
+        }
         Ok(registry)
     }
 
@@ -394,11 +528,35 @@ impl ProviderRegistry {
             api_key,
             model_list,
             enabled,
+            api_format,
+            reasoning_dialect,
+            reasoning_effort,
+            custom_headers,
         } = draft;
         let id = id.trim().to_ascii_lowercase();
         validate_provider_id(&id)?;
         let base_url = base_url.trim().trim_end_matches('/').to_owned();
         validate_base_url(&base_url)?;
+        let api_format = ApiFormat::parse(&api_format)?.as_str().to_owned();
+        let reasoning_dialect = crate::reasoning::ReasoningDialect::from_id(&reasoning_dialect)
+            .as_str()
+            .to_owned();
+        let reasoning_effort = {
+            let value = reasoning_effort.trim().to_ascii_lowercase();
+            if value.is_empty() {
+                "off".to_owned()
+            } else {
+                value
+            }
+        };
+        let custom_headers: Vec<crate::store::StoredHeader> = custom_headers
+            .into_iter()
+            .map(|header| crate::store::StoredHeader {
+                key: header.key.trim().to_owned(),
+                value: header.value,
+            })
+            .filter(|header| !header.key.is_empty())
+            .collect();
 
         let mut config = store.load()?.unwrap_or_default();
         let entry = StoredProvider {
@@ -413,14 +571,19 @@ impl ProviderRegistry {
             api_key: api_key.trim().to_owned(),
             model_list: model_list.trim().to_owned(),
             enabled,
+            api_format,
+            reasoning_dialect,
+            reasoning_effort,
+            custom_headers,
         };
         match config.providers.iter_mut().find(|item| item.id == entry.id) {
             Some(existing) => {
                 if entry.api_key.is_empty() {
-                    existing.name = entry.name;
-                    existing.base_url = entry.base_url;
-                    existing.model_list = entry.model_list;
-                    existing.enabled = entry.enabled;
+                    let existing_key = existing.api_key.clone();
+                    *existing = StoredProvider {
+                        api_key: existing_key,
+                        ..entry
+                    };
                 } else {
                     *existing = entry;
                 }
@@ -456,6 +619,15 @@ impl ProviderRegistry {
     ///
     /// 写盘失败时返回人话错误。
     pub fn set_active_model(store: &dyn SecretStore, model: &str) -> Result<(), String> {
+        Self::set_active_model_for(store, None, model)
+    }
+
+    /// 指定当前使用的模型（可同时指定服务商标识）并落盘。
+    pub fn set_active_model_for(
+        store: &dyn SecretStore,
+        provider_id: Option<&str>,
+        model: &str,
+    ) -> Result<(), String> {
         let mut config = store.load()?.unwrap_or_default();
         let model = model.trim();
         config.active_model = if model.is_empty() {
@@ -463,7 +635,84 @@ impl ProviderRegistry {
         } else {
             Some(model.to_owned())
         };
+        let explicit_provider = provider_id.map(str::trim).filter(|id| !id.is_empty());
+        if let Some(id) = explicit_provider {
+            config.active_provider = Some(id.to_owned());
+        } else if !model.is_empty() {
+            // 没指定服务商时，清掉旧归属，让 resolve_active 按模型所属服务商自动匹配。
+            config.active_provider = None;
+        }
         store.save(&config)
+    }
+
+    /// 读取持久化的记忆词嵌入配置（环境变量可覆盖，缺省为本地内置模型）。
+    pub fn load_embedding_config(store: &dyn SecretStore) -> Result<StoredEmbeddingConfig, String> {
+        let mut cfg = store
+            .load()?
+            .map(|config| config.embedding)
+            .unwrap_or_default();
+        if let Some(source) = read_env("REIN_MEMORY_EMBEDDING_SOURCE") {
+            cfg.source = source.to_ascii_lowercase();
+        }
+        if let Some(provider_id) = read_env("REIN_MEMORY_EMBEDDING_PROVIDER") {
+            cfg.provider_id = Some(provider_id);
+        }
+        if let Some(model) = read_env("REIN_MEMORY_EMBEDDING_MODEL") {
+            cfg.model = Some(model);
+        }
+        if cfg.source != "remote" {
+            cfg.source = "local".to_owned();
+        }
+        Ok(cfg)
+    }
+
+    /// 保存记忆词嵌入模型配置到 `providers.json`（先校验再原子写盘）。
+    pub fn save_embedding_config(
+        store: &dyn SecretStore,
+        draft: &StoredEmbeddingConfig,
+    ) -> Result<StoredEmbeddingConfig, String> {
+        let source = draft.source.trim().to_ascii_lowercase();
+        let normalized = match source.as_str() {
+            "" | "local" => StoredEmbeddingConfig {
+                source: "local".to_owned(),
+                provider_id: None,
+                model: None,
+            },
+            "remote" => {
+                let provider_id = draft
+                    .provider_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .ok_or_else(|| "请选择提供词嵌入的服务商".to_owned())?;
+                let model = draft
+                    .model
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .ok_or_else(|| "请选择或填写词嵌入模型 ID".to_owned())?;
+                let registry = Self::load(store)?;
+                if !registry.providers().iter().any(|p| p.id == provider_id) {
+                    return Err(format!("服务商 `{provider_id}` 不存在，请先添加"));
+                }
+                StoredEmbeddingConfig {
+                    source: "remote".to_owned(),
+                    provider_id: Some(provider_id),
+                    model: Some(model),
+                }
+            }
+            other => {
+                return Err(format!(
+                    "不支持的记忆模型来源：{other}（可选 local 或 remote）"
+                ));
+            }
+        };
+        let mut config = store.load()?.unwrap_or_default();
+        config.embedding = normalized.clone();
+        store.save(&config)?;
+        Ok(normalized)
     }
 }
 
@@ -491,9 +740,9 @@ fn validate_base_url(base_url: &str) -> Result<(), String> {
     if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
         return Err("服务商地址必须以 http:// 或 https:// 开头".to_owned());
     }
-    if base_url.ends_with("/chat/completions") {
+    if base_url.ends_with("/chat/completions") || base_url.ends_with("/responses") {
         return Err(
-            "服务商地址不要带 /chat/completions：这里要填到 /v1 这一层（例如 https://host/v1）"
+            "服务商地址不要带 /chat/completions 或 /responses：这里要填到 /v1 这一层（例如 https://host/v1）"
                 .to_owned(),
         );
     }
@@ -525,6 +774,10 @@ mod store_tests {
             api_key: "sk-abcdefghijklmnop".to_owned(),
             model_list: "+m=Model<8192:fc>".to_owned(),
             enabled: true,
+            api_format: "chat".to_owned(),
+            reasoning_dialect: "none".to_owned(),
+            reasoning_effort: "off".to_owned(),
+            custom_headers: Vec::new(),
         }
     }
 
@@ -605,6 +858,37 @@ mod store_tests {
     }
 
     #[test]
+    fn set_active_model_can_switch_to_second_provider() {
+        let store = temp_store("active_second");
+        let mut second = draft("second");
+        second.model_list = "+other".to_owned();
+        ProviderRegistry::upsert(&store, draft("first")).unwrap();
+        ProviderRegistry::upsert(&store, second).unwrap();
+
+        ProviderRegistry::set_active_model(&store, "other").unwrap();
+        let registry = ProviderRegistry::load(&store).unwrap();
+        let active = registry.resolve_active();
+        assert_eq!(active.provider.map(|p| p.id.as_str()), Some("second"));
+        assert_eq!(active.model.map(|m| m.id.as_str()), Some("other"));
+    }
+
+    #[test]
+    fn local_provider_saves_without_api_key() {
+        let store = temp_store("local_nokey");
+        let mut local = draft("ollama");
+        local.base_url = "http://127.0.0.1:11434/v1".to_owned();
+        local.api_key = String::new();
+        let registry = ProviderRegistry::upsert(&store, local).unwrap();
+        let saved = registry
+            .providers()
+            .iter()
+            .find(|p| p.id == "ollama")
+            .unwrap();
+        assert!(!saved.has_key());
+        assert!(saved.is_local());
+    }
+
+    #[test]
     fn set_active_model_round_trips() {
         let store = temp_store("active");
         ProviderRegistry::upsert(&store, draft("acme")).unwrap();
@@ -630,11 +914,16 @@ mod store_tests {
             api_key: "env-key-1234567890".to_owned(),
             models: vec![ModelSpec::bare("env-model")],
             enabled: true,
+            api_format: ApiFormat::Chat,
+            reasoning_dialect: "none".to_owned(),
+            reasoning_effort: "off".to_owned(),
+            custom_headers: Vec::new(),
         };
         let env_registry = ProviderRegistry {
             providers: vec![env_provider],
             warnings: Vec::new(),
             active_model: None,
+            active_provider: None,
         };
         assert!(env_registry.providers().iter().any(|p| p.id == "acme"));
 

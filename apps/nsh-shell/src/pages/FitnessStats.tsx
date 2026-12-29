@@ -13,11 +13,14 @@
 // 互相矛盾的统计。口径（只算正式组、容量 = 重量 × 次数）在那一层写一次。
 
 import { Text, View } from "nsh";
+import type { ViewRef } from "nsh";
 import { focusRing, palette, sourceColor, withAlpha } from "../theme";
 import { AgendaPager } from "./agenda/Pager";
 import { PeriodSwitch } from "./agenda/PeriodSwitch";
 import { EmptyHint, cardStyle, percent } from "./agenda/shared";
 import type { FitnessStatsRunning } from "../demo/runStats";
+import { measureMotionRect } from "../lib/containerMotionRuntime";
+import type { MotionRect } from "../ui/containerMotionTokens";
 
 export type FitnessStatsScale = "day" | "week" | "month" | "year" | "total";
 
@@ -169,8 +172,8 @@ export interface FitnessStatsPageProps extends FitnessStatsContent {
   readonly onToday: () => void;
   /** 点某天 / 某周 / 某月 / 某年：切到对应视角并定位到那一天。 */
   readonly onOpenPeriod: (dateKey: string, scale: FitnessStatsScale) => void;
-  /** 点跑步记录：打开跑步详情（拉取轨迹与地图）。 */
-  readonly onOpenRun?: (itemId: string) => void;
+  /** 点跑步记录：打开跑步详情（拉取轨迹与地图）；origin = 被点条目的矩形。 */
+  readonly onOpenRun?: (itemId: string, origin?: MotionRect | null) => void;
 }
 
 /* ───────── 小部件 ───────── */
@@ -677,11 +680,20 @@ function RunningSection(props: {
   readonly running: FitnessStatsRunning;
   readonly narrow: boolean;
   readonly accent: string;
-  readonly onOpenRun?: (itemId: string) => void;
+  readonly onOpenRun?: (itemId: string, origin?: MotionRect | null) => void;
 }) {
   const c = () => palette();
   const maxKm = Math.max(0.5, ...props.running.distanceBars.map((bar) => bar.km));
   const barArea = props.narrow ? 44 : 54;
+  const itemRefs = new Map<string, ViewRef>();
+  const openRun = (key: string, id: string): void => {
+    const handler = props.onOpenRun;
+    if (handler === undefined) return;
+    void measureMotionRect(itemRefs.get(key)).then(
+      (origin) => handler(id, origin),
+      () => handler(id, null),
+    );
+  };
   return (
     <View class="flex-col" style={{ gap: 10 }}>
       <View class="flex-row items-baseline" style={{ gap: 8 }}>
@@ -745,8 +757,12 @@ function RunningSection(props: {
               const height = Math.max(8, Math.round(pt.ratio * barArea));
               return (
                 <View
+                  ref={(node: ViewRef | null) => {
+                    if (node === null) itemRefs.delete(`pace:${pt.id}`);
+                    else itemRefs.set(`pace:${pt.id}`, node);
+                  }}
                   role={props.onOpenRun ? "button" : undefined}
-                  onPress={() => props.onOpenRun?.(pt.id)}
+                  onPress={() => openRun(`pace:${pt.id}`, pt.id)}
                   class="flex-col items-center"
                   style={{ flex: 1, gap: 2 }}
                 >
@@ -781,9 +797,13 @@ function RunningSection(props: {
           <View class="flex-col" style={{ gap: 6 }}>
             {props.running.runs.map((row) => (
               <View focusVisibleStyle={focusRing()}
+                ref={(node: ViewRef | null) => {
+                  if (node === null) itemRefs.delete(`run:${row.id}`);
+                  else itemRefs.set(`run:${row.id}`, node);
+                }}
                 role="button"
                 accessibilityLabel={`打开跑步详情 ${row.title}`}
-                onPress={() => props.onOpenRun?.(row.id)}
+                onPress={() => openRun(`run:${row.id}`, row.id)}
                 class="flex-row items-center"
                 style={{
                   gap: 10,

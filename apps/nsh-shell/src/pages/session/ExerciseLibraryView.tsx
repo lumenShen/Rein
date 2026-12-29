@@ -1,31 +1,47 @@
 // 动作库：选动作的那一屏。
 //
-// 版式照用户给的参考图：顶栏（关闭 · 搜索 · 标题）→ 左侧「部位 → 肌群」折叠树 +
-// 右侧内容（计数 · 按器械分组的卡片）→ 底部已选抽屉入口与主按钮。
+// 视觉与版式对照 `docs/design/Apple macOS 27 UI Kit.sketch`（宽屏）与
+// `docs/design/Apple iOS 27 UI Kit.sketch`（窄屏）自适应：
+//   - **宽屏（≥720pt）· macOS Unified Toolbar + Source List**：统一工具栏（高 52、
+//     右侧 260pt 搜索框 + 左侧关闭与窗口标题）→ 216pt Source List 侧栏（材质底、
+//     r=8 中性选中填充、32pt 行高、蓝色/中性层级）+ 白色内容画布（sticky 分组头 +
+//     带发丝描边与轻环境影的卡片网格）→ 底部材质操作条（已选胶囊 + Prominent 胶囊主键）。
+//   - **窄屏（<720pt）· iOS 27 Sheet 导航**：圆形灰底关闭键 + 居中 17pt Semibold 标题 +
+//     整宽填充胶囊搜索栏 → 104pt 折叠树 + iOS grouped 灰底卡片流 → 底部同高 48pt 胶囊操作区。
 //
-// 左栏为什么是树而不是「部位横排 + 当前部位的肌群」：那样默认落在胸部时，左栏只看得见
-// 胸大肌与前锯肌，其余 17 个肌群要先把横排往右滑才看得到，像「数据缺了一大半」。
-// 现在部位是文件夹（带条数），点开才列出该部位下的肌群，一屏能扫到 10 个部位。
+// 左栏仍是「部位 → 肌群」折叠树（`library-tree.test.tsx` 锁住：一屏扫到 10 个部位，
+// 点开部位才展开细分肌群，再点收起）。
 //
 // 页面只做展示与上抛：筛选、分组、搜索都在 `src/data/exerciseLibrary.ts`，
 // 视图模型由 `src/demo/session.ts` 投出来。组件体只跑一次，所有数据通过 `view()`
 // 在属性表达式里读（原因见 `docs/design/workout-immersive.md` §7.1）。
 //
-// 交互（2026-12 那轮）：
-//   - **整张卡都是「看要点」**（`library-points-<id>`），只有右下角的加号例外；加号的
-//     视觉还是 30pt 的圆，按压区放大到 44pt。
+// 交互与性能契约：
+//   - **整张卡都是「看要点」**（`library-points-<id>`），只有右下角的加号例外；
+//     加号视觉圆点 28–30pt，外层命中框放大并配 `hitSlop`。
 //   - **动画只在视口里播**：`List` 的 `onViewableItemsChange` 报上来的行才把 GIF 挂上
-//     去（其余显示 180×180 的静帧），并顺手预取，见 §5.2 与 `docs/performance.md` §14。
-//   - **一行几张跟着窗口宽度走**（2026-12）：卡片 `max-width: CARD_MAX_W`，列数由量到的
-//     可用宽度算（2..5 张），宽窗口不再把两张卡拉成一米长；详见下方 `columns()`。
+//     去（其余显示静帧），并顺手预取，见 §5.2 与 `docs/performance.md` §14。
+//   - **列数跟着实际可用宽度走**（`columns()`）：卡片 `maxWidth: CARD_MAX_W`，窗口越宽
+//     列数从 2 增到 5 封顶；宽屏再富余就整体居中，不把卡片拉成空盒子。
 
-import { Input } from "nsh/base";
-import { List, Scroll, Text, View, computed, effect, signal } from "nsh";
-import type { InputStyle } from "nsh";
+import { List, Scroll, Text, View, cleanup, computed, effect, reduceMotion, signal, windowSize } from "nsh";
+import type { ListRef, ViewStyle } from "nsh";
 import { DrawerGrabber, createDrawerDrag, sheetSurface } from "../../components/Drawer";
+import { GlassSurface } from "../../components/GlassSurface";
+import { GradualBlur } from "../../components/GradualBlur";
 import { Icon } from "../../components/Icon";
+import { PillTrack } from "../../components/PillTrack";
+import { pressStyle } from "../../lib/componentMotionRuntime";
 import { prefetchExerciseMedia } from "../../lib/exerciseMedia";
-import { focusRing, inputThemeColors, palette } from "../../theme";
+import { cardOutline, focusRing, palette } from "../../theme";
+import {
+  IOS27_METRICS,
+  IosEmptyState,
+  IosScrollEdgeEffect,
+  IosSearchField,
+  ios27,
+  isIos27Dark,
+} from "../../ui/ios27";
 import { ExerciseMedia } from "./ExerciseMedia";
 
 export interface LibraryCardView {
@@ -116,29 +132,27 @@ export interface ExerciseLibraryViewComponentProps {
   readonly view: () => ExerciseLibraryViewProps;
 }
 
-/** 卡片区的一行：器械分组标题，或一行最多 `columns` 张卡片。 */
+/** 卡片区的一行：器械分组标题，或一行最多 `columns` 张卡片。两行都记着所属器械分组。 */
 type LibraryRow =
-  | { readonly kind: "section"; readonly id: string; readonly title: string }
-  | { readonly kind: "cards"; readonly id: string; readonly items: readonly LibraryCardView[] };
+  | { readonly kind: "section"; readonly id: string; readonly sectionId: string; readonly title: string }
+  | { readonly kind: "cards"; readonly id: string; readonly sectionId: string; readonly items: readonly LibraryCardView[] };
 
 /**
  * 把「按器械分组的卡片」拍平成列表项，每 `columns` 张一行。
  *
  * `List` 是原生虚拟化 + 单元格复用：只有视口附近的几行存在。分组标题也作为一项，
  * 用 `stickyHeaderIndices` 粘在顶上——这样 163 张卡片不再一次性参与布局。
- *
- * 行是按**当前列数**切的：窗口拉宽、`columns()` 变了，行数随之变少（163 张卡从 90 多行
- * 掉到 40 行左右），虚拟化该省的还是省。
  */
 function flattenSections(sections: readonly LibrarySectionView[], columns: number): LibraryRow[] {
   const rows: LibraryRow[] = [];
   const per = Math.max(1, Math.floor(columns));
   for (const section of sections) {
-    rows.push({ kind: "section", id: `s:${section.id}`, title: section.title });
+    rows.push({ kind: "section", id: `s:${section.id}`, sectionId: section.id, title: section.title });
     for (let index = 0; index < section.items.length; index += per) {
       rows.push({
         kind: "cards",
         id: `c:${section.id}:${index}`,
+        sectionId: section.id,
         items: section.items.slice(index, index + per),
       });
     }
@@ -146,63 +160,105 @@ function flattenSections(sections: readonly LibrarySectionView[], columns: numbe
   return rows;
 }
 
-const SIDEBAR_W = 112;
-const MEDIA_H = 108;
+/** macOS Source List 宽度与 iOS 紧凑树宽度。 */
+const SIDEBAR_W_WIDE = 216;
+const SIDEBAR_W_NARROW = 104;
+/** 窗口小于该宽度走 iOS 紧凑布局。 */
+const COMPACT_BREAK = 720;
 /**
- * 卡片的 max-width（pt）。超过它就**多塞一张**，而不是把卡片横向拉长：
- * 窗口拉到 1920 宽时两张卡各 830 宽，媒体块只有 108 高，中间大片空白，
- * 又难看又浪费（见参考图）。340 是「媒体 + 名字 + 查看要点 + 加号」都还站着舒服的上限。
+ * 窄屏顶部悬浮导航带总高（HIG：工具栏控制项浮在内容上方，内容从下方滚过）：
+ * 6（上留白）+ 44（关闭圆键 + 玻璃搜索胶囊同一行）+ 8（呼吸）= 58，与主页面的悬浮顶栏同高。
  */
-const CARD_MAX_W = 340;
+const NARROW_TOP_H = 58;
+/** 宽屏统一工具栏高度（macOS 27 Unified Toolbar 52pt）。 */
+const WIDE_TOOLBAR_H = 52;
+/** 窄屏底部要让出的内容内边距：主操作悬浮条 + 右下角器械分组跳转条都在玻璃上，最后一行要能滚到它们上方。 */
+const BOTTOM_CLEAR_NARROW = 132;
+/** 宽屏右下角器械分组跳转条要让出的底部内边距。 */
+const BOTTOM_CLEAR_WIDE = 88;
+
+/**
+ * 右下角「器械分组」跳转页签：把动作库的 28 种器械收敛成 6 个可识别的粗分组，
+ * 这样任何筛选结果下页签都不会超过 6 个、稳稳放进右下角一颗玻璃胶囊里。
+ * 没有出现的分组不渲染；点页签跳到该组第一个分组标题，滚动时由滚动位置反推激活项。
+ */
+interface JumpGroupDef {
+  readonly id: string;
+  readonly label: string;
+  readonly equipment: readonly string[];
+}
+
+const JUMP_GROUP_DEFS: readonly JumpGroupDef[] = [
+  { id: "bodyweight", label: "自重", equipment: ["body weight"] },
+  { id: "dumbbell", label: "哑铃", equipment: ["dumbbell"] },
+  {
+    id: "barbell",
+    label: "杠铃",
+    equipment: ["barbell", "ez barbell", "olympic barbell", "trap bar"],
+  },
+  { id: "cable", label: "绳索", equipment: ["cable", "rope"] },
+  {
+    id: "machine",
+    label: "器械",
+    equipment: ["leverage machine", "smith machine", "hammer", "assisted", "weighted", "sled machine", "machine"],
+  },
+];
+const OTHER_JUMP_GROUP = { id: "other", label: "其他" } as const;
+
+/** 器械分组 id（`equipment`）→ 右下角跳转页签 id。 */
+function jumpGroupIdFor(sectionId: string): string {
+  for (const group of JUMP_GROUP_DEFS) {
+    if (group.equipment.includes(sectionId)) {
+      return group.id;
+    }
+  }
+  return OTHER_JUMP_GROUP.id;
+}
+
+interface JumpTab {
+  readonly id: string;
+  readonly label: string;
+  /** 该组第一个分组标题在 `List` 行里的下标（点页签跳到这里）。 */
+  readonly firstRowIndex: number;
+}
+/**
+ * 卡片的 max-width（pt）。超过它就**多塞一张**，而不是把卡片横向拉长。
+ * 300pt 在 1200 宽窗口（216 侧栏 + 32 内边距）下仍恰好放 4 列，2560 下 5 列居中。
+ */
+const CARD_MAX_W = 300;
 /** 一行最多几张：再宽也不超过 5 张，否则卡片小到看不清缩略图。 */
 const MAX_COLUMNS = 5;
-/** 一行最少几张：动作库原来固定两张，窄屏（手机）保持原样。 */
+/** 一行最少几张：窄屏（手机）保持两张。 */
 const MIN_COLUMNS = 2;
-/** 卡片之间的横向间距（pt）。 */
+/** 卡片之间的间距（pt）。 */
 const CARD_GAP = 10;
-/** 卡片列表的左右内边距（pt）：量到的宽度要减掉它，才是卡片真正的可用宽度。 */
-const LIST_PAD = 12;
-/**
- * 卡片区的最大宽度（pt）：`MAX_COLUMNS` 张 `CARD_MAX_W` 的卡 + 缝 + 左右内边距。
- * 窗口比这更宽时，这一块整体居中，而不是把卡片拉宽或多塞几张。
- */
-const GRID_MAX_W = MAX_COLUMNS * CARD_MAX_W + (MAX_COLUMNS - 1) * CARD_GAP + LIST_PAD * 2;
-/** 加号的按压区（pt）：视觉是 30pt 的圆，命中区大一圈。 */
-const ADD_HIT = 44;
-const ADD_DOT = 30;
-/** 收藏块里那条横条的加号：同样放大一圈。 */
+/** 卡片圆角：与 iOS 27 内嵌分组卡片的连续圆角一致。 */
+const CARD_RADIUS = 14;
+/** 加号 / 取消加号的按压框与视觉圆点尺寸。 */
+const ADD_HIT = 40;
+const ADD_DOT = 28;
 const FEATURED_ADD_HIT = 40;
 const FEATURED_ADD_DOT = 28;
-
-function searchInputStyle(): InputStyle {
-  return {
-    height: 36,
-    fontSize: 14,
-    ...inputThemeColors("solid", false),
-    backgroundColor: "transparent",
-  };
-}
 
 interface CardProps {
   readonly item: LibraryCardView;
   readonly mediaReady: boolean;
   /** 这一行在视口里：动画才挂上去播（懒加载，见文件头） */
   readonly animate: boolean;
-  readonly context?: "session" | "course";
+  readonly mediaH: number;
   readonly onToggle?: (id: string) => void;
   readonly onOpenDetail?: (id: string) => void;
 }
 
 /**
- * 网格里的一张卡片：媒体 + 名称 + 「查看要点」+ 加号。
+ * 网格里的一张动作卡：媒体 + 名称 + 轻量「查看要点 ›」提示 + 圆形加减键。
  *
- * **整张卡都是「看要点」的按钮**（`library-points-<id>`）：缩略图、名字、那句「查看要点」
- * 都是同一件事，只有右下角那个加号例外——它是「选中 / 取消选中」。之前把「查看」做成
- * 一条小胶囊、加号做成 30pt 的小圆，用户点卡片中间（最常见的动作）时什么都不发生，
- * 只能去戳那条窄胶囊。
+ * **整张卡都是「看要点」的按钮**（`library-points-<id>`），只有右下角的加号例外——
+ * 它是「选中 / 取消选中」。选中态用整卡 accent 描边 + 实底圆勾反馈，不再靠底部灰横条。
  */
 function Card(props: CardProps) {
   const c = () => palette();
+  const k = () => ios27();
   const item = () => props.item;
   return (
     <View focusVisibleStyle={focusRing()}
@@ -212,23 +268,28 @@ function Card(props: CardProps) {
       accessibilityHint="打开动作讲解"
       onPress={() => props.onOpenDetail?.(item().id)}
       class="flex-col"
-      activeStyle={{ opacity: 0.72 }}
+      activeStyle={{ opacity: 0.78 }}
       style={{
-        borderRadius: 14,
-        backgroundColor: c().winBg,
-        // 卡片本身不裁剪、不投影：`overflow: hidden` 会为每张卡多一层合成层，
-        // boxShadow 每帧都要重画；真机上这两个加起来就吃掉几毫秒（见 docs/performance.md）。
-        // 圆角靠子元素自己的半径——媒体块自己在上面裁一次就够了。
-        borderWidth: 0.5,
-        borderColor: c().separator,
+        borderRadius: CARD_RADIUS,
+        // 选中描边用恒定 borderWidth 切换颜色，选中/取消时内部文字不抖动重排。
+        borderWidth: 1.5,
+        borderColor: item().chosen ? c().accent : "transparent",
+        backgroundColor: isIos27Dark()
+          ? k().backgrounds.groupedTertiary
+          : k().backgrounds.groupedSecondary,
+        // 浅色：0.5px 发丝 + 极轻环境影；深色：发丝描边（见 `cardOutline()`）。
+        boxShadow: cardOutline(),
       }}
     >
       <View
         style={{
-          height: MEDIA_H,
-          borderTopLeftRadius: 14,
-          borderTopRightRadius: 14,
+          height: props.mediaH,
+          margin: 6,
+          marginBottom: 0,
+          borderRadius: 10,
           overflow: "hidden",
+          // 静帧是 180×180 不透明白底 JPG：`onBrand` 纯白让 `contain` 两侧边与画面融为一体。
+          backgroundColor: c().onBrand,
         }}
       >
         <ExerciseMedia
@@ -236,60 +297,55 @@ function Card(props: CardProps) {
           poster={item().imageUrl}
           play={props.animate}
           ready={props.mediaReady}
-          height={MEDIA_H}
+          height={props.mediaH}
+          surfaceColor={c().onBrand}
         />
         {/* 压在高对比训练媒体上的标签必须有实底：裸 label3 字在亮 / 绿色帧上读不清。 */}
         <View
           style={{
             position: "absolute",
-            right: 8,
+            right: 7,
             top: 6,
             paddingLeft: 7,
             paddingRight: 7,
-            paddingTop: 2,
+            paddingTop: 1,
             paddingBottom: 2,
-            borderRadius: 8,
+            borderRadius: 7,
             backgroundColor: c().glassSolid,
             boxShadow: c().hairlineShadow,
           }}
         >
-          <Text style={{ color: c().label1, fontSize: 11 }}>{item().prescription}</Text>
+          <Text style={{ color: c().label1, fontSize: 10.5, fontWeight: "500" }}>{item().prescription}</Text>
         </View>
       </View>
 
-      <View class="flex-col" style={{ padding: 10, gap: 8 }}>
-        <View class="flex-col" style={{ gap: 1 }}>
-          <Text class="line-clamp-1" style={{ color: c().label1, fontSize: 14, fontWeight: "600" }}>
+      <View class="flex-col" style={{ paddingLeft: 10, paddingRight: 6, paddingTop: 8, paddingBottom: 4, gap: 4 }}>
+        <View class="flex-col" style={{ gap: 1, minHeight: 34, paddingRight: 4 }}>
+          <Text class="line-clamp-1" style={{ color: c().label1, fontSize: 14, lineHeight: 19, fontWeight: "600" }}>
             {item().name}
           </Text>
-          {/* 库里 49 组中文名重复（103 条），只给中文名分不出谁是谁；英文原名是上游唯一的。 */}
-          <If when={item().nameEn.length > 0}>
-            <Text class="line-clamp-1" style={{ color: c().label3, fontSize: 11 }}>
-              {item().nameEn}
-            </Text>
-          </If>
-          {/* 靠口语别名搜到的（「面拉」→「绳索站姿后束划船」）：说明为什么它在结果里。 */}
+          {/* 库里 49 组中文名重复（103 条），英文原名是上游唯一区分；没英文名时给部位·器械。 */}
+          <Text class="line-clamp-1" style={{ color: c().label3, fontSize: 10.5, lineHeight: 14 }}>
+            {item().nameEn.length > 0 ? item().nameEn : item().meta}
+          </Text>
+          {/* 靠口语别名搜到的：说明为什么它在结果里。 */}
           <If when={(item().matchedAlias ?? "").length > 0}>
             <Text class="line-clamp-1" style={{ color: c().accentText, fontSize: 11 }}>
               {`别名：${item().matchedAlias ?? ""}`}
             </Text>
           </If>
         </View>
-        <View class="flex-row items-center" style={{ gap: 6 }}>
-          {/* 这句话只是说明「点这张卡会发生什么」：整张卡都是它的按钮，它自己不收按压。 */}
-          <View
-            class="items-center justify-center"
-            style={{ flex: 1, height: 34, borderRadius: 9, backgroundColor: c().fill3 }}
-          >
-            <Text style={{ color: c().label2, fontSize: 12 }}>查看要点</Text>
+
+        <View class="flex-row items-center justify-between" style={{ height: ADD_HIT }}>
+          {/* 轻量文字提示替代原来的灰底横条：整张卡可点，这里只是 affordance。 */}
+          <View class="flex-row items-center" style={{ gap: 2, paddingLeft: 1 }}>
+            <Text style={{ color: c().label3, fontSize: 11 }}>查看要点</Text>
+            <Icon name="chevR" size={10} color={c().label3} />
           </View>
-          {/*
-            加号：视觉还是 30pt 的圆，但外面套一层 44pt 的按压区。
-            原来按钮本身就是那个 30pt 的圆，拇指按不中就成了「点下去没反应」——这是
-            列表里最高频的一个动作，命中区必须比图形大一圈。
-          */}
+
           <View focusVisibleStyle={focusRing()}
             role="button"
+            hitSlop={5}
             testID={`library-add-${item().id}`}
             accessibilityLabel={
               item().locked
@@ -309,14 +365,15 @@ function Card(props: CardProps) {
                 width: ADD_DOT,
                 height: ADD_DOT,
                 borderRadius: ADD_DOT / 2,
-                backgroundColor: item().chosen ? c().accent : c().fill3,
+                // 未选：iOS 经典的浅灰圆底 + 蓝加号；已选：accent 实底 + 对勾。
+                backgroundColor: item().chosen ? c().accent : k().fills.tertiary,
                 opacity: item().locked ? 0.45 : 1,
               }}
             >
               <Icon
                 name={item().chosen ? "check" : "plus"}
                 size={14}
-                color={item().chosen ? c().accentContrast : c().label1}
+                color={item().chosen ? c().accentContrast : c().accentText}
                 strokeWidth={2.2}
               />
             </View>
@@ -336,11 +393,24 @@ interface SelectedRowProps {
 
 function SelectedRow(props: SelectedRowProps) {
   const c = () => palette();
+  const k = () => ios27();
   const item = () => props.item;
   return (
     <View
       class="flex-row items-center"
-      style={{ gap: 8, minWidth: 0 }}
+      style={{
+        gap: 8,
+        minWidth: 0,
+        paddingLeft: 8,
+        paddingRight: 4,
+        paddingTop: 8,
+        paddingBottom: 8,
+        borderRadius: 14,
+        backgroundColor: isIos27Dark()
+          ? k().backgrounds.groupedTertiary
+          : k().backgrounds.groupedSecondary,
+        boxShadow: cardOutline(),
+      }}
     >
       <View focusVisibleStyle={focusRing()}
         role="button"
@@ -349,23 +419,23 @@ function SelectedRow(props: SelectedRowProps) {
         disabled={!props.onOpenDetail || item().custom}
         onPress={() => props.onOpenDetail?.(item().id)}
         class="flex-row items-center"
-        style={{ flex: 1, gap: 10, minWidth: 0 }}
+        style={{ flex: 1, gap: 12, minWidth: 0 }}
       >
-        <View style={{ width: 56, height: 56, borderRadius: 10, overflow: "hidden" }}>
-          <ExerciseMedia src={item().imageUrl} ready={props.mediaReady} height={56} />
+        <View style={{ width: 52, height: 52, borderRadius: 10, overflow: "hidden" }}>
+          <ExerciseMedia src={item().imageUrl} ready={props.mediaReady} height={52} />
         </View>
-        <View class="flex-col" style={{ flex: 1, gap: 2, minWidth: 0 }}>
-          <Text class="line-clamp-1" style={{ color: c().label1, fontSize: 13, fontWeight: "600" }}>
+        <View class="flex-col" style={{ flex: 1, gap: 3, minWidth: 0 }}>
+          <Text class="line-clamp-1" style={{ color: c().label1, fontSize: 15, lineHeight: 20, fontWeight: "600" }}>
             {item().name}
           </Text>
-          <Text class="line-clamp-1" style={{ color: c().label3, fontSize: 11 }}>
+          <Text class="line-clamp-1" style={{ color: c().label3, fontSize: 12 }}>
             {item().meta}
           </Text>
         </View>
       </View>
-      {/* 与卡片上的加号同一套：28pt 的圆，外面 40pt 的按压区。 */}
       <View focusVisibleStyle={focusRing()}
         role="button"
+        hitSlop={4}
         testID={`library-featured-${item().id}`}
         accessibilityLabel={
           item().locked ? item().lockedLabel : `取消选择 ${item().name}`
@@ -397,9 +467,95 @@ function SelectedRow(props: SelectedRowProps) {
   );
 }
 
+interface GlassProminentButtonProps {
+  readonly testID: string;
+  readonly label: string;
+  readonly disabled: boolean;
+  readonly onPress?: () => void;
+  readonly style?: ViewStyle;
+}
+
+/**
+ * iOS 27 染色液态玻璃胶囊主键：1:1 沿用主页面 `ProminentNavKey` 的「玻璃底 + 内嵌染色层」结构。
+ * 启用时用压深后的 accent 蓝染色玻璃 + 白色 `accentContrast` + 高光边（白字在蓝底上
+ * ≥ 4.5:1，也比以前的深墨压亮蓝清晰得多）；禁用时是中性半透明玻璃底（`fills.secondary`
+ * 叠在 `GlassSurface` 的模糊 / 折射上），不是纯透明无底也不是不透明实底。
+ */
+function GlassProminentButton(props: GlassProminentButtonProps) {
+  const c = () => palette();
+  const k = () => ios27();
+  const disabled = () => props.disabled;
+  return (
+    <GlassSurface
+      kind="bar"
+      sharedBackdrop
+      lightGroup="modal"
+      emitLight={!disabled()}
+      lightIntensity={0.95}
+      lightRimRadius={180}
+      role="button"
+      testID={props.testID}
+      accessibilityLabel={props.label}
+      accessibilityState={{ disabled: disabled() }}
+      disabled={disabled()}
+      onPress={disabled() ? undefined : props.onPress}
+      class="items-center justify-center"
+      style={{
+        height: 48,
+        borderRadius: 24,
+        paddingLeft: 22,
+        paddingRight: 22,
+        flexShrink: 0,
+        ...props.style,
+      }}
+      focusVisibleStyle={focusRing()}
+      hoverStyle={disabled() ? undefined : { opacity: 0.92 }}
+      activeStyle={disabled() ? undefined : { transform: [{ scale: 0.97 }] }}
+    >
+      <View
+        style={{
+          position: "absolute",
+          left: 0,
+          right: 0,
+          top: 0,
+          bottom: 0,
+          borderRadius: 24,
+          backgroundColor: disabled() ? k().fills.secondary : c().accent,
+          opacity: disabled() ? 1 : 0.92,
+          boxShadow: disabled()
+            ? isIos27Dark()
+              ? "inset 0 1px 0 rgba(255,255,255,0.12)"
+              : "inset 0 1px 0 rgba(255,255,255,0.42)"
+            : isIos27Dark()
+              ? "inset 0 1px 0 rgba(255,255,255,0.28), 0 4px 12px rgba(0,0,0,0.28)"
+              : "inset 0 1px 0 rgba(255,255,255,0.36), 0 4px 12px rgba(0,72,160,0.24)",
+          pointerEvents: "none",
+        }}
+      />
+      <Text
+        style={{
+          color: disabled() ? c().label3 : c().accentContrast,
+          fontSize: 17,
+          lineHeight: 22,
+          fontWeight: "600",
+        }}
+      >
+        {props.label}
+      </Text>
+    </GlassSurface>
+  );
+}
+
 export function ExerciseLibraryView(props: ExerciseLibraryViewComponentProps) {
   const c = () => palette();
+  const k = () => ios27();
   const v = () => props.view();
+
+  // 宽 / 窄判定跟根容器量到的宽度走（动作库是整屏浮层，根宽即窗口可用宽）。
+  const rootW = signal(windowSize().width);
+  const narrow = computed(() => rootW() < COMPACT_BREAK);
+  const sidebarW = computed(() => (narrow() ? SIDEBAR_W_NARROW : SIDEBAR_W_WIDE));
+  const listPad = computed(() => (narrow() ? 12 : 16));
 
   // 左栏是折叠树："部位 → 肌群"。展开状态是纯界面状态，不进 DemoState——
   // 关掉动作库再打开，用户展开过哪几个部位应该还在。
@@ -429,20 +585,10 @@ export function ExerciseLibraryView(props: ExerciseLibraryViewComponentProps) {
   ];
 
   /**
-   * 卡片区的可用宽度（pt）：列表那块的 `onLayout` 量出来的（已含左右内边距）。
-   *
-   * 用 `onLayout` 而不是 `windowSize()`：动作库是整屏浮层没错，但真按哪个尺寸算列数，
-   * 应该由它**实际拿到**的宽度决定；宽屏判定也不该让这棵树跟着每帧重建
-   * （见文件头与 `docs/performance.md` §14）。
+   * 卡片区的可用宽度（pt）：列表外层的 `onLayout` 量出来的（已含左右内边距）。
    */
   const areaW = signal(0);
-  /** 卡片真正能占的宽度：再减掉列表的左右内边距。 */
-  const availableW = (): number => areaW() - LIST_PAD * 2;
-  /**
-   * 一行放几张：先按「卡片不超过 `CARD_MAX_W`」算**最少**要几列（向上取整），再夹到
-   * `MIN_COLUMNS..MAX_COLUMNS`。宽度不够分就把卡片压窄（下限 2 张，和原来一样），
-   * 宽度富余就自动变成 3、4、5 张。
-   */
+  const availableW = (): number => areaW() - listPad() * 2;
   const columns = computed<number>(() => {
     const available = availableW();
     if (available <= 0) {
@@ -452,13 +598,6 @@ export function ExerciseLibraryView(props: ExerciseLibraryViewComponentProps) {
     const fit = Math.ceil((available + CARD_GAP) / (CARD_MAX_W + CARD_GAP));
     return Math.max(MIN_COLUMNS, Math.min(MAX_COLUMNS, fit));
   });
-  /**
-   * 单张卡片的宽度上限。
-   *
-   * 卡片本身是 `flex: 1`（行内平分），再叠一个 `maxWidth`：整行填满时几张都是这个宽度，
-   * 而「最后一行只有 1、2 张」时它们也不会被拉成两倍宽——右边的空位留着，和上面几列对齐。
-   * 这条也正是需求里的「卡片 max-width」。
-   */
   const cardW = computed<number>(() => {
     const available = availableW();
     if (available <= 0) {
@@ -467,17 +606,19 @@ export function ExerciseLibraryView(props: ExerciseLibraryViewComponentProps) {
     const share = (available - (columns() - 1) * CARD_GAP) / columns();
     return Math.max(1, Math.min(CARD_MAX_W, Math.floor(share)));
   });
+  /** 媒体区高度随卡宽微调：窄屏不压成高瘦海报，宽屏不拉成矮横条。 */
+  const mediaH = computed(() => Math.round(Math.min(168, Math.max(92, cardW() * 0.76))));
 
-  // 内容列必须直接写在返回树里：包成 getter 的话，状态机每秒 tick 都会重建这个 Scroll，
-  // 滚动位置会被重置。
-  // 卡片区是 `List`：原生虚拟化 + 单元格复用，只有视口附近的几行存在。之前是
-  // `Scroll` + `Each(sections)`，163 张卡片每帧都要整份布局，真机上滚动只有 ~31 fps
-  // （见 `docs/performance.md`「动作库滚动」）。分组标题作为列表项 + 粘顶。
-  //
-  // `computed` 而不是普通函数：拍平与「哪些行是分组标题」原来各算一遍、而且每被属性
-  // 表达式读一次就重算一次。163 张卡按筛选变化（或列数变化）重排一次就够，滚动时不该再算。
+  /**
+   * 卡片区的最大宽度（pt）：`MAX_COLUMNS` 张 `CARD_MAX_W` 的卡 + 缝 + 宽屏左右内边距。
+   * 窗口比这更宽时，这一块整体居中。
+   */
+  const GRID_MAX_W = MAX_COLUMNS * CARD_MAX_W + (MAX_COLUMNS - 1) * CARD_GAP + 16 * 2;
+
+  // 内容列直接写在返回树里（不包 getter），避免状态机每秒 tick 重建 `List` 丢失滚动位置。
   const rows = computed<readonly LibraryRow[]>(() => flattenSections(v().sections, columns()));
   const sticky = computed<number[]>(() => {
+    // 窄屏也能粘顶：`List` 配 `stickyHeaderOffset = NARROW_TOP_H`，分组标题停在悬浮搜索栏下方。
     const indices: number[] = [];
     rows().forEach((row, index) => {
       if (row.kind === "section") {
@@ -488,25 +629,173 @@ export function ExerciseLibraryView(props: ExerciseLibraryViewComponentProps) {
   });
 
   /**
+   * 右下角器械分组跳转页签：只列当前结果里实际出现的粗分组（最多 6 个）。
+   * 记下每组第一个分组标题对应的 `List` 行号，点击时 `scrollToIndex` 直接跳过去。
+   */
+  const jumpTabs = computed<readonly JumpTab[]>(() => {
+    const rowIndexBySection = new Map<string, number>();
+    rows().forEach((row, index) => {
+      if (!rowIndexBySection.has(row.sectionId)) {
+        rowIndexBySection.set(row.sectionId, index);
+      }
+    });
+    const firstRowByGroup = new Map<string, number>();
+    for (const section of v().sections) {
+      const groupId = jumpGroupIdFor(section.id);
+      if (firstRowByGroup.has(groupId)) continue;
+      const rowIndex = rowIndexBySection.get(section.id);
+      if (rowIndex !== undefined) {
+        firstRowByGroup.set(groupId, rowIndex);
+      }
+    }
+    const defs = [
+      ...JUMP_GROUP_DEFS.map((group) => ({ id: group.id, label: group.label })),
+      OTHER_JUMP_GROUP,
+    ];
+    return defs
+      .filter((def) => firstRowByGroup.has(def.id))
+      .map((def) => ({
+        id: def.id,
+        label: def.label,
+        firstRowIndex: firstRowByGroup.get(def.id) ?? 0,
+      }));
+  });
+
+  const jumpBarW = computed<number>(() => {
+    const count = jumpTabs().length;
+    if (narrow()) {
+      const maxW = Math.max(120, rootW() - sidebarW() - 16);
+      return Math.min(count * 50 + 8, maxW);
+    }
+    return count * 58 + 8;
+  });
+
+  const activeJump = signal("");
+  const jumpingTo = signal<string | null>(null);
+  const listRef = signal<ListRef | null>(null);
+  let jumpTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearJumpTimer = (): void => {
+    if (jumpTimer !== null) {
+      clearTimeout(jumpTimer);
+      jumpTimer = null;
+    }
+  };
+  cleanup(clearJumpTimer);
+
+  /** 某个器械分组成为当前分组 → 激活对应胶囊页签（PillTrack 自动弹过去）。 */
+  const syncJumpGroup = (sectionId: string): void => {
+    const groupId = jumpGroupIdFor(sectionId);
+    if (jumpTabs().some((tab) => tab.id === groupId) && activeJump() !== groupId) {
+      activeJump.set(groupId);
+    }
+  };
+
+  const endJumpLock = (): void => {
+    if (jumpingTo() === null) return;
+    clearJumpTimer();
+    jumpingTo.set(null);
+  };
+
+  const jumpToGroup = (id: string): void => {
+    const target = jumpTabs().find((tab) => tab.id === id);
+    if (target === undefined) return;
+    activeJump.set(id);
+    jumpingTo.set(id);
+    clearJumpTimer();
+    listRef()?.scrollToIndex({
+      index: target.firstRowIndex,
+      viewPosition: 0,
+      // 窄屏列表从悬浮导航带下面滚过：目标分组标题停在顶部玻璃搜索栏下方。
+      viewOffset: narrow() ? NARROW_TOP_H : 0,
+      animated: !reduceMotion(),
+    });
+    // 动画期间暂时不接管激活页签（否则会逐组闪过去）；滚动结束由 `onScrollEnd` 解锁，
+    // 这里留定时兜底（某些平台程序化滚动不发结束事件）。
+    jumpTimer = setTimeout(() => {
+      jumpTimer = null;
+      if (jumpingTo() === id) {
+        jumpingTo.set(null);
+      }
+    }, reduceMotion() ? 80 : 800);
+  };
+
+  /**
+   * 结果集（部位 / 肌群 / 搜索 / 数据）一变，列表回到顶部 → 激活页签立即回到
+   * 「列表第一个分组」对应的页签（不是页签阵列的第一个：胸部第一组是哑铃，页签第一个是自重）。
+   * 同时释放可能还在等待的跳转锁。仅列数变化不算换结果集。
+   */
+  let lastSectionsKey = "";
+  effect(() => {
+    const tabs = jumpTabs();
+    if (tabs.length === 0) return;
+    const sections = v().sections;
+    const key = sections
+      .map((section) => `${section.id}:${section.items.length}:${section.items[0]?.id ?? ""}`)
+      .join("|");
+    const firstSection = sections[0];
+    const firstGroup = firstSection === undefined ? tabs[0].id : jumpGroupIdFor(firstSection.id);
+    const firstTab = tabs.some((tab) => tab.id === firstGroup) ? firstGroup : tabs[0].id;
+    if (key !== lastSectionsKey) {
+      lastSectionsKey = key;
+      if (jumpingTo() !== null) {
+        clearJumpTimer();
+        jumpingTo.set(null);
+      }
+      activeJump.set(firstTab);
+      return;
+    }
+    if (!tabs.some((tab) => tab.id === activeJump())) {
+      activeJump.set(firstTab);
+    }
+  });
+
+  const canvasBg = () => (narrow() ? k().backgrounds.groupedPrimary : c().winBg);
+
+  /**
    * 视口里的行（`List` 原生算，`onViewableItemsChange` 报上来）。
-   *
-   * 只有在这一组里的卡片才把 GIF 挂上去解码/播放——屏幕外的行虽然被回收了，紧挨视口
-   * 的那几行还在，一次滚过去几十个 GIF 同时解码会把 8 ms 的帧预算吃穿。加上
-   * `minimumViewTime` 之后，快速滑动过程中的行不算「看得见」，落定才开播。
+   * 只有在这一组里的卡片才把 GIF 挂上去解码/播放，并顺手预取。
    */
   const visibleRows = signal<readonly string[]>([]);
   const isVisible = (id: string): boolean => visibleRows().includes(id);
   const onViewable = (info: {
-    viewableItems: { key: string; isViewable: boolean }[];
+    viewableItems: { key: string; index?: number; isViewable: boolean }[];
   }): void => {
+    // scroll-spy：落定后根据可见行反推当前器械分组，驱动胶囊自动滑动。
+    // 不能直接取「最靠上的可见行」：窄屏跳转会留出顶部导航带高度（`NARROW_TOP_H`），
+    // 视口最上面那一条仍是上一分组的尾巴；因此优先认「紧邻顶部（index <= 最上行 + 1）的
+    // 分组标题行」，没有这样的标题行时才回落到最上可见行所属的分组。
+    if (jumpingTo() === null) {
+      const list = rows();
+      if (list.length > 0) {
+        let topIndex = Number.POSITIVE_INFINITY;
+        for (const token of info.viewableItems) {
+          if (token.isViewable && typeof token.index === "number" && token.index < topIndex) {
+            topIndex = token.index;
+          }
+        }
+        if (topIndex !== Number.POSITIVE_INFINITY) {
+          let nearHeader = -1;
+          for (const token of info.viewableItems) {
+            if (!token.isViewable || typeof token.index !== "number") continue;
+            if (token.index > topIndex + 1) continue;
+            const row = list[token.index];
+            if (row !== undefined && row.kind === "section" && token.index > nearHeader) {
+              nearHeader = token.index;
+            }
+          }
+          const chosen = list[nearHeader >= 0 ? nearHeader : Math.min(topIndex, list.length - 1)];
+          if (chosen !== undefined) {
+            syncJumpGroup(chosen.sectionId);
+          }
+        }
+      }
+    }
     const next = info.viewableItems.filter((token) => token.isViewable).map((token) => token.key);
     const current = visibleRows();
     if (next.length === current.length && next.every((key, index) => key === current[index])) {
       return;
     }
     visibleRows.set(next);
-    // 顺手把这些行的动画预取进 NSH 的图片缓存：用户停下来的时候 byte 已经在本地，
-    // 「看得见」与「动起来」之间不再有一次往返。
     const urls: string[] = [];
     for (const row of rows()) {
       if (row.kind === "cards" && next.includes(row.id)) {
@@ -523,90 +812,628 @@ export function ExerciseLibraryView(props: ExerciseLibraryViewComponentProps) {
   const previewOpen = signal(false);
   const closePreview = () => previewOpen.set(false);
   const drag = createDrawerDrag({ onDismiss: closePreview });
-  const libraryHeader = (
-    <Text style={{ color: c().label3, fontSize: 12, paddingTop: 6, paddingBottom: 10 }}>
-      {v().countLabel}
-    </Text>
+
+  /**
+   * 窄屏顶部 44pt 液态玻璃关闭圆键（对齐主页面 `MobileNavBar.SingleNavKey`）。
+   * 宽屏工具栏按钮见下方 `wideCloseButton`（macOS 工具栏项不带边框）。
+   */
+  const closeKey = (
+    <GlassSurface
+      kind="key"
+      sharedBackdrop
+      emitLight
+      lightIntensity={0.85}
+      lightRimRadius={180}
+      lightGroup="modal"
+      role="button"
+      testID="library-close"
+      accessibilityLabel="关闭动作库"
+      onPress={() => v().onClose?.()}
+      class="items-center justify-center"
+      style={{ width: 44, height: 44, borderRadius: 22, flexShrink: 0 }}
+      focusVisibleStyle={focusRing()}
+      hoverStyle={{ backgroundColor: c().iosSel }}
+      activeStyle={{ transform: [{ scale: 0.93 }] }}
+    >
+      <Icon name="x" size={17} color={k().labels.glassPrimary} strokeWidth={2} />
+    </GlassSurface>
+  );
+
+  const wideCloseButton = (
+    <View
+      role="button"
+      testID="library-close"
+      accessibilityLabel="关闭动作库"
+      onPress={() => v().onClose?.()}
+      class="items-center justify-center"
+      style={{ width: 30, height: 30, borderRadius: 6, flexShrink: 0 }}
+      hoverStyle={{ backgroundColor: c().fill4 }}
+      activeStyle={{ backgroundColor: c().fill5 }}
+      focusVisibleStyle={focusRing()}
+    >
+      <Icon name="x" size={15} color={c().label1} strokeWidth={1.8} />
+    </View>
+  );
+
+  // 当前范围计数标题：滚在列表头里。宽屏作固定 Large Title；窄屏上方带 13pt 视图名小标题，
+  // 随列表滑到悬浮导航带下被渐进模糊。
+  const scopeHeader = (
+    <View
+      class="flex-col"
+      style={{
+        paddingTop: narrow() ? NARROW_TOP_H + 2 : 14,
+        paddingBottom: narrow() ? 8 : 10,
+        gap: 1,
+      }}
+    >
+      <If when={narrow()}>
+        <Text
+          class="line-clamp-1"
+          style={{ color: c().label2, fontSize: 13, lineHeight: 17, fontWeight: "600" }}
+        >
+          {v().title}
+        </Text>
+      </If>
+      <Text
+        class="line-clamp-1"
+        style={{
+          color: c().label1,
+          fontSize: 20,
+          lineHeight: 26,
+          fontWeight: "700",
+        }}
+      >
+        {v().countLabel}
+      </Text>
+    </View>
   );
 
   const content = (
-    // 列数封顶在 `MAX_COLUMNS`（5 张）之后，比这更宽的窗口不再拉宽卡片、也不再一行塞更多，
-    // 而是整块内容（分组标题 + 卡片）居中——和本仓库其它页 `maxWidth + 居中` 的做法一致。
-    // `onLayout` 就挂在这块上：它的宽度才是卡片真正的可用宽度。
-    <View style={{ flex: 1, minWidth: 0, alignItems: "center" }}>
-      <View
-        style={{ flex: 1, width: "100%", maxWidth: GRID_MAX_W }}
-        onLayout={(event) => {
-          const next = event.bounds.size.width;
-          if (Math.abs(next - areaW()) > 0.5) {
-            areaW.set(next);
-          }
-        }}
-      >
-        <List
-          testID="library-list"
-          style={{ flex: 1 }}
-          contentStyle={{ paddingLeft: LIST_PAD, paddingRight: LIST_PAD, paddingBottom: 16 }}
-          each={rows()}
-          keyExtractor={(row) => row.id}
-          stickyHeaderIndices={sticky()}
-          estimatedItemSize={220}
-          // 「看得见」的判定：露出两成且停住 120 ms 才算。滑动过程中不开播，指头抬起才动。
-          viewabilityConfig={{ itemVisibleThreshold: 0.2, minimumViewTime: 120 }}
-          onViewableItemsChange={onViewable}
-          header={libraryHeader}
-          empty={
-            <Text style={{ color: c().label2, fontSize: 13, paddingTop: 24, textAlign: "center" }}>
-              {v().emptyHint}
-            </Text>
-          }
+    <View
+      class="flex-col"
+      style={{
+        flex: 1,
+        minWidth: 0,
+        minHeight: 0,
+        backgroundColor: canvasBg(),
+        // 宽屏：工具栏悬浮在顶部，内容列从工具栏下方起排（侧栏则从玻璃工具栏下面滚过）；
+        // 窄屏：列表从根顶端起排，由列表头 paddingTop 让出悬浮导航带，滚动时内容穿过玻璃键下方。
+        paddingTop: narrow() ? 0 : WIDE_TOOLBAR_H,
+        boxSizing: "border-box",
+      }}
+    >
+      <View class="flex-col" style={{ flex: 1, minHeight: 0, alignItems: "center" }}>
+        <View
+          style={{ flex: 1, width: "100%", maxWidth: GRID_MAX_W, position: "relative" }}
+          onLayout={(event) => {
+            const next = event.bounds.size.width;
+            if (Math.abs(next - areaW()) > 0.5) {
+              areaW.set(next);
+            }
+          }}
         >
-          {(row) => (
-            <If
-              when={row().kind === "section"}
-              else={
-                <View class="flex-row items-start" style={{ gap: CARD_GAP, paddingBottom: 10 }}>
-                  <Each of={(row() as Extract<LibraryRow, { kind: "cards" }>).items}>
-                    {(item) => (
-                      // `flex: 1` 平分 + `maxWidth` 封顶：整行铺满时每张一样宽；最后一行只剩
-                      // 1、2 张时也不会被拉成整行宽，右端空着、和上面的列对齐。
-                      <View style={{ flex: 1, minWidth: 0, maxWidth: cardW() }}>
-                        <Card
-                          item={item()}
-                          mediaReady={v().mediaReady}
-                          animate={isVisible(row().id)}
-                          onToggle={v().onToggle}
-                          onOpenDetail={v().onOpenDetail}
-                        />
-                      </View>
-                    )}
-                  </Each>
-                </View>
-              }
-            >
-              <View
-                class="flex-col justify-center"
-                style={{
-                  height: 40,
-                  paddingBottom: 8,
-                  backgroundColor: c().winBg,
-                }}
+          <List
+            testID="library-list"
+            ref={(node: ListRef | null) => listRef.set(node)}
+            style={{ flex: 1 }}
+            contentStyle={{
+              paddingLeft: listPad(),
+              paddingRight: listPad(),
+              paddingBottom: narrow() ? BOTTOM_CLEAR_NARROW : BOTTOM_CLEAR_WIDE,
+            }}
+            each={rows()}
+            keyExtractor={(row) => row.id}
+            stickyHeaderIndices={sticky()}
+            // 窄屏列表从悬浮导航带下面滚过：粘顶分组标题让出导航带高度，停在玻璃搜索栏下方。
+            stickyHeaderOffset={narrow() ? NARROW_TOP_H : 0}
+            estimatedItemSize={230}
+            // 「看得见」的判定：露出两成且停住 120 ms 才算。滑动过程中不开播，指头抬起才动。
+            viewabilityConfig={{ itemVisibleThreshold: 0.2, minimumViewTime: 120 }}
+            onViewableItemsChange={onViewable}
+            onScrollEnd={endJumpLock}
+            onScrollDragStart={endJumpLock}
+            header={scopeHeader}
+            empty={
+              <IosEmptyState
+                title={v().emptyHint}
+                variant="symbolInCircle"
+                icon="search"
+                density="inline"
+                style={{ paddingTop: 32 }}
+              />
+            }
+          >
+            {(row) => (
+              <If
+                when={row().kind === "section"}
+                else={
+                  <View class="flex-row items-start" style={{ gap: CARD_GAP, paddingBottom: CARD_GAP }}>
+                    <Each of={(row() as Extract<LibraryRow, { kind: "cards" }>).items}>
+                      {(item) => (
+                        <View style={{ flex: 1, minWidth: 0, maxWidth: cardW() }}>
+                          <Card
+                            item={item()}
+                            mediaReady={v().mediaReady}
+                            animate={isVisible(row().id)}
+                            mediaH={mediaH()}
+                            onToggle={v().onToggle}
+                            onOpenDetail={v().onOpenDetail}
+                          />
+                        </View>
+                      )}
+                    </Each>
+                  </View>
+                }
               >
-                <Text style={{ color: c().label1, fontSize: 17, fontWeight: "600" }}>
-                  {(row() as Extract<LibraryRow, { kind: "section" }>).title}
-                </Text>
-              </View>
-            </If>
-          )}
-        </List>
+                <View
+                  testID={`library-section-${(row() as Extract<LibraryRow, { kind: "section" }>).sectionId}`}
+                  class="flex-row items-center"
+                  style={{
+                    height: 38,
+                    paddingTop: 4,
+                    backgroundColor: canvasBg(),
+                  }}
+                >
+                  <Text style={{ color: c().label1, fontSize: 16, fontWeight: "600" }}>
+                    {(row() as Extract<LibraryRow, { kind: "section" }>).title}
+                  </Text>
+                </View>
+              </If>
+            )}
+          </List>
+
+          {/* 右下角悬浮玻璃器械分组跳转页签：PillTrack 物理胶囊；点页签跳到分组，
+              滚动时由视口位置反推激活分组，胶囊自动弹性滑动过去。 */}
+          <If when={jumpTabs().length > 1}>
+            <View
+              style={{
+                position: "absolute",
+                right: narrow() ? 8 : 16,
+                bottom: narrow() ? 68 : 16,
+                zIndex: 9,
+              }}
+            >
+              <PillTrack
+                testID="library-jump"
+                items={jumpTabs()}
+                activeId={activeJump()}
+                onSelect={jumpToGroup}
+                variant="glass"
+                sharedBackdrop
+                lightGroup="modal"
+                padding={3}
+                borderRadius={22}
+                style={{
+                  width: jumpBarW(),
+                  height: 44,
+                  borderRadius: 22,
+                  flexGrow: 0,
+                  flexShrink: 0,
+                }}
+                renderItem={(tab, active) => (
+                  <View
+                    role="button"
+                    testID={`library-jump-${tab().id}`}
+                    accessibilityLabel={`跳到${tab().label}`}
+                    accessibilityState={{ selected: active() }}
+                    focusVisibleStyle={focusRing()}
+                    onPress={() => jumpToGroup(tab().id)}
+                    class="items-center justify-center"
+                    style={{
+                      flexGrow: 1,
+                      flexShrink: 1,
+                      flexBasis: 0,
+                      minWidth: 0,
+                      height: 38,
+                      borderRadius: 19,
+                      paddingLeft: 4,
+                      paddingRight: 4,
+                      ...pressStyle("segment").transitionStyle,
+                    }}
+                    hoverStyle={{ opacity: 0.85 }}
+                    activeStyle={pressStyle("segment").activeStyle}
+                  >
+                    <Text
+                      class="truncate"
+                      style={{
+                        color: active() ? c().accentText : k().labels.glassPrimary,
+                        fontSize: 13,
+                        lineHeight: 18,
+                        letterSpacing: -0.2,
+                        fontWeight: active() ? "600" : "500",
+                      }}
+                    >
+                      {tab().label}
+                    </Text>
+                  </View>
+                )}
+              />
+            </View>
+          </If>
+        </View>
       </View>
     </View>
+  );
+
+  const sidebar = (
+    <View
+      class="flex-col"
+      style={{
+        width: sidebarW(),
+        backgroundColor: narrow() ? k().backgrounds.groupedPrimary : c().sidebarBg,
+        borderRightWidth: 0.5,
+        borderRightColor: c().separator,
+      }}
+    >
+      <Scroll
+        scrollbar={false}
+        style={{ flex: 1, minHeight: 0 }}
+        contentStyle={{
+          // 整栏从根顶端起排，滚到头才会穿过悬浮导航/工具栏下方的玻璃；头部的「部位」随滚动淡出。
+          paddingTop: narrow() ? NARROW_TOP_H + 2 : WIDE_TOOLBAR_H + 6,
+          paddingBottom: narrow() ? BOTTOM_CLEAR_NARROW : 24,
+          gap: 2,
+          paddingLeft: narrow() ? 6 : 10,
+          paddingRight: narrow() ? 6 : 10,
+        }}
+      >
+        {/* macOS Source List 小节头 / iOS 分组小标题；留出栏宽对齐线。 */}
+        <View
+          style={{
+            paddingLeft: narrow() ? 8 : 8,
+            paddingRight: 8,
+            paddingTop: 4,
+            paddingBottom: 2,
+          }}
+        >
+          <Text style={{ color: c().label3, fontSize: 11, fontWeight: "600" }}>部位</Text>
+        </View>
+        <Each of={v().parts}>
+          {(part) => (
+            <View class="flex-col">
+              <View hitSlop={2} focusVisibleStyle={focusRing()}
+                role="button"
+                testID={`library-part-${part().id}`}
+                accessibilityLabel={`部位 ${part().label}（${part().count}）`}
+                onPress={() => togglePart(part().id)}
+                class="flex-row items-center"
+                hoverStyle={{ backgroundColor: c().fill3 }}
+                style={{
+                  height: narrow() ? 34 : 32,
+                  gap: 4,
+                  paddingLeft: 5,
+                  paddingRight: 8,
+                  borderRadius: 8,
+                  // macOS Source List 选中：中性灰 r=8 填充，不叠白卡投影。
+                  backgroundColor: part().id === v().partId ? c().fillSel : "transparent",
+                }}
+              >
+                <View style={{ width: 12, alignItems: "center" }}>
+                  <Icon
+                    name={isPartOpen(part().id) ? "chevD" : "chevR"}
+                    size={10}
+                    color={c().label3}
+                  />
+                </View>
+                <Text
+                  class="line-clamp-1"
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    color: c().label1,
+                    fontSize: 13,
+                    fontWeight: part().id === v().partId ? "600" : "400",
+                  }}
+                >
+                  {part().label}
+                </Text>
+                <Text style={{ color: c().label3, fontSize: 11 }}>{String(part().count)}</Text>
+              </View>
+              <If when={isPartOpen(part().id)}>
+                <View class="flex-col" style={{ gap: 2, marginTop: 2, marginBottom: 4 }}>
+                  <Each of={muscleRows(part())}>
+                    {(muscle) => {
+                      const active = () =>
+                        part().id === v().partId && muscle().id === v().muscleId;
+                      // 「全部」只加粗不再铺第二层灰底，避免与父部位叠成两条灰块。
+                      const solid = () => active() && muscle().id !== null;
+                      return (
+                      <View hitSlop={4} focusVisibleStyle={focusRing()}
+                        role="button"
+                        testID={`library-muscle-${muscle().id ?? "all"}`}
+                        accessibilityLabel={`肌群 ${muscle().label}（${muscle().count}）`}
+                        onPress={() => {
+                          if (part().id !== v().partId) {
+                            v().onSelectPart?.(part().id);
+                          }
+                          v().onSelectMuscle?.(muscle().id);
+                        }}
+                        class="flex-row items-center"
+                        hoverStyle={{ backgroundColor: c().fill3 }}
+                        style={{
+                          height: narrow() ? 30 : 28,
+                          gap: 4,
+                          marginLeft: narrow() ? 8 : 22,
+                          paddingLeft: narrow() ? 9 : 10,
+                          paddingRight: 7,
+                          borderRadius: 8,
+                          backgroundColor: solid() ? c().fillSel : "transparent",
+                        }}
+                      >
+                        <Text
+                          class="line-clamp-1"
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            color: active() ? c().label1 : c().label2,
+                            fontSize: 12,
+                            fontWeight: active() ? "600" : "400",
+                          }}
+                        >
+                          {muscle().label}
+                        </Text>
+                        <Text style={{ color: c().label3, fontSize: 10.5 }}>{String(muscle().count)}</Text>
+                      </View>
+                      );
+                    }}
+                  </Each>
+                </View>
+              </If>
+            </View>
+          )}
+        </Each>
+      </Scroll>
+    </View>
+  );
+
+  /**
+   * 窄屏底部动作工具栏（HIG《Tab bars》明确 tab bar 只做导航；这里是作用在当前视图上的
+   * 动作，应按 toolbars 做）：两颗独立的液态玻璃控件悬浮在滚动内容上方——
+   *   - 已选摘要胶囊（中性玻璃，打开已选抽屉）；
+   *   - 主操作（`.prominent` 染色玻璃，唯一的主焦点）。
+   * 两组之间留白，内容从两颗玻璃控件下面滚过并透出模糊。
+   */
+  const narrowBottomBar = (
+    <View
+      class="flex-row items-center"
+      style={{
+        position: "absolute",
+        left: 0,
+        right: 0,
+        bottom: 10,
+        zIndex: 8,
+        gap: 10,
+        paddingLeft: 12,
+        paddingRight: 12,
+        pointerEvents: "none",
+      }}
+    >
+      <GlassSurface
+        kind="bar"
+        sharedBackdrop
+        lightGroup="modal"
+        role="button"
+        testID="library-preview"
+        accessibilityLabel={`${v().summaryLabel}，查看已选动作`}
+        onPress={() => previewOpen.set(true)}
+        class="flex-row items-center"
+        style={{
+          height: 48,
+          borderRadius: 24,
+          gap: 6,
+          paddingLeft: 14,
+          paddingRight: 12,
+          flexShrink: 1,
+          minWidth: 0,
+          pointerEvents: "auto",
+        }}
+        focusVisibleStyle={focusRing()}
+        hoverStyle={{ backgroundColor: c().iosSel }}
+        activeStyle={{ transform: [{ scale: 0.97 }] }}
+      >
+        <Icon name="layers" size={15} color={k().labels.glassPrimary} />
+        <Text
+          class="line-clamp-1"
+          style={{ color: k().labels.glassPrimary, fontSize: 14, fontWeight: "600" }}
+        >
+          {v().summaryLabel}
+        </Text>
+        <Icon name="chevU" size={11} color={k().labels.glassPrimary} />
+      </GlassSurface>
+
+      <View style={{ flex: 1 }} />
+
+      <GlassProminentButton
+        testID="library-primary"
+        label={v().primaryLabel}
+        disabled={v().primaryDisabled}
+        onPress={() => v().onPrimary?.()}
+        style={{ pointerEvents: "auto" }}
+      />
+    </View>
+  );
+
+  /**
+   * 窄屏顶部悬浮导航（iOS 27 Liquid Glass）：
+   *   - 左侧 44×44 液态玻璃关闭圆键，右侧紧邻一颗 44pt 液态玻璃搜索胶囊（同一行，与主页面
+   *     展开态玻璃搜索栏同一套几何）；
+   *   - 不是实心底板：控件浮在滚动内容之上，`IosScrollEdgeEffect` + `GradualBlur` 负责内容穿过
+   *     控件下方时的可读性（与主页面 `PageShell.NarrowTopEdge` 同一套）。
+   */
+  const narrowTop = (
+    <View
+      style={{
+        position: "absolute",
+        left: 0,
+        right: 0,
+        top: 0,
+        height: NARROW_TOP_H,
+        zIndex: 6,
+        pointerEvents: "none",
+      }}
+    >
+      <View
+        style={{
+          position: "absolute",
+          left: 0,
+          right: 0,
+          top: 0,
+          height: NARROW_TOP_H,
+          pointerEvents: "none",
+        }}
+      >
+        <IosScrollEdgeEffect
+          edge="top"
+          mode="soft"
+          height={NARROW_TOP_H}
+          baseColor={canvasBg()}
+          zIndex={0}
+        />
+        <GradualBlur
+          position="top"
+          height={NARROW_TOP_H - 4}
+          strength={1.2}
+          divCount={5}
+          curve="ease-out"
+          zIndex={1}
+        />
+      </View>
+
+      <View
+        class="flex-row items-center"
+        style={{ height: 44, marginTop: 6, paddingLeft: 12, paddingRight: 12, gap: 8 }}
+      >
+        <View style={{ width: 44, flexShrink: 0, pointerEvents: "auto" }}>{closeKey}</View>
+        <View style={{ flex: 1, minWidth: 0, pointerEvents: "auto" }}>
+          <IosSearchField
+            variant="glass"
+            sharedBackdrop
+            height={44}
+            value={v().query}
+            placeholder="输入动作名字搜索"
+            accessibilityLabel="搜索动作"
+            onChange={(value) => v().onQueryChange?.(value)}
+            style={{ width: "100%" }}
+          />
+        </View>
+      </View>
+    </View>
+  );
+
+  /**
+   * 宽屏统一工具栏（macOS 27 Unified Toolbar + Liquid Glass，高 52）：
+   *   - leading：无边框关闭键 + 视图标题（macOS 工具栏项不带边框，与壳工具栏一致）；
+   *   - trailing：已选摘要按钮 + 搜索框 + 唯一 `.prominent` 主操作。
+   * 动作都在顶部工具栏，不再在底部重复一条大横条（HIG macOS：工具栏位于窗口顶部）。
+   */
+  const wideToolbar = (
+    <GlassSurface
+      kind="bar"
+      sharedBackdrop
+      class="flex-row items-center"
+      style={{
+        position: "absolute",
+        left: 0,
+        top: 0,
+        right: 0,
+        height: WIDE_TOOLBAR_H,
+        zIndex: 6,
+        borderRadius: 0,
+        paddingLeft: 14,
+        paddingRight: 12,
+        gap: 8,
+      }}
+    >
+      {wideCloseButton}
+      <Text
+        class="line-clamp-1"
+        style={{ color: c().label1, fontSize: 15, fontWeight: "600", flexShrink: 1 }}
+      >
+        {v().title}
+      </Text>
+
+      <View style={{ flex: 1, minWidth: 8 }} />
+
+      <View
+        role="button"
+        testID="library-preview"
+        accessibilityLabel={`${v().summaryLabel}，查看已选动作`}
+        onPress={() => previewOpen.set(true)}
+        class="flex-row items-center"
+        style={{
+          height: 30,
+          borderRadius: 6,
+          gap: 5,
+          paddingLeft: 8,
+          paddingRight: 8,
+          flexShrink: 0,
+        }}
+        hoverStyle={{ backgroundColor: c().fill4 }}
+        activeStyle={{ backgroundColor: c().fill5 }}
+        focusVisibleStyle={focusRing()}
+      >
+        <Icon name="layers" size={14} color={c().label1} />
+        <Text style={{ color: c().label1, fontSize: 12, fontWeight: "500" }}>
+          {v().summaryLabel}
+        </Text>
+        <Icon name="chevU" size={10} color={c().label2} />
+      </View>
+
+      <IosSearchField
+        variant="filled"
+        height={30}
+        value={v().query}
+        placeholder="输入动作名字搜索"
+        accessibilityLabel="搜索动作"
+        onChange={(value) => v().onQueryChange?.(value)}
+        style={{ width: rootW() >= 1080 ? 240 : 160, flexShrink: 1, minWidth: 96 }}
+      />
+
+      <View
+        role="button"
+        testID="library-primary"
+        accessibilityLabel={v().primaryLabel}
+        accessibilityState={{ disabled: v().primaryDisabled }}
+        disabled={v().primaryDisabled}
+        onPress={() => v().onPrimary?.()}
+        class="items-center justify-center"
+        style={{
+          height: 30,
+          minWidth: 84,
+          borderRadius: 8,
+          paddingLeft: 12,
+          paddingRight: 12,
+          // 禁用态用中性半透明玻璃填充（工具栏本身是玻璃面），不是裸透明。
+          backgroundColor: v().primaryDisabled ? k().fills.secondary : c().accent,
+          flexShrink: 0,
+        }}
+        hoverStyle={v().primaryDisabled ? undefined : { filter: "brightness(0.9)" }}
+        activeStyle={v().primaryDisabled ? undefined : { opacity: 0.86 }}
+        focusVisibleStyle={focusRing()}
+      >
+        <Text
+          style={{
+            color: v().primaryDisabled ? c().label3 : c().accentContrast,
+            fontSize: 13,
+            fontWeight: "600",
+          }}
+        >
+          {v().primaryLabel}
+        </Text>
+      </View>
+    </GlassSurface>
   );
 
   return (
     <View
       class="flex-col"
       accessibilityLabel="动作库"
+      onLayout={(event) => {
+        const next = event.bounds.size.width;
+        if (next > 0 && Math.abs(next - rootW()) > 0.5) {
+          rootW.set(next);
+        }
+      }}
       style={{
         position: "absolute",
         left: 0,
@@ -614,246 +1441,104 @@ export function ExerciseLibraryView(props: ExerciseLibraryViewComponentProps) {
         right: 0,
         bottom: 0,
         zIndex: 7,
-        backgroundColor: c().winBg,
+        backgroundColor: canvasBg(),
       }}
     >
-      {/* 顶栏：关闭 · 搜索 · 标题 */}
-      <View class="flex-row items-center" style={{ height: 56, paddingLeft: 12, paddingRight: 16, gap: 10 }}>
-        <View hitSlop={4} focusVisibleStyle={focusRing()}
-          role="button"
-          testID="library-close"
-          accessibilityLabel="关闭动作库"
-          onPress={() => v().onClose?.()}
-          class="items-center justify-center"
-          style={{ width: 44, height: 44, borderRadius: 22 }}
-        >
-          <Icon name="x" size={18} color={c().label1} strokeWidth={2} />
-        </View>
-        <View
-          class="flex-row items-center"
-          style={{
-            flex: 1,
-            height: 36,
-            gap: 8,
-            paddingLeft: 12,
-            paddingRight: 12,
-            borderRadius: 18,
-            backgroundColor: c().fill3,
-          }}
-        >
-          <Icon name="search" size={14} color={c().label2} />
-          <Input
-            class="flex-1"
-            style={searchInputStyle()}
-            value={v().query}
-            placeholder="输入动作名字搜索"
-            accessibilityLabel="搜索动作"
-            onChange={({ value }) => v().onQueryChange?.(value)}
-          />
-        </View>
-        <Text style={{ color: c().label1, fontSize: 14, fontWeight: "600" }}>{v().title}</Text>
-      </View>
-
+      {/* 主体撑满整屏：窄屏内容从悬浮顶栏/底栏下面穿过；宽屏侧栏也从玻璃工具栏下面穿过。 */}
       <View class="flex-row" style={{ flex: 1, minHeight: 0 }}>
-        {/* 部位 → 肌群 折叠树：部位是文件夹（带条数），点开列出该部位下的肌群 */}
-        <Scroll
-          scrollbar={false}
-          style={{ width: SIDEBAR_W }}
-          contentStyle={{ paddingTop: 4, paddingBottom: 24, gap: 1, paddingLeft: 4, paddingRight: 4 }}
-        >
-          <Each of={v().parts}>
-            {(part) => (
-              <View class="flex-col">
-                <View hitSlop={3} focusVisibleStyle={focusRing()}
-                  role="button"
-                  testID={`library-part-${part().id}`}
-                  accessibilityLabel={`部位 ${part().label}（${part().count}）`}
-                  onPress={() => togglePart(part().id)}
-                  class="flex-row items-center"
-                  style={{
-                    height: 38,
-                    gap: 4,
-                    paddingLeft: 6,
-                    paddingRight: 6,
-                    borderRadius: 10,
-                    backgroundColor: part().id === v().partId ? c().winBg : "transparent",
-                    boxShadow: part().id === v().partId ? c().hairlineShadow : undefined,
-                  }}
-                >
-                  <Icon
-                    name={isPartOpen(part().id) ? "chevD" : "chevR"}
-                    size={10}
-                    color={c().label2}
-                  />
-                  <Text
-                    class="line-clamp-1"
-                    style={{
-                      flex: 1,
-                      color: part().id === v().partId ? c().label1 : c().label2,
-                      fontSize: 14,
-                      fontWeight: part().id === v().partId ? "600" : "400",
-                    }}
-                  >
-                    {part().label}
-                  </Text>
-                  <Text style={{ color: c().label4, fontSize: 10 }}>{String(part().count)}</Text>
-                </View>
-                <If when={isPartOpen(part().id)}>
-                  <View class="flex-col" style={{ gap: 1, paddingBottom: 4 }}>
-                    <Each of={muscleRows(part())}>
-                      {(muscle) => (
-                        <View hitSlop={6} focusVisibleStyle={focusRing()}
-                          role="button"
-                          testID={`library-muscle-${muscle().id ?? "all"}`}
-                          accessibilityLabel={`肌群 ${muscle().label}（${muscle().count}）`}
-                          onPress={() => {
-                            if (part().id !== v().partId) {
-                              v().onSelectPart?.(part().id);
-                            }
-                            v().onSelectMuscle?.(muscle().id);
-                          }}
-                          class="flex-row items-center"
-                          style={{
-                            height: 32,
-                            gap: 4,
-                            marginLeft: 12,
-                            paddingLeft: 8,
-                            paddingRight: 6,
-                            borderRadius: 8,
-                            backgroundColor:
-                              part().id === v().partId && muscle().id === v().muscleId
-                                ? c().fill4
-                                : "transparent",
-                          }}
-                        >
-                          <Text
-                            class="line-clamp-1"
-                            style={{
-                              flex: 1,
-                              color:
-                                part().id === v().partId && muscle().id === v().muscleId
-                                  ? c().label1
-                                  : c().label3,
-                              fontSize: 12,
-                              fontWeight:
-                                part().id === v().partId && muscle().id === v().muscleId ? "600" : "400",
-                            }}
-                          >
-                            {muscle().label}
-                          </Text>
-                          <Text style={{ color: c().label4, fontSize: 9 }}>{String(muscle().count)}</Text>
-                        </View>
-                      )}
-                    </Each>
-                  </View>
-                </If>
-              </View>
-            )}
-          </Each>
-        </Scroll>
-
+        {sidebar}
         {content}
       </View>
 
-      {/* 底栏：已选计数 + 主按钮 */}
-      <View
-        class="flex-row items-center"
-        style={{
-          height: 64,
-          gap: 12,
-          paddingLeft: 16,
-          paddingRight: 16,
-          backgroundColor: c().winBg,
-          borderTopWidth: 1,
-          borderTopColor: c().separator,
-        }}
-      >
-        <View focusVisibleStyle={focusRing()}
-          role="button"
-          testID="library-preview"
-          accessibilityLabel={`${v().summaryLabel}，查看已选动作`}
-          onPress={() => previewOpen.set(true)}
-          class="flex-row items-center"
-          style={{ flex: 1, minWidth: 0, height: 44, gap: 6 }}
-        >
-          <Text style={{ color: c().accentText, fontSize: 13, fontWeight: "600" }}>{v().summaryLabel}</Text>
-          <Icon name="chevR" size={12} color={c().accent} />
-        </View>
-        <View focusVisibleStyle={focusRing()}
-          role="button"
-          testID="library-primary"
-          accessibilityLabel={v().primaryLabel}
-          disabled={v().primaryDisabled}
-          onPress={() => v().onPrimary?.()}
-          class="items-center justify-center"
-          style={{
-            minWidth: 132,
-            height: 44,
-            paddingLeft: 20,
-            paddingRight: 20,
-            borderRadius: 22,
-            backgroundColor: v().primaryDisabled ? c().fill4 : c().accent,
-          }}
-        >
-          <Text
-            style={{
-              color: v().primaryDisabled ? c().label3 : c().accentContrast,
-              fontSize: 15,
-              fontWeight: "600",
-            }}
-          >
-            {v().primaryLabel}
-          </Text>
-        </View>
-      </View>
+      {narrow() ? narrowTop : null}
+      {narrow() ? narrowBottomBar : null}
+      {narrow() ? null : wideToolbar}
 
       <If when={previewOpen()}>
         <View
-          testID="library-preview-backdrop"
-          onPress={closePreview}
-          style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0,
-            backgroundColor: c().sheetScrim, zIndex: 1 }}
-        />
-        <View
-          class="flex-col"
-          onLayout={drag.onLayout}
-          style={[sheetSurface(), {
-            position: "absolute", left: 8, right: 8, bottom: 8, zIndex: 2,
-            maxWidth: 560, maxHeight: "80%", borderRadius: 26,
-            paddingLeft: 16, paddingRight: 16, paddingBottom: 16,
-          }, drag.panelStyle()]}
+          class="flex-col items-center justify-end"
+          style={{
+            position: "absolute",
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+            zIndex: 20,
+            paddingLeft: narrow() ? 8 : 24,
+            paddingRight: narrow() ? 8 : 24,
+            paddingBottom: narrow() ? 8 : 20,
+          }}
         >
-          <DrawerGrabber drag={drag} />
-          <View class="flex-row items-center" style={{ marginBottom: 8 }}>
-            <Text style={{ flex: 1, color: c().label1, fontSize: 17, fontWeight: "600" }}>
-              {`已选动作（${v().selected.length}）`}
-            </Text>
-            <View focusVisibleStyle={focusRing()}
-              role="button"
-              testID="library-preview-close"
-              accessibilityLabel="关闭已选动作"
-              onPress={closePreview}
-              class="items-center justify-center"
-              style={{ width: 44, height: 44 }}
-            >
-              <Icon name="x" size={18} color={c().label1} />
+          <View
+            testID="library-preview-backdrop"
+            onPress={closePreview}
+            style={{
+              position: "absolute",
+              top: 0,
+              bottom: 0,
+              left: 0,
+              right: 0,
+              backgroundColor: c().sheetScrim,
+            }}
+          />
+          <View
+            class="flex-col"
+            onLayout={drag.onLayout}
+            style={[
+              sheetSurface(),
+              {
+                width: "100%",
+                maxWidth: 560,
+                maxHeight: "80%",
+                borderRadius: narrow() ? IOS27_METRICS.sheetMediumRadius : 24,
+                paddingLeft: 14,
+                paddingRight: 14,
+                paddingBottom: 16,
+                zIndex: 1,
+              },
+              drag.panelStyle(),
+            ]}
+          >
+            <DrawerGrabber drag={drag} />
+            <View class="flex-row items-center justify-between" style={{ paddingBottom: 10, paddingLeft: 2 }}>
+              <Text style={{ color: c().label1, fontSize: 17, lineHeight: 22, fontWeight: "600" }}>
+                {`已选动作（${v().selected.length}）`}
+              </Text>
+              <View focusVisibleStyle={focusRing()}
+                role="button"
+                hitSlop={6}
+                testID="library-preview-close"
+                accessibilityLabel="关闭已选动作"
+                onPress={closePreview}
+                class="items-center justify-center"
+                style={{
+                  width: 30,
+                  height: 30,
+                  borderRadius: 15,
+                  backgroundColor: k().fills.tertiary,
+                }}
+              >
+                <Icon name="x" size={14} color={c().label1} strokeWidth={2} />
+              </View>
             </View>
+            <Scroll style={{ flexShrink: 1, minHeight: 0 }} contentStyle={{ gap: 8, paddingBottom: 2 }}>
+              <If when={v().selected.length === 0}>
+                <Text style={{ color: c().label3, fontSize: 14, paddingTop: 8, paddingBottom: 12, textAlign: "center" }}>
+                  还没选动作，点卡片上的加号添加。
+                </Text>
+              </If>
+              <Each of={v().selected}>
+                {(item) => (
+                  <SelectedRow
+                    item={item()}
+                    mediaReady={v().mediaReady}
+                    onToggle={v().onToggle}
+                    onOpenDetail={v().onOpenDetail}
+                  />
+                )}
+              </Each>
+            </Scroll>
           </View>
-          <Scroll style={{ flexShrink: 1, minHeight: 0 }} contentStyle={{ gap: 12 }}>
-            <If when={v().selected.length === 0}>
-              <Text style={{ color: c().label2, fontSize: 14 }}>还没选动作，点卡片右下角的加号添加。</Text>
-            </If>
-            <Each of={v().selected}>
-              {(item) => (
-                <SelectedRow
-                  item={item()}
-                  mediaReady={v().mediaReady}
-                  onToggle={v().onToggle}
-                  onOpenDetail={v().onOpenDetail}
-                />
-              )}
-            </Each>
-          </Scroll>
         </View>
       </If>
     </View>

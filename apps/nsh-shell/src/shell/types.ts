@@ -126,6 +126,8 @@ export interface PageShellChrome {
   readonly bottomInset?: "stack" | "composer";
   /** 窄屏内容区顶部内边距覆盖（番茄钟 12，缺省让出悬浮标题栏整条）。 */
   readonly narrowPaddingTop?: number;
+  /** 窄屏一级滚动页启用 iOS 27 大标题（34pt Bold），随滚动平滑收敛到 54pt 行内顶栏。 */
+  readonly largeTitle?: boolean;
   /**
    * 路由切换后先落在哪一屏：
    * - `list`（缺省）：有清单投影就落清单屏；
@@ -153,6 +155,19 @@ export interface PageShellChrome {
   readonly render?: "route" | "custom";
 }
 
+/**
+ * 底部悬浮操作行（Tab Bar 之上的那一行）的控件种类。
+ *
+ * 壳只按 `kind` 找渲染器，不按页面 id 分叉；新增一类底栏控件时扩展这个联合并在
+ * `src/shell/BottomBarLayer.tsx` 登记对应控件。
+ */
+export type BottomBarKind = "period-switch" | "timetable";
+
+/** 一页的底部悬浮操作行声明（数据与回调由宿主投成纯视图模型，不在注册表写 JSX）。 */
+export interface BottomBarDeclaration {
+  readonly kind: BottomBarKind;
+}
+
 /** 一条页面壳登记。新增一页 = 在这里加一条，壳自动获得标题栏 / 底栏 / 返回键。 */
 export interface PageShellDefinition {
   /** 页面 id，与 `routeTable.pageForRoute` 的产物一致。 */
@@ -166,6 +181,11 @@ export interface PageShellDefinition {
   readonly backLabel?: string;
   /** 底栏是否出现。二级页也保留底栏（高亮父级），所以缺省为 true。 */
   readonly tabBar: boolean;
+  /**
+   * 窄屏底部悬浮操作行（Tab Bar 之上那一行）的声明；缺省表示这一页没有悬浮行。
+   * 是否显示（窄屏 / 内容屏 / 非搜索 / 非收纳 / 无键盘 / 非全屏任务）由壳按上下文统一判定。
+   */
+  readonly bottomBar?: BottomBarDeclaration;
   readonly chrome: PageShellChrome;
   readonly toolbar: PageToolbar;
 }

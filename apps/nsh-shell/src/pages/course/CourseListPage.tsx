@@ -34,7 +34,10 @@ export interface CourseListView {
   readonly onDelete: (id: string) => void;
 }
 
-export function CourseListPage(props: { readonly view: () => CourseListView }) {
+export function CourseListPage(props: {
+  readonly view: () => CourseListView;
+  readonly opacity?: () => number;
+}) {
   const c = () => palette();
   const view = () => props.view();
   /** 哪一行已经点了第一次「删除」。 */
@@ -126,6 +129,7 @@ export function CourseListPage(props: { readonly view: () => CourseListView }) {
 
   return (
     <View
+      testID="course-list-page"
       class="flex-col"
       accessibilityLabel="全部课程"
       style={{
@@ -137,6 +141,7 @@ export function CourseListPage(props: { readonly view: () => CourseListView }) {
         backgroundColor: c().winBg,
         zIndex: 20,
         overflow: "hidden",
+        opacity: props.opacity?.() ?? 1,
       }}
     >
       <View

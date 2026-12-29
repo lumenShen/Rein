@@ -112,6 +112,8 @@ pub struct ToolContext<'a> {
     pub agenda_write: Option<&'a dyn AgendaWritePort>,
     /// 用户画像写入端口。`None` 时 `profile.remember` 会明确报"不可用"。
     pub profile: Option<&'a dyn ProfilePort>,
+    /// 长期记忆检索端口（`search_memory` 工具用）。`None` 时工具明确报"不可用"。
+    pub memory_search: Option<&'a dyn MemorySearchPort>,
 }
 
 /// 参数的类型。
@@ -525,6 +527,19 @@ pub trait AgendaWritePort: Send + Sync {
 pub trait ProfilePort: Send + Sync {
     /// 追加一条用户事实到画像，返回写入后的条目（或已有的相同条目）。
     fn append(&self, account_id: AccountId, text: &str) -> Result<String, AgentError>;
+}
+
+/// 长期记忆按需检索端口：由宿主（服务端 `MemoryStore` 或本机存储）实现。
+///
+/// 实现方必须只返回当前账号可见的记忆，并使用**宽松 Top-K** 语义检索（不套预注入的 0.45 严死线）。
+pub trait MemorySearchPort: Send + Sync {
+    /// 检索与 `query` 相关的长期记忆，最多 `limit` 条（已夹在 1..=20）。
+    fn search(
+        &self,
+        account_id: AccountId,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<crate::memory_select::MemoryMatch>, AgentError>;
 }
 
 /// 新增一个日程。
@@ -961,6 +976,58 @@ impl Tool for ProfileRememberTool {
     }
 }
 
+/// 按需检索长期记忆的工具（只读免审批，论文两阶段记忆架构的第二阶段）。
+#[derive(Debug)]
+pub struct SearchMemoryTool;
+
+/// `search_memory` 参数。
+const SEARCH_MEMORY_PARAMS: &[ToolParam] = &[text_param("query"), int_param("limit")];
+
+impl Tool for SearchMemoryTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "search_memory",
+            summary: "按需检索用户长期记忆库（只读、无需确认）。当用户问题可能涉及过去的偏好、经历、过敏禁忌、人物关系等历史事实，而当前上下文/画像中没有相关信息，或自动召回的内容不足时调用；返回宽松 Top-K 候选记忆，由你判断是否与当前问题真正相关",
+            risk: ToolRisk::ReadOnly,
+            parameters: SEARCH_MEMORY_PARAMS,
+        }
+    }
+
+    fn execute(&self, arguments: &Value, ctx: &ToolContext<'_>) -> Result<Value, AgentError> {
+        let query = arguments
+            .get("query")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .ok_or(AgentError::InvalidToolArguments {
+                tool: "search_memory",
+                reason: "缺少非空字符串字段 query（要检索的记忆问题或关键词）",
+            })?;
+        let limit = arguments
+            .get("limit")
+            .and_then(Value::as_i64)
+            .or_else(|| {
+                arguments
+                    .get("limit")
+                    .and_then(Value::as_f64)
+                    .map(|value| value as i64)
+            })
+            .or_else(|| {
+                arguments
+                    .get("limit")
+                    .and_then(Value::as_str)
+                    .and_then(|value| value.trim().parse::<i64>().ok())
+            })
+            .unwrap_or(crate::memory_select::TOOL_DEFAULT_LIMIT as i64)
+            .clamp(1, crate::memory_select::TOOL_MAX_LIMIT as i64) as usize;
+        let port = ctx.memory_search.ok_or(AgentError::ToolPortMissing {
+            tool: "search_memory",
+        })?;
+        let matches = port.search(ctx.account_id, query, limit)?;
+        Ok(crate::memory_select::search_tool_payload(query, &matches))
+    }
+}
+
 /// 不依赖存储端口的工具集合。
 ///
 /// 与 [`focus_tools`] 并列：`focus_tools` 需要 `FocusRecordPort`，而这个集合
@@ -1053,6 +1120,7 @@ mod tests {
             agenda: None,
             agenda_write: None,
             profile: None,
+            memory_search: None,
         }
     }
 
@@ -1250,6 +1318,7 @@ mod tests {
             agenda: None,
             agenda_write: None,
             profile: None,
+            memory_search: None,
         };
         assert!(matches!(
             registry.call(

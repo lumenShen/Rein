@@ -147,3 +147,140 @@ nsh test tests/glass-visual.test.tsx --target windows   # 真窗口：按「更�
 材质仍由 `lib/glass.ts` 给出。但高档（`<Shader>` 折射）下，**变换挂在玻璃面外层**：
 圆角与着色器的 SDF 取同一个值，缩放会连同折射一起缩放，所以锚点必须落在触发键上，
 否则折射的位移方向会看起来是错的。
+
+## 9. 共享组件动画系统（控件自身与非浮层内容）
+
+浮层进出场仍走上面的 `LAYER_MOTION` + `createPresence()`；**控件自身的反馈与页面内
+非浮层元素**收敛在另外两层，避免每张表各写一套弹簧和时长：
+
+- **纯令牌 / 纯函数**：`src/ui/motionTokens.ts`（不 import `nsh`，由
+  `node --test tests/component-motion.test.mjs` 直接断言）：
+  `EASE` / `DURATION`（UI 过渡 ≤ 300ms，入场与退场都用强 ease-out，禁止 ease-in）、
+  `SPRING`（`snappy` / `gentle` / `drawer` / `elastic`）、`PRESS_PRESETS`（button / icon / row / segment）、
+  `TOGGLE_LENS`、`STAGGER`（步长 36ms、封顶 8 项）、`REVEAL_PRESETS`。
+- **NSH 运行时**：`src/lib/componentMotionRuntime.ts`，统一把 `reduceMotion()` 实时接进每个原语：
+  - `pressStyle(kind)`：原生 `activeStyle` + `transitionProperty`（按下 110ms、松开 180ms），
+    不用 JS 逐帧跑按压。`activeStyle` 要与组件自身底色合并（如
+    `{ ...rowPress().activeStyle, backgroundColor: c().fill3 }`），不能只写底色把缩放覆盖掉。
+    减弱动态效果时去掉缩放、只保留透明度反馈。
+  - `createToggleMotion(checked, travel)` / `createLensScale(active, sx, sy)`：开关滑块位移 +
+    液态透镜 `scaleX/scaleY` 解耦插值；滑块中途反向从当前进度接着走，减弱动态效果下透镜关闭。
+  - `createDisclosureMotion(expanded)`：折叠箭头 0°→90° 弹簧旋转，首次挂载直接落角度。
+  - `createRevealMotion({ preset, index, enabled })`：页面内卡片 / 列表首批级联入场，
+    **只播一次**，必须挂在挂载一次的子组件体内（配合 `<If>` 重新挂载触发新一轮入场）。
+  - `createShakeMotion(amplitude)`：校验失败注意反馈，240ms 衰减往复关键帧、末尾回零；减弱动态效果跳过。
+  - `createToastPresence(read)`：Toast 专用在场状态机（与浮层 `createPresence` 不同，要支持
+    消息连续替换）：创建时已有值直接落位；`toast` 变 null 先播 180ms 向下淡出、收完才置 `mounted=false`；
+    退场中途来新消息直接换文案并递增代次 token，旧退场回调不会误卸载新 Toast；退场期间
+    `pointerEvents: "none"`。减弱动态效果保留 140ms 原地淡入淡出。全局 `App.tsx` 因此把
+    `appToast()` 原样传给常驻的 `ToastOverlay`，不再提前 `if (current === null) return null`。
+
+### 验收
+
+```bash
+cd apps/nsh-shell
+node --test tests/component-motion.test.mjs     # 令牌与纯函数守门
+nsh check                                       # 类型
+nsh test tests/component-motion-ui.test.tsx     # 运行时：手动时钟验证打断退场、减弱动态效果、卸载时机
+nsh test tests/ios27-components-ui.test.tsx     # iOS 27 组件交互与 Toast / 折叠回归
+```
+
+## 10. 托举容器 / 容器遮罩（Shared Container Transform）
+
+当切换的两端是**组件或页面**而不是普通浮层菜单时，用「托举容器」把切换连成一件事，
+分两套预设行为（对应产品里最常见的两种诉求）：
+
+### 两种模式
+
+- **`crossfade`（A、B 完全没有共享元素）**：A → B 内容走错峰交叉淡化，同时一枚**托举容器外框**
+  从 A 的外框连续滑向并形变为 B 的外框，垫在视觉底部「托举」画面，让人眼以为底框本来就是同一个：
+  - `t=0` 时外框精确落在 A 的矩形和圆角上，底色为 A 的表面色；A 的内容在 `outWindow`（前 34% 进度）内
+    用 `EASE.out` 快速淡出（到 commit 点时已低于 8% 不透明度，切走 A 毫无跳变）。
+  - `onCommit`（组件预设第 64ms、页面预设第 72ms）触发调用方切换路由 / 挂载 B；B 的非共享内容在
+    `inWindow`（24%→84%）内渐入。托举壳自身的底色在**同一个 `inWindow` 同步溶解**（`surfaceAlpha`
+    与 `inOpacity` 互补），这样不透明壳子不会盖住底下的 B。
+  - 结束时（280ms）外框精确等于目标矩形、半径等于目标圆角、阴影抛物线归零，B 已是不透明度 1，
+    整层直接卸载，交接零跳变。
+- **`shared`（有共享元素，如头像 / 图标 / 封面）**：同样由托举容器从源外框展开到目标外框
+  （可以是组件卡，也可以是整页 `targetRadius: 0`），同时一枚共享元素**幽灵框**从 `sourceSharedRect`
+  飞到 `targetSharedRect` 并插值圆角，盖在托举壳之上、共享内容只画一份不分裂。幽灵框终点与目标真实
+  共享元素重合后整层卸载。传入起止共享矩形即自动选 `shared` 模式。
+
+### 技术取舍（与 NSH 原生能力对齐）
+
+- **为什么外框用 rAF 数值插值 `left/top/width/height/borderRadius` 而不是 CSS `transitionProperty`**：
+  实测 NSH 的 `transitionProperty` 只接受 `transform / opacity / border-radius / clip-path /
+  background-color / colors` 等绘制属性，`width / height / top / left` 会被判 `invalid value`；
+  而 `left/top` 绑 `AnimatedNode` 仅对 `position: sticky` 生效。rAF 信号插值（与 `MessageFlightLayer`
+  同一套做法）放在 `position: "fixed"` 的独立浮层里只重算这一枚外框，**不挤压兄弟节点布局**，且可以
+  用 `clock` + `runFor` 在无头测试里精确断言中间帧几何。
+- **文件分工**：
+  - `src/ui/containerMotionTokens.ts`（纯函数，无 `nsh`）：`CONTAINER_PRESETS`（component 280ms /
+    page 280ms / exit 200ms，收回快于展开）、`CONTAINER_LIFT`（阴影抬升）、`computeContainerFrame`、
+    `cubicBezierAt`、`mixSurfaceColor`、`lerpRect`。
+  - `src/lib/containerMotionRuntime.ts`：`createContainerTransition()`（`run` / `retarget` / `cancel` /
+    `active` / `frame` / `outOpacity` / `inOpacity`）与 `measureMotionRect(ref)`。
+  - `src/components/ContainerTransitionLayer.tsx`：可直接放进根 JSX 的叠加层，`position: "fixed"`、
+    `pointerEvents: "none"`（永不遮挡底层点击）、`accessibilityElementsHidden`。
+- **可打断与防竞态**：
+  - 新一轮 `run()` 顶掉旧轮时，旧 Promise 立即以 `{ finished: false }` 结算；若旧轮尚未到 commit 点，
+    旧 `onCommit` **绝不触发**（不会出现切走又跳回的迟到路由提交）。
+  - `retarget({ targetRect, targetSharedRect })` 给「commit 后 B 才布局完成」的场景用：在 B 的 `onLayout`
+    或 `measure()` 里把真实目标矩形喂回来，外框从**当前插值位置**用剩余时长平滑改道，当前位置不跳、
+    `inOpacity` 进度不重播。
+- **减弱动态效果**：不显示移动托举外框（`containerOpacity = 0`）、不显示共享元素幽灵框，只播 140ms
+  原地透明度交叉淡化，且 `onCommit` 立即执行。
+
+### 最小用法
+
+```tsx
+const morph = createContainerTransition();
+// 根 JSX（任何位置，fixed 浮到根视图之上）：
+<ContainerTransitionLayer controller={morph} sharedContent={() => <AvatarBubble />} />
+// B 根容器：style={{ opacity: morph.inOpacity() }}
+
+// 触发时（组件 / 页面矩形用 measureMotionRect(ref) 量得）：
+await morph.run({
+  sourceRect: cardRect,
+  targetRect: estimatedPageRect,   // B 挂载后再 morph.retarget({ targetRect: realRect }) 精修
+  preset: "page",
+  surfaceFrom: c().panelBg,
+  surfaceTo: c().sheetBg,
+  sourceSharedRect: avatarInCard,  // 不传共享矩形即 crossfade 托举模式
+  targetSharedRect: avatarInPage,
+  onCommit: () => setPage("detail"),
+});
+```
+
+### 验收
+
+```bash
+cd apps/nsh-shell
+node --test tests/container-motion.test.mjs   # 曲线/窗口/互补溶解/retarget 连续/减弱动态效果纯函数
+nsh test tests/container-motion-ui.test.tsx   # 无头手动时钟：中间帧外框、幽灵轨迹、穿透、打断与取消
+```
+
+### 已接入的入口（运动模块）
+
+`App.tsx` 持有唯一一个壳级 `createContainerTransition()`（`containerMorph`）并把
+`<ContainerTransitionLayer controller={containerMorph} />` 挂在根浮层里；壳主内容区
+（`testID="shell-page-content"`）透明度绑 `pageContentOpacity()`：
+
+- **路由页过渡（crossfade）**：commit 前旧页按 `outOpacity` 淡出，commit 后路由切换、新页按
+  `inOpacity` 淡入；目标矩形取内容区可见矩形（夹到视口底部，不按滚动内容整列拉出去）。
+  - 运动主页「本周运动」卡片右上「统计」/ 窄屏工具栏 `fitness:stats` / 宽屏左二栏「历史统计」行
+    → `/fitness-stats`。
+  - 运动主页快捷格「全部记录」/ 宽屏左二栏「全部记录」行 → `/fitness-all`。
+- **全屏浮层过渡（crossfade）**：commit 时挂载浮层，浮层根节点用 `opacity` prop 绑
+  `overlayMorphOpacity`（`inOpacity`），壳内容保持淡出在下面；收尾后壳透明度回到 1。
+  - 快捷格「开始训练」/ 左二栏「力量训练」/ 工具栏 `fitness:start` → `SessionPage` 自选动作
+    （`SessionPage` 的 `origin` 缩放仍保留给课程卡 / 记录卡播放键，两条路互不重叠）。
+  - 快捷格「去跑步」/ 左二栏「户外跑步」/ 工具栏 `fitness:run` → `RunPage`。
+  - 训练课程「全部课程」「新建」「编辑」/ 左二栏课程模板入口 → `CourseListPage` / `CourseEditorPage`。
+  - 历史统计「跑步统计」里的配速点 / 跑步记录行 → `RunDetail`（`FitnessStats` 把被点条目矩形回传）。
+- **来源矩形**：`FitnessHome` / `FitnessSidebarSummary` / `FitnessStats` 用 `measureMotionRect(ref)`
+  量被点元素；工具栏由 `Toolbar`（桌面 `DesktopToolbarButton`）与 `MobileNavBar`
+  （`GlassSurface` 新增 `nodeRef`）按下时量；左二栏由 `ListPane` 行按下时量；量不到就退回即时操作。
+- **回归守门**：`tests/fitness-morph-ui.test.tsx`（真实 `App.tsx` + 手动时钟逐帧断言容器从卡片 /
+  快捷格展开、commit 切页、浮层淡入、减弱动态效果与工具栏入口）与
+  `tests/container-motion-ui.test.tsx`（运行时原语级）。

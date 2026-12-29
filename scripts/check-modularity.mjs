@@ -54,6 +54,10 @@ const RECIPE_DEFINITIONS = [
   { name: "cardStyle", re: /\bfunction\s+cardStyle\s*\(/u },
   { name: "card", re: /\bfunction\s+card\s*\(/u },
   { name: "inputStyle", re: /\bfunction\s+inputStyle\s*\(/u },
+  { name: "fieldInputStyle", re: /\bfunction\s+fieldInputStyle\s*\(/u },
+  { name: "buttonStyle", re: /\bfunction\s+buttonStyle\s*\(/u },
+  { name: "NoticeBanner", re: /\bfunction\s+NoticeBanner\s*\(/u },
+  { name: "groupStyle", re: /\bfunction\s+groupStyle\s*\(/u },
   { name: "sheetGrabberStyle", re: /\bfunction\s+sheetGrabberStyle\s*\(/u },
   {
     name: "MONO_FONT 字面量",

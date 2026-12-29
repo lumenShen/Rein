@@ -6,33 +6,16 @@
 // 所以暂不拆——**拆之前必须手工确认每个 `<If>` 的闭合行**。
 
 
-import { Text, View, signal } from "nsh";
-import type { ViewStyle } from "nsh";
-import { Input } from "nsh/base";
-import { Icon } from "../../components/Icon";
-import type { IconName } from "../../icons";
-import type {
-  ConnectorsResponse,
-  MemoriesResponse,
-  ProfileResponse,
-  ProviderView,
-  ProvidersResponse,
-  ReflectResponse,
-  StandingApprovalsResponse,
-} from "../../host/http";
-import { glass } from "../../lib/glassRuntime";
-import {
-  capabilityLabel,
-  formatTokenCount,
-  modelMeta,
-  providerCountLabel,
-  providerInitial,
-  providerIsUsable,
-} from "../../lib/aiModel";
-import { cardOutline, focusRing, inputThemeColors, METRICS, palette } from "../../theme";
-import { cardStyle, MONO_FONT } from "../../ui/surfaces";
+import { Text, View } from "nsh";
 import type { Signal } from "nsh";
-import { buttonStyle, groupStyle } from "./shared";
+import { AlertDialog } from "../../components/AlertDialog";
+import { Icon } from "../../components/Icon";
+import { ModelCardContent } from "../../components/ModelCard";
+import type { ProviderView, ProvidersResponse } from "../../host/http";
+import { focusRing, palette } from "../../theme";
+import { AppleButton, IosBadge } from "../../ui/controls";
+import { groupedSurfaceStyle, MONO_FONT } from "../../ui/surfaces";
+import { allowsKeylessBaseUrl } from "../../lib/aiModel";
 
 /**
  * 「模型与服务商」的详情路径（`subview() !== "list" && detailOpen()`）。
@@ -49,7 +32,7 @@ export interface ProviderDetailViewProps {
   readonly detailOpen: () => boolean;
   readonly selectedProvider: () => ProviderView | undefined;
   readonly selectedModels: () => readonly ProviderView["models"][number][];
-  readonly onSelectModel: (modelId: string) => void;
+  readonly onSelectModel: (modelId: string, providerId?: string) => void;
   readonly onTestProvider: (providerId: string) => void;
   readonly onOpenEditForm: (provider: ProviderView) => void;
   readonly confirmDelete: Signal<boolean>;
@@ -70,8 +53,8 @@ export function ProviderDetailView(props: ProviderDetailViewProps) {
                   <Text style={{ color: c().label2, fontSize: 11 }}>模型</Text>
                 </View>
                 <View class="flex-col" style={{ gap: 1 }}>
-                  <Text style={{ color: c().label1, fontSize: 24, fontWeight: 700 }}>
-                    OpenAI
+                  <Text style={{ color: c().label1, fontSize: 22, fontWeight: 700 }}>
+                    {selectedProvider()?.api_format === "responses" ? "Responses" : "Chat"}
                   </Text>
                   <Text style={{ color: c().label2, fontSize: 11 }}>协议</Text>
                 </View>
@@ -80,7 +63,7 @@ export function ProviderDetailView(props: ProviderDetailViewProps) {
               <Text style={{ color: c().label2, fontSize: 12, fontWeight: 600, paddingLeft: 4 }}>
                 连接
               </Text>
-              <View style={{ ...groupStyle(narrow()) }}>
+              <View style={{ ...groupedSurfaceStyle(narrow()) }}>
                 <View focusVisibleStyle={focusRing()}
                   role="button"
                   onPress={() => {
@@ -126,7 +109,10 @@ export function ProviderDetailView(props: ProviderDetailViewProps) {
                     <Text class="truncate" style={{ color: c().label2, fontSize: 11, fontFamily: MONO_FONT }}>
                       {selectedProvider()?.has_key
                         ? selectedProvider()?.api_key ?? ""
-                        : "未填写 API Key"}
+                        : selectedProvider()?.is_local ||
+                            allowsKeylessBaseUrl(selectedProvider()?.base_url ?? "")
+                          ? "本机/局域网免密（无需 API Key）"
+                          : "未填写 API Key"}
                     </Text>
                   </View>
                   <Icon name="chevR" size={14} color={c().label3} />
@@ -158,7 +144,7 @@ export function ProviderDetailView(props: ProviderDetailViewProps) {
               <Text style={{ color: c().label2, fontSize: 12, fontWeight: 600, paddingLeft: 4 }}>
                 {`模型 · ${selectedModels().length}`}
               </Text>
-              <View style={{ ...groupStyle(narrow()) }}>
+              <View style={{ ...groupedSurfaceStyle(narrow()) }}>
                 <If
                   when={selectedModels().length > 0}
                   else={
@@ -176,77 +162,49 @@ export function ProviderDetailView(props: ProviderDetailViewProps) {
                     </Text>
                   }
                 >
-                  {selectedModels().map((model) => {
+                  {selectedModels().map((model, idx) => {
                     const selected = () =>
                       view()?.active?.provider === selectedProvider()?.id &&
                       view()?.active?.model === model.id;
+                    const isLast = () => idx === selectedModels().length - 1;
                     return (
-                      <View hitSlop={7} focusVisibleStyle={focusRing()}
+                      <View
+                        hitSlop={5}
+                        focusVisibleStyle={focusRing()}
                         role="button"
                         disabled={props.busy}
-                        onPress={() => props.onSelectModel(model.id)}
-                        class="flex-row items-center"
+                        onPress={() => props.onSelectModel(model.id, selectedProvider()?.id)}
+                        class="flex-col"
                         style={{
-                          gap: 10,
-                          minHeight: narrow() ? 58 : 46,
                           paddingLeft: 14,
                           paddingRight: 14,
-                          paddingTop: 8,
-                          paddingBottom: 8,
+                          paddingTop: 10,
+                          paddingBottom: 10,
+                          backgroundColor: selected() ? c().accentSoft : "transparent",
+                          borderBottomWidth: isLast() ? 0 : 1,
+                          borderBottomColor: c().separator,
                           opacity: props.busy ? 0.6 : 1,
                         }}
-                        hoverStyle={{ backgroundColor: c().fill2 }}
+                        hoverStyle={{ backgroundColor: selected() ? c().accentSoft : c().fill2 }}
+                        activeStyle={{ transform: [{ scale: 0.99 }] }}
                       >
-                        <View
-                          class="items-center justify-center"
-                          style={{
-                            width: 30,
-                            height: 30,
-                            borderRadius: 15,
-                            flexShrink: 0,
-                            backgroundColor: selected() ? c().accentSoft : c().fill3,
-                          }}
-                        >
-                          <Icon
-                            name="spark"
-                            size={15}
-                            color={selected() ? c().accent : c().label2}
-                          />
-                        </View>
-                        <View class="flex-col" style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                          <Text
-                            class="truncate"
-                            style={{
-                              color: selected() ? c().accentText : c().label1,
-                              fontSize: 13.5,
-                              fontWeight: 600,
-                            }}
-                          >
-                            {model.display_name || model.id}
-                          </Text>
-                          <Text
-                            class="line-clamp-2"
-                            style={{ color: c().label2, fontSize: 11 }}
-                          >
-                            {modelMeta(model)}
-                          </Text>
-                        </View>
-                        <If when={selected()}>
-                          <View
-                            style={{
-                              paddingLeft: 6,
-                              paddingRight: 6,
-                              paddingTop: 1,
-                              paddingBottom: 1,
-                              borderRadius: 999,
-                              backgroundColor: c().accentSoft,
-                              flexShrink: 0,
-                            }}
-                          >
-                            <Text style={{ color: c().accentText, fontSize: 9.5 }}>使用中</Text>
-                          </View>
-                        </If>
-                        <Icon name="chevR" size={14} color={c().label3} />
+                        <ModelCardContent
+                          model={model}
+                          titleSize={13.5}
+                          trailing={
+                            <View class="flex-row items-center" style={{ gap: 6, flexShrink: 0 }}>
+                              <If when={selected()}>
+                                <IosBadge
+                                  label="使用中"
+                                  tone="accent"
+                                  variant="solid"
+                                  size="micro"
+                                />
+                              </If>
+                              <Icon name="chevR" size={14} color={c().label3} />
+                            </View>
+                          }
+                        />
                       </View>
                     );
                   })}
@@ -254,55 +212,38 @@ export function ProviderDetailView(props: ProviderDetailViewProps) {
               </View>
 
               <View class="flex-col" style={{ gap: 6, paddingTop: 2 }}>
-                <If
-                  when={confirmDelete()}
-                  else={
-                    <View focusVisibleStyle={focusRing()}
-                      role="button"
-                      onPress={() => confirmDelete.set(true)}
-                      class="items-center justify-center"
-                      style={{
-                        height: narrow() ? 44 : 36,
-                        borderRadius: 12,
-                        backgroundColor: c().dangerSoft,
-                      }}
-                    >
-                      <Text style={{ color: c().dangerText, fontSize: 13, fontWeight: 600 }}>
-                        删除服务商
-                      </Text>
-                    </View>
-                  }
-                >
-                  <Text style={{ color: c().label2, fontSize: 11.5 }}>
-                    {`删除后这个渠道的密钥与模型清单会从配置里移除，不能撤销。`}
-                  </Text>
-                  <View class="flex-row" style={{ gap: 8 }}>
-                    <View focusVisibleStyle={focusRing()}
-                      role="button"
-                      onPress={onDeleteSelected}
-                      class="items-center justify-center"
-                      style={{
-                        flexGrow: 1,
-                        height: narrow() ? 42 : 36,
-                        borderRadius: 12,
-                        backgroundColor: c().danger,
-                      }}
-                    >
-                      <Text style={{ color: c().dangerContrast, fontSize: 13, fontWeight: 600 }}>
-                        确认删除
-                      </Text>
-                    </View>
-                    <View focusVisibleStyle={focusRing()}
-                      role="button"
-                      onPress={() => confirmDelete.set(false)}
-                      class="items-center justify-center"
-                      style={{ ...buttonStyle(narrow()), flexGrow: 1, height: narrow() ? 42 : 36 }}
-                    >
-                      <Text style={{ color: c().label2, fontSize: 13 }}>取消</Text>
-                    </View>
-                  </View>
-                </If>
+                <AppleButton
+                  label="删除服务商"
+                  narrow={narrow()}
+                  tone="danger"
+                  size="large"
+                  fullWidth
+                  onPress={() => confirmDelete.set(true)}
+                  style={{ height: 44, borderRadius: 22 }}
+                />
               </View>
+
+              <AlertDialog
+                open={confirmDelete()}
+                narrow={narrow()}
+                title="删除这个服务商？"
+                message="删除后这个渠道的密钥与模型清单会从配置里移除，不能撤销。"
+                onDismiss={() => confirmDelete.set(false)}
+                actions={[
+                  {
+                    id: "cancel",
+                    label: "取消",
+                    tone: "default",
+                    onPress: () => confirmDelete.set(false),
+                  },
+                  {
+                    id: "confirm",
+                    label: "确认删除",
+                    tone: "danger",
+                    onPress: onDeleteSelected,
+                  },
+                ]}
+              />
             </If>
   );
 }

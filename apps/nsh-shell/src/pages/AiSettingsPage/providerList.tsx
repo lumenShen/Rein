@@ -1,49 +1,19 @@
-// 「模型与服务商」分段：页首摘要、当前生效模型、渠道清单，以及新建 / 编辑 / 详情子视图。
-//
-// 从 `AiSettingsPage.tsx`（2244 行）按顶层声明机械切出，约 940 行。
-// 内部按 `subview()` 分成「列表」与「表单 / 详情」两条路径；这两条路径的字面边界
-// 与 JSX 闭合交错（`<If>` 与 `<View>` 互相包夹），自动切分会让标签配错位，
-// 所以暂不拆——**拆之前必须手工确认每个 `<If>` 的闭合行**。
+// 「模型与服务商」的列表路径（1:1 复刻 AI-Bulter `ModelConfigPage` + `ProviderCard` 视觉）：
+// - 顶部「当前生效模型」使用 `ModelPickerCard`（能力圆徽章 + 上下文档位胶囊 + MarqueeText + `>` 箭头）；
+// - 「服务商」列表使用 AI-Bulter `ProviderCard` 徽章语言（`N 个模型` / `已保存 Key` / `未配置 Key` / `使用中`）；
+// - 完整保留 Rein 的配置自证（warnings / requested_missing / config_path）。
 
-
-import { Text, View, signal } from "nsh";
-import type { ViewStyle } from "nsh";
-import { Input } from "nsh/base";
-import { Icon } from "../../components/Icon";
-import type { IconName } from "../../icons";
-import type {
-  ConnectorsResponse,
-  MemoriesResponse,
-  ProfileResponse,
-  ProviderView,
-  ProvidersResponse,
-  ReflectResponse,
-  StandingApprovalsResponse,
-} from "../../host/http";
-import { glass } from "../../lib/glassRuntime";
-import {
-  capabilityLabel,
-  formatTokenCount,
-  modelMeta,
-  providerCountLabel,
-  providerInitial,
-  providerIsUsable,
-} from "../../lib/aiModel";
-import { cardOutline, focusRing, inputThemeColors, METRICS, palette } from "../../theme";
-import { cardStyle, MONO_FONT } from "../../ui/surfaces";
+import { Text, View } from "nsh";
 import type { Signal } from "nsh";
-import { ProviderAvatar, groupStyle } from "./shared";
+import { Icon } from "../../components/Icon";
+import { ModelPickerCard } from "../../components/ModelCard";
+import type { ProviderView, ProvidersResponse } from "../../host/http";
+import { providerCountLabel, providerIsUsable } from "../../lib/aiModel";
+import { focusRing, palette } from "../../theme";
+import { AppleNoticeBanner, IosBadge } from "../../ui/controls";
+import { cardStyle, groupedSurfaceStyle, MONO_FONT } from "../../ui/surfaces";
+import { ProviderAvatar } from "./shared";
 
-/**
- * 「模型与服务商」的列表路径（`subview() === "list"`）。
- *
- * 从 `providers.tsx`（977 行）拆出。涵盖页首摘要、当前生效模型、警告与空态、
- * 渠道清单。只读 `view` / `activeModel`，唯一的写入口是 `onOpenDetail`
- * 与 `onOpenModelPicker`——列表本身不修改任何服务商状态。
- *
- * 边界取自 `<If when={subview() === "list"}>` 的第 220 行与其闭合的第 498 行
- * （`grep -n "<If|</If>"` 人工核对所得）。
- */
 export interface ProviderListViewProps {
   readonly narrow: () => boolean;
   readonly view: () => ProvidersResponse | undefined;
@@ -55,279 +25,215 @@ export interface ProviderListViewProps {
   readonly onOpenModelPicker?: () => void;
 }
 
-/** 列表路径内部用的子视图联合，与父组件保持一致。 */
 type Subview = "list" | "detail" | "create" | "edit";
 
 export function ProviderListView(props: ProviderListViewProps) {
   const c = () => palette();
-  const { narrow, view, subview, activeModel, activeProvider, onOpenDetail, onOpenCreateForm, onOpenModelPicker } = props;
-  return (
-      <If when={subview() === "list"}>
+  const {
+    narrow,
+    view,
+    subview,
+    activeModel,
+    activeProvider,
+    onOpenDetail,
+    onOpenCreateForm,
+    onOpenModelPicker,
+  } = props;
 
-      {/* 页首摘要：渠道数与真正的可用数；与下方的当前模型卡一起回答"现在是什么状态" */}
+  return (
+    <If when={subview() === "list"}>
+      {/* 页首摘要 */}
       <Text style={{ color: c().label2, fontSize: 12, paddingLeft: 4 }}>
         {view() === undefined ? "正在读取服务商…" : providerCountLabel(view())}
       </Text>
 
-      {/* 当前生效模型：点一下打开模型选择 Sheet */}
-      <View class="flex-col" style={{ ...cardStyle(narrow()), gap: 8 }}>
-        <Text style={{ color: c().label3, fontSize: 11 }}>当前生效模型</Text>
-        <If
-          when={view() !== undefined}
-          else={
-            <Text style={{ color: c().label3, fontSize: 12 }}>正在读取模型配置…</Text>
-          }
-        >
-          <If
-            when={view()?.configured === true}
-            else={
-              <View class="flex-col" style={{ gap: 4 }}>
-                <Text style={{ color: c().label1, fontSize: narrow() ? 15 : 14, fontWeight: 600 }}>
-                  还没有配置模型
-                </Text>
-                <Text style={{ color: c().label2, fontSize: 12 }}>
-                  当前使用本机离线助手处理日程、专注与笔记指令。添加一个 OpenAI 兼容服务商，填入地址与密钥后即可启用真实模型与工具调用。
-                </Text>
-              </View>
-            }
-          >
-            <View focusVisibleStyle={focusRing()}
-              role="button"
-              disabled={props.onOpenModelPicker === undefined}
-              onPress={() => props.onOpenModelPicker?.()}
-              class="flex-row items-center"
-              style={{
-                gap: 8,
-                minHeight: narrow() ? 46 : 38,
-                paddingLeft: 10,
-                paddingRight: 10,
-                borderRadius: 12,
-                backgroundColor: c().fill2,
-              }}
-              hoverStyle={{ backgroundColor: c().fill3 }}
-            >
-              <View
-                style={{
-                  width: 8,
-                  height: 8,
-                  borderRadius: 4,
-                  flexShrink: 0,
-                  backgroundColor:
-                    (view()?.warnings.length ?? 0) > 0 || view()?.active?.requested_missing
-                      ? c().warning
-                      : c().success,
-                }}
-              />
-              <View class="flex-col" style={{ flex: 1, minWidth: 0, gap: 1 }}>
-                <Text
-                  class="truncate"
-                  style={{ color: c().label1, fontSize: narrow() ? 15 : 14, fontWeight: 600 }}
-                >
-                  {activeModel()?.display_name || view()?.active?.model || "未选择模型"}
-                </Text>
-                <Text class="truncate" style={{ color: c().label2, fontSize: 11 }}>
-                  {activeProvider()?.name || activeProvider()?.id || ""}
-                </Text>
-              </View>
-              <Icon name="chevR" size={14} color={c().label3} />
-            </View>
+      {/* 当前生效模型（1:1 AI-Bulter GroupLabel + Surface + ModelPickerCard） */}
+      <View class="flex-col" style={{ gap: 6 }}>
+        <Text style={{ color: c().label2, fontSize: 12, fontWeight: 600, paddingLeft: 4 }}>
+          当前生效模型
+        </Text>
+        <View class="flex-col" style={{ ...cardStyle(narrow()), gap: 10 }}>
+          <ModelPickerCard
+            loading={view() === undefined}
+            model={view()?.configured === true ? activeModel() : undefined}
+            fallbackModelId={view()?.configured === true ? (view()?.active?.model ?? undefined) : undefined}
+            providerName={activeProvider()?.name || activeProvider()?.id || ""}
+            emptyTitle="还没有配置模型"
+            emptyHint="在下方添加一个 OpenAI 兼容服务商，填入地址与密钥后即可启用真实模型与工具调用。"
+            disabled={onOpenModelPicker === undefined || view()?.configured !== true}
+            onPress={() => onOpenModelPicker?.()}
+          />
 
-            <View class="flex-row flex-wrap items-center" style={{ gap: 6 }}>
-              <If when={activeModel() !== undefined}>
-                <View
-                  style={{
-                    paddingLeft: 8,
-                    paddingRight: 8,
-                    paddingTop: 2,
-                    paddingBottom: 2,
-                    borderRadius: 999,
-                    backgroundColor: c().fill3,
-                  }}
-                >
-                  <Text style={{ color: c().label2, fontSize: 11 }}>
-                    {`${formatTokenCount(activeModel()?.max_tokens ?? null)} 上下文`}
-                  </Text>
-                </View>
-              </If>
-              {(activeModel()?.capabilities ?? []).map((cap) => (
-                <View
-                  style={{
-                    paddingLeft: 8,
-                    paddingRight: 8,
-                    paddingTop: 2,
-                    paddingBottom: 2,
-                    borderRadius: 999,
-                    backgroundColor: cap === "fc" ? c().accentSoft : c().fill3,
-                  }}
-                >
-                  <Text style={{ color: cap === "fc" ? c().accentText : c().label2, fontSize: 11 }}>
-                    {capabilityLabel(cap)}
-                  </Text>
-                </View>
-              ))}
-            </View>
-            <Text style={{ color: c().label3, fontSize: 10.5 }}>
-              新消息将使用这个模型；切换后只影响之后的生成。
+          <If when={view()?.configured === true}>
+            <Text style={{ color: c().label3, fontSize: 11, paddingLeft: 2 }}>
+              新消息将使用这个模型；点击卡片可随时切换或查看全部模型。
             </Text>
           </If>
-        </If>
 
-        <If when={view()?.active?.requested_missing !== null && view()?.active?.requested_missing !== undefined}>
-          <View
-            style={{
-              padding: 9,
-              borderRadius: 8,
-              backgroundColor: c().warningSoft,
-            }}
+          <If
+            when={
+              view()?.active?.requested_missing !== null &&
+              view()?.active?.requested_missing !== undefined
+            }
           >
-            <Text style={{ color: c().warningText, fontSize: 12 }}>
-              {`你指定的模型 ${view()?.active?.requested_missing ?? ""} 不在可用清单中，系统已退回使用 ${activeModel()?.display_name || view()?.active?.model || ""}。`}
-            </Text>
-          </View>
-        </If>
+            <AppleNoticeBanner
+              tone="warning"
+              text={`你指定的模型 ${view()?.active?.requested_missing ?? ""} 不在可用清单中，系统已退回使用 ${activeModel()?.display_name || view()?.active?.model || ""}。`}
+              narrow={narrow()}
+            />
+          </If>
 
-        <If when={(view()?.warnings.length ?? 0) > 0}>
-          <View
-            class="flex-col"
-            style={{
-              gap: 4,
-              padding: 10,
-              borderRadius: 8,
-              backgroundColor: c().warningSoft,
-            }}
-          >
-            <Text style={{ color: c().warningText, fontSize: 12, fontWeight: 600 }}>
-              {`以下 ${view()?.warnings.length ?? 0} 条配置被忽略`}
-            </Text>
-            {(view()?.warnings ?? []).map((warning) => (
-              <Text style={{ color: c().label1, fontSize: 11 }}>{`• ${warning}`}</Text>
-            ))}
-          </View>
-        </If>
+          <If when={(view()?.warnings.length ?? 0) > 0}>
+            <View
+              class="flex-col"
+              style={{
+                gap: 4,
+                padding: 10,
+                borderRadius: 10,
+                backgroundColor: c().warningSoft,
+              }}
+            >
+              <Text style={{ color: c().warningText, fontSize: 12, fontWeight: 600 }}>
+                {`以下 ${view()?.warnings.length ?? 0} 条配置被忽略`}
+              </Text>
+              {(view()?.warnings ?? []).map((warning) => (
+                <Text style={{ color: c().label1, fontSize: 11.5 }}>{`• ${warning}`}</Text>
+              ))}
+            </View>
+          </If>
+        </View>
       </View>
 
-      <Text style={{ color: c().label2, fontSize: 12, fontWeight: 600, paddingLeft: 4 }}>
-        服务商
-      </Text>
+      {/* 供应商列表（1:1 AI-Bulter ProviderCard 视觉徽章语言） */}
+      <View class="flex-col" style={{ gap: 6 }}>
+        <Text style={{ color: c().label2, fontSize: 12, fontWeight: 600, paddingLeft: 4 }}>
+          服务商
+        </Text>
 
-      {/* 渠道清单：只展示摘要，点进去才是连接、模型与删除 */}
-      <View style={{ ...groupStyle(narrow()) }}>
-        <If when={(view()?.providers.length ?? 0) === 0}>
-          <Text
-            style={{
-              color: c().label3,
-              fontSize: 12,
-              paddingLeft: 14,
-              paddingRight: 14,
-              paddingTop: 12,
-              paddingBottom: 6,
-            }}
-          >
-            还没有服务商。可以从下方添加一个 OpenAI 兼容服务商。
-          </Text>
-        </If>
-        <If when={(view()?.providers.length ?? 0) > 0}>
-          <View class="flex-col">
-            {(view()?.providers ?? []).map((provider) => {
-              const active = () => view()?.active?.provider === provider.id;
-              const usable = () => providerIsUsable(provider);
-              return (
-                <View focusVisibleStyle={focusRing()}
-                  role="button"
-                  accessibilityLabel={`服务商 ${provider.name || provider.id}`}
-                  onPress={() => onOpenDetail(provider)}
-                  class="flex-row items-center"
-                  style={{
-                    minHeight: narrow() ? 62 : 48,
-                    gap: 10,
-                    paddingLeft: 14,
-                    paddingRight: 14,
-                    paddingTop: 8,
-                    paddingBottom: 8,
-                  }}
-                  hoverStyle={{ backgroundColor: c().fill2 }}
-                >
-                  <ProviderAvatar provider={provider} size={narrow() ? 38 : 32} />
-                  <View class="flex-col" style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                    <View class="flex-row items-center" style={{ gap: 6, minWidth: 0 }}>
-                      <Text
-                        class="truncate"
-                        style={{
-                          color: c().label1,
-                          fontSize: narrow() ? 14.5 : 13,
-                          fontWeight: 600,
-                          minWidth: 0,
-                        }}
-                      >
-                        {provider.name || provider.id}
-                      </Text>
-                      <If when={active()}>
-                        <View
+        <View style={{ ...groupedSurfaceStyle(narrow()) }}>
+          <If when={(view()?.providers.length ?? 0) === 0}>
+            <Text
+              style={{
+                color: c().label3,
+                fontSize: 12.5,
+                paddingLeft: 14,
+                paddingRight: 14,
+                paddingTop: 14,
+                paddingBottom: 8,
+              }}
+            >
+              还没有服务商。可以从下方添加一个 OpenAI 兼容服务商。
+            </Text>
+          </If>
+
+          <If when={(view()?.providers.length ?? 0) > 0}>
+            <View class="flex-col">
+              {(view()?.providers ?? []).map((provider, idx) => {
+                const active = () => view()?.active?.provider === provider.id;
+                const usable = () => providerIsUsable(provider);
+                const isLast = () => idx === (view()?.providers.length ?? 0) - 1;
+                return (
+                  <View
+                    focusVisibleStyle={focusRing()}
+                    role="button"
+                    accessibilityLabel={`服务商 ${provider.name || provider.id}`}
+                    onPress={() => onOpenDetail(provider)}
+                    class="flex-row items-center"
+                    style={{
+                      minHeight: narrow() ? 66 : 56,
+                      gap: 10,
+                      paddingLeft: 14,
+                      paddingRight: 14,
+                      paddingTop: 10,
+                      paddingBottom: 10,
+                      borderBottomWidth: isLast() ? 0 : 1,
+                      borderBottomColor: c().separator,
+                    }}
+                    hoverStyle={{ backgroundColor: c().fill2 }}
+                    activeStyle={{ transform: [{ scale: 0.99 }] }}
+                  >
+                    <ProviderAvatar provider={provider} size={narrow() ? 38 : 34} />
+                    <View class="flex-col" style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                      <View class="flex-row items-center" style={{ gap: 6, flexWrap: "wrap" }}>
+                        <Text
+                          class="truncate"
                           style={{
-                            paddingLeft: 6,
-                            paddingRight: 6,
-                            paddingTop: 1,
-                            paddingBottom: 1,
-                            borderRadius: 999,
-                            backgroundColor: c().successSoft,
-                            flexShrink: 0,
+                            color: c().label1,
+                            fontSize: narrow() ? 15 : 14,
+                            fontWeight: 600,
+                            minWidth: 0,
                           }}
                         >
-                          <Text style={{ color: c().successText, fontSize: 9.5 }}>使用中</Text>
-                        </View>
-                      </If>
+                          {provider.name || provider.id}
+                        </Text>
+                        <If when={active()}>
+                          <IosBadge
+                            label="使用中"
+                            tone="accent"
+                            variant="solid"
+                            size="micro"
+                          />
+                        </If>
+                      </View>
+
+                      {/* AI-Bulter ProviderCard 胶囊徽章行：模型数量 + Key 状态 */}
+                      <View class="flex-row items-center" style={{ gap: 6, flexWrap: "wrap" }}>
+                        <IosBadge
+                          label={`${provider.models.length} 个模型`}
+                          tone="neutral"
+                          variant="soft"
+                          size="compact"
+                        />
+                        <IosBadge
+                          label={provider.has_key ? "已保存 Key" : "未配置 Key"}
+                          tone={usable() ? "accent" : "danger"}
+                          variant="soft"
+                          size="compact"
+                        />
+                      </View>
                     </View>
-                    <Text
-                      class="truncate"
-                      style={{ color: c().label2, fontSize: narrow() ? 11.5 : 10.5 }}
-                    >
-                      {`${provider.models.length} 个模型 · ${provider.has_key ? provider.api_key : "未填写 API Key"}`}
-                    </Text>
+                    <Icon name="chevR" size={15} color={c().label3} />
                   </View>
-                  <View
-                    style={{
-                      width: 7,
-                      height: 7,
-                      borderRadius: 3.5,
-                      backgroundColor: usable() ? c().success : c().label3,
-                      flexShrink: 0,
-                    }}
-                  />
-                  <Icon name="chevR" size={14} color={c().label3} />
-                </View>
-              );
-            })}
-          </View>
-        </If>
-        <View focusVisibleStyle={focusRing()}
-          role="button"
-          onPress={onOpenCreateForm}
-          class="flex-row items-center"
-          style={{
-            minHeight: narrow() ? 56 : 46,
-            gap: 10,
-            paddingLeft: 14,
-            paddingRight: 14,
-            paddingTop: 6,
-            paddingBottom: 6,
-          }}
-          hoverStyle={{ backgroundColor: c().fill2 }}
-        >
+                );
+              })}
+            </View>
+          </If>
+
+          {/* 添加服务商入口 */}
           <View
-            class="items-center justify-center"
+            focusVisibleStyle={focusRing()}
+            role="button"
+            onPress={onOpenCreateForm}
+            class="flex-row items-center"
             style={{
-              width: narrow() ? 38 : 32,
-              height: narrow() ? 38 : 32,
-              borderRadius: narrow() ? 19 : 16,
-              backgroundColor: c().fill3,
-              flexShrink: 0,
+              minHeight: narrow() ? 56 : 48,
+              gap: 10,
+              paddingLeft: 14,
+              paddingRight: 14,
+              paddingTop: 8,
+              paddingBottom: 8,
+              borderTopWidth: (view()?.providers.length ?? 0) > 0 ? 1 : 0,
+              borderTopColor: c().separator,
             }}
+            hoverStyle={{ backgroundColor: c().fill2 }}
+            activeStyle={{ transform: [{ scale: 0.99 }] }}
           >
-            <Icon name="plus" size={16} color={c().accent} />
+            <View
+              class="items-center justify-center"
+              style={{
+                width: narrow() ? 38 : 34,
+                height: narrow() ? 38 : 34,
+                borderRadius: narrow() ? 19 : 17,
+                backgroundColor: c().accentSoft,
+                flexShrink: 0,
+              }}
+            >
+              <Icon name="plus" size={16} color={c().accent} />
+            </View>
+            <Text style={{ color: c().accentText, fontSize: narrow() ? 14 : 13.5, fontWeight: 600 }}>
+              添加服务商
+            </Text>
           </View>
-          <Text style={{ color: c().accentText, fontSize: narrow() ? 14 : 13, fontWeight: 500 }}>
-            添加服务商
-          </Text>
         </View>
       </View>
 
@@ -339,7 +245,6 @@ export function ProviderListView(props: ProviderListViewProps) {
           </Text>
         </View>
       </If>
-
-      </If>
+    </If>
   );
 }

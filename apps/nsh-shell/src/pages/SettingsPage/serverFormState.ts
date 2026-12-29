@@ -3,11 +3,8 @@
 // 从 `SettingsPage.tsx`（2140 行）拆出时保留完整职责（约 720 行）。
 // 内部按「模式切换 / 个人服务器表单 / 本机模式 / 诊断」几块组织，下一层沿这些块切。
 
-import { Text, View, signal } from "nsh";
-import type { ViewStyle } from "nsh";
-import { Input } from "nsh/base";
-import { GlassSurface } from "../../components/GlassSurface";
-import { Icon } from "../../components/Icon";
+import { signal } from "nsh";
+import type { Signal } from "nsh";
 import type { ServerProbeResult } from "../../host/http";
 import {
   DEFAULT_LOCAL_ACCOUNT_ID,
@@ -16,17 +13,12 @@ import {
   generateAccountId,
   generateDeviceId,
   normalizeServerUrl,
-  serverHostLabel,
   validateProfileDraft,
   type ServerAuthMode,
   type ServerProfile,
   type ServerProfileDraft,
 } from "../../host/serverProfiles";
-import { focusRing, inputThemeColors, METRICS, palette } from "../../theme";
-import { cardStyle, MONO_FONT } from "../../ui/surfaces";
 import type { SettingsServerPanelProps } from "./types";
-import { CardHead, NoticeBanner, buttonStyle, formatUptime, inputStyle } from "./shared";
-import type { Signal } from "nsh";
 
 /**
  * 「添加 / 编辑个人服务器」表单的状态与动作。
@@ -78,8 +70,6 @@ export function createServerForm(deps: ServerFormDeps): ServerFormState {
   const formProbing = signal(false);
   const saving = signal(false);
   const armedDeleteId = signal<string | null>(null);
-
-  const c = () => palette();
 
   const openAddForm = () => {
     editingId.set(null);

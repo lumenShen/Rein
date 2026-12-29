@@ -62,6 +62,12 @@ thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 ureq = { version = "2.10", default-features = true, features = ["json"] }
+fastembed = { version = "7.8", default-features = false, features = [
+  "onnx",
+  "ort-download-binaries-rustls-tls",
+  "fancy-regex",
+] }
+zip = { version = "9.8", default-features = false, features = ["deflate-flate2"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time", "net"] }
 axum = { version = "0.8", features = ["ws"] }
 tower = { version = "0.5", features = ["util"] }

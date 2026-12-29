@@ -1,13 +1,19 @@
-// 工具栏：左侧动作 + 标题 + 右侧动作；桌面端只占主内容列，与左一栏/左二栏标题区等高。
+// 工具栏：桌面端保持 macOS 27 52pt 顶栏（左侧动作 + 标题 + 右侧动作）；
+// 窄窗口委托至 `src/shell/mobile/MobileNavBar.tsx`（iOS 27 44pt 液态玻璃顶栏与大标题滚缩）。
 // 「每视图显示哪些控件」由 ../toolbar 的纯规则决定，这里只负责把结果画出来。
 
 import { Text, View } from "nsh";
-import { Input } from "nsh/base";
+import type { ViewRef } from "nsh";
 import { titleBar } from "nsh/desktop";
 import { Icon } from "./Icon";
-import { GlassSurface } from "./GlassSurface";
-import { METRICS, focusRing, inputThemeColors, palette } from "../theme";
+import { METRICS, focusRing, palette } from "../theme";
 import type { Palette } from "../theme";
+import { pressStyle } from "../lib/componentMotionRuntime";
+import { measureMotionRect } from "../lib/containerMotionRuntime";
+import type { MotionRect } from "../ui/containerMotionTokens";
+import { IosBadge, IosSearchField, IosSegmentedControl } from "../ui/ios27";
+import { MACOS27_CONTROL_SIZES } from "../ui/macos27/metrics.ts";
+import { MobileNavBar } from "../shell/mobile/MobileNavBar";
 import type {
   ToolbarButtonView,
   ToolbarSearchView,
@@ -15,74 +21,56 @@ import type {
   ToolbarView,
 } from "../view";
 
-const BACK_LABEL_SPACE = 32;
-const NARROW_TITLE_SIZE = 17;
 const KEY_GAP = 8;
 
 export interface ToolbarProps {
   readonly view: ToolbarView;
   /** 主内容列的可用宽度；偏窄时隐藏同步胶囊，把宽度让给标题 */
   readonly availableWidth: number;
-  /** 窄窗口：悬浮导航键形态（玻璃材质圆键 / 胶囊） */
+  /** 窄窗口：委托至 iOS 27 悬浮液态玻璃导航栏 */
   readonly narrow: boolean;
-  readonly onAction: (id: string) => void;
+  /** 窄屏大标题模式下行内居中标题的渐显透明度（0..1） */
+  readonly inlineTitleOpacity?: number;
+  readonly onAction: (id: string, origin?: MotionRect | null) => void;
   readonly onSegment: (id: string) => void;
   readonly onSearchChange: (value: string) => void;
 }
 
-function ToolbarButton(props: {
+function DesktopToolbarButton(props: {
   readonly button: () => ToolbarButtonView;
-  readonly iconOnly?: boolean;
-  readonly narrow: boolean;
-  readonly onPress: (id: string) => void;
+  readonly onPress: (id: string, origin?: MotionRect | null) => void;
 }) {
   const c = () => palette();
+  let buttonRef: ViewRef | undefined;
+  const handlePress = (): void => {
+    const id = button().id;
+    const node = buttonRef;
+    if (node === undefined) {
+      props.onPress(id);
+      return;
+    }
+    void measureMotionRect(node).then(
+      (origin) => props.onPress(id, origin),
+      () => props.onPress(id),
+    );
+  };
   const button = () => props.button();
   const pressed = () => button().pressed === true;
   const disabled = () => button().disabled === true;
   const variant = () => button().variant;
 
-  // 主体色只用带强调色的圆键「借」一下色相：普通键保持中性玻璃，
-  // 否则一串按钮会各带一点颜色，看起来像五种材质（见 glass.ts 的 tint 注释）。
-  const accentTint = () => (variant() === "back" || variant() === "primary" ? c().iosAccent : null);
+  const press = () => pressStyle("icon");
 
   const style = () => {
-    if (props.narrow) {
-      // 窄屏顶栏只有一种键尺寸：38pt 圆键（见 METRICS.narrowKey 的注释）。
-      // 图标 17 + 左右各 10 的内边距 = 37 < 38，所以图标恰好落在标准圆的正中；
-      // 带文案的返回胶囊同高（38），整行只有一个高度，标题才不会被高低不齐的键顶歪。
-      const surface = {
-        height: METRICS.narrowKey,
-        minWidth: METRICS.narrowKey,
-        borderRadius: METRICS.narrowKeyRadius,
-        gap: 3,
-        paddingLeft: 10,
-        paddingRight: 10,
-        color: c().label1,
-      };
-      if (variant() === "back") {
-        if (props.iconOnly) return { ...surface, gap: 0, color: c().iosAccent };
-        return {
-          ...surface,
-          maxWidth: METRICS.narrowKey + BACK_LABEL_SPACE,
-          paddingLeft: 8,
-          paddingRight: 12,
-          color: c().iosAccent,
-        };
-      }
-      if (variant() === "primary") {
-        return { ...surface, color: disabled() ? c().label3 : c().iosAccent };
-      }
-      return surface;
-    }
     const base = {
       height: METRICS.tbBtnH,
       minWidth: METRICS.tbBtnMinW,
-      borderRadius: METRICS.radiusCtl,
+      borderRadius: MACOS27_CONTROL_SIZES.regular.buttonRadius,
       gap: 6,
       paddingLeft: 7,
       paddingRight: 7,
       color: c().label1,
+      ...press().transitionStyle,
     };
     if (variant() === "primary") {
       return {
@@ -98,377 +86,210 @@ function ToolbarButton(props: {
   };
 
   const stateStyle = () => {
-    if (props.narrow) return { backgroundColor: c().iosSel };
     if (variant() === "primary") return { filter: "brightness(0.88)" };
     return { backgroundColor: pressed() ? c().accentSoft : c().fill3 };
   };
 
   const iconColor = () => {
-    if (props.narrow) {
-      if (variant() === "back" || variant() === "primary") {
-        return disabled() ? c().label3 : c().iosAccent;
-      }
-      return c().label1;
-    }
     if (variant() === "primary") return c().accentContrast;
     return pressed() ? c().accent : c().label1;
   };
 
   return (
-    <GlassSurface
-      sharedBackdrop
-      kind="key"
-      enabled={props.narrow}
-      pressed={pressed()}
-      tint={accentTint()}
+    <View
+      ref={(node: ViewRef | null) => {
+        buttonRef = node ?? undefined;
+      }}
       testID={`tb-${button().id}`}
       role="button"
       accessibilityLabel={button().ariaLabel ?? button().label}
       accessibilityState={{ pressed: pressed(), disabled: disabled() }}
       tooltip={button().title}
       disabled={disabled()}
-      onPress={() => props.onPress(button().id)}
+      onPress={handlePress}
       class="flex-row items-center justify-center"
       style={{
         ...style(),
         flexShrink: 0,
-        opacity: disabled() && !(props.narrow && variant() === "primary") ? 0.4 : 1,
+        opacity: disabled() ? 0.4 : 1,
       }}
       focusVisibleStyle={focusRing()}
-      hoverStyle={stateStyle()}
-      activeStyle={stateStyle()}
+      hoverStyle={disabled() ? undefined : stateStyle()}
+      activeStyle={disabled() ? undefined : { ...stateStyle(), ...press().activeStyle }}
     >
       {button().icon ? (
-        <Icon
-          name={button().icon!}
-          size={props.narrow ? 17 : METRICS.tbIcon}
-          color={iconColor()}
-          strokeWidth={props.narrow && variant() === "back" ? 2.4 : 1.7}
-        />
+        <Icon name={button().icon!} size={METRICS.tbIcon} color={iconColor()} strokeWidth={1.7} />
       ) : null}
-      {button().label && (!props.narrow || (variant() === "back" && !props.iconOnly)) ? (
+      {button().label ? (
         <Text
-          class={props.narrow ? "truncate" : ""}
           style={{
             minWidth: 0,
-            flexShrink: props.narrow ? 1 : 0,
+            flexShrink: 0,
             color: iconColor(),
-            fontSize: props.narrow ? 15 : METRICS.tbFont,
-            fontWeight: props.narrow ? 500 : variant() === "primary" ? 500 : 400,
+            fontSize: METRICS.tbFont,
+            fontWeight: variant() === "primary" ? 500 : 400,
           }}
         >
           {button().label}
         </Text>
       ) : null}
-    </GlassSurface>
+    </View>
   );
 }
 
-function ToolbarSegmented(props: {
+function DesktopToolbarSegmented(props: {
   readonly seg: ToolbarSegmentedView;
-  readonly narrow: boolean;
   readonly onPress: (id: string) => void;
 }) {
-  const c = () => palette();
+  const activeId = () =>
+    props.seg.items.find((it) => it.pressed === true)?.id ?? props.seg.items[0]?.id ?? "";
   return (
-    <GlassSurface
-      sharedBackdrop
-      kind="bar"
-      enabled={props.narrow}
-      class="flex-row items-center"
+    <IosSegmentedControl
+      size="small"
+      variant="surface"
       accessibilityLabel={props.seg.ariaLabel}
-      style={
-        props.narrow
-          ? {
-              height: METRICS.narrowKey,
-              padding: 3,
-              borderRadius: METRICS.narrowKeyRadius,
-              gap: 2,
-            }
-          : {
-              padding: METRICS.segPad,
-              borderRadius: METRICS.segRadius,
-              gap: 2,
-              flexShrink: 0,
-              backgroundColor: c().fill3,
-            }
-      }
-    >
-      <Each of={props.seg.items}>
-        {(item) => (
-          <View
-            role="button"
-            accessibilityState={{ pressed: item().pressed === true, disabled: item().disabled === true }}
-            tooltip={item().title}
-            disabled={item().disabled === true}
-            onPress={() => props.onPress(item().id)}
-            class="items-center justify-center"
-            style={
-              props.narrow
-                ? {
-                    height: 30,
-                    paddingLeft: 12,
-                    paddingRight: 12,
-                    borderRadius: 15,
-                    backgroundColor: item().pressed ? c().iosSel : "transparent",
-                  }
-                : {
-                    height: METRICS.segBtnH,
-                    paddingLeft: 10,
-                    paddingRight: 10,
-                    borderRadius: METRICS.segBtnRadius,
-                    backgroundColor: item().pressed ? c().ctlBg : "transparent",
-                    ...(item().pressed ? { boxShadow: c().ctlShadow } : {}),
-                  }
-            }
-            focusVisibleStyle={focusRing()}
-            hoverStyle={{ opacity: 0.85 }}
-          >
-            <Text
-              style={{
-                fontSize: props.narrow ? 13 : METRICS.tbFont,
-                fontWeight: item().pressed ? (props.narrow ? 600 : 500) : 400,
-                color: item().disabled
-                  ? c().label3
-                  : props.narrow || item().pressed
-                    ? c().label1
-                    : c().label2,
-              }}
-            >
-              {item().label}
-            </Text>
-          </View>
-        )}
-      </Each>
-    </GlassSurface>
+      items={props.seg.items.map((it) => ({
+        id: it.id,
+        label: it.label,
+        disabled: it.disabled,
+      }))}
+      activeId={activeId()}
+      onChange={props.onPress}
+      style={{ flexShrink: 0 }}
+    />
   );
 }
 
-function ToolbarSearch(props: {
+function DesktopToolbarSearch(props: {
   readonly search: ToolbarSearchView;
-  readonly narrow: boolean;
   readonly onChange: (value: string) => void;
-  readonly onClose: () => void;
 }) {
-  const c = () => palette();
-  const open = () => props.search.open === true;
   return (
-    <GlassSurface
-      sharedBackdrop
-      kind="bar"
-      enabled={props.narrow}
-      class="flex-row items-center"
-      style={
-        props.narrow
-          ? {
-              height: METRICS.narrowKey,
-              minWidth: METRICS.narrowKey,
-              width: open() ? undefined : METRICS.narrowKey,
-              flexGrow: open() ? 1 : 0,
-              flexShrink: open() ? 1 : 0,
-              justifyContent: open() ? "flex-start" : "center",
-              gap: 6,
-              paddingLeft: open() ? 12 : 0,
-              paddingRight: open() ? 4 : 0,
-              borderRadius: METRICS.narrowKeyRadius,
-            }
-          : {
-              height: METRICS.searchH,
-              minWidth: 76,
-              width: 150,
-              flexShrink: 1,
-              overflow: "hidden",
-              gap: 6,
-              paddingLeft: 8,
-              paddingRight: 8,
-              borderRadius: METRICS.searchRadius,
-              backgroundColor: c().fill3,
-            }
-      }
-    >
-      <Icon name="search" size={props.narrow ? 17 : 13} color={props.narrow ? c().label1 : c().label2} />
-      {props.narrow && !open() ? null : (
-        <Input
-          class="flex-1"
-          style={{
-            height: props.narrow ? 30 : METRICS.searchH,
-            fontSize: props.narrow ? 15 : METRICS.tbFont,
-            ...inputThemeColors(props.narrow ? "glass" : "solid", props.narrow),
-            backgroundColor: "transparent",
-          }}
-          value={props.search.value}
-          placeholder={props.search.placeholder}
-          accessibilityLabel={props.search.placeholder}
-          onChange={({ value }) => props.onChange(value)}
-        />
-      )}
-      {open() ? (
-        <View hitSlop={7}
-          role="button"
-          accessibilityLabel="关闭搜索"
-          onPress={props.onClose}
-          class="items-center justify-center"
-          style={{ width: 30, height: 30, borderRadius: 15 }}
-          focusVisibleStyle={focusRing()}
-          hoverStyle={{ backgroundColor: c().iosSel }}
-        >
-          <Icon name="x" size={15} color={c().label1} />
-        </View>
-      ) : null}
-    </GlassSurface>
+    <IosSearchField
+      variant="filled"
+      height={METRICS.searchH}
+      value={props.search.value}
+      placeholder={props.search.placeholder}
+      accessibilityLabel={props.search.placeholder}
+      onChange={props.onChange}
+      style={{ minWidth: 76, width: 150, flexShrink: 1 }}
+    />
   );
 }
 
-function pillColors(c: Palette, state: string): { bg: string; fg: string; dot: string } {
-  // 本机模式是**正常状态**：用中性色，不用警示色（那里没有故障，只是还没连服务器）。
-  if (state === "local") return { bg: c.fill3, fg: c.label2, dot: c.label3 };
-  if (state === "offline") return { bg: c.warningSoft, fg: c.warning, dot: c.warning };
-  if (state === "syncing") return { bg: c.accentSoft, fg: c.accent, dot: c.accent };
-  return { bg: c.fill3, fg: c.label2, dot: c.success };
+function pillDot(c: Palette, state: string): string {
+  if (state === "local") return c.label3;
+  if (state === "offline") return c.warning;
+  if (state === "syncing") return c.accent;
+  return c.success;
+}
+
+function pillTone(state: string): "neutral" | "warning" | "accent" {
+  if (state === "offline") return "warning";
+  if (state === "syncing") return "accent";
+  return "neutral";
 }
 
 function Pill(props: { readonly label: string; readonly state: string }) {
   const c = () => palette();
-  const tone = () => pillColors(c(), props.state);
   return (
-    <View
-      class="flex-row items-center"
-      style={{
-        height: 22,
-        flexShrink: 0,
-        gap: 6,
-        paddingLeft: 9,
-        paddingRight: 9,
-        borderRadius: 11,
-        backgroundColor: tone().bg,
-      }}
-    >
-      <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: tone().dot }} />
-      <Text style={{ color: tone().fg, fontSize: 11 }}>{props.label}</Text>
-    </View>
+    <IosBadge
+      label={props.label}
+      variant="soft"
+      size="compact"
+      tone={pillTone(props.state)}
+      dotColor={pillDot(c(), props.state)}
+      style={{ height: 22 }}
+    />
   );
 }
 
-/** 工具栏：桌面端固定 52px；窄窗口变成浮在内容之上的导航键行。 */
+/** 工具栏：桌面端固定 52px；窄窗口委托至 iOS 27 `MobileNavBar`。 */
 export function Toolbar(props: ToolbarProps) {
   const c = () => palette();
   const view = () => props.view;
-  const narrow = () => props.narrow;
-  const centered = () => narrow() && !view().search?.open;
-  // 两侧按按钮较多的一边等宽留位。返回胶囊可额外用两个字的宽度，
-  // 但先给中间留出四字标题；空间不足时收起返回文案，保留箭头。
-  const titleGap = () => props.availableWidth <= 340 ? 6 : 10;
-  const keysWidth = (count: number) => count * METRICS.narrowKey + Math.max(0, count - 1) * KEY_GAP;
-  const hideBackLabel = () => centered() &&
-    keysWidth(view().lead.length) + BACK_LABEL_SPACE > (props.availableWidth - 4 * NARROW_TITLE_SIZE) / 2 - METRICS.gutterNarrow - titleGap();
-  const sideWidth = () => {
-    const { lead, tools } = view();
-    const extra = lead.some((button) => button.variant === "back") && !hideBackLabel() ? BACK_LABEL_SPACE : 0;
-    return Math.max(keysWidth(lead.length) + extra, keysWidth(tools.length));
-  };
 
   return (
-    <View
-      testID="shell-toolbar"
-      class="flex-row items-center"
-      style={
-        narrow()
-          ? {
-              position: "absolute",
-              left: 0,
-              right: 0,
-              // 相对**页面区**定位：页面区顶部已经让出系统状态栏，
-              // 这里再加一次状态栏高度，就是状态栏下面空出一整条的那种空白。
-              top: 0,
-              zIndex: 5,
-              gap: centered() ? titleGap() : 10,
-              // 对齐线：悬浮导航键行与页面卡片 / Tab Bar 同一条竖线。
-              paddingLeft: METRICS.gutterNarrow,
-              paddingRight: METRICS.gutterNarrow,
-              paddingTop: 8,
-              pointerEvents: "none",
-            }
-          : {
-              width: "100%",
-              height: METRICS.headH,
-              gap: 8,
-              paddingLeft: 12,
-              paddingRight: 12 + titleBar().right,
-              borderBottomWidth: 1,
-              borderBottomColor: c().separator,
-              boxSizing: "border-box",
-            }
+    <If
+      when={!props.narrow}
+      else={
+        <MobileNavBar
+          view={props.view}
+          availableWidth={props.availableWidth}
+          inlineTitleOpacity={props.inlineTitleOpacity}
+          onAction={props.onAction}
+          onSearchChange={props.onSearchChange}
+        />
       }
     >
       <View
+        testID="shell-toolbar"
         class="flex-row items-center"
         style={{
-          width: centered() ? sideWidth() : undefined,
-          flexShrink: centered() ? 0 : undefined,
-          gap: narrow() ? KEY_GAP : 2,
-          pointerEvents: "auto",
+          width: "100%",
+          height: METRICS.headH,
+          gap: 8,
+          paddingLeft: 12,
+          paddingRight: 12 + titleBar().right,
+          borderBottomWidth: 1,
+          borderBottomColor: c().separator,
+          boxSizing: "border-box",
         }}
       >
-        <Each of={view().lead}>
-          {(button) => (
-            <ToolbarButton button={button} narrow={narrow()} iconOnly={hideBackLabel()} onPress={props.onAction} />
-          )}
-        </Each>
-        {view().leadSegments ? (
-          <ToolbarSegmented seg={view().leadSegments!} narrow={narrow()} onPress={props.onSegment} />
-        ) : null}
-      </View>
+        <View class="flex-row items-center" style={{ gap: 2, pointerEvents: "auto" }}>
+          <Each of={view().lead}>
+            {(button) => <DesktopToolbarButton button={button} onPress={props.onAction} />}
+          </Each>
+          {view().leadSegments ? (
+            <DesktopToolbarSegmented seg={view().leadSegments!} onPress={props.onSegment} />
+          ) : null}
+        </View>
 
-      <Text
-        testID="shell-toolbar-title"
-        class="truncate"
-        style={{
-          width: 0,
-          flexGrow: 1,
-          flexShrink: 1,
-          minWidth: centered() ? 0 : 56,
-          overflow: "hidden",
-          textAlign: narrow() ? "center" : "left",
-          fontSize: narrow() ? NARROW_TITLE_SIZE : 13,
-          fontWeight: 600,
-          color: c().label1,
-        }}
-      >
-        {view().title}
-      </Text>
+        <Text
+          testID="shell-toolbar-title"
+          class="truncate"
+          style={{
+            width: 0,
+            flexGrow: 1,
+            flexShrink: 1,
+            minWidth: 56,
+            overflow: "hidden",
+            textAlign: "left",
+            fontSize: 13,
+            fontWeight: 600,
+            color: c().label1,
+          }}
+        >
+          {view().title}
+        </Text>
 
-      <View
-        class="flex-row items-center"
-        style={{
-          width: centered() ? sideWidth() : undefined,
-          justifyContent: centered() ? "flex-end" : "flex-start",
-          gap: KEY_GAP,
-          minWidth: 0,
-          flexShrink: centered() ? 0 : 1,
-          pointerEvents: "auto",
-        }}
-      >
-        {!narrow() && props.availableWidth >= 720 && view().sync ? (
-          <Pill label={view().sync!.label} state={view().sync!.state} />
-        ) : null}
-        {!narrow() && props.availableWidth >= 720 && view().pills ? (
-          <Each of={view().pills}>{(pill) => <Pill label={pill().label} state="online" />}</Each>
-        ) : null}
-        {view().toolSegments ? (
-          <ToolbarSegmented seg={view().toolSegments!} narrow={narrow()} onPress={props.onSegment} />
-        ) : null}
-        {view().search ? (
-          <ToolbarSearch
-            search={view().search!}
-            narrow={narrow()}
-            onChange={props.onSearchChange}
-            onClose={() => props.onAction("closeSearch")}
-          />
-        ) : null}
-        <Each of={view().tools}>
-          {(button) => <ToolbarButton button={button} narrow={narrow()} onPress={props.onAction} />}
-        </Each>
+        <View
+          class="flex-row items-center"
+          style={{
+            justifyContent: "flex-start",
+            gap: KEY_GAP,
+            minWidth: 0,
+            flexShrink: 1,
+            pointerEvents: "auto",
+          }}
+        >
+          {props.availableWidth >= 720 && view().sync ? (
+            <Pill label={view().sync!.label} state={view().sync!.state} />
+          ) : null}
+          {props.availableWidth >= 720 && view().pills ? (
+            <Each of={view().pills}>{(pill) => <Pill label={pill().label} state="online" />}</Each>
+          ) : null}
+          {view().toolSegments ? (
+            <DesktopToolbarSegmented seg={view().toolSegments!} onPress={props.onSegment} />
+          ) : null}
+          {view().search ? (
+            <DesktopToolbarSearch search={view().search!} onChange={props.onSearchChange} />
+          ) : null}
+          <Each of={view().tools}>
+            {(button) => <DesktopToolbarButton button={button} onPress={props.onAction} />}
+          </Each>
+        </View>
       </View>
-    </View>
+    </If>
   );
 }

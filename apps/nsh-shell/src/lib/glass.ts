@@ -48,7 +48,14 @@
 // 不把它说成「真的按 1/N 渲染再放大」。
 
 import { parseColor, type Rgb } from "./contrast";
-import { kimiTone } from "./glassKimi";
+import {
+  KIMI_GLASS_PRESETS,
+  kimiTone,
+  resolveGlassPreset,
+  type KimiSurface,
+  type LiquidGlassTintMode,
+  type LiquidGlassVariant,
+} from "./glassKimi";
 
 /** 画面档位。`low` = 不透明，`medium` = 模糊，`high` = 液态玻璃。 */
 export type GlassQuality = "low" | "medium" | "high";
@@ -88,14 +95,16 @@ export interface GlassMaterialInput {
   readonly colors: GlassColors;
   /** 按下 / 选中：底色换成 `glassPress`，其余材质不变。 */
   readonly pressed?: boolean;
-  /**
-   * 主体色（当前卡片的来源色 / 强调色）。
-   *
-   * 只用来给光泽「定调」：饱和色会往镜面里掺一点同色相，浅色主体会换一条
-   * 更深的倒角，近黑主体会把上缘提亮。**不**改变底色，否则每张卡的玻璃
-   * 浓淡不一，看起来像五种不同的材质。
-   */
+  /** 主体色（当前卡片的来源色 / 强调色）。 */
   readonly tint?: string | null;
+  /** 可选覆盖 AI-Bulter 液态玻璃预设（surface / capsule / card / bar）。 */
+  readonly variant?: LiquidGlassVariant;
+  /** 可选覆盖着色模式（subtle / gradient / uniform）。 */
+  readonly tintMode?: LiquidGlassTintMode;
+  /** 可选覆盖着色透明度（0..1）。 */
+  readonly tintAlpha?: number;
+  /** 可选覆盖浅色顶部 22px 重力光泽开关。 */
+  readonly gravitySheen?: boolean;
 }
 
 export interface GlassSurface {
@@ -105,14 +114,13 @@ export interface GlassSurface {
   readonly backdropFilter?: string;
 }
 
-/** 各族表面的默认模糊半径（与原型 `blur(18–30px)` 对齐）。 */
+/** 各族表面的默认模糊半径（1:1 对照 AI-Bulter `KIMI_GLASS_PRESETS`：capsule 4px、card 10px）。 */
 export const GLASS_RADIUS: Readonly<Record<GlassSurfaceKind, number>> = {
-  key: 20,
-  bar: 24,
+  key: KIMI_GLASS_PRESETS.capsule.blurRadius,
+  bar: KIMI_GLASS_PRESETS.capsule.blurRadius,
   panel: 18,
-  sheet: 30,
-  // Kimi 的胶囊是 24dp（52dp 高的胶囊上，模糊半径约等于半个高度）。
-  pill: 24,
+  sheet: KIMI_GLASS_PRESETS.card.blurRadius,
+  pill: KIMI_GLASS_PRESETS.capsule.blurRadius,
 };
 
 /** 设置项可选的除数。顺序即设置页里的排列顺序。 */
@@ -219,9 +227,9 @@ export function frameShadow(input: {
   readonly colors: GlassColors;
 }): string {
   const tone = kimiTone(input.dark);
-  const parts: string[] = [`0 0 0 0.5px ${input.colors.glassHairline}`];
-  if (tone.shadow.contact !== null) parts.push(tone.shadow.contact);
+  const parts: string[] = [tone.shadow.hairline];
   if (tone.shadow.ambient !== null) parts.push(tone.shadow.ambient);
+  if (tone.shadow.contact !== null) parts.push(tone.shadow.contact);
   return parts.join(", ");
 }
 
@@ -258,21 +266,35 @@ export function glassSurface(input: GlassMaterialInput): GlassSurface {
       boxShadow: flatShadow,
     };
   }
-  const tone = kimiTone(input.dark);
-  const base = input.radius ?? GLASS_RADIUS[input.kind];
-  const radius = glassBlurRadius(base, input.divisor);
-  const sheen =
-    tone.sheenAlpha <= 0
-      ? {}
-      : {
-          backgroundImage: `linear-gradient(180deg, rgba(255,255,255,${tone.sheenAlpha}) 0%, rgba(255,255,255,0) 70%)`,
-        };
+  const preset = resolveGlassPreset(input.kind as KimiSurface, input.dark, {
+    variant: input.variant,
+    tintMode: input.tintMode,
+    tintAlpha: input.tintAlpha,
+    blurRadius: input.radius,
+    gravitySheen: input.gravitySheen,
+  });
+  const radius = glassBlurRadius(preset.blurRadius, input.divisor);
+  const tintBg =
+    input.pressed === true
+      ? input.colors.glassPress
+      : colorWithAlpha(preset.tintBaseRgb, preset.tintAlpha);
+  const gradientBg =
+    input.pressed !== true && preset.tintMode === "gradient"
+      ? `linear-gradient(180deg, ${colorWithAlpha(preset.tintBaseRgb, preset.tintAlpha)} 0%, ${colorWithAlpha(
+          preset.tintBaseRgb,
+          preset.tintAlpha * (input.dark ? 0.35 : 0.6),
+        )} 50%, ${colorWithAlpha(preset.tintBaseRgb, 0)} 100%)`
+      : undefined;
+  const gravitySheen =
+    preset.gravitySheen && !input.dark
+      ? "linear-gradient(180deg, rgba(253,253,253,0.47) 0%, rgba(237,237,249,0.20) 14%, rgba(253,253,253,0) 26%)"
+      : undefined;
+  const bgImage = gradientBg ?? gravitySheen;
   return {
-    backgroundColor:
-      input.pressed === true ? input.colors.glassPress : colorWithAlpha(input.colors.glassBg, tone.tintAlpha),
-    ...sheen,
+    backgroundColor: gradientBg !== undefined ? "transparent" : tintBg,
+    ...(bgImage !== undefined ? { backgroundImage: bgImage } : {}),
     boxShadow: frameShadow({ kind: input.kind, dark: input.dark, colors: input.colors }),
-    backdropFilter: `saturate(${Math.round(tone.saturation * 100)}%) blur(${radius}px)`,
+    backdropFilter: `saturate(${Math.round(preset.saturation * 100)}%) blur(${radius}px)`,
   };
 }
 

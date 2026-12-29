@@ -242,6 +242,26 @@ impl MemoryStore {
             .map(|(_, _, item)| item.snippet())
             .collect()
     }
+    /// 返回某账号全部记忆条目快照（含可见性字段，供两阶段选择性注入与宽松工具检索使用）。
+    #[must_use]
+    pub fn items_snapshot(&self, account: AccountId) -> Vec<MemoryItem> {
+        self.items
+            .values()
+            .filter(|item| item.account_id == account && item.status != MemoryStatus::Deleted)
+            .cloned()
+            .collect()
+    }
+
+    /// 返回某账号所有活跃记忆的正文（用于向量缓存重建与计数）。
+    #[must_use]
+    pub fn active_contents(&self, account: AccountId) -> Vec<String> {
+        self.items
+            .values()
+            .filter(|item| item.account_id == account && item.status == MemoryStatus::Active)
+            .map(|item| item.content.clone())
+            .collect()
+    }
+
     /// 列出某账号的记忆（界面用）。
     ///
     /// 直接遍历有序副本而不是走检索：管理视图要的是"全部"，而检索会按相关度排序并截断。

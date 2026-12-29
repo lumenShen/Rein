@@ -16,6 +16,7 @@ import { createPresence } from "../lib/motionRuntime";
 import { Icon } from "./Icon";
 import { focusRing, timerToneDark } from "../theme";
 import type { TimerToneKey } from "../theme";
+import { AppleToggle, IosProgressBar } from "../ui/controls";
 import type { TimerCommand, TimerStatus } from "../pages/TimerPage";
 
 export interface FocusImmersiveProps {
@@ -304,26 +305,14 @@ export function FocusImmersive(props: FocusImmersiveProps) {
           </If>
 
           <If when={props.progress !== undefined}>
-            <View
-              class="flex-row items-center"
-              style={{
-                width: props.narrow ? 180 : 260,
-                height: 4,
-                borderRadius: 2,
-                backgroundColor: "rgba(255,255,255,0.14)",
-                overflow: "hidden",
-                marginTop: props.narrow ? 4 : 8,
-              }}
-            >
-              <View
-                style={{
-                  width: `${pct()}%`,
-                  height: "100%",
-                  borderRadius: 2,
-                  backgroundColor: tone().line,
-                }}
-              />
-            </View>
+            <IosProgressBar
+              progress={pct() / 100}
+              height={4}
+              color={tone().line}
+              trackColor="rgba(255,255,255,0.14)"
+              accessibilityLabel="专注阶段进度"
+              style={{ width: props.narrow ? 180 : 260, marginTop: props.narrow ? 4 : 8 }}
+            />
           </If>
 
           <If when={props.nextLabel !== null}>
@@ -445,35 +434,13 @@ export function FocusImmersive(props: FocusImmersiveProps) {
             >
               <View class="flex-col" style={{ flexShrink: 1, minWidth: 0, gap: 3 }}>
                 <View class="flex-row items-center" style={{ gap: 8 }}>
-                  <View
-                    role="button"
-                    accessibilityLabel={props.forced ? "关闭强制模式" : "开启强制模式"}
-                    accessibilityState={{ checked: props.forced, disabled: !props.forcedSupported }}
-                    focusVisibleStyle={focusRing()}
+                  <AppleToggle
+                    checked={props.forced}
+                    narrow={props.narrow}
                     disabled={!props.forcedSupported}
-                    hitSlop={14}
-                    onPress={() => props.onForced(!props.forced)}
-                    hoverStyle={props.forcedSupported ? { opacity: 0.86 } : undefined}
-                    style={{
-                      width: 32,
-                      height: 19,
-                      borderRadius: 10,
-                      padding: 2,
-                      justifyContent: "center",
-                      backgroundColor: props.forced ? tone().solid : "rgba(255,255,255,0.16)",
-                      opacity: props.forcedSupported ? 1 : 0.44,
-                    }}
-                  >
-                    <View
-                      style={{
-                        width: 15,
-                        height: 15,
-                        borderRadius: 8,
-                        backgroundColor: props.forced ? "#ffffff" : "rgba(255,255,255,0.82)",
-                        alignSelf: props.forced ? "flex-end" : "flex-start",
-                      }}
-                    />
-                  </View>
+                    accessibilityLabel={props.forced ? "关闭强制模式" : "开启强制模式"}
+                    onChange={(next) => props.onForced(next)}
+                  />
                   <Text
                     style={{
                       color: props.forced ? tone().line : INK_2,

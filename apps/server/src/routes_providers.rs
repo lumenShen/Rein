@@ -19,7 +19,10 @@ use axum::Json;
 use axum::extract::{Path as AxumPath, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use rein_model_openai::{JsonFileStore, Provider, ProviderRegistry, SecretStore, StoredProvider};
+use rein_model_openai::{
+    JsonFileStore, PROVIDER_PRESETS, Provider, ProviderRegistry, SecretStore, StoredHeader,
+    StoredProvider, allows_keyless_base_url,
+};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -57,6 +60,7 @@ fn registry_view(registry: &ProviderRegistry) -> serde_json::Value {
         "active": active_view,
         "warnings": registry.warnings(),
         "config_path": store().location(),
+        "presets": PROVIDER_PRESETS,
     })
 }
 
@@ -79,13 +83,23 @@ fn provider_view(provider: &Provider) -> serde_json::Value {
             })
         })
         .collect();
+    let custom_headers: Vec<serde_json::Value> = provider
+        .custom_headers
+        .iter()
+        .map(|(key, value)| json!({ "key": key, "value": value }))
+        .collect();
     json!({
         "id": provider.id,
         "name": provider.name,
         "base_url": provider.base_url,
         "enabled": provider.enabled,
+        "is_local": provider.is_local(),
         "has_key": provider.has_key(),
         "api_key": provider.masked_key(),
+        "api_format": provider.api_format.as_str(),
+        "reasoning_dialect": provider.reasoning_dialect,
+        "reasoning_effort": provider.reasoning_effort,
+        "custom_headers": custom_headers,
         "models": models,
     })
 }
@@ -102,6 +116,7 @@ pub(crate) async fn list_providers(State(_state): State<Arc<AppState>>) -> Respo
                 "active": null,
                 "warnings": [reason],
                 "config_path": store().location(),
+                "presets": PROVIDER_PRESETS,
             })),
         )
             .into_response(),
@@ -127,10 +142,34 @@ pub(crate) struct UpsertProviderBody {
     /// 是否启用，缺省启用。
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// API 协议格式（`chat` 或 `responses`）。
+    #[serde(default = "default_api_format")]
+    pub api_format: String,
+    /// 推理参数方言（`none` / `openai` / `deepseek` / `anthropic` / `gemini`）。
+    #[serde(default = "default_reasoning_dialect")]
+    pub reasoning_dialect: String,
+    /// 推理档位（`off` / `minimal` / `low` / `medium` / `high` / `xhigh`）。
+    #[serde(default = "default_reasoning_effort")]
+    pub reasoning_effort: String,
+    /// 自定义固定请求头。
+    #[serde(default)]
+    pub custom_headers: Vec<StoredHeader>,
 }
 
 fn default_true() -> bool {
     true
+}
+
+fn default_api_format() -> String {
+    "chat".to_owned()
+}
+
+fn default_reasoning_dialect() -> String {
+    "none".to_owned()
+}
+
+fn default_reasoning_effort() -> String {
+    "off".to_owned()
 }
 
 /// `POST /v1/providers`：新增或更新一个服务商。
@@ -148,6 +187,10 @@ pub(crate) async fn upsert_provider(
         api_key: body.api_key,
         model_list: body.model_list,
         enabled: body.enabled,
+        api_format: body.api_format,
+        reasoning_dialect: body.reasoning_dialect,
+        reasoning_effort: body.reasoning_effort,
+        custom_headers: body.custom_headers,
     };
     match ProviderRegistry::upsert(&store(), draft) {
         Ok(registry) => (StatusCode::OK, Json(registry_view(&registry))).into_response(),
@@ -172,6 +215,9 @@ pub(crate) async fn delete_provider(
 /// `POST /v1/providers/active` 的请求体。
 #[derive(Debug, Deserialize)]
 pub(crate) struct SetActiveBody {
+    /// 可选：显式指定当前服务商标识。
+    #[serde(default)]
+    pub provider: Option<String>,
     /// 模型 ID；空串表示交给默认选择。
     #[serde(default)]
     pub model: String,
@@ -182,7 +228,7 @@ pub(crate) async fn set_active_model(
     State(_state): State<Arc<AppState>>,
     Json(body): Json<SetActiveBody>,
 ) -> Response {
-    match ProviderRegistry::set_active_model(&store(), &body.model) {
+    match ProviderRegistry::set_active_model_for(&store(), body.provider.as_deref(), &body.model) {
         Ok(()) => match load_registry() {
             Ok(registry) => (StatusCode::OK, Json(registry_view(&registry))).into_response(),
             Err(reason) => bad_request(&reason),
@@ -222,29 +268,39 @@ pub(crate) async fn test_provider(
         )
             .into_response();
     };
-    if !provider.has_key() {
+    if !provider.has_key() && !provider.is_local() {
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({
                 "ok": false,
-                "message": "还没有填 API Key：请先填写密钥再测试",
+                "message": "还没有填 API Key：请先填写密钥再测试（本机/局域网 Ollama、vLLM、LM Studio 可免密测试）",
             })),
         )
             .into_response();
     }
 
-    // 网关私有关键头由模型层自己决定（它知道哪些域名需要什么），这里只传地址与钥匙。
-    let headers = if provider.base_url.contains("opencode.ai") {
-        let session = std::env::var("REIN_AI_SESSION")
-            .ok()
-            .map(|value| value.trim().to_owned())
-            .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| format!("rein-{}", std::process::id()));
-        vec![("x-opencode-session".to_owned(), session)]
-    } else {
-        Vec::new()
+    let base_url = provider.base_url.clone();
+    let api_key = provider.api_key.clone();
+    let headers = provider.merged_headers();
+    let outcome = match tokio::task::spawn_blocking(move || {
+        rein_model_openai::ping_provider(&base_url, &api_key, &headers)
+    })
+    .await
+    {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "ok": false,
+                    "status": 0,
+                    "model_count": 0,
+                    "message": format!("连通性探测任务中断：{error}"),
+                })),
+            )
+                .into_response();
+        }
     };
-    let outcome = rein_model_openai::ping_provider(&provider.base_url, &provider.api_key, &headers);
 
     (
         StatusCode::OK,
@@ -256,6 +312,143 @@ pub(crate) async fn test_provider(
         })),
     )
         .into_response()
+}
+
+/// `POST /v1/providers/models` 请求体：支持已有服务商 ID 或表单草稿地址。
+#[derive(Debug, Deserialize)]
+pub(crate) struct FetchModelsBody {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub base_url: Option<String>,
+    #[serde(default)]
+    pub api_key: Option<String>,
+    #[serde(default)]
+    pub custom_headers: Vec<StoredHeader>,
+}
+
+/// `POST /v1/providers/models`：从上游 `GET {base}/models` 拉取可用模型清单。
+///
+/// 兼容云端（OpenAI / DeepSeek / 硅基流动等）与本地（Ollama / LM Studio / vLLM 免密）。
+pub(crate) async fn fetch_provider_models(
+    State(_state): State<Arc<AppState>>,
+    Json(body): Json<FetchModelsBody>,
+) -> Response {
+    let saved_provider = body.id.as_deref().and_then(|id| {
+        let trimmed = id.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        load_registry().ok().and_then(|registry| {
+            registry
+                .providers()
+                .iter()
+                .find(|p| p.id == trimmed)
+                .cloned()
+        })
+    });
+
+    let base_url = body
+        .base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .or_else(|| saved_provider.as_ref().map(|p| p.base_url.clone()));
+    let Some(base_url) = base_url else {
+        return bad_request("缺少 base_url 或有效的服务商 id");
+    };
+
+    let api_key = body
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .or_else(|| saved_provider.as_ref().map(|p| p.api_key.clone()))
+        .unwrap_or_default();
+
+    if api_key.is_empty() && !allows_keyless_base_url(&base_url) {
+        return bad_request("云端服务商拉取模型前请先填写 API Key（本机/局域网模型可免密）");
+    }
+
+    let mut headers = saved_provider
+        .as_ref()
+        .map(Provider::merged_headers)
+        .unwrap_or_default();
+    if base_url.contains("opencode.ai")
+        && !headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("x-opencode-session"))
+    {
+        let session = std::env::var("REIN_AI_SESSION")
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| format!("rein-{}", std::process::id()));
+        headers.push(("x-opencode-session".to_owned(), session));
+    }
+    for header in body.custom_headers {
+        let key = header.key.trim().to_owned();
+        if key.is_empty() {
+            continue;
+        }
+        if let Some(pos) = headers
+            .iter()
+            .position(|(k, _)| k.eq_ignore_ascii_case(&key))
+        {
+            headers[pos].1 = header.value;
+        } else {
+            headers.push((key, header.value));
+        }
+    }
+
+    let result = tokio::task::spawn_blocking(move || {
+        rein_model_openai::list_remote_models(&base_url, &api_key, &headers)
+    })
+    .await;
+
+    match result {
+        Ok(Ok(models)) => {
+            let items: Vec<serde_json::Value> = models
+                .into_iter()
+                .map(|m| {
+                    json!({
+                        "id": m.id,
+                        "context_window": m.context_window,
+                        "supports_tools": m.supports_tools,
+                    })
+                })
+                .collect();
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "count": items.len(),
+                    "models": items,
+                })),
+            )
+                .into_response()
+        }
+        Ok(Err(reason)) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({
+                "ok": false,
+                "message": reason,
+                "models": [],
+            })),
+        )
+            .into_response(),
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({
+                "ok": false,
+                "message": format!("拉取模型列表任务中断：{error}"),
+                "models": [],
+            })),
+        )
+            .into_response(),
+    }
 }
 
 /// 400：把校验/IO 错误原文回给界面，并标成请求错误。

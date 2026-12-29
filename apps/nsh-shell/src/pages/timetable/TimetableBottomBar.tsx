@@ -6,12 +6,15 @@
 // 分段装三个视图。两颗粒子都用同一套 `glass("bar")`，两条底栏挨着放不会像两套控件。
 //
 // 视图只在「周课表」下有周次可翻：考试与全部课程是清单，翻周键整颗收起，
-// 而不是留一颗点了没反应的按钮。
+// 而不是留一颗点了没反应的按钮。收起 / 添加走 `BottomBarItem` 的退场 / 进场动画，
+// 首次挂载即非周课表时不做伪退场。
 
 import { Text, View } from "nsh";
 import { Icon } from "../../components/Icon";
 import { GlassSurface } from "../../components/GlassSurface";
 import { focusRing, palette } from "../../theme";
+import { IosSegmentedControl } from "../../ui/ios27";
+import { BottomBarItem } from "../../shell/BottomBarItem.tsx";
 import { TIMETABLE_TAB_ITEMS, type TimetableTab } from "./palette";
 
 export interface TimetableBottomBarProps {
@@ -92,68 +95,42 @@ function WeekStepper(props: TimetableBottomBarProps) {
   );
 }
 
-/** 视图分段：周课表 / 考试 / 课程。选中态用与 Tab Bar 同一套选中底。 */
+/** 视图分段：周课表 / 考试 / 课程（统一委托至 iOS 27 液态玻璃分段控件；无障碍名保留全称）。 */
 function ViewSegments(props: TimetableBottomBarProps) {
-  const c = () => palette();
+  const items = () =>
+    TIMETABLE_TAB_ITEMS.map((item) => {
+      const withExamCount = item.id === "exams" && props.examCount > 0;
+      return {
+        id: item.id,
+        label: withExamCount ? `${item.shortLabel} ${props.examCount}` : item.shortLabel,
+        accessibilityLabel: withExamCount ? `${item.shortLabel} ${props.examCount}` : item.label,
+      };
+    });
   return (
-    <GlassSurface
+    <IosSegmentedControl
       sharedBackdrop
-      kind="bar"
-      class="flex-row items-center"
-      role="group"
+      variant="glass"
+      size="large"
       accessibilityLabel="课表视图"
+      items={items()}
+      activeId={props.tab}
+      onChange={(id) => props.onTabChange(id as TimetableTab)}
       style={{
         flexGrow: 1,
         flexShrink: 1,
         minWidth: 0,
         height: 44,
-        padding: 4,
-        gap: 2,
-        borderRadius: 22,
       }}
-    >
-      <Each of={TIMETABLE_TAB_ITEMS}>
-        {(item) => (
-          <View hitSlop={4} focusVisibleStyle={focusRing()}
-            role="button"
-            accessibilityLabel={item().label}
-            accessibilityState={{ pressed: props.tab === item().id }}
-            onPress={() => props.onTabChange(item().id)}
-            class="items-center justify-center"
-            style={{
-              flexGrow: 1,
-              flexShrink: 1,
-              flexBasis: 0,
-              minWidth: 0,
-              height: 36,
-              borderRadius: 18,
-              backgroundColor: props.tab === item().id ? c().iosSel : "transparent",
-            }}
-            hoverStyle={{ backgroundColor: props.tab === item().id ? c().iosSel : c().fill4 }}
-          >
-            <Text
-              style={{
-                color: props.tab === item().id ? c().label1 : c().label2,
-                fontSize: item().shortLabel.length > 2 ? 12 : 13,
-                fontWeight: props.tab === item().id ? 600 : 400,
-                numberOfLines: 1,
-              }}
-            >
-              {item().id === "exams" && props.examCount > 0
-                ? `${item().shortLabel} ${props.examCount}`
-                : item().shortLabel}
-            </Text>
-          </View>
-        )}
-      </Each>
-    </GlassSurface>
+    />
   );
 }
 
 export function TimetableBottomBar(props: TimetableBottomBarProps) {
   return (
     <View class="flex-row items-center" style={{ gap: 8, pointerEvents: "auto" }}>
-      {props.tab === "week" ? <WeekStepper {...props} /> : null}
+      <BottomBarItem visible={props.tab === "week"} testID="timetable-week-stepper">
+        <WeekStepper {...props} />
+      </BottomBarItem>
       <ViewSegments {...props} />
     </View>
   );

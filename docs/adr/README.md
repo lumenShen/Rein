@@ -27,15 +27,18 @@ ADR 记录**会影响长期边界**的决定：替换 UI 框架、数据库或�
 | 文件 | 决策 | 状态 | 备注 |
 |---|---|---|---|
 | [0001-workspace-layering.md](0001-workspace-layering.md) | 单仓库 Cargo workspace、六层依赖边界、同步存储 trait、每流 seq/cursor | 已接受 | 工程化落地决策，覆盖规范 ADR-002/004/005 在仓库结构上的实现方式 |
+| [0002-focus-plan-and-count-up.md](0002-focus-plan-and-count-up.md) | 番茄钟文档扩展：正计时、计划执行与累计暂停 | 已接受（2026-12-13） | 扩展 `TimerDoc`，不改依赖方向；计划执行与暂停看门狗的状态归属见正文 |
+| [0003-heart-rate-ble.md](0003-heart-rate-ble.md) | 心率指标接入（蓝牙心率带，桌面 + 手机） | 提议（壳侧与原生核心已实现，真实设备与 Android 打包未验证） | 设备与打包验证见 [`design/heart-rate.md`](../design/heart-rate.md)、[`verification/`](../verification/) |
+| [0004-run-and-close-guard.md](0004-run-and-close-guard.md) | 跑步系统与关闭守卫 | 已接受（2026-12-13） | 覆盖跑步引擎唯一真源、地图兜底、轨迹同步与关闭守卫；设计与状态见 [`design/run.md`](../design/run.md) |
 
-> 文件编号 `0001` 是本仓库 ADR 文档的独立序号，与上表规范编号不是同一套编号；新增工程 ADR 从 0002 起，避免与规范摘要混淆。
+> 文件编号 `0001`–`0004` 是本仓库 ADR 文档的独立序号，与上表规范编号不是同一套编号；新增工程 ADR 从 `0005` 起，避免与规范摘要混淆。
 
 ## 三、新增规则
 
 1. **触发条件**：出现规范 2.5 列出的任一变化，必须先有 ADR；实现与 ADR 可以同批提交，但不能只有实现没有决策记录。
-2. **文件命名**：`docs/adr/NNNN-kebab-title.md`，四位连续编号；编号不复用、不跳号。工程 ADR 从 0002 起继续。
+2. **文件命名**：`docs/adr/NNNN-kebab-title.md`，四位连续编号；编号不复用、不跳号。工程 ADR 从 0005 起继续。
 3. **固定结构**：至少包含“背景 / 约束 / 候选方案 / 决策 / 负面影响 / 迁移与回滚”；只写结论不写取舍的文档不是 ADR。
 4. **状态**：`提议中`、`已接受`、`已废弃`、`被替代`、`后置`。已接受的 ADR 不重写正文；改变决定时新建 ADR，并在旧文档标注“被 ADR-NNNN 替代”。
 5. **同步更新**：同一 PR 内更新本索引；涉及协议、迁移、权限的 ADR 必须在 PR 描述中单独标注，并链接 `docs/protocol/README.md` 或对应迁移。
 6. **验证挂钩**：涉及平台能力的 ADR 必须链接 `docs/verification/` 下的真机记录；没有验证记录的能力不能标记为“已完成”。
-7. **不伪造**：ADR 中不得把未实现的设计写成已落地；当前实现范围以 `README.md` 的“已实现 / 未实现”表和 `docs/roadmap.md` 为准。
+7. **不伪造**：ADR 中不得把未实现的设计写成已落地；当前实现范围以 [`README.md`](../../README.md) 的“已实现 / 未实现”表、[`CHANGELOG.md`](../../CHANGELOG.md) 与 [`verification/`](../verification/) 为准。

@@ -280,8 +280,11 @@ async function openControlCenter(state: TestState): Promise<App> {
   await app.wait(500);
   await app.press("AI");
   await app.wait(500);
-  // 点击 AI 工具栏左侧的「AI 设置」按钮进入 AI 控制中心（避开侧栏同名「设置」）。
-  await app.press("AI 设置");
+  // AI 页自绘舞台顶栏：经常驻输入条的模型选择 Sheet 点「管理模型配置」进入控制中心。
+  await app.waitFor("id:model-selector-trigger");
+  await app.press("id:model-selector-trigger");
+  await app.waitFor("管理模型配置");
+  await app.press("管理模型配置");
   await app.waitFor("AI 控制中心");
   return app;
 }

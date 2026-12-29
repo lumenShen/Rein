@@ -53,6 +53,7 @@ import type { ScrollRef, ViewStyle } from "nsh";
 import { Icon } from "../components/Icon";
 import { createPresence } from "../lib/motionRuntime";
 import { focusRing, palette } from "../theme";
+import { ios27 } from "../ui/ios27";
 import { homeBarSlot, realTopInset, sideInsets, workoutTopInset } from "../lib/systemBars";
 import { ensureExerciseInstructions } from "../lib/exerciseInstructions";
 import { EditPane } from "./session/EditPane";
@@ -128,6 +129,8 @@ export interface SessionView {
 export interface SessionPageProps {
   /** 视图模型（壳里用 `computed` 提供）：只在属性表达式里读，不要展开成快照。 */
   readonly view: () => SessionView;
+  /** 托举容器过渡期间由壳注入的入场不透明度（0..1）；平时不传或为 1。 */
+  readonly opacity?: () => number;
 }
 
 const DOCK_PADDING = 12;
@@ -545,6 +548,12 @@ export function SessionPage(props: SessionPageProps) {
       <ExerciseLibraryView view={libraryView} />
     </If>
   );
+  /**
+   * 竖屏（窄布局）动作库整屏时，动作库画布用的是 iOS 分组底色 `groupedPrimary`。
+   * 外层根节点把同一底色铺到安全区（系统状态栏 / Windows 隐藏标题栏），否则那条
+   * 安全区只会露出窗口白底，看起来像横在顶部的一条不沉浸的白带。
+   */
+  const librarySurface = () => stacked() && (mode() === "pick" || libraryOpen());
 
   // 编辑页右下角的加号：从动作库往这一场里补动作（单栏那一版）。
   const addButton = (
@@ -980,12 +989,13 @@ export function SessionPage(props: SessionPageProps) {
           top: 0,
           right: 0,
           bottom: 0,
-          backgroundColor: c().winBg,
+          backgroundColor: librarySurface() ? ios27().backgrounds.groupedPrimary : c().winBg,
           // 必须高于壳上所有浮层（工具栏行 5、AI 输入区/Tab 条 6、收纳面板 8）：
           // 否则虽然画在上面，命中测试还是被壳那几块绝对定位的浮层抢走，
           // 表现为「顶栏关闭键、底部开始训练」这类按钮点了没反应。
           zIndex: 20,
           overflow: "hidden",
+          opacity: props.opacity?.() ?? 1,
         },
         zoomStyle(),
       ]}

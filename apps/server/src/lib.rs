@@ -124,6 +124,7 @@ pub mod routes_goals;
 
 pub mod approval_desk;
 
+pub mod memory_embedder;
 pub mod memory_store;
 pub mod plugin_store;
 pub mod profile_store;

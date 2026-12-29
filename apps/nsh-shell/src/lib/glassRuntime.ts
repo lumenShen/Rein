@@ -52,7 +52,15 @@ import {
   type GlassTier,
 } from "./glass";
 import { glassCaptureActive } from "./glassCapture";
-import { kimiBand, kimiInner, kimiTaps, kimiTone } from "./glassKimi";
+import {
+  kimiInner,
+  kimiTaps,
+  kimiTone,
+  resolveGlassPreset,
+  type KimiSurface,
+  type LiquidGlassTintMode,
+  type LiquidGlassVariant,
+} from "./glassKimi";
 import {
   glassRefractionPlan,
   refractionFor,
@@ -276,6 +284,14 @@ export interface GlassOptions {
   readonly pressed?: boolean;
   /** 主体色：给光泽定调（来源色 / 强调色）。不传就是中性玻璃。 */
   readonly tint?: string | null;
+  /** 可选覆盖 AI-Bulter 液态玻璃预设（surface / capsule / card / bar）。 */
+  readonly variant?: LiquidGlassVariant;
+  /** 可选覆盖着色模式（subtle / gradient / uniform）。 */
+  readonly tintMode?: LiquidGlassTintMode;
+  /** 可选覆盖着色不透明度（0..1）。 */
+  readonly tintAlpha?: number;
+  /** 可选覆盖浅色顶部 22px 重力柔光开关。 */
+  readonly gravitySheen?: boolean;
   /**
    * 外壳玻璃：在 Android 窄屏上让整屏 provider 的一次背景采图分发到这个面
    * （`docs/performance.md` §17）。着色器与观感不变，只是不再由 Java 单独拍图。
@@ -305,6 +321,10 @@ export function glass(kind: GlassSurfaceKind = "panel", opts: GlassOptions = {})
     colors: glassColors(),
     pressed: opts.pressed === true,
     tint: opts.tint ?? null,
+    variant: opts.variant,
+    tintMode: opts.tintMode,
+    tintAlpha: opts.tintAlpha,
+    gravitySheen: opts.gravitySheen,
   };
   const tier = glassTier();
   // `glass()` 产出的是 CSS 材质（供 `panel` 或未走折射层的面使用）；Linux / Android < 12
@@ -358,56 +378,52 @@ export function glassRefraction(
     const dark = colorScheme() === "dark";
     const mobile = MOBILE_OS.has(platformKey());
     const colors = glassColors();
-    // 模糊半径跟着「表面类型的默认值」走，不是跟着调用方传进来的圆角走。
-    const base = GLASS_RADIUS[kind];
-    // 所有浮动面共用 Kimi 这一套（`glassKimi.ts`）：恒定染色 / 1px 方向性高光 /
-    // 内阴影 / 半分辨率模糊。内容面板（`panel`）在上面就已经返回，不会走到这里。
+    const surfaceKind = kind as KimiSurface;
+    const preset = resolveGlassPreset(surfaceKind, dark, {
+      variant: opts.variant,
+      tintMode: opts.tintMode,
+      tintAlpha: opts.tintAlpha,
+      blurRadius: opts.radius,
+      gravitySheen: opts.gravitySheen,
+    });
     const tone = kimiTone(dark);
-    // 有 `backdropFilter` 就让渲染器做**真高斯**（D2D Gaussian / RenderEffect），
-    // 着色器只负责折射位移与四层材质。两个例外：
-    //  · 平台没有 `backdropFilter`（Android 12 以下）→ 自撒采样盘；
-    //  · Android 窄屏的「共用一次采图」档（§17）→ 那份快照是**模糊前**的像素，
-    //    套上去等于白做，而且再叠一层 Java 侧模糊正好把这档的收益吃光，
-    //    所以仍走采样盘。
     const blurPass = glassCapability().backdropFilter && !glassCaptureActive();
-    // `panel` 在上面已经按 `refractionFor("panel") === 0` 返回，这里只剩四类浮动面。
-    const inner = kimiInner(kind as "key" | "bar" | "sheet" | "pill", dark);
+    const blurPx = glassBlurRadius(preset.blurRadius, divisor);
+    const inner = kimiInner(surfaceKind, dark);
     const plan = glassRefractionPlan({
       kind,
       divisor,
       dark,
       mobile,
-      tint: colorWithAlpha(colors.glassBg, tone.tintAlpha),
+      tint: colorWithAlpha(preset.tintBaseRgb, preset.tintAlpha),
       solid: colors.glassSolid,
       press: colors.glassPress,
       pressAmount: opts.pressed === true ? 1 : 0,
-      rimTop: colorWithAlpha("#ffffff", tone.rim.top),
-      rimBottom: colorWithAlpha("#ffffff", tone.rim.ring),
-      sheen: colorWithAlpha("#ffffff", tone.sheenAlpha),
+      rimTop: colorWithAlpha("#ffffff", preset.rimPeakAlpha),
+      rimBottom: colorWithAlpha("#ffffff", preset.rimBaseAlpha),
+      sheen: "rgba(255,255,255,0)",
       radius: Math.max(0, radius),
-      blur: glassBlurRadius(base, divisor),
+      blur: blurPx,
       refract,
       taps: blurPass ? 1 : kimiTaps(divisor),
-      // 真高斯那一档**不能**吃整屏共拍的背景：那是模糊前的像素，
-      // 看一眼就是「清楚的背景 + 折射」，等于白做。必须让本节点在模糊层之后自己拍一张。
       sharedBackdrop: blurPass ? false : opts.sharedBackdrop === true,
-      sat: tone.saturation,
-      rimAngle: tone.rim.angle,
-      rimFalloff: tone.rim.falloff,
-      innerColor: colorWithAlpha("#000000", inner.alpha),
+      sat: preset.saturation,
+      rimAngle: preset.highlightAngle,
+      rimFalloff: preset.highlightFalloff,
+      rimAmbient: preset.ambientHighlight,
+      innerColor: colorWithAlpha(dark ? "#000000" : "#ffffff", inner.alpha),
       innerBlur: inner.blur,
       innerOffset: inner.offsetY,
       blurScale: tone.blurScale,
       blurMax: tone.blurMax,
       blurPass,
-      // 只剩一次采样时不降分辨率：1px 描边要锐。
       renderScale: blurPass ? 1 : tone.renderScale,
-      // 折射带 = 位移的一半（Kimi 的带高 10% / 位移 20%）。旧口径 `refract*2`
-      // 会把 62pt 的胶囊里 48pt 都变成折射区，整块玻璃成放大镜。
-      refractBand: kimiBand(refract),
+      refractHeightRatio: preset.refractionHeightRatio,
+      refractAmountRatio: preset.refractionAmountRatio,
+      depthEffect: preset.depthEffect,
+      tintMode: preset.tintMode === "gradient" ? 1 : 0,
+      gravitySheen: preset.gravitySheen,
     });
-    // 分层阴影与 CSS 那一档共用一套数值：否则高档（走着色器）和降级档（走 CSS）
-    // 会长得不一样，一半设备上是视频里那种有厚度的玻璃，另一半是贴纸。
     const shadow = frameShadow({ kind, dark, colors });
     return {
       source: plan.source,
@@ -416,14 +432,11 @@ export function glassRefraction(
       maxSampleOffset: plan.maxSampleOffset,
       ...(blurPass
         ? {
-            // 与 CSS 档同一串：`saturate(150%) blur(半径)`，半径同样吃分辨率除数。
-            blurFilter: `saturate(${Math.round(tone.saturation * 100)}%) blur(${glassBlurRadius(base, divisor)}px)`,
+            // 真高斯层只做模糊，饱和度（1.5×）由着色器单次提振，避免 1.5×1.5 双重过饱和。
+            blurFilter: `blur(${blurPx}px)`,
           }
         : {}),
       frame: {
-        // 不设置 `clipPath`：Windows 渲染器里 `clipPath` 会连同外层 `boxShadow` 一起裁掉。
-        // 阴影交给 `<Shader>` 自身绘制（位于 `take_backdrop` 之后、着色器位图之前），
-        // 避免自身阴影被折射采样进去。
         backgroundColor: "transparent",
         boxShadow: shadow,
       },

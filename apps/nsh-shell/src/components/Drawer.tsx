@@ -33,6 +33,7 @@
 import { PanResponder, View, createAnimatedValue, reduceMotion, signal } from "nsh";
 import type { JSX, TouchProps, ViewStyle } from "nsh";
 import { palette } from "../theme";
+import { IOS27_METRICS } from "../ui/ios27/metrics.ts";
 
 /** 抽屉的材质：纯色淡灰底 + 层级投影（**不带** `backdropFilter`）。 */
 export { sheetSurface } from "../ui/surfaces";
@@ -167,9 +168,9 @@ export interface DrawerGrabberProps {
 export function DrawerGrabber(props: DrawerGrabberProps): JSX.Element {
   const c = () => palette();
   const bar: ViewStyle = {
-    width: 36,
-    height: 5,
-    borderRadius: 3,
+    width: IOS27_METRICS.sheetGrabberW,
+    height: IOS27_METRICS.sheetGrabberH,
+    borderRadius: IOS27_METRICS.sheetGrabberRadius,
     backgroundColor: c().sheetGrabber,
   };
   return (

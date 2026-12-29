@@ -13,10 +13,19 @@
 // 阴影挂在 `<Shader>` 自身上而非外层 `<View>`：渲染器先 `take_backdrop` 再画该节点
 // 的 `boxShadow`，最后画着色器位图，因此外投影不会被折射采样进去，也不会被 `clipPath` 裁掉。
 
-import { Shader, View } from "nsh";
-import type { JSX, ViewProps, ViewStyle } from "nsh";
+import { Shader, View, cleanup, colorScheme } from "nsh";
+import type { JSX, PressEvent, ViewProps, ViewRef, ViewStyle } from "nsh";
 import { glass, glassRefraction, type GlassOptions } from "../lib/glassRuntime";
 import { glassCaptureActive } from "../lib/glassCapture";
+import type { LiquidGlassTintMode, LiquidGlassVariant } from "../lib/glassKimi";
+import {
+  createLightReceiver,
+  emitLightPulse,
+  lightStateToUniforms,
+  releasePointerLight,
+  startPointerLight,
+} from "../lib/lightFieldRuntime";
+import type { LightGroup } from "../lib/lightField";
 
 export interface GlassSurfaceProps
   extends Pick<
@@ -45,6 +54,16 @@ export interface GlassSurfaceProps
   readonly style?: ViewStyle;
   readonly pressed?: boolean;
   readonly tint?: string | null;
+  /** 可选覆盖 AI-Bulter 液态玻璃预设（surface / capsule / card / bar）。 */
+  readonly variant?: LiquidGlassVariant;
+  /** 可选覆盖着色模式（subtle / gradient / uniform）。 */
+  readonly tintMode?: LiquidGlassTintMode;
+  /** 可选覆盖着色不透明度（0..1）。 */
+  readonly tintAlpha?: number;
+  /** 可选覆盖高斯模糊半径（px）。 */
+  readonly blurRadius?: number;
+  /** 可选覆盖浅色顶部 22px 重力柔光光泽。 */
+  readonly gravitySheen?: boolean;
   /**
    * 外壳玻璃面（工具栏键 / 底部浮条 / AI 输入条 / Tab Bar / 主屏键 / 任务浮条）：
    * 在 Android 窄屏上由整条外壳的透明采图 provider 一次拍好背景再分发，
@@ -53,6 +72,16 @@ export interface GlassSurfaceProps
   readonly sharedBackdrop?: boolean;
   /** 覆盖折射圆角（默认读 `style.borderRadius`）。 */
   readonly radius?: number;
+  /** 点光源分组：浮层/模态用 `"modal"`，防止主界面光斑穿透遮罩。 */
+  readonly lightGroup?: LightGroup;
+  /** 是否在按压时向全局点光源场发射光斑（圆键 / 胶囊按钮设为 true）。 */
+  readonly emitLight?: boolean;
+  /** 点光源发射强度（默认 0.85）。 */
+  readonly lightIntensity?: number;
+  /** 点光源边框照亮半径（默认 220，圆键常用 180）。 */
+  readonly lightRimRadius?: number;
+  /** 拿到外壳 `<View>` 的 ref（工具栏等需要测量被点键矩形的场景）。 */
+  readonly nodeRef?: (node: ViewRef | undefined) => void;
   readonly children?: JSX.Element;
 }
 
@@ -64,28 +93,110 @@ function radiusOf(style: ViewStyle | undefined, override: number | undefined): n
 
 export function GlassSurface(props: GlassSurfaceProps): JSX.Element {
   const active = () => props.enabled !== false;
+  const group = (): LightGroup => props.lightGroup ?? "global";
+  const receiver = createLightReceiver(undefined, group());
+  let viewRef: ViewRef | undefined;
+  let activeLightId: number | null = null;
+  cleanup(() => {
+    releasePointerLight(activeLightId);
+    activeLightId = null;
+    receiver.dispose();
+  });
+
+  const syncReceiverRect = (): void => {
+    const node = viewRef;
+    if (node === undefined) return;
+    void node.measure().then((m) => {
+      if (m === null) return;
+      receiver.updateRect(
+        {
+          left: m.pagePosition.x,
+          top: m.pagePosition.y,
+          width: m.bounds.size.width,
+          height: m.bounds.size.height,
+        },
+        group(),
+      );
+    }).catch(() => {});
+  };
+
+  const handleLayout: NonNullable<ViewProps["onLayout"]> = (event) => {
+    props.onLayout?.(event);
+    syncReceiverRect();
+  };
+
+  const handlePressDown = (event: PressEvent): void => {
+    if (!props.emitLight) return;
+    syncReceiverRect();
+    releasePointerLight(activeLightId);
+    activeLightId = startPointerLight({
+      x: event.pagePosition.x,
+      y: event.pagePosition.y,
+      intensity: props.lightIntensity ?? 0.85,
+      rimRadius: props.lightRimRadius ?? 220,
+      group: group(),
+      sourceId: receiver.id,
+    });
+  };
+
+  const handlePressUp = (event: PressEvent): void => {
+    if (activeLightId !== null) {
+      releasePointerLight(activeLightId);
+      activeLightId = null;
+    }
+    if (!props.emitLight) return;
+    emitLightPulse({
+      x: event.pagePosition.x,
+      y: event.pagePosition.y,
+      intensity: (props.lightIntensity ?? 0.85) * 0.9,
+      rimRadius: props.lightRimRadius ?? 220,
+      group: group(),
+      sourceId: receiver.id,
+    });
+  };
+
   const opts = (): GlassOptions => ({
+    radius: props.blurRadius,
     pressed: props.pressed === true,
     tint: props.tint ?? null,
+    variant: props.variant,
+    tintMode: props.tintMode,
+    tintAlpha: props.tintAlpha,
+    gravitySheen: props.gravitySheen,
     sharedBackdrop: props.sharedBackdrop === true && glassCaptureActive(),
   });
   const currentRadius = () => radiusOf(props.style, props.radius);
   const refraction = () => (active() ? glassRefraction(props.kind, currentRadius(), opts()) : null);
+  const mergedUniforms = (base: Readonly<Record<string, number | string | readonly number[]>>) => {
+    const light = receiver.state();
+    if (!light.active) return base;
+    const isDark = colorScheme() === "dark";
+    return {
+      ...base,
+      ...lightStateToUniforms(light, isDark),
+    };
+  };
   const containerStyle = (): ViewStyle => {
     if (!active()) return props.style ?? {};
     if (refraction() !== null) {
       return { ...props.style, backgroundColor: "transparent", boxShadow: undefined };
     }
-    return { ...glass(props.kind, opts()), ...props.style };
+    return { ...props.style, ...glass(props.kind, opts()) };
   };
 
   return (
     <View
+      ref={(el: ViewRef | undefined) => {
+        viewRef = el;
+        props.nodeRef?.(el);
+      }}
       class={props.class}
       role={props.role}
       onPress={props.onPress}
       onLongPress={props.onLongPress}
-      onLayout={props.onLayout}
+      onPressDown={props.emitLight ? handlePressDown : undefined}
+      onPressUp={props.emitLight ? handlePressUp : undefined}
+      onLayout={handleLayout}
       hoverStyle={props.hoverStyle}
       activeStyle={props.activeStyle}
       focusWithinStyle={props.focusWithinStyle}
@@ -127,7 +238,7 @@ export function GlassSurface(props: GlassSurfaceProps): JSX.Element {
         {(plan) => (
           <Shader
             source={plan().source}
-            uniforms={plan().uniforms}
+            uniforms={mergedUniforms(plan().uniforms)}
             renderScale={plan().renderScale}
             style={{
               position: "absolute",

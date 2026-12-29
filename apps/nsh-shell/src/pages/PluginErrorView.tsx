@@ -1,8 +1,8 @@
 // 插件错误视图：只展示宿主给出的失败原因与详情，不执行插件代码、不自行判断是否可重试。
 
 import { Text, View } from "nsh";
-import type { ViewStyle } from "nsh";
-import { focusRing, METRICS, palette } from "../theme";
+import { palette } from "../theme";
+import { AppleButton } from "../ui/controls";
 import { cardStyle, MONO_FONT } from "../ui/surfaces";
 
 export interface PluginErrorViewProps {
@@ -13,20 +13,6 @@ export interface PluginErrorViewProps {
   readonly onRetry?: () => void;
   /** 窄窗口：卡片变玻璃材质，标题与按钮放大 */
   readonly narrow?: boolean;
-}
-
-/** `.rein-btn`（本页面只有默认变体）。 */
-function buttonStyle(narrow: boolean): ViewStyle {
-  const c = palette();
-  return {
-    height: narrow ? 44 : 28,
-    paddingLeft: narrow ? 16 : 12,
-    paddingRight: narrow ? 16 : 12,
-    gap: 6,
-    borderRadius: narrow ? 22 : METRICS.radiusCtl,
-    backgroundColor: c.ctlBg,
-    boxShadow: c.ctlShadow,
-  };
 }
 
 /**
@@ -102,20 +88,15 @@ export function PluginErrorView(props: PluginErrorViewProps) {
           )}
         </If>
 
-        <View class="flex-row" style={{ flexWrap: "wrap", gap: 8 }}>
-          <View focusVisibleStyle={focusRing()}
-            role="button"
+        <View class="flex-row items-center" style={{ flexWrap: "wrap", gap: 8 }}>
+          <AppleButton
+            label="重试"
             accessibilityLabel="重试"
             accessibilityState={{ disabled: !canRetry() }}
             disabled={!canRetry()}
+            narrow={narrow()}
             onPress={() => props.onRetry?.()}
-            class="flex-row items-center justify-center"
-            style={buttonStyle(narrow())}
-            hoverStyle={{ backgroundColor: palette().fill2 }}
-            disabledStyle={{ opacity: 0.4 }}
-          >
-            <Text style={{ color: palette().label1, fontSize: narrow() ? 15 : 12 }}>重试</Text>
-          </View>
+          />
           <Text style={{ color: palette().label2, fontSize: 11 }}>
             {props.retryable ? "可重试，失败不会影响其他页面。" : "当前错误不可重试，请返回日程。"}
           </Text>

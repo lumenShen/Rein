@@ -21,6 +21,7 @@ import {
   zoneIndexFor,
 } from "../lib/heartRate";
 import { palette } from "../theme";
+import { readableOn } from "../lib/contrast";
 import { zoneColor } from "./HeartRateChart";
 
 const BAR_HEIGHT = 22;
@@ -168,9 +169,9 @@ export function HeartRateZoneBar(props: HeartRateZoneBarProps) {
                   adjustsFontSizeToFit
                   minimumFontScale={0.7}
                   style={{
-                    // 五段填充都是 vivid（accent / success / warning / danger / hrPeak），
-                    // 白字只有 2.3–4.25:1；深墨字在五种填充、两套明暗上均 ≥ 4.7:1。
-                    color: c().accentContrast,
+                    // 五段填充色相 / 亮度各不相同：按当前段实底取对比度更高的那个
+                    // （压深后的 accent 蓝用白字，余下亮色段继续用深墨 INK_ON_FILL）。
+                    color: readableOn(zoneColor(index(), c())),
                     fontSize: 11,
                     fontWeight: "700",
                     lineHeight: 11,

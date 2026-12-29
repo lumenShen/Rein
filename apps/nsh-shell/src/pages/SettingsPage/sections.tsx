@@ -1,26 +1,15 @@
 // 通用分段渲染：键值卡、动作卡、选项卡，以及四个 `as*` 类型收窄与分组 id。
 
-import { Text, View, signal } from "nsh";
-import type { ViewStyle } from "nsh";
-import { Input } from "nsh/base";
-import { GlassSurface } from "../../components/GlassSurface";
-import { Icon } from "../../components/Icon";
-import type { ServerProbeResult } from "../../host/http";
-import {
-  DEFAULT_LOCAL_ACCOUNT_ID,
-  DEFAULT_LOCAL_DEVICE_ID,
-  SERVER_PRESETS,
-  generateAccountId,
-  generateDeviceId,
-  normalizeServerUrl,
-  serverHostLabel,
-  validateProfileDraft,
-  type ServerAuthMode,
-  type ServerProfile,
-  type ServerProfileDraft,
-} from "../../host/serverProfiles";
-import { focusRing, inputThemeColors, METRICS, palette } from "../../theme";
+import { Text, View } from "nsh";
+import { palette } from "../../theme";
 import { cardStyle, MONO_FONT } from "../../ui/surfaces";
+import {
+  AppleButton,
+  AppleCardFootnote,
+  AppleCardHead,
+  AppleNoticeBanner,
+  IosSegmentedControl,
+} from "../../ui/controls";
 import type {
   ActionsSectionView,
   ChoiceSectionView,
@@ -29,7 +18,6 @@ import type {
   SettingsNotice,
   SettingsSectionView,
 } from "./types";
-import { CardFootnote, CardHead, NoticeBanner, buttonStyle } from "./shared";
 
 export function KeyValuesCard(props: {
   readonly section: () => KeyValuesSectionView;
@@ -42,7 +30,7 @@ export function KeyValuesCard(props: {
   const showRefresh = () => section().title === "同步状态" && props.onRefreshAll !== undefined;
   return (
     <View style={cardStyle(props.narrow)}>
-      <CardHead
+      <AppleCardHead
         title={section().title}
         note={section().note}
         narrow={props.narrow}
@@ -73,7 +61,7 @@ export function KeyValuesCard(props: {
           </Text>,
         ])}
       </View>
-      <CardFootnote text={section().footnote} />
+      <AppleCardFootnote text={section().footnote} />
     </View>
   );
 }
@@ -87,14 +75,17 @@ export function ActionsCard(props: {
   readonly onCancelWipe?: () => void;
 }) {
   const section = () => props.section();
-  const c = () => palette();
   return (
     <View style={cardStyle(props.narrow)}>
-      <CardHead title={section().title} note={section().note} narrow={props.narrow} />
+      <AppleCardHead title={section().title} note={section().note} narrow={props.narrow} />
       <If when={props.dataNotice}>
         {(notice) => (
           <View style={{ marginBottom: 10 }}>
-            <NoticeBanner notice={notice()} />
+            <AppleNoticeBanner
+              tone={notice().ok ? "success" : "danger"}
+              text={notice().text}
+              narrow={props.narrow}
+            />
           </View>
         )}
       </If>
@@ -103,49 +94,35 @@ export function ActionsCard(props: {
           {(action) => {
             const isDanger = () => action().id === "wipe" && props.pendingWipe === true;
             return (
-              <View focusVisibleStyle={focusRing()}
-                role="button"
+              <AppleButton
+                label={action().label}
                 accessibilityLabel={action().label}
-                accessibilityState={{ disabled: action().disabled === true }}
+                narrow={props.narrow}
+                size="regular"
+                tone={isDanger() ? "danger" : "default"}
                 disabled={action().disabled === true}
                 onPress={() => props.onAction(action().id)}
-                class="flex-row items-center justify-center"
-                style={buttonStyle(props.narrow, isDanger() ? "danger" : "default")}
-                hoverStyle={{ backgroundColor: isDanger() ? c().dangerSoft : c().fill2 }}
-                disabledStyle={{ opacity: 0.4 }}
-              >
-                <Text
-                  style={{
-                    color: isDanger() ? c().dangerText : c().label1,
-                    fontSize: props.narrow ? 14 : 12,
-                    fontWeight: isDanger() ? 600 : 400,
-                  }}
-                >
-                  {action().label}
-                </Text>
-              </View>
+              />
             );
           }}
         </Each>
         {props.pendingWipe && props.onCancelWipe ? (
-          <View focusVisibleStyle={focusRing()}
-            role="button"
+          <AppleButton
+            label="取消"
             accessibilityLabel="取消删除账号数据"
+            narrow={props.narrow}
+            size="regular"
+            tone="default"
             onPress={props.onCancelWipe}
-            class="flex-row items-center justify-center"
-            style={buttonStyle(props.narrow)}
-            hoverStyle={{ backgroundColor: c().fill2 }}
-          >
-            <Text style={{ color: c().label2, fontSize: props.narrow ? 14 : 12 }}>取消</Text>
-          </View>
+          />
         ) : null}
       </View>
-      <CardFootnote text={section().footnote} />
+      <AppleCardFootnote text={section().footnote} />
     </View>
   );
 }
 
-/** `.rein-seg`：与工具栏分段控件同一套视觉（桌面 ctl-bg 浮起，窄窗口玻璃胶囊）。 */
+/** `.rein-seg`：统一委托至 Apple iOS 27 `IosSegmentedControl`（窄屏 48pt 液态玻璃 / 桌面 32pt 胶囊）。 */
 export function ChoiceCard(props: {
   readonly section: () => ChoiceSectionView;
   readonly narrow: boolean;
@@ -153,78 +130,25 @@ export function ChoiceCard(props: {
 }) {
   const section = () => props.section();
   const c = () => palette();
+  const activeId = () => section().items.find((it) => it.pressed === true)?.id ?? section().items[0]?.id ?? "";
   return (
     <View style={cardStyle(props.narrow)}>
-      <CardHead title={section().title} note={section().note} narrow={props.narrow} />
+      <AppleCardHead title={section().title} note={section().note} narrow={props.narrow} />
       <View class="flex-row items-center" style={{ flexWrap: "wrap", gap: 12 }}>
-        <GlassSurface
-          kind="bar"
-          enabled={props.narrow}
-          class="flex-row items-center"
-          role="group"
+        <IosSegmentedControl
+          size={props.narrow ? "large" : "small"}
+          variant={props.narrow ? "glass" : "surface"}
           accessibilityLabel={section().ariaLabel}
-          style={
-            props.narrow
-              ? {
-                  height: METRICS.navKey,
-                  padding: 4,
-                  borderRadius: METRICS.navKeyRadius,
-                  gap: 2,
-                }
-              : {
-                  padding: METRICS.segPad,
-                  borderRadius: METRICS.segRadius,
-                  gap: 2,
-                  backgroundColor: c().fill3,
-                }
-          }
-        >
-          <Each of={section().items} key={(item) => item.id}>
-            {(item) => (
-              <View focusVisibleStyle={focusRing()}
-                role="button"
-                accessibilityLabel={item().label}
-                accessibilityState={{ pressed: item().pressed === true }}
-                onPress={() => props.onChoice(section().title, item().id)}
-                class="items-center justify-center"
-                style={
-                  props.narrow
-                    ? {
-                        height: 40,
-                        paddingLeft: 14,
-                        paddingRight: 14,
-                        borderRadius: 20,
-                        backgroundColor: item().pressed ? c().iosSel : "transparent",
-                      }
-                    : {
-                        height: METRICS.segBtnH,
-                        paddingLeft: 10,
-                        paddingRight: 10,
-                        borderRadius: METRICS.segBtnRadius,
-                        backgroundColor: item().pressed ? c().ctlBg : "transparent",
-                        ...(item().pressed ? { boxShadow: c().ctlShadow } : {}),
-                      }
-                }
-                hoverStyle={{ opacity: 0.85 }}
-              >
-                <Text
-                  style={{
-                    fontSize: props.narrow ? 14 : METRICS.tbFont,
-                    fontWeight: item().pressed ? (props.narrow ? 600 : 500) : 400,
-                    color: props.narrow || item().pressed ? c().label1 : c().label2,
-                  }}
-                >
-                  {item().label}
-                </Text>
-              </View>
-            )}
-          </Each>
-        </GlassSurface>
+          items={section().items.map((it) => ({ id: it.id, label: it.label }))}
+          activeId={activeId()}
+          onChange={(id) => props.onChoice(section().title, id)}
+          style={{ minWidth: props.narrow ? 240 : 210 }}
+        />
         {section().currentLabel ? (
           <Text style={{ color: c().label2, fontSize: 11 }}>{section().currentLabel}</Text>
         ) : null}
       </View>
-      <CardFootnote text={section().footnote} />
+      <AppleCardFootnote text={section().footnote} />
     </View>
   );
 }

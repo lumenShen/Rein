@@ -12,9 +12,10 @@ import {
   type TimetableExam,
 } from "../../../lib/timetable";
 import { homeBarSlot } from "../../../lib/systemBars";
-import { focusRing, METRICS, palette, withAlpha } from "../../../theme";
+import { focusRing, METRICS, palette } from "../../../theme";
 import { sheetGrabberStyle } from "../../../ui/surfaces";
-import { TIMETABLE_MONO_FONT, courseSwatch, formatSyncTime } from "../palette";
+import { IosBadge, IosButton, IosListGroup, IosListRow } from "../../../ui/ios27";
+import { TIMETABLE_MONO_FONT, courseSwatch } from "../palette";
 
 export interface TimetableDetailSheetProps {
   readonly course: () => TimetableCourseSession | null;
@@ -27,33 +28,28 @@ export interface TimetableDetailSheetProps {
   readonly onDeleteExam: (examId: string) => void;
 }
 
-function DetailRow(props: { readonly label: string; readonly value: string; readonly mono?: boolean }) {
+function DetailRow(props: { readonly label: string; readonly value: string; readonly mono?: boolean; readonly last?: boolean }) {
   const c = () => palette();
   return (
-    <View
-      class="flex-row items-start justify-between"
-      style={{
-        gap: 12,
-        paddingTop: 8,
-        paddingBottom: 8,
-        borderBottomWidth: 0.5,
-        borderBottomColor: c().separator,
-      }}
-    >
-      <Text style={{ color: c().label2, fontSize: 12.5, flexShrink: 0 }}>{props.label}</Text>
-      <Text
-        style={{
-          color: c().label1,
-          fontSize: 12.5,
-          fontWeight: 500,
-          textAlign: "right",
-          flex: 1,
-          fontFamily: props.mono ? TIMETABLE_MONO_FONT : undefined,
-        }}
-      >
-        {props.value}
-      </Text>
-    </View>
+    <IosListRow
+      title={props.label}
+      last={props.last}
+      style={{ minHeight: 40 }}
+      trailing={
+        <Text
+          style={{
+            color: c().label1,
+            fontSize: 13,
+            fontWeight: 500,
+            textAlign: "right",
+            flexShrink: 1,
+            fontFamily: props.mono ? TIMETABLE_MONO_FONT : undefined,
+          }}
+        >
+          {props.value}
+        </Text>
+      }
+    />
   );
 }
 
@@ -89,25 +85,18 @@ export function TimetableDetailSheet(props: TimetableDetailSheetProps) {
               backgroundColor: c().panelBg,
             }}
           >
-            <View hitSlop={3} focusVisibleStyle={focusRing()}
-              role="button"
+            <IosButton
+              label="在日程中查看 ↗"
               accessibilityLabel={props.course() ? "在日程页查看课程" : "在日程页查看考试"}
+              size="medium"
+              variant="bordered"
+              grow
               onPress={props.onOpenAgenda}
-              class="flex-row items-center justify-center"
-              style={{
-                flex: 1,
-                height: 38,
-                borderRadius: 9,
-                backgroundColor: c().accentSoft,
-              }}
-            >
-              <Text style={{ color: c().accentText, fontSize: 13, fontWeight: 600 }}>
-                在日程中查看 ↗
-              </Text>
-            </View>
+              style={{ height: 38, borderRadius: 19 }}
+            />
             <If when={props.course()?.source === "manual" || props.exam()?.source === "manual"}>
-              <View hitSlop={3} focusVisibleStyle={focusRing()}
-                role="button"
+              <IosButton
+                label={confirmDel() ? "确认删除" : "删除"}
                 accessibilityLabel={
                   props.course()
                     ? confirmDel()
@@ -117,6 +106,9 @@ export function TimetableDetailSheet(props: TimetableDetailSheetProps) {
                       ? "确认删除考试"
                       : "删除考试"
                 }
+                size="medium"
+                variant={confirmDel() ? "borderedProminent" : "bordered"}
+                role="destructive"
                 onPress={() => {
                   if (confirmDel()) {
                     confirmDel.set(false);
@@ -128,25 +120,8 @@ export function TimetableDetailSheet(props: TimetableDetailSheetProps) {
                     confirmDel.set(true);
                   }
                 }}
-                class="flex-row items-center justify-center"
-                style={{
-                  height: 38,
-                  paddingLeft: 14,
-                  paddingRight: 14,
-                  borderRadius: 9,
-                  backgroundColor: confirmDel() ? c().danger : c().dangerSoft,
-                }}
-              >
-                <Text
-                  style={{
-                    color: confirmDel() ? c().dangerContrast : c().dangerText,
-                    fontSize: 13,
-                    fontWeight: 600,
-                  }}
-                >
-                  {confirmDel() ? "确认删除" : "删除"}
-                </Text>
-              </View>
+                style={{ height: 38, borderRadius: 19 }}
+              />
             </If>
           </View>
         ) : undefined
@@ -247,18 +222,7 @@ export function TimetableDetailSheet(props: TimetableDetailSheetProps) {
 
                 <Scroll class="flex-1" style={{ flex: 1, minHeight: 0 }}>
                   <View class="flex-col" style={{ padding: 16, gap: 12 }}>
-                    <View
-                      class="flex-col"
-                      style={{
-                        paddingLeft: 14,
-                        paddingRight: 14,
-                        paddingTop: 4,
-                        paddingBottom: 4,
-                        borderRadius: 12,
-                        backgroundColor: c().panelBg,
-                        boxShadow: `0 0 0 0.5px ${c().separator}`,
-                      }}
-                    >
+                    <IosListGroup narrow={props.narrow()}>
                       <DetailRow
                         label="时间"
                         value={`${ISO_WEEKDAY_SHORT[course().weekday]} 第 ${course().startUnit}–${course().endUnit} 节 · ${course().startTime}–${course().endTime}`}
@@ -282,8 +246,8 @@ export function TimetableDetailSheet(props: TimetableDetailSheetProps) {
                         <DetailRow label="总学时" value={`${course().period!.total} 学时`} mono />
                       ) : null}
                       {course().remark ? <DetailRow label="备注" value={course().remark!} /> : null}
-                      <DetailRow label="来源" value={course().source === "synced" ? "教务同步" : "手动添加"} />
-                    </View>
+                      <DetailRow label="来源" value={course().source === "synced" ? "教务同步" : "手动添加"} last />
+                    </IosListGroup>
                   </View>
                 </Scroll>
               </View>
@@ -294,14 +258,14 @@ export function TimetableDetailSheet(props: TimetableDetailSheetProps) {
         <If when={props.exam()}>
           {(exam) => {
             const cd = () => examCountdown(exam(), props.today);
-            const tone = () =>
+            const badgeTone = () =>
               cd().urgency === "urgent"
-                ? c().danger
+                ? ("danger" as const)
                 : cd().urgency === "soon"
-                  ? c().warning
+                  ? ("warning" as const)
                   : cd().urgency === "done"
-                    ? c().label3
-                    : c().accent;
+                    ? ("neutral" as const)
+                    : ("accent" as const);
             return (
               <View class="flex-col" style={{ flex: 1, minHeight: 0 }}>
                 <View
@@ -322,20 +286,12 @@ export function TimetableDetailSheet(props: TimetableDetailSheetProps) {
                       {exam().courseName}
                     </Text>
                     <View class="flex-row items-center" style={{ gap: 6 }}>
-                      <View
-                        style={{
-                          paddingLeft: 7,
-                          paddingRight: 7,
-                          paddingTop: 1,
-                          paddingBottom: 1,
-                          borderRadius: 5,
-                          backgroundColor: withAlpha(tone(), 0.14),
-                        }}
-                      >
-                        <Text style={{ color: tone(), fontSize: 11, fontWeight: 600 }}>
-                          {`${exam().examKind} · ${cd().label}`}
-                        </Text>
-                      </View>
+                      <IosBadge
+                        label={`${exam().examKind} · ${cd().label}`}
+                        variant="soft"
+                        size="compact"
+                        tone={badgeTone()}
+                      />
                     </View>
                   </View>
                   <View hitSlop={8} focusVisibleStyle={focusRing()}
@@ -351,18 +307,7 @@ export function TimetableDetailSheet(props: TimetableDetailSheetProps) {
 
                 <Scroll class="flex-1" style={{ flex: 1, minHeight: 0 }}>
                   <View class="flex-col" style={{ padding: 16, gap: 12 }}>
-                    <View
-                      class="flex-col"
-                      style={{
-                        paddingLeft: 14,
-                        paddingRight: 14,
-                        paddingTop: 4,
-                        paddingBottom: 4,
-                        borderRadius: 12,
-                        backgroundColor: c().panelBg,
-                        boxShadow: `0 0 0 0.5px ${c().separator}`,
-                      }}
-                    >
+                    <IosListGroup narrow={props.narrow()}>
                       <DetailRow label="考试日期" value={exam().date} mono />
                       <DetailRow label="考试时间" value={`${exam().startTime}–${exam().endTime}`} mono />
                       <DetailRow label="考试类型" value={exam().examKind} />
@@ -371,8 +316,8 @@ export function TimetableDetailSheet(props: TimetableDetailSheetProps) {
                       <DetailRow label="考场教室" value={exam().room ?? "考场待定"} mono />
                       {exam().seatNo ? <DetailRow label="座位号" value={exam().seatNo!} mono /> : null}
                       <DetailRow label="状态" value={exam().status === "finished" ? "已结束" : "待考"} />
-                      <DetailRow label="来源" value={exam().source === "synced" ? "教务同步" : "手动添加"} />
-                    </View>
+                      <DetailRow label="来源" value={exam().source === "synced" ? "教务同步" : "手动添加"} last />
+                    </IosListGroup>
                   </View>
                 </Scroll>
               </View>

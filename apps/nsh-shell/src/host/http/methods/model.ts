@@ -11,30 +11,46 @@ import type {
   MemoriesResponse,
   MemoryEntryView,
   ProfileResponse,
+  ProviderCustomHeader,
   ProviderModelView,
   ProviderView,
   ProvidersResponse,
   ReflectResponse,
+  RemoteProviderModel,
 } from "../types.ts";
 import { expectArray, finiteNumber, isRecord } from "../helpers.ts";
+import { allowsKeylessBaseUrl } from "../../../lib/aiModel.ts";
+
+export interface ProviderDraftInput {
+  id: string;
+  name: string;
+  baseUrl: string;
+  /** 留空表示不改动已有的密钥（本地模型可一直留空）。 */
+  apiKey: string;
+  modelList: string;
+  enabled?: boolean;
+  apiFormat?: string;
+  reasoningDialect?: string;
+  reasoningEffort?: string;
+  customHeaders?: readonly ProviderCustomHeader[];
+}
 
 export interface ModelMethods {
-  upsertProvider(draft: {
-    id: string;
-    name: string;
-    baseUrl: string;
-    /** 留空表示不改动已有的密钥。 */
-    apiKey: string;
-    modelList: string;
-  }): Promise<ProvidersResponse> ;
+  upsertProvider(draft: ProviderDraftInput): Promise<ProvidersResponse> ;
   deleteProvider(id: string): Promise<ProvidersResponse> ;
-  setActiveModel(model: string): Promise<ProvidersResponse> ;
+  setActiveModel(model: string, provider?: string): Promise<ProvidersResponse> ;
   testProvider(id: string): Promise<{
     ok: boolean;
     status?: number;
     model_count?: number;
     message: string;
   }>;
+  fetchProviderModels(input: {
+    id?: string;
+    baseUrl?: string;
+    apiKey?: string;
+    customHeaders?: readonly ProviderCustomHeader[];
+  }): Promise<RemoteProviderModel[]>;
   listMemories(): Promise<MemoriesResponse> ;
   createMemory(content: string): Promise<{ memory_id: string }> ;
   getProfile(): Promise<ProfileResponse> ;
@@ -45,21 +61,57 @@ export interface ModelMethods {
 }
 
 export const modelMethods = {
-  async upsertProvider(this: HttpHostApi, draft: {
-    id: string;
-    name: string;
-    baseUrl: string;
-    /** 留空表示不改动已有的密钥。 */
-    apiKey: string;
-    modelList: string;
-  }): Promise<ProvidersResponse> {
+  async upsertProvider(this: HttpHostApi, draft: ProviderDraftInput): Promise<ProvidersResponse> {
     return this.request<ProvidersResponse>("POST", "/v1/providers", {
       id: draft.id,
       name: draft.name,
       base_url: draft.baseUrl,
       api_key: draft.apiKey,
       model_list: draft.modelList,
+      enabled: draft.enabled ?? true,
+      api_format: draft.apiFormat ?? "chat",
+      reasoning_dialect: draft.reasoningDialect ?? "none",
+      reasoning_effort: draft.reasoningEffort ?? "off",
+      custom_headers: (draft.customHeaders ?? [])
+        .filter((header) => header.key.trim().length > 0)
+        .map((header) => ({ key: header.key.trim(), value: header.value })),
     });
+  },
+
+  async fetchProviderModels(this: HttpHostApi, input: {
+    id?: string;
+    baseUrl?: string;
+    apiKey?: string;
+    customHeaders?: readonly ProviderCustomHeader[];
+  }): Promise<RemoteProviderModel[]> {
+    const raw: unknown = await this.request<unknown>(
+      "POST",
+      "/v1/providers/models",
+      {
+        ...(input.id ? { id: input.id } : {}),
+        ...(input.baseUrl ? { base_url: input.baseUrl } : {}),
+        ...(input.apiKey ? { api_key: input.apiKey } : {}),
+        custom_headers: (input.customHeaders ?? [])
+          .filter((header) => header.key.trim().length > 0)
+          .map((header) => ({ key: header.key.trim(), value: header.value })),
+      },
+      undefined,
+      Math.max(this.requestTimeoutMs, 45_000),
+    );
+    if (!isRecord(raw) || !Array.isArray(raw.models)) {
+      throw new Error(isRecord(raw) && typeof raw.message === "string" ? raw.message : "拉取模型列表失败");
+    }
+    return raw.models
+      .filter(isRecord)
+      .filter((item) => typeof item.id === "string" && item.id.length > 0)
+      .map((item) => ({
+        id: String(item.id),
+        context_window:
+          typeof item.context_window === "number" && Number.isFinite(item.context_window)
+            ? item.context_window
+            : null,
+        supports_tools: item.supports_tools !== false,
+      }));
   },
 
   async deleteProvider(this: HttpHostApi, id: string): Promise<ProvidersResponse> {
@@ -69,8 +121,11 @@ export const modelMethods = {
     );
   },
 
-  async setActiveModel(this: HttpHostApi, model: string): Promise<ProvidersResponse> {
-    return this.request<ProvidersResponse>("POST", "/v1/providers/active", { model });
+  async setActiveModel(this: HttpHostApi, model: string, provider?: string): Promise<ProvidersResponse> {
+    return this.request<ProvidersResponse>("POST", "/v1/providers/active", {
+      model,
+      ...(provider && provider.trim().length > 0 ? { provider: provider.trim() } : {}),
+    });
   },
 
   async testProvider(this: HttpHostApi, id: string): Promise<{
@@ -157,14 +212,28 @@ export const modelMethods = {
               ? model.capabilities.filter((item): item is string => typeof item === "string")
               : [],
           }));
+        const baseUrl = typeof provider.base_url === "string" ? provider.base_url : "";
+        const apiFormat = provider.api_format === "responses" ? "responses" : "chat";
         return {
           ...(provider as unknown as ProviderView),
           id,
           name: typeof provider.name === "string" ? provider.name : id,
-          base_url: typeof provider.base_url === "string" ? provider.base_url : "",
+          base_url: baseUrl,
           enabled: provider.enabled === true,
+          is_local:
+            typeof provider.is_local === "boolean" ? provider.is_local : allowsKeylessBaseUrl(baseUrl),
           has_key: provider.has_key === true,
           api_key: typeof provider.api_key === "string" ? provider.api_key : "",
+          api_format: apiFormat,
+          reasoning_dialect:
+            typeof provider.reasoning_dialect === "string" ? provider.reasoning_dialect : "none",
+          reasoning_effort:
+            typeof provider.reasoning_effort === "string" ? provider.reasoning_effort : "off",
+          custom_headers: Array.isArray(provider.custom_headers)
+            ? provider.custom_headers.filter(
+                (item): item is ProviderCustomHeader => isRecord(item) && typeof item.key === "string",
+              ).map((item) => ({ key: item.key, value: String(item.value ?? "") }))
+            : [],
           models,
         };
       });

@@ -15,6 +15,7 @@ export const SEARCH_PLACEHOLDER: Record<ShellPageId, string> = {
   "fitness-stats": "搜索统计",
   nutrition: "搜索餐次",
   ai: "搜索会话",
+  "ai-history": "搜索全部历史",
   "ai-settings": "搜索 AI 设置",
   "ai-provider": "搜索模型",
   timer: "搜索预设",

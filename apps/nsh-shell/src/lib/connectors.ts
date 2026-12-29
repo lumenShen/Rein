@@ -94,6 +94,22 @@ export const LOCAL_CONNECTOR_LIBRARY: readonly LocalConnectorDef[] = [
     default_enabled: false,
     tools: [tool("profile.remember", "把用户明确说出的长期事实写入用户画像", "writes_own_data")],
   },
+  {
+    id: "rein.memory",
+    name: "长期记忆检索",
+    description: "允许 AI 在对话中按需搜索长期记忆（只读、免确认），配合对话前选择性预注入。",
+    icon: "spark",
+    is_loop: false,
+    default_installed: true,
+    default_enabled: true,
+    tools: [
+      tool(
+        "search_memory",
+        "按需检索用户长期记忆（只读免确认；返回宽松 Top-K 候选供判断相关性）",
+        "read_only",
+      ),
+    ],
+  },
 ];
 
 function stateOf(

@@ -6,6 +6,7 @@
 // - 浅/深色下都保持高对比度与柔和层级投影，语义状态通过轻巧色点区分。
 
 import { Text, View, colorScheme } from "nsh";
+import { createToastPresence } from "../lib/componentMotionRuntime";
 import { focusRing, palette } from "../theme";
 
 export type ToastTone = "info" | "success" | "warning" | "error";
@@ -45,74 +46,75 @@ export function ToastOverlay(props: ToastOverlayProps) {
     return null;
   };
 
+  const toastPresence = createToastPresence<ToastMessage>(() => props.toast);
+
   return (
-    <If when={props.toast}>
-      {(toast) => {
-        const dotColor = () => dotColorOf(toast().tone);
-        return (
-          <View
-            testID="app-toast-wrap"
-            accessibilityLiveRegion="polite"
+    <If when={toastPresence.mounted()}>
+      <View
+        testID="app-toast-wrap"
+        accessibilityLiveRegion="polite"
+        style={{
+          position: "absolute",
+          left: props.narrow ? 0 : props.leftInset,
+          right: 0,
+          bottom: props.bottomOffset,
+          paddingLeft: 20,
+          paddingRight: 20,
+          alignItems: "center",
+          pointerEvents: "box-none",
+          zIndex: 60,
+        }}
+      >
+        <View hitSlop={3} focusVisibleStyle={focusRing()}
+          testID="app-toast"
+          role="button"
+          accessibilityLabel={toastPresence.current()?.text ?? ""}
+          onPress={() => {
+            if (toastPresence.closing()) return;
+            if (props.onDismiss) props.onDismiss();
+            else toastPresence.dismiss();
+          }}
+          class="flex-row items-center"
+          style={{
+            ...toastPresence.style(),
+            minHeight: 38,
+            maxWidth: props.narrow ? 344 : 520,
+            gap: 8,
+            paddingLeft: dotColorOf(toastPresence.current()?.tone ?? "info") ? 14 : 18,
+            paddingRight: 18,
+            paddingTop: 9,
+            paddingBottom: 9,
+            borderRadius: 999,
+            backgroundColor: dark() ? c().ctlBg : c().panelBg,
+            boxShadow: dark()
+              ? "0 0 0 0.5px rgba(255,255,255,0.14), 0 10px 28px rgba(0,0,0,0.48), 0 2px 8px rgba(0,0,0,0.32)"
+              : "0 0 0 0.5px rgba(0,0,0,0.08), 0 8px 24px rgba(0,0,0,0.12), 0 2px 6px rgba(0,0,0,0.06)",
+          }}
+        >
+          {dotColorOf(toastPresence.current()?.tone ?? "info") ? (
+            <View
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: 4,
+                backgroundColor: dotColorOf(toastPresence.current()?.tone ?? "info")!,
+                flexShrink: 0,
+              }}
+            />
+          ) : null}
+          <Text
             style={{
-              position: "absolute",
-              left: props.narrow ? 0 : props.leftInset,
-              right: 0,
-              bottom: props.bottomOffset,
-              paddingLeft: 20,
-              paddingRight: 20,
-              alignItems: "center",
-              pointerEvents: "box-none",
-              zIndex: 60,
+              color: c().label1,
+              fontSize: 13,
+              fontWeight: 500,
+              lineHeight: 18,
+              flexShrink: 1,
             }}
           >
-            <View hitSlop={3} focusVisibleStyle={focusRing()}
-              testID="app-toast"
-              role="button"
-              accessibilityLabel={toast().text}
-              onPress={() => props.onDismiss?.()}
-              class="flex-row items-center"
-              style={{
-                minHeight: 38,
-                maxWidth: props.narrow ? 344 : 520,
-                gap: 8,
-                paddingLeft: dotColor() ? 14 : 18,
-                paddingRight: 18,
-                paddingTop: 9,
-                paddingBottom: 9,
-                borderRadius: 999,
-                backgroundColor: dark() ? c().ctlBg : c().panelBg,
-                boxShadow: dark()
-                  ? "0 0 0 0.5px rgba(255,255,255,0.14), 0 10px 28px rgba(0,0,0,0.48), 0 2px 8px rgba(0,0,0,0.32)"
-                  : "0 0 0 0.5px rgba(0,0,0,0.08), 0 8px 24px rgba(0,0,0,0.12), 0 2px 6px rgba(0,0,0,0.06)",
-                pointerEvents: "auto",
-              }}
-            >
-              {dotColor() ? (
-                <View
-                  style={{
-                    width: 7,
-                    height: 7,
-                    borderRadius: 4,
-                    backgroundColor: dotColor()!,
-                    flexShrink: 0,
-                  }}
-                />
-              ) : null}
-              <Text
-                style={{
-                  color: c().label1,
-                  fontSize: 13,
-                  fontWeight: 500,
-                  lineHeight: 18,
-                  flexShrink: 1,
-                }}
-              >
-                {toast().text}
-              </Text>
-            </View>
-          </View>
-        );
-      }}
+            {toastPresence.current()?.text ?? ""}
+          </Text>
+        </View>
+      </View>
     </If>
   );
 }

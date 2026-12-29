@@ -8,6 +8,8 @@
 import type { ViewStyle } from "nsh";
 import { glass } from "../lib/glassRuntime";
 import { cardOutline, METRICS, palette } from "../theme";
+import { IOS27_METRICS } from "./ios27/metrics.ts";
+import { MACOS27_METRICS } from "./macos27/metrics.ts";
 
 /**
  * 原型 `--font-mono`：Windows 落到 Cascadia Mono，其余平台回退系统等宽。
@@ -77,6 +79,25 @@ export function sheetSurface(): ViewStyle {
 }
 
 /**
+ * 分组表单 / 列表表面配方（替代各页手写的 `groupStyle` / `drawerCard` / `panelCard`）。
+ * 窄屏走 iOS 27 内容玻璃卡片（r=16），桌面走 macOS 27 Group Box（r=12 + 发丝描边）。
+ */
+export function groupedSurfaceStyle(narrow: boolean): ViewStyle {
+  const c = palette();
+  return narrow
+    ? {
+        borderRadius: METRICS.cardRadiusNarrow,
+        ...glass("panel"),
+        boxShadow: c.hairlineShadow,
+      }
+    : {
+        borderRadius: MACOS27_METRICS.groupBoxRadius,
+        backgroundColor: c.fill1,
+        boxShadow: `0 0 0 0.5px ${c.separator}`,
+      };
+}
+
+/**
  * 底部 Sheet 顶部把手。
  *
  * `nsh/base` 的 `Sheet.grabber` 默认无尺寸无颜色，必须由应用显式给样式；
@@ -86,9 +107,9 @@ export function sheetSurface(): ViewStyle {
 export function sheetGrabberStyle(): ViewStyle {
   const c = palette();
   return {
-    width: 36,
-    height: 5,
-    borderRadius: 3,
+    width: IOS27_METRICS.sheetGrabberW,
+    height: IOS27_METRICS.sheetGrabberH,
+    borderRadius: IOS27_METRICS.sheetGrabberRadius,
     backgroundColor: c.sheetGrabber,
     alignSelf: "center",
     marginTop: 8,

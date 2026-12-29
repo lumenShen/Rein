@@ -31,6 +31,7 @@ import {
 } from "../../lib/wheelModel";
 import { focusRing, palette } from "../../theme";
 import { pad2 } from "../../ui/format";
+import { IOS27_METRICS, ios27 } from "../../ui/ios27";
 
 /** 一列：值域、当前值，以及它在读屏里叫什么。 */
 export interface WheelColumn {
@@ -284,7 +285,7 @@ export function WheelPicker(props: WheelPickerProps): JSX.Element {
         height: rowPx() * visibleRows(),
       }}
     >
-      {/* 高亮带横贯整组（「时 : 分」共用一条），画在列下面：盖在上面会吃掉行自己的点按。 */}
+      {/* 高亮带横贯整组（「时 : 分」共用一条），对齐 iOS 27 Date/Time Wheel r=7 与 Fills/4 Quaternary。 */}
       <View
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
@@ -294,8 +295,8 @@ export function WheelPicker(props: WheelPickerProps): JSX.Element {
           right: 0,
           top: (rowPx() * (visibleRows() - 1)) / 2,
           height: rowPx(),
-          borderRadius: 12,
-          backgroundColor: c().fill4,
+          borderRadius: IOS27_METRICS.dateWheelBarRadius,
+          backgroundColor: ios27().fills.quaternary,
         }}
       />
       {/* 列按 `key` 保留：调用方每次渲染都会重建 `columns` 数组，

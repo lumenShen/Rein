@@ -1,6 +1,7 @@
 // 页面壳：标题栏 + 标题按钮区 + 主内容区，一页的全部「壳」都在这里。
 //
-// 这是壳的四个统一控件的组合层（第四个是底栏，由 `src/app.tsx` 直接摆在页面区下方）：
+// 这是壳的四个统一控件的组合层（第四个是底栏，由 `src/app.tsx` 通过
+// `src/shell/BottomBarLayer.tsx` 按 `registry.ts` 的 `tabBar` / `bottomBar` 声明摆在页面区下方）：
 //
 //   <PageShell>                      ← 本文件：内容列
 //     ├─ 玻璃采图提供者（Android 窄屏）
@@ -17,12 +18,17 @@
 // 而组件体只执行一次，写在外面的三元式不会随属性变化重算。所以分支留在 JSX
 // 表达式里（与原实现一致），由壳这一层统一持有。
 
-import { Scroll, Text, View } from "nsh";
+import { Text, View, effect, signal } from "nsh";
 import type { JSX } from "nsh";
 import { GlassCaptureProvider } from "../components/GlassCaptureProvider";
-import { METRICS, palette, withAlpha } from "../theme";
+import { GradualBlur } from "../components/GradualBlur";
+import { RubberBandScrollView } from "../components/RubberBandScrollView.tsx";
+import { METRICS, palette } from "../theme";
+import { IOS27_METRICS, IosScrollEdgeEffect } from "../ui/ios27";
 import type { ToolbarView } from "../view";
+import type { MotionRect } from "../ui/containerMotionTokens";
 import { TitleBar } from "./TitleBar.tsx";
+import { MobileLargeTitle, largeTitleCollapseProgress } from "./mobile/index.ts";
 import type { PageShellDefinition } from "./types.ts";
 
 export interface PageShellProps {
@@ -34,7 +40,7 @@ export interface PageShellProps {
   readonly toolbar: ToolbarView;
   /** 离线 / 启动失败等一次性告警条。 */
   readonly banner?: string;
-  /** 内容区自己排版（虚拟列表需要确定高度）。 */
+  /** 内容区自己排版（虚拟列表需要确定高度）；与 `chrome.fill` 任一成立即生效。 */
   readonly fill?: boolean;
   /** 内容区底部让位：普通页按浮层栈，会话页按「键盘 + 输入条」。 */
   readonly bottomInset: number;
@@ -43,7 +49,7 @@ export interface PageShellProps {
   readonly floatingTaskVisible?: boolean;
   /** Android 窄屏：为顶栏玻璃拍一张共用背景图。 */
   readonly captureGlass?: boolean;
-  readonly onAction: (id: string) => void;
+  readonly onAction: (id: string, origin?: MotionRect | null) => void;
   readonly onSegment: (id: string) => void;
   readonly onSearchChange: (value: string) => void;
   readonly children?: JSX.Element;
@@ -60,6 +66,9 @@ const BANNER_MARGIN_TOP = 10;
  */
 export function NarrowTopEdge() {
   const c = () => palette();
+  // 渐隐带严格对齐悬浮顶栏高度 `METRICS.narrowHeadH`（58pt），静止时正好止步于内容起点之上，
+  // 保证「今日日程」与 34pt 大标题静止态完全锐利，仅在内容滚入顶栏下方时触发柔边虚化。
+  const edgeHeight = METRICS.narrowHeadH;
   return (
     <View
       testID="narrow-top-edge"
@@ -68,18 +77,41 @@ export function NarrowTopEdge() {
         left: 0,
         right: 0,
         top: 0,
-        height: METRICS.narrowHeadH,
+        height: edgeHeight,
         zIndex: 4,
         pointerEvents: "none",
-        backgroundImage: `linear-gradient(180deg, ${c().appBgStart} 0%, ${c().appBgStart} 68%, ${withAlpha(c().appBgStart, 0.92)} 80%, ${withAlpha(c().appBgStart, 0)} 100%)`,
       }}
-    />
+    >
+      <IosScrollEdgeEffect
+        edge="top"
+        mode="soft"
+        height={edgeHeight}
+        baseColor={c().appBgStart}
+        zIndex={0}
+      />
+      <GradualBlur position="top" height={edgeHeight - 4} strength={1.35} divCount={5} curve="ease-out" zIndex={1} />
+    </View>
   );
 }
 
 export function PageShell(props: PageShellProps) {
   const c = () => palette();
   const chrome = () => props.definition.chrome;
+  const scrollY = signal(0);
+  // 切换页面时归零大标题滚动进度，避免上一页的滚动量带入新页顶栏。
+  effect(() => {
+    void props.definition.id;
+    scrollY.set(0);
+  });
+  const useFill = () => props.fill === true || chrome().fill === true;
+  const useLargeTitle = () =>
+    props.narrow &&
+    chrome().titleBar !== false &&
+    chrome().largeTitle === true &&
+    chrome().bottomInset !== "composer" &&
+    !useFill() &&
+    props.toolbar.search?.open !== true;
+  const collapseProgress = () => (useLargeTitle() ? largeTitleCollapseProgress(scrollY()) : 1);
   /** 窄屏内容顶部：沉浸页自己从 12px 起排，其余让出悬浮标题栏整条。 */
   const narrowPaddingTop = () => chrome().narrowPaddingTop ?? METRICS.narrowHeadH;
 
@@ -98,7 +130,7 @@ export function PageShell(props: PageShellProps) {
             top: 0,
             left: 0,
             right: 0,
-            height: METRICS.narrowHeadH + 12,
+            height: Math.max(IOS27_METRICS.scrollEdgeTopSoftH, METRICS.narrowHeadH) + 8,
             zIndex: 5,
           }}
         />
@@ -109,6 +141,7 @@ export function PageShell(props: PageShellProps) {
         availableWidth={props.availableWidth}
         narrow={props.narrow}
         hidden={chrome().titleBar === false}
+        inlineTitleOpacity={collapseProgress()}
         onAction={props.onAction}
         onSegment={props.onSegment}
         onSearchChange={props.onSearchChange}
@@ -124,7 +157,7 @@ export function PageShell(props: PageShellProps) {
             paddingRight: 12,
             paddingTop: 8,
             paddingBottom: 8,
-            borderRadius: 8,
+            borderRadius: 12,
             backgroundColor: c().warningSoft,
           }}
         >
@@ -145,38 +178,48 @@ export function PageShell(props: PageShellProps) {
         >
           {props.children}
         </View>
-      ) : props.fill === true ? (
+      ) : useFill() ? (
         /* 虚拟列表：它需要一只确定的、可滚动的高度，塞进外层 Scroll 就会长成无限高。 */
         <View class="flex-col" style={{ flexGrow: 1, minWidth: 0, minHeight: 0 }}>
           {props.children}
         </View>
       ) : (
-        <Scroll class="flex-1">
-          <View
-            style={
-              props.narrow
-                ? {
-                    width: props.availableWidth,
-                    boxSizing: "border-box",
-                    paddingLeft: METRICS.gutterNarrow,
-                    paddingRight: METRICS.gutterNarrow,
-                    paddingTop: narrowPaddingTop(),
-                    paddingBottom: props.bottomInset,
-                  }
-                : {
-                    width: props.availableWidth,
-                    boxSizing: "border-box",
-                    paddingLeft: METRICS.gutter,
-                    paddingRight: METRICS.gutter,
-                    paddingTop: 16,
-                    paddingBottom:
-                      props.floatingTaskVisible === true ? METRICS.taskFloatH + 36 : 20,
-                  }
-            }
-          >
-            {props.children}
-          </View>
-        </Scroll>
+        /* 主页面滚动容器：手指/鼠标拖拽与滚轮越界统一走纯 translateY 橡皮筋（不用 scale 拉伸）。 */
+        <RubberBandScrollView
+          testID="page-shell-scroll"
+          class="flex-1"
+          onScroll={(event) => {
+            if (useLargeTitle()) scrollY.set(Math.max(0, event.offset.y));
+          }}
+          contentStyle={
+            props.narrow
+              ? {
+                  width: props.availableWidth,
+                  boxSizing: "border-box",
+                  paddingLeft: METRICS.gutterNarrow,
+                  paddingRight: METRICS.gutterNarrow,
+                  paddingTop: narrowPaddingTop(),
+                  paddingBottom: props.bottomInset,
+                }
+              : {
+                  width: props.availableWidth,
+                  boxSizing: "border-box",
+                  paddingLeft: METRICS.gutter,
+                  paddingRight: METRICS.gutter,
+                  paddingTop: 16,
+                  paddingBottom:
+                    props.floatingTaskVisible === true ? METRICS.taskFloatH + 36 : 20,
+                }
+          }
+        >
+          <If when={useLargeTitle()}>
+            <MobileLargeTitle
+              title={props.toolbar.title}
+              collapseProgress={collapseProgress()}
+            />
+          </If>
+          {props.children}
+        </RubberBandScrollView>
       )}
 
       {props.narrow ? <NarrowTopEdge /> : null}

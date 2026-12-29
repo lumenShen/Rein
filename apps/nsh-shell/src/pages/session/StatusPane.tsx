@@ -20,7 +20,8 @@
 import { Text, View } from "nsh";
 import type { ViewStyle } from "nsh";
 import { focusRing, palette } from "../../theme";
-import { card, capsule } from "./surface";
+import { IosBadge, IosButton } from "../../ui/ios27";
+import { card } from "./surface";
 import { ExerciseDetailCard } from "./ExerciseDetailView";
 import { HeartRateCard } from "./HeartRateView";
 import type { ExerciseDetailViewProps } from "./ExerciseDetailView";
@@ -208,29 +209,20 @@ function Stepper(props: {
 }) {
   const c = () => palette();
   const big = () => props.scale === "control";
-  // 操控区的按钮比竖屏大一号：做组时是盲按，按丢一下就是一组的记录。
-  const buttonStyle = (): ViewStyle =>
+  const btnStyle = (): ViewStyle =>
     big()
-      ? {
-          width: 46,
-          height: 46,
-          borderRadius: 15,
-          alignItems: "center",
-          justifyContent: "center",
-          backgroundColor: props.narrow ? c().glassBg : c().ctlBg,
-          boxShadow: c().ctlShadow,
-        }
-      : capsule(props.narrow);
+      ? { width: 46, height: 46, borderRadius: 23, paddingLeft: 0, paddingRight: 0 }
+      : { width: 32, height: 32, borderRadius: 16, paddingLeft: 0, paddingRight: 0 };
   return (
     <View class="flex-row items-center" style={{ gap: 10 }}>
-      <View focusVisibleStyle={focusRing()}
-        role="button"
+      <IosButton
+        label="−"
+        size={big() ? "large" : "small"}
+        variant={props.narrow ? "glass" : "bordered"}
         accessibilityLabel={`${props.label}减 ${props.stepLabel}`}
         onPress={() => props.onStep?.(-1)}
-        style={buttonStyle()}
-      >
-        <Text style={{ color: c().label1, fontSize: big() ? 20 : 16 }}>−</Text>
-      </View>
+        style={btnStyle()}
+      />
       <View class="flex-row items-baseline justify-center" style={{ flex: 1, gap: 4 }}>
         <Text
           style={{
@@ -244,14 +236,14 @@ function Stepper(props: {
         </Text>
         <Text style={{ color: c().label2, fontSize: 13 }}>{props.unit}</Text>
       </View>
-      <View hitSlop={12} focusVisibleStyle={focusRing()}
-        role="button"
+      <IosButton
+        label="＋"
+        size={big() ? "large" : "small"}
+        variant={props.narrow ? "glass" : "bordered"}
         accessibilityLabel={`${props.label}加 ${props.stepLabel}`}
         onPress={() => props.onStep?.(1)}
-        style={buttonStyle()}
-      >
-        <Text style={{ color: c().label1, fontSize: big() ? 20 : 16 }}>＋</Text>
-      </View>
+        style={btnStyle()}
+      />
     </View>
   );
 }
@@ -274,20 +266,7 @@ export function WeightCard(props: WeightCardProps) {
     <View class="flex-col" style={[card(narrow()), { gap: props.scale === "control" ? 8 : 10 }]}>
       <View class="flex-row items-center" style={{ gap: 8 }}>
         <Text style={{ color: c().label3, fontSize: 11 }}>重量</Text>
-        <View
-          style={{
-            height: 20,
-            paddingLeft: 8,
-            paddingRight: 8,
-            borderRadius: 10,
-            justifyContent: "center",
-            backgroundColor: c().fill3,
-          }}
-        >
-          <Text style={{ color: c().label1, fontSize: 11, fontWeight: "600" }}>
-            {props.weight.chip}
-          </Text>
-        </View>
+        <IosBadge label={props.weight.chip} variant="soft" tone="neutral" size="compact" />
         <View style={{ flex: 1 }} />
         {/* 语义偏好：单边重量 ⇄ 总重。换了口径数字会跟着换算，物理负荷不变。 */}
         <If when={props.weight.basisOptions.length > 1}>

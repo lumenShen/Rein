@@ -222,7 +222,7 @@ export function demoDock(
 ): AiDockView {
   return {
     enabled: managedPlugins ? isAiDockVisible(managedPlugins) : aiPluginActive(state),
-    placeholder: "给 AI 发消息…",
+    placeholder: "发送消息…",
     value: state.composer,
     streaming: state.aiStreaming,
   };

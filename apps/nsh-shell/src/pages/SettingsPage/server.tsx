@@ -3,29 +3,16 @@
 // 从 `SettingsPage.tsx`（2140 行）拆出时保留完整职责（约 720 行）。
 // 内部按「模式切换 / 个人服务器表单 / 本机模式 / 诊断」几块组织，下一层沿这些块切。
 
-import { Text, View, signal } from "nsh";
-import type { ViewStyle } from "nsh";
-import { Input } from "nsh/base";
-import { GlassSurface } from "../../components/GlassSurface";
-import { Icon } from "../../components/Icon";
-import type { ServerProbeResult } from "../../host/http";
-import {
-  DEFAULT_LOCAL_ACCOUNT_ID,
-  DEFAULT_LOCAL_DEVICE_ID,
-  SERVER_PRESETS,
-  generateAccountId,
-  generateDeviceId,
-  normalizeServerUrl,
-  serverHostLabel,
-  validateProfileDraft,
-  type ServerAuthMode,
-  type ServerProfile,
-  type ServerProfileDraft,
-} from "../../host/serverProfiles";
-import { focusRing, inputThemeColors, METRICS, palette } from "../../theme";
+import { Text, View } from "nsh";
+import { palette } from "../../theme";
 import { cardStyle, MONO_FONT } from "../../ui/surfaces";
+import {
+  AppleButton,
+  AppleCardHead,
+  AppleNoticeBanner,
+  IosBadge,
+} from "../../ui/controls";
 import type { SettingsServerPanelProps } from "./types";
-import { CardHead, NoticeBanner, buttonStyle, formatUptime, inputStyle } from "./shared";
 import { ServerFormCard } from "./serverForm";
 import { createServerForm } from "./serverFormState";
 import { ServerProbeCard } from "./serverProbe";
@@ -60,7 +47,7 @@ export function ServerConnectionCard(props: {
   return (
     <View class="flex-col" style={{ gap: props.narrow ? 12 : 14 }}>
       <View style={cardStyle(props.narrow)}>
-        <CardHead
+        <AppleCardHead
           title="服务器连接"
           note="支持连接本机开发服、局域网 NAS 或自托管个人 Rein 服务器"
           narrow={props.narrow}
@@ -77,24 +64,23 @@ export function ServerConnectionCard(props: {
         />
 
         <If when={props.server.injectedByHost}>
-          <View
-            style={{
-              marginBottom: 10,
-              padding: 10,
-              borderRadius: 10,
-              backgroundColor: c().warningSoft,
-            }}
-          >
-            <Text style={{ color: c().warningText, fontSize: 12 }}>
-              当前宿主通过启动参数（__REIN_HOST__）固定了连接地址，下方保存的个人服务器将在移除注入参数后生效。
-            </Text>
+          <View style={{ marginBottom: 10 }}>
+            <AppleNoticeBanner
+              tone="warning"
+              text="当前宿主通过启动参数（__REIN_HOST__）固定了连接地址，下方保存的个人服务器将在移除注入参数后生效。"
+              narrow={props.narrow}
+            />
           </View>
         </If>
 
         <If when={props.server.notice}>
           {(notice) => (
             <View style={{ marginBottom: 10 }}>
-              <NoticeBanner notice={notice()} />
+              <AppleNoticeBanner
+                tone={notice().ok ? "success" : "danger"}
+                text={notice().text}
+                narrow={props.narrow}
+              />
             </View>
           )}
         </If>
@@ -115,16 +101,13 @@ export function ServerConnectionCard(props: {
             <Text style={{ color: c().label2, fontSize: 12, flexShrink: 1 }}>
               服务器同步为可选附加能力：你可以随时断开服务器，继续离线完整使用全部功能。
             </Text>
-            <View focusVisibleStyle={focusRing()}
-              role="button"
+            <AppleButton
+              label="断开并仅本机使用"
               accessibilityLabel="断开服务器并切换到仅本机模式"
+              narrow={false}
+              size="small"
               onPress={props.server.onDisconnectLocal}
-              class="flex-row items-center justify-center"
-              style={buttonStyle(false)}
-              hoverStyle={{ backgroundColor: c().fill3 }}
-            >
-              <Text style={{ color: c().label1, fontSize: 11 }}>断开并仅本机使用</Text>
-            </View>
+            />
           </View>
         </If>
         <If when={props.server.offlineOnly === true && !props.server.connected}>
@@ -187,104 +170,66 @@ export function ServerConnectionCard(props: {
                         {profile().name}
                       </Text>
                       {isActive() ? (
-                        <View
-                          style={{
-                            paddingLeft: 7,
-                            paddingRight: 7,
-                            paddingTop: 2,
-                            paddingBottom: 2,
-                            borderRadius: 99,
-                            backgroundColor: c().accent,
-                          }}
-                        >
-                          <Text style={{ color: c().accentContrast, fontSize: 10, fontWeight: 600 }}>
-                            当前使用
-                          </Text>
-                        </View>
+                        <IosBadge label="当前使用" variant="solid" tone="accent" size="micro" />
                       ) : null}
-                      <View
-                        style={{
-                          paddingLeft: 7,
-                          paddingRight: 7,
-                          paddingTop: 2,
-                          paddingBottom: 2,
-                          borderRadius: 99,
-                          backgroundColor: c().fill3,
-                        }}
-                      >
-                        <Text style={{ color: c().label2, fontSize: 10 }}>
-                          {profile().authMode === "ticket" ? "票据认证" : "开发身份"}
-                        </Text>
-                      </View>
+                      <IosBadge
+                        label={profile().authMode === "ticket" ? "票据认证" : "开发身份"}
+                        variant="soft"
+                        tone="neutral"
+                        size="micro"
+                      />
                     </View>
 
                     <View class="flex-row items-center" style={{ gap: 6, flexWrap: "wrap" }}>
                       {isActive() ? (
-                        <View focusVisibleStyle={focusRing()}
-                          role="button"
+                        <AppleButton
+                          label={props.server.switching ? "连接中…" : "重连"}
                           accessibilityLabel={`重新连接 ${profile().name}`}
                           disabled={props.server.switching === true}
+                          narrow={false}
+                          size="small"
                           onPress={props.server.onReconnect}
-                          class="flex-row items-center justify-center"
-                          style={buttonStyle(false)}
-                          hoverStyle={{ backgroundColor: c().fill2 }}
-                          disabledStyle={{ opacity: 0.45 }}
-                        >
-                          <Text style={{ color: c().label1, fontSize: 11 }}>
-                            {props.server.switching ? "连接中…" : "重连"}
-                          </Text>
-                        </View>
+                        />
                       ) : (
-                        <View focusVisibleStyle={focusRing()}
-                          role="button"
+                        <AppleButton
+                          label="连接"
                           accessibilityLabel={`切换到 ${profile().name}`}
                           disabled={props.server.switching === true}
+                          narrow={false}
+                          size="small"
+                          tone="primary"
                           onPress={() => props.server.onSelectProfile(profile().id)}
-                          class="flex-row items-center justify-center"
-                          style={buttonStyle(false, "primary")}
-                          hoverStyle={{ opacity: 0.9 }}
-                          disabledStyle={{ opacity: 0.45 }}
-                        >
-                          <Text style={{ color: c().accentContrast, fontSize: 11, fontWeight: 600 }}>
-                            连接
-                          </Text>
-                        </View>
+                        />
                       )}
 
-                      <View focusVisibleStyle={focusRing()}
-                        role="button"
+                      <AppleButton
+                        label={props.server.probing ? "探测中…" : "探测"}
                         accessibilityLabel={`探测 ${profile().name}`}
                         disabled={props.server.probing === true}
+                        narrow={false}
+                        size="small"
                         onPress={() => void props.server.onProbeUrl(profile().baseUrl)}
-                        class="flex-row items-center justify-center"
-                        style={buttonStyle(false)}
-                        hoverStyle={{ backgroundColor: c().fill2 }}
-                        disabledStyle={{ opacity: 0.45 }}
-                      >
-                        <Text style={{ color: c().label1, fontSize: 11 }}>
-                          {props.server.probing ? "探测中…" : "探测"}
-                        </Text>
-                      </View>
+                      />
 
-                      <View focusVisibleStyle={focusRing()}
-                        role="button"
+                      <AppleButton
+                        label="编辑"
                         accessibilityLabel={`编辑 ${profile().name}`}
+                        narrow={false}
+                        size="small"
                         onPress={() => openEditForm(profile())}
-                        class="flex-row items-center justify-center"
-                        style={buttonStyle(false)}
-                        hoverStyle={{ backgroundColor: c().fill2 }}
-                      >
-                        <Text style={{ color: c().label1, fontSize: 11 }}>编辑</Text>
-                      </View>
+                      />
 
                       {profile().builtin ? null : (
-                        <View focusVisibleStyle={focusRing()}
-                          role="button"
+                        <AppleButton
+                          label={isArmedDelete() ? "确认删除" : "删除"}
                           accessibilityLabel={
                             isArmedDelete()
                               ? `确认删除 ${profile().name}`
                               : `删除 ${profile().name}`
                           }
+                          narrow={false}
+                          size="small"
+                          tone={isArmedDelete() ? "danger" : "default"}
                           onPress={() => {
                             if (isArmedDelete()) {
                               armedDeleteId.set(null);
@@ -293,20 +238,7 @@ export function ServerConnectionCard(props: {
                               armedDeleteId.set(profile().id);
                             }
                           }}
-                          class="flex-row items-center justify-center"
-                          style={buttonStyle(false, isArmedDelete() ? "danger" : "default")}
-                          hoverStyle={{ backgroundColor: c().dangerSoft }}
-                        >
-                          <Text
-                            style={{
-                              color: isArmedDelete() ? c().dangerText : c().label2,
-                              fontSize: 11,
-                              fontWeight: isArmedDelete() ? 600 : 400,
-                            }}
-                          >
-                            {isArmedDelete() ? "确认删除" : "删除"}
-                          </Text>
-                        </View>
+                        />
                       )}
                     </View>
                   </View>

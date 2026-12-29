@@ -41,6 +41,8 @@ export const LEFT_PANE_REGISTRY: Readonly<Record<string, ShellLeftPaneKind>> = {
   nutrition: "list",
   // AI 只有一个会话面：会话占满左二栏 + 主内容两列。
   ai: "none",
+  // 全部历史合成页：整页时间线，不占左二栏。
+  "ai-history": "none",
   // AI 控制中心自带三个分区页签，不需要再占一列。
   "ai-settings": "none",
   // 服务商详情是三级页：表单式详情，整列让给内容（与 AI 控制中心同一种处理）。

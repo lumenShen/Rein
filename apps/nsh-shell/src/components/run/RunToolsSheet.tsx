@@ -3,7 +3,6 @@
 // 所有后台/持续采样开关下都明确提示权限、常驻通知与耗电影响。
 
 import { Picker, Scroll, Storage, Text, View, computed, effect, signal } from "nsh";
-import { Input } from "nsh/base";
 import type { JSX } from "nsh";
 import { Icon } from "../Icon";
 import { insetCard } from "../../ui/surfaces";
@@ -66,6 +65,14 @@ import { runBridge } from "../../host/run";
 import { focusRing, METRICS, palette } from "../../theme";
 import { DrawerGrabber, createDrawerDrag, sheetSurface } from "../Drawer";
 import { createPresence } from "../../lib/motionRuntime";
+import {
+  AppleButton,
+  AppleNoticeBanner,
+  AppleTextField,
+  AppleToggle,
+  IosButton,
+  IosProgressBar,
+} from "../../ui/controls";
 
 export interface RunToolsSheetProps {
   readonly open: boolean;
@@ -83,47 +90,6 @@ export interface RunToolsSheetProps {
 }
 
 type ToolsView = "root" | "metronome" | "voice" | "interval" | "track";
-
-function Switch(props: {
-  readonly on: boolean;
-  readonly label: string;
-  readonly testID: string;
-  readonly onPress: () => void;
-}) {
-  const c = () => palette();
-  return (
-    <View
-      role="switch"
-      testID={props.testID}
-      accessibilityLabel={props.label}
-      accessibilityState={{ checked: props.on }}
-      onPress={() => props.onPress()}
-      style={{
-        width: 42,
-        height: 26,
-        borderRadius: 13,
-        padding: 2,
-        backgroundColor: props.on ? c().success : c().fill4,
-        alignItems: props.on ? "flex-end" : "flex-start",
-        flexShrink: 0,
-      }}
-    >
-      <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: "#fff" }} />
-    </View>
-  );
-}
-
-function smallButton(bg: string, fg: string) {
-  return {
-    height: 32,
-    paddingLeft: 12,
-    paddingRight: 12,
-    borderRadius: 16,
-    backgroundColor: bg,
-    alignItems: "center",
-    justifyContent: "center",
-  } as const;
-}
 
 function formatSeconds(sec: number): string {
   const total = Math.max(0, Math.round(sec));
@@ -812,11 +778,12 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
                         : `${config().metronomeBpm} BPM · 跑步步频 / 动作节奏`}
                     </Text>
                   </View>
-                  <Switch
-                    on={metroState().running}
-                    label="节拍器开关"
+                  <AppleToggle
+                    checked={metroState().running}
+                    narrow={props.narrow}
+                    accessibilityLabel="节拍器开关"
                     testID="run-tool-metronome-switch"
-                    onPress={toggleMetro}
+                    onChange={() => toggleMetro()}
                   />
                 </View>
                 <If when={metroState().running}>
@@ -850,12 +817,12 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
                       每公里 / 配速 / 心率 / 自动暂停 / 步频
                     </Text>
                   </View>
-                  <Switch
-                    on={config().voiceAlerts}
-                    label="语音音频提醒开关"
+                  <AppleToggle
+                    checked={config().voiceAlerts}
+                    narrow={props.narrow}
+                    accessibilityLabel="语音音频提醒开关"
                     testID="run-tool-voice-switch"
-                    onPress={() => {
-                      const next = !config().voiceAlerts;
+                    onChange={(next) => {
                       updateConfig({ voiceAlerts: next });
                       if (next) void primeRunSounds();
                     }}
@@ -892,11 +859,12 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
                       热身循环 / 跑步间歇 / Tabata / 组间休息
                     </Text>
                   </View>
-                  <Switch
-                    on={config().intervalRunner}
-                    label="组间热身循环器开关"
+                  <AppleToggle
+                    checked={config().intervalRunner}
+                    narrow={props.narrow}
+                    accessibilityLabel="组间热身循环器开关"
                     testID="run-tool-interval-switch"
-                    onPress={toggleIntervalTool}
+                    onChange={() => toggleIntervalTool()}
                   />
                 </View>
                 <If when={config().intervalRunner}>
@@ -930,11 +898,12 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
                       GPX 预览 / 轨迹统计 / 导入导出
                     </Text>
                   </View>
-                  <Switch
-                    on={config().trackTools}
-                    label="轨迹工具开关"
+                  <AppleToggle
+                    checked={config().trackTools}
+                    narrow={props.narrow}
+                    accessibilityLabel="轨迹工具开关"
                     testID="run-tool-track-switch"
-                    onPress={() => updateConfig({ trackTools: !config().trackTools })}
+                    onChange={(next) => updateConfig({ trackTools: next })}
                   />
                 </View>
               </View>
@@ -965,102 +934,70 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
                   <Text style={{ color: c().label2, fontSize: 12 }}>BPM</Text>
                 </View>
                 <View class="flex-row" style={{ gap: 8 }}>
-                  <View focusVisibleStyle={focusRing()}
-                    role="button"
+                  <IosButton
+                    label="−1"
+                    size="small"
+                    variant="bordered"
+                    grow
                     accessibilityLabel="降低 1 BPM"
                     onPress={() => applyBpm(metroState().bpm - 1)}
-                    class="items-center justify-center"
-                    style={[smallButton(c().fill3, c().label1), { flex: 1 }]}
-                  >
-                    <Text style={{ color: c().label1, fontSize: 16, fontWeight: "600" }}>−1</Text>
-                  </View>
-                  <View focusVisibleStyle={focusRing()}
-                    role="button"
+                    style={{ height: 34, borderRadius: 17 }}
+                  />
+                  <IosButton
+                    label="+1"
+                    size="small"
+                    variant="bordered"
+                    grow
                     accessibilityLabel="升高 1 BPM"
                     onPress={() => applyBpm(metroState().bpm + 1)}
-                    class="items-center justify-center"
-                    style={[smallButton(c().fill3, c().label1), { flex: 1 }]}
-                  >
-                    <Text style={{ color: c().label1, fontSize: 16, fontWeight: "600" }}>+1</Text>
-                  </View>
-                  <View focusVisibleStyle={focusRing()}
-                    role="button"
+                    style={{ height: 34, borderRadius: 17 }}
+                  />
+                  <IosButton
                     testID="run-metronome-tap"
+                    label={tapCount() > 1 ? `Tap ×${tapCount()}` : "Tap 测速"}
+                    size="small"
+                    variant="bordered"
+                    grow
                     accessibilityLabel="点按测速"
                     onPress={handleTapTempo}
-                    class="items-center justify-center"
-                    style={[smallButton(c().accentSoft, c().accent), { flex: 1.2 }]}
-                  >
-                    <Text style={{ color: c().accentText, fontSize: 12, fontWeight: "600" }}>
-                      {tapCount() > 1 ? `Tap ×${tapCount()}` : "Tap 测速"}
-                    </Text>
-                  </View>
+                    style={{ height: 34, borderRadius: 17 }}
+                  />
                 </View>
 
                 <View class="flex-row" style={{ gap: 8, flexWrap: "wrap" }}>
                   {[160, 170, 180, 190].map((bpm) => (
-                    <View focusVisibleStyle={focusRing()}
-                      role="button"
+                    <AppleButton
+                      label={`${bpm} 步频`}
                       accessibilityLabel={`步频预设 ${bpm}`}
+                      narrow={props.narrow}
+                      size="small"
+                      tone={metroState().bpm === bpm ? "primary" : "default"}
+                      selected={metroState().bpm === bpm}
                       onPress={() => applyBpm(bpm)}
-                      class="items-center justify-center"
-                      style={{
-                        height: 30,
-                        paddingLeft: 10,
-                        paddingRight: 10,
-                        borderRadius: 15,
-                        backgroundColor: metroState().bpm === bpm ? c().accent : c().fill3,
-                      }}
-                    >
-                      <Text
-                        style={{
-                          color: metroState().bpm === bpm ? c().accentContrast : c().label2,
-                          fontSize: 11.5,
-                          fontWeight: "600",
-                        }}
-                      >
-                        {bpm} 步频
-                      </Text>
-                    </View>
+                    />
                   ))}
                 </View>
 
                 <View class="flex-row items-center" style={{ gap: 8 }}>
                   <Text style={{ color: c().label2, fontSize: 12 }}>拍号</Text>
-                  <View focusVisibleStyle={focusRing()}
-                    role="button"
+                  <AppleButton
+                    label="3/4"
                     accessibilityLabel="3/4 拍"
+                    narrow={props.narrow}
+                    size="small"
+                    tone={metroState().beatsPerBar === 3 ? "primary" : "default"}
+                    selected={metroState().beatsPerBar === 3}
                     onPress={() => applyTimeSignature(3)}
-                    style={{
-                      height: 30,
-                      paddingLeft: 12,
-                      paddingRight: 12,
-                      borderRadius: 15,
-                      backgroundColor: metroState().beatsPerBar === 3 ? c().accent : c().fill3,
-                    }}
-                    class="items-center justify-center"
-                  >
-                    <Text style={{ color: metroState().beatsPerBar === 3 ? c().accentContrast : c().label2, fontSize: 11.5 }}>
-                      3/4
-                    </Text>
-                  </View>
-                  <View focusVisibleStyle={focusRing()}
-                    role="button"
+                  />
+                  <AppleButton
+                    label="4/4"
                     accessibilityLabel="4/4 拍"
+                    narrow={props.narrow}
+                    size="small"
+                    tone={metroState().beatsPerBar === 4 ? "primary" : "default"}
+                    selected={metroState().beatsPerBar === 4}
                     onPress={() => applyTimeSignature(4)}
-                    style={{
-                      height: 30,
-                      paddingLeft: 12,
-                      paddingRight: 12,
-                      borderRadius: 15,
-                      backgroundColor: metroState().beatsPerBar === 4 ? c().accent : c().fill3,
-                    }}
-                    class="items-center justify-center"
-                  >
-                    <Text style={{ color: metroState().beatsPerBar === 4 ? c().accentContrast : c().label2, fontSize: 11.5 }}>
-                      4/4
-                    </Text>
-                  </View>
+                  />
                   <View style={{ flex: 1 }} />
                   <Text style={{ color: c().label3, fontSize: 10.5 }}>
                     {metroState().running
@@ -1070,21 +1007,17 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
                 </View>
 
                 <View class="flex-row" style={{ gap: 8 }}>
-                  <View focusVisibleStyle={focusRing()}
-                    role="button"
+                  <IosButton
                     testID="run-metronome-toggle"
+                    label={metroState().running ? "停止" : "开始"}
                     accessibilityLabel={metroState().running ? "停止节拍器" : "开始节拍器"}
+                    size="large"
+                    variant="borderedProminent"
+                    role={metroState().running ? "destructive" : "default"}
+                    grow
                     onPress={toggleMetro}
-                    class="items-center justify-center"
-                    style={[
-                      smallButton(metroState().running ? c().danger : c().accent, c().accentContrast),
-                      { flex: 1, height: 40, borderRadius: 12 },
-                    ]}
-                  >
-                    <Text style={{ color: c().accentContrast, fontSize: 14, fontWeight: "600" }}>
-                      {metroState().running ? "停止" : "开始"}
-                    </Text>
-                  </View>
+                    style={{ height: 42, borderRadius: 21 }}
+                  />
                 </View>
                 <Text style={{ color: c().label3, fontSize: 10.5 }}>
                   节拍音由程序生成，失败时自动降级为震动或静默；后台/锁屏时使用前台服务保活，耗电会增加。
@@ -1112,11 +1045,12 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
                       <Text style={{ color: c().label1, fontSize: 13 }}>{title}</Text>
                       <Text style={{ color: c().label3, fontSize: 10.5 }}>{sub}</Text>
                     </View>
-                    <Switch
-                      on={subAlerts()[key]}
-                      label={`${title}开关`}
+                    <AppleToggle
+                      checked={subAlerts()[key]}
+                      narrow={props.narrow}
+                      accessibilityLabel={`${title}开关`}
                       testID={`run-voice-sub-${key}`}
-                      onPress={() => toggleSubAlert(key)}
+                      onChange={() => toggleSubAlert(key)}
                     />
                   </View>
                 ))}
@@ -1127,53 +1061,41 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
                 <View class="flex-row" style={{ gap: 8 }}>
                   <View class="flex-col" style={{ flex: 1, gap: 3 }}>
                     <Text style={{ color: c().label3, fontSize: 10 }}>目标配速 mm:ss（±15s）</Text>
-                    <Input
+                    <AppleTextField
                       value={voiceTargets().pace}
-                      onChange={(event) => updateVoiceTarget("pace", event.value)}
+                      onChange={(value) => updateVoiceTarget("pace", value)}
                       placeholder="5:30"
-                      style={{
-                        height: 34,
-                        borderRadius: 9,
-                        paddingLeft: 8,
-                        paddingRight: 8,
-                        backgroundColor: c().fill2,
-                        color: c().label1,
-                        fontSize: 12,
-                      }}
+                      accessibilityLabel="目标配速"
+                      narrow={props.narrow}
+                      size="compact"
+                      variant="filled"
+                      mono
                     />
                   </View>
                   <View class="flex-col" style={{ flex: 1, gap: 3 }}>
                     <Text style={{ color: c().label3, fontSize: 10 }}>目标心率 bpm（min-max）</Text>
-                    <Input
+                    <AppleTextField
                       value={voiceTargets().hr}
-                      onChange={(event) => updateVoiceTarget("hr", event.value)}
+                      onChange={(value) => updateVoiceTarget("hr", value)}
                       placeholder="140-160"
-                      style={{
-                        height: 34,
-                        borderRadius: 9,
-                        paddingLeft: 8,
-                        paddingRight: 8,
-                        backgroundColor: c().fill2,
-                        color: c().label1,
-                        fontSize: 12,
-                      }}
+                      accessibilityLabel="目标心率"
+                      narrow={props.narrow}
+                      size="compact"
+                      variant="filled"
+                      mono
                     />
                   </View>
                   <View class="flex-col" style={{ flex: 1, gap: 3 }}>
                     <Text style={{ color: c().label3, fontSize: 10 }}>目标步频 spm（min-max）</Text>
-                    <Input
+                    <AppleTextField
                       value={voiceTargets().cadence}
-                      onChange={(event) => updateVoiceTarget("cadence", event.value)}
+                      onChange={(value) => updateVoiceTarget("cadence", value)}
                       placeholder="170-190"
-                      style={{
-                        height: 34,
-                        borderRadius: 9,
-                        paddingLeft: 8,
-                        paddingRight: 8,
-                        backgroundColor: c().fill2,
-                        color: c().label1,
-                        fontSize: 12,
-                      }}
+                      accessibilityLabel="目标步频"
+                      narrow={props.narrow}
+                      size="compact"
+                      variant="filled"
+                      mono
                     />
                   </View>
                 </View>
@@ -1187,22 +1109,19 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
                         : "语音提醒在后台依赖跑步前台服务保活；系统关闭 TTS 时自动降级为提示音 + 文字。"}
                 </Text>
                 <View class="flex-row" style={{ gap: 8 }}>
-                  <View focusVisibleStyle={focusRing()}
-                    role="button"
+                  <IosButton
+                    label="测试提示音"
                     accessibilityLabel="测试提示音"
+                    size="medium"
+                    variant="bordered"
+                    grow
                     onPress={() => {
                       void primeRunSounds();
                       void playCue("alert", 0.8, "light");
                       void speakRunAlert("语音提醒测试");
                       props.onNotice?.("语音音频提醒：已播放提示音；语音合成需系统 TTS 支持");
                     }}
-                    class="items-center justify-center"
-                    style={[smallButton(c().fill3, c().label1), { flex: 1 }]}
-                  >
-                    <Text style={{ color: c().label1, fontSize: 12, fontWeight: "600" }}>
-                      测试提示音
-                    </Text>
-                  </View>
+                  />
                 </View>
                 <Text style={{ color: c().warningText, fontSize: 10.5 }}>
                   提醒音会在跑步进行/暂停时触发；切后台仍依赖跑步前台服务，系统可能显示常驻通知。
@@ -1281,16 +1200,13 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
                     >
                       {formatSeconds(intervalRemaining())}
                     </Text>
-                    <View style={{ height: 6, borderRadius: 3, backgroundColor: c().fill4 }}>
-                      <View
-                        style={{
-                          width: `${Math.min(100, Math.round(intervalProgress()?.percent ?? 0))}%`,
-                          height: 6,
-                          borderRadius: 3,
-                          backgroundColor: c().accent,
-                        }}
-                      />
-                    </View>
+                    <IosProgressBar
+                      progress={(intervalProgress()?.percent ?? 0) / 100}
+                      height={6}
+                      color={c().accent}
+                      trackColor={c().fill4}
+                      accessibilityLabel="循环训练总进度"
+                    />
                   </View>
                 </If>
                 <If when={intervalSession() === null}>
@@ -1301,50 +1217,46 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
 
                 <View class="flex-row" style={{ gap: 8 }}>
                   <If when={intervalSession()?.status !== "running"}>
-                    <View focusVisibleStyle={focusRing()}
-                      role="button"
+                    <IosButton
                       testID="run-interval-start"
+                      label={intervalSession()?.status === "paused" ? "继续" : "开始"}
                       accessibilityLabel="开始循环训练"
+                      size="medium"
+                      variant="borderedProminent"
+                      grow
                       onPress={startOrResumeInterval}
-                      class="items-center justify-center"
-                      style={[smallButton(c().accent, c().accentContrast), { flex: 1, height: 38, borderRadius: 10 }]}
-                    >
-                      <Text style={{ color: c().accentContrast, fontSize: 13, fontWeight: "600" }}>
-                        {intervalSession()?.status === "paused" ? "继续" : "开始"}
-                      </Text>
-                    </View>
+                      style={{ height: 38, borderRadius: 19 }}
+                    />
                   </If>
                   <If when={intervalSession()?.status === "running"}>
-                    <View focusVisibleStyle={focusRing()}
-                      role="button"
+                    <IosButton
                       testID="run-interval-pause"
+                      label="暂停"
                       accessibilityLabel="暂停循环训练"
+                      size="medium"
+                      variant="bordered"
+                      grow
                       onPress={pauseInterval}
-                      class="items-center justify-center"
-                      style={[smallButton(c().fill3, c().label1), { flex: 1, height: 38, borderRadius: 10 }]}
-                    >
-                      <Text style={{ color: c().label1, fontSize: 13, fontWeight: "600" }}>暂停</Text>
-                    </View>
+                      style={{ height: 38, borderRadius: 19 }}
+                    />
                   </If>
-                  <View focusVisibleStyle={focusRing()}
-                    role="button"
+                  <IosButton
                     testID="run-interval-skip"
+                    label="跳过"
                     accessibilityLabel="跳过当前步骤"
+                    size="medium"
+                    variant="bordered"
                     onPress={skipCurrentInterval}
-                    class="items-center justify-center"
-                    style={[smallButton(c().fill3, c().label1), { flex: 0.8, height: 38, borderRadius: 10 }]}
-                  >
-                    <Text style={{ color: c().label1, fontSize: 12, fontWeight: "600" }}>跳过</Text>
-                  </View>
-                  <View focusVisibleStyle={focusRing()}
-                    role="button"
+                    style={{ height: 38, borderRadius: 19 }}
+                  />
+                  <IosButton
+                    label="重置"
                     accessibilityLabel="重置循环训练"
+                    size="medium"
+                    variant="bordered"
                     onPress={resetInterval}
-                    class="items-center justify-center"
-                    style={[smallButton(c().fill3, c().label1), { flex: 0.8, height: 38, borderRadius: 10 }]}
-                  >
-                    <Text style={{ color: c().label1, fontSize: 12, fontWeight: "600" }}>重置</Text>
-                  </View>
+                    style={{ height: 38, borderRadius: 19 }}
+                  />
                 </View>
                 <Text style={{ color: c().label3, fontSize: 10.5 }}>
                   最后 3 秒提示音、切换步骤提示音与震动；后台依赖跑步前台服务保活。
@@ -1385,42 +1297,36 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
                   </View>
                 </View>
                 <View class="flex-row" style={{ gap: 8 }}>
-                  <View focusVisibleStyle={focusRing()}
-                    role="button"
+                  <IosButton
                     testID="run-track-gpx-import"
+                    label={importingGpx() ? "导入中…" : "导入 GPX"}
                     accessibilityLabel="导入 GPX 文件"
+                    size="small"
+                    variant="bordered"
+                    grow
                     onPress={importGpxFile}
-                    class="items-center justify-center"
-                    style={[smallButton(c().fill3, c().label1), { flex: 1 }]}
-                  >
-                    <Text style={{ color: c().label1, fontSize: 12, fontWeight: "600" }}>
-                      {importingGpx() ? "导入中…" : "导入 GPX"}
-                    </Text>
-                  </View>
-                  <View focusVisibleStyle={focusRing()}
-                    role="button"
+                    style={{ height: 34, borderRadius: 17 }}
+                  />
+                  <IosButton
                     testID="run-track-gpx-preview"
+                    label={gpxPreview() ? "收起预览" : "GPX 预览"}
                     accessibilityLabel="生成 GPX 预览"
+                    size="small"
+                    variant="bordered"
+                    grow
                     onPress={() => gpxPreview.set(!gpxPreview())}
-                    class="items-center justify-center"
-                    style={[smallButton(c().accentSoft, c().accent), { flex: 1 }]}
-                  >
-                    <Text style={{ color: c().accentText, fontSize: 12, fontWeight: "600" }}>
-                      {gpxPreview() ? "收起预览" : "GPX 预览"}
-                    </Text>
-                  </View>
-                  <View focusVisibleStyle={focusRing()}
-                    role="button"
+                    style={{ height: 34, borderRadius: 17 }}
+                  />
+                  <IosButton
                     testID="run-track-gpx-export"
+                    label={exportingGpx() ? "导出中…" : "导出 GPX"}
                     accessibilityLabel="导出 GPX 文件"
+                    size="small"
+                    variant="bordered"
+                    grow
                     onPress={exportGpxFile}
-                    class="items-center justify-center"
-                    style={[smallButton(c().fill3, c().label1), { flex: 1 }]}
-                  >
-                    <Text style={{ color: c().label1, fontSize: 12, fontWeight: "600" }}>
-                      {exportingGpx() ? "导出中…" : "导出 GPX"}
-                    </Text>
-                  </View>
+                    style={{ height: 34, borderRadius: 17 }}
+                  />
                 </View>
                 <If when={importError() !== null}>
                   <Text style={{ color: c().dangerText, fontSize: 10.5 }}>{importError()}</Text>
@@ -1442,31 +1348,29 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
                     >
                       {buildGpx(importedPoints() ?? [], { name: importedName() || "Imported GPX" }).slice(0, 420)}
                     </Text>
-                    <View focusVisibleStyle={focusRing()}
-                      role="button"
+                    <IosButton
                       testID="run-track-gpx-replay"
+                      label="用此轨迹回放"
                       accessibilityLabel="用导入轨迹回放"
+                      size="medium"
+                      variant="borderedProminent"
+                      fullWidth
                       onPress={() => {
                         const points = importedPoints();
                         if (points === null || points.length === 0) return;
                         props.onReplayTrack?.(points, importedName() || "导入轨迹");
                         props.onClose();
                       }}
-                      class="items-center justify-center"
-                      style={[smallButton(c().accent, c().accentContrast), { marginTop: 4 }]}
-                    >
-                      <Text style={{ color: c().accentContrast, fontSize: 12, fontWeight: "600" }}>
-                        用此轨迹回放
-                      </Text>
-                    </View>
+                      style={{ marginTop: 4 }}
+                    />
                   </View>
                 </If>
                 <If when={gpxPath() !== null}>
-                  <View style={{ padding: 8, borderRadius: 8, backgroundColor: c().successSoft }}>
-                    <Text style={{ color: c().successText, fontSize: 10.5 }}>
-                      {`已导出：${gpxPath() ?? ""}`}
-                    </Text>
-                  </View>
+                  <AppleNoticeBanner
+                    tone="success"
+                    text={`已导出：${gpxPath() ?? ""}`}
+                    narrow={props.narrow}
+                  />
                 </If>
                 <If when={gpxError() !== null}>
                   <Text style={{ color: c().dangerText, fontSize: 10.5 }}>{gpxError()}</Text>

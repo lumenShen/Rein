@@ -15,10 +15,10 @@ test("窄屏：底栏主页键进入后，标题栏写「主页」且占位说�
 
   await app.press("主页");
   await app.waitFor("占位页：导航位置先留在这里，内容还没做。");
-  // 标题栏来自页面壳（注册表 title → navLabel），不再由页面自己画：
-  // 「主页」出现两次 = 标题栏 + 占位卡标题。
+  // 标题栏来自页面壳（注册表 title → navLabel），占位卡标题已换为下拉提示 HintTitle：
+  // 「主页」只出现一次且来自壳标题。
   const titles = app.texts().filter((text) => text === "主页");
-  expect(titles.length).toBe(2);
+  expect(titles.length).toBe(1);
   // 主页没有清单投影：不出现返回胶囊。
   expect(app.layout("id:tb-backToList") === null).toBe(true);
 });

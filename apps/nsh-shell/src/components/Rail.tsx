@@ -6,6 +6,7 @@ import { titleBar } from "nsh/desktop";
 import { Icon } from "./Icon";
 import { glassBackdrop } from "../lib/glassRuntime";
 import { METRICS, focusRing, palette } from "../theme";
+import { IosSidebarHeader, IosSidebarItem } from "../ui/ios27";
 import type { RailAccountView, RailGroupView } from "../view";
 
 export interface RailProps {
@@ -89,76 +90,24 @@ export function Rail(props: RailProps) {
             )}
           </View>
 
-          <View class="flex-col" style={{ gap: 14, marginTop: 14 }}>
+          <View class="flex-col" style={{ gap: 10, marginTop: 12 }}>
             <Each of={props.groups}>
               {(group) => (
-                <View class="flex-col" style={{ gap: 1 }}>
-                  {collapsed ? null : (
-                    <Text
-                      style={{
-                        color: c().label3,
-                        fontSize: 11,
-                        fontWeight: 600,
-                        paddingLeft: 8,
-                        paddingBottom: 4,
-                      }}
-                    >
-                      {group().title}
-                    </Text>
-                  )}
+                <View class="flex-col" style={{ gap: 2 }}>
+                  {collapsed ? null : <IosSidebarHeader title={group().title} />}
                   <Each of={group().items}>
-                    {(item) => {
-                      const active = () => props.activeId === item().id;
-                      return (
-                        <View
-                          role="button"
-                          accessibilityLabel={item().label}
-                          accessibilityState={{ selected: active() }}
-                          tooltip={item().label}
-                          onPress={() => props.onNavigate(item().id)}
-                          class={collapsed ? "flex-row items-center justify-center" : "flex-row items-center"}
-                          style={{
-                            height: METRICS.rowH,
-                            gap: 8,
-                            paddingLeft: collapsed ? 0 : 8,
-                            paddingRight: collapsed ? 0 : 8,
-                            borderRadius: METRICS.radiusRow,
-                            backgroundColor: active() ? c().fillSel : "transparent",
-                          }}
-                          focusVisibleStyle={focusRing()}
-                          hoverStyle={{ backgroundColor: active() ? c().fillSel : c().fill3 }}
-                        >
-                          <Icon name={item().icon} size={18} color={c().accent} />
-                          {collapsed ? null : (
-                            <Text
-                              style={{
-                                color: c().label1,
-                                fontSize: 13,
-                                fontWeight: active() ? 500 : 400,
-                              }}
-                            >
-                              {item().label}
-                            </Text>
-                          )}
-                          {collapsed || !item().badgeLabel ? null : (
-                            <Text style={{ color: c().label2, fontSize: 11, marginLeft: "auto" }}>
-                              {item().badgeLabel}
-                            </Text>
-                          )}
-                          {collapsed || !item().live ? null : (
-                            <View
-                              style={{
-                                width: 7,
-                                height: 7,
-                                borderRadius: 4,
-                                marginLeft: "auto",
-                                backgroundColor: c().success,
-                              }}
-                            />
-                          )}
-                        </View>
-                      );
-                    }}
+                    {(item) => (
+                      <IosSidebarItem
+                        label={item().label}
+                        icon={item().icon}
+                        selected={props.activeId === item().id}
+                        collapsed={collapsed}
+                        compact
+                        badgeLabel={item().badgeLabel}
+                        liveDot={item().live === true}
+                        onPress={() => props.onNavigate(item().id)}
+                      />
+                    )}
                   </Each>
                 </View>
               )}

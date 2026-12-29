@@ -45,10 +45,69 @@ pub struct StoredProvider {
     /// 是否启用。
     #[serde(default = "default_enabled")]
     pub enabled: bool,
+    /// API 协议格式：`chat`（`/chat/completions`）或 `responses`（`/responses`）。
+    #[serde(default = "default_api_format")]
+    pub api_format: String,
+    /// 推理参数方言（`none` / `openai` / `deepseek` / `anthropic` / `gemini`）。
+    #[serde(default = "default_reasoning_dialect")]
+    pub reasoning_dialect: String,
+    /// 推理档位（`off` 表示不发送）。
+    #[serde(default = "default_reasoning_effort")]
+    pub reasoning_effort: String,
+    /// 自定义固定请求头（不含密钥本身也可以在这里放非敏感网关参数）。
+    #[serde(default)]
+    pub custom_headers: Vec<StoredHeader>,
+}
+
+/// 一个自定义请求头。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredHeader {
+    pub key: String,
+    pub value: String,
 }
 
 fn default_enabled() -> bool {
     true
+}
+
+fn default_api_format() -> String {
+    "chat".to_owned()
+}
+
+fn default_reasoning_dialect() -> String {
+    "none".to_owned()
+}
+
+fn default_reasoning_effort() -> String {
+    "off".to_owned()
+}
+
+fn default_embedding_source() -> String {
+    "local".to_owned()
+}
+
+/// 记忆词嵌入模型配置（与 AI-Bulter `MemoryEmbeddingConfig` 同语义）。
+///
+/// - `source = "local"`：使用本机内置 `multilingual-e5-small`（ONNX CPU，384 维；未下载时退回轻量兜底）；
+/// - `source = "remote"`：复用已配置服务商（云端或本机 Ollama/vLLM）的 `/embeddings` 接口。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredEmbeddingConfig {
+    #[serde(default = "default_embedding_source")]
+    pub source: String,
+    #[serde(default)]
+    pub provider_id: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+impl Default for StoredEmbeddingConfig {
+    fn default() -> Self {
+        Self {
+            source: default_embedding_source(),
+            provider_id: None,
+            model: None,
+        }
+    }
 }
 
 /// 整个配置文件。
@@ -62,6 +121,12 @@ pub struct StoredConfig {
     /// 当前使用的模型 ID。
     #[serde(default)]
     pub active_model: Option<String>,
+    /// 当前生效的服务商标识（缺省时自动找拥有 `active_model` 的服务商）。
+    #[serde(default)]
+    pub active_provider: Option<String>,
+    /// 记忆词嵌入模型配置（本地内置或服务商 `/embeddings`）。
+    #[serde(default)]
+    pub embedding: StoredEmbeddingConfig,
     /// 账号级「以后都不用问」。
     ///
     /// 与模型配置放在同一个文件里，因为它们是同一件事的两半：
@@ -139,6 +204,8 @@ impl Default for StoredConfig {
             version: CONFIG_VERSION,
             providers: Vec::new(),
             active_model: None,
+            active_provider: None,
+            embedding: StoredEmbeddingConfig::default(),
             standing: Vec::new(),
         }
     }
@@ -296,8 +363,14 @@ mod tests {
                 api_key: "oc_sk_test".to_owned(),
                 model_list: "-all,+deepseek-v4.1-flash=DeepSeek V4 Flash<1048576:fc>".to_owned(),
                 enabled: true,
+                api_format: "chat".to_owned(),
+                reasoning_dialect: "none".to_owned(),
+                reasoning_effort: "off".to_owned(),
+                custom_headers: Vec::new(),
             }],
             active_model: Some("deepseek-v4.1-flash".to_owned()),
+            active_provider: None,
+            embedding: StoredEmbeddingConfig::default(),
             standing: Vec::new(),
         }
     }
@@ -341,6 +414,27 @@ mod tests {
         assert!(
             error.contains(&path.display().to_string()),
             "错误里必须有路径，否则用户找不到它: {error}"
+        );
+    }
+
+    #[test]
+    fn legacy_v1_without_new_fields_still_loads() {
+        let dir = temp_dir("legacy");
+        let path = dir.join("providers.json");
+        std::fs::write(
+            &path,
+            r#"{"version":1,"providers":[{"id":"local","name":"Ollama","base_url":"http://127.0.0.1:11434/v1","api_key":"","model_list":"+qwen3"}],"active_model":"qwen3"}"#,
+        )
+        .unwrap();
+        let store = JsonFileStore::new(&path);
+        let loaded = store.load().unwrap().expect("旧版 v1 配置必须兼容读取");
+        assert_eq!(loaded.providers[0].api_format, "chat");
+        assert_eq!(loaded.providers[0].reasoning_dialect, "none");
+        assert!(loaded.active_provider.is_none());
+        assert_eq!(loaded.embedding.source, "local");
+        assert!(
+            loaded.providers[0].api_key.is_empty(),
+            "本地免 Key 原样保留"
         );
     }
 

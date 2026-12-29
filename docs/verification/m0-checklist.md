@@ -1,5 +1,7 @@
 # M0 验证清单（NSH 技术验证）
 
+> **历史基线（2026-12-09）**：下方“全部未验证 / 不可构建”等描述写于重构骨架期，已过时；后续验证记录见 [`docs/verification/`](./)（如 [2026-12-12-android-apk-and-system-bars.md](./2026-12-12-android-apk-and-system-bars.md)），当前状态以 [`README.md`](../../README.md) 与 [`CHANGELOG.md`](../../CHANGELOG.md) 为准。本文件保留作为 M0 通过条件清单。
+
 > 当前状态：**全部未验证**。本文件不是“计划完成度”，而是硬验证记录索引。
 >
 > 规则：**未验证 = 未完成**。模拟器结果不能作为 Android 发布依据；没有 `docs/verification/` 下的记录，不得勾选。

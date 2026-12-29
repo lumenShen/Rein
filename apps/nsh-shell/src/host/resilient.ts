@@ -621,13 +621,27 @@ export class ResilientHostApi implements HostApi {
     }
   }
 
-  async setActiveModel(model: string): Promise<ApiResult<"setActiveModel">> {
+  async setActiveModel(
+    model: string,
+    provider?: string,
+  ): Promise<ApiResult<"setActiveModel">> {
     try {
-      return await this.remote.setActiveModel(model);
+      return await this.remote.setActiveModel(model, provider);
     } catch (error) {
       if (!isNetworkError(error)) throw error;
       this.notifyFallback("setActiveModel", error);
-      return await this.local.setActiveModel(model);
+      return await this.local.setActiveModel(model, provider);
+    }
+  }
+
+  async fetchProviderModels(
+    input: ApiInput<"fetchProviderModels">,
+  ): Promise<ApiResult<"fetchProviderModels">> {
+    try {
+      return await this.remote.fetchProviderModels(input);
+    } catch (error) {
+      if (!isNetworkError(error)) throw error;
+      return await this.local.fetchProviderModels(input);
     }
   }
 

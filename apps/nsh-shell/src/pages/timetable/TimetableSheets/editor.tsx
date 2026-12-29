@@ -1,42 +1,22 @@
 // 手动新增课程 / 考试表单：周次、节次、地点、教师、考试时间。
-//
-// 从 `TimetableSheets.tsx` 拆出。
 
-// 课表浮层面板集合（复用 `nsh/base` `Sheet`：桌面右侧滑出，窄屏底部升起）：
-// 1. `TimetableLoginSheet`  — 教务适配器选择、账号密码登录（支持掩码切换/验证码/记住密码/会话管理）；
-// 2. `TimetableDetailSheet` — 课程详情与考试详情（含全部教务元数据与日程跳转）；
-// 3. `TimetableEditorSheet` — 手动新增课程 / 考试表单。
-
-import { Image, Scroll, Text, View, effect, signal } from "nsh";
-import { Input, Sheet, Switch } from "nsh/base";
+import { Scroll, Text, View, effect, signal } from "nsh";
+import { Sheet } from "nsh/base";
 import { Icon } from "../../../components/Icon";
 import {
   DEFAULT_GUET_PERIODS,
-  ISO_WEEKDAY_SHORT,
-  examCountdown,
-  listSchoolSystems,
   parseWeeksSpec,
   type IsoWeekday,
   type ManualCourseDraft,
   type ManualExamDraft,
-  type SchoolSystemInfo,
-  type TimetableAccount,
-  type TimetableCourseSession,
-  type TimetableExam,
-  type TimetableSyncSummary,
   ymdOfDate,
 } from "../../../lib/timetable";
 import { homeBarSlot } from "../../../lib/systemBars";
-import { focusRing, METRICS, inputThemeColors, palette, withAlpha } from "../../../theme";
+import { focusRing, METRICS, palette } from "../../../theme";
+import { AppleButton, AppleNoticeBanner, IosSegmentedControl } from "../../../ui/controls";
 import { sheetGrabberStyle } from "../../../ui/surfaces";
-import { TIMETABLE_MONO_FONT, courseSwatch, formatSyncTime } from "../palette";
-import { fieldInputStyle } from "./shared";
 import { CourseFieldsView } from "./editorCourse";
 import { ExamFieldsView } from "./editorExam";
-
-/* ───────────────────── 1. 教务登录与账号管理 Sheet ───────────────────── */
-
-
 
 export interface TimetableEditorSheetProps {
   readonly open: () => boolean;
@@ -47,12 +27,16 @@ export interface TimetableEditorSheetProps {
   readonly onSaveExam: (draft: ManualExamDraft) => void;
 }
 
+const EDITOR_MODE_TABS = [
+  { id: "course", label: "课程" },
+  { id: "exam", label: "考试" },
+] as const;
+
 export function TimetableEditorSheet(props: TimetableEditorSheetProps) {
   const c = () => palette();
   const mode = signal<"course" | "exam">("course");
   const formErr = signal<string | null>(null);
 
-  // 课程草稿
   const cName = signal("");
   const cTeacher = signal("");
   const cRoom = signal("");
@@ -61,11 +45,8 @@ export function TimetableEditorSheet(props: TimetableEditorSheetProps) {
   const cEndUnit = signal("2");
   const cWeeks = signal("1-16");
 
-  // 考试草稿
   const eName = signal("");
   const eKind = signal("期末");
-  // 默认「今天」，用**本地**日历：`toISOString().slice(0, 10)` 是 UTC 的日期，
-  // 在 UTC+8 的清晨会给出昨天，考试就排到前一天去了。
   const eDate = signal(ymdOfDate(new Date()));
   const eStart = signal("09:00");
   const eEnd = signal("11:00");
@@ -185,7 +166,9 @@ export function TimetableEditorSheet(props: TimetableEditorSheetProps) {
           <Text style={{ color: c().label1, fontSize: 16, fontWeight: 600 }}>
             {mode() === "course" ? "添加课程" : "添加考试"}
           </Text>
-          <View hitSlop={8} focusVisibleStyle={focusRing()}
+          <View
+            hitSlop={8}
+            focusVisibleStyle={focusRing()}
             role="button"
             accessibilityLabel="关闭添加表单"
             onPress={props.onClose}
@@ -198,57 +181,18 @@ export function TimetableEditorSheet(props: TimetableEditorSheetProps) {
 
         <Scroll class="flex-1" style={{ flex: 1, minHeight: 0 }}>
           <View class="flex-col" style={{ padding: 16, gap: 12 }}>
-            {/* 模式切换 */}
-            <View
-              class="flex-row"
-              style={{
-                padding: 2,
-                borderRadius: 8,
-                backgroundColor: c().fill3,
-                gap: 2,
-              }}
-            >
-              {(
-                [
-                  { id: "course", label: "课程" },
-                  { id: "exam", label: "考试" },
-                ] as const
-              ).map((tab) => {
-                const active = mode() === tab.id;
-                return (
-                  <View hitSlop={8} focusVisibleStyle={focusRing()}
-                    role="button"
-                    accessibilityLabel={`切换到添加${tab.label}`}
-                    onPress={() => mode.set(tab.id)}
-                    style={{
-                      flex: 1,
-                      height: 28,
-                      borderRadius: 6,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      backgroundColor: active ? c().ctlBg : "transparent",
-                      boxShadow: active ? c().ctlShadow : undefined,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: active ? c().label1 : c().label2,
-                        fontSize: 12.5,
-                        fontWeight: active ? 600 : 400,
-                      }}
-                    >
-                      {tab.label}
-                    </Text>
-                  </View>
-                );
-              })}
-            </View>
+            <IosSegmentedControl
+              items={EDITOR_MODE_TABS}
+              activeId={mode()}
+              size="small"
+              variant="surface"
+              accessibilityLabel="添加类型"
+              onChange={(id) => mode.set(id as "course" | "exam")}
+            />
 
             <If when={formErr()}>
               {(err) => (
-                <View style={{ padding: 9, borderRadius: 8, backgroundColor: c().dangerSoft }}>
-                  <Text style={{ color: c().dangerText, fontSize: 12 }}>{err()}</Text>
-                </View>
+                <AppleNoticeBanner tone="danger" text={err()} narrow={props.narrow()} />
               )}
             </If>
 
@@ -292,21 +236,16 @@ export function TimetableEditorSheet(props: TimetableEditorSheetProps) {
             flexShrink: 0,
           }}
         >
-          <View focusVisibleStyle={focusRing()}
-            role="button"
+          <AppleButton
+            label={mode() === "course" ? "保存课程并同步日程" : "保存考试并同步日程"}
             accessibilityLabel={mode() === "course" ? "保存课程" : "保存考试"}
+            narrow={props.narrow()}
+            tone="primary"
+            size="large"
+            fullWidth
             onPress={handleSave}
-            class="flex-row items-center justify-center"
-            style={{
-              height: 40,
-              borderRadius: 10,
-              backgroundColor: c().accent,
-            }}
-          >
-            <Text style={{ color: c().accentContrast, fontSize: 13.5, fontWeight: 600 }}>
-              {mode() === "course" ? "保存课程并同步日程" : "保存考试并同步日程"}
-            </Text>
-          </View>
+            style={{ height: 40, borderRadius: 10 }}
+          />
         </View>
       </View>
     </Sheet>

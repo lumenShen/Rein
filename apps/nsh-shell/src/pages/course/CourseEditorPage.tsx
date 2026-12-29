@@ -30,6 +30,7 @@
 import { Scroll, Text, View, computed } from "nsh";
 import type { ViewStyle } from "nsh";
 import { focusRing, palette, withAlpha } from "../../theme";
+import { ios27 } from "../../ui/ios27";
 import { homeBarSlot, realTopInset, sideInsets, workoutTopInset } from "../../lib/systemBars";
 import { EditPane } from "../session/EditPane";
 import type { EditPaneProps } from "../session/EditPane";
@@ -66,7 +67,10 @@ function chrome(narrow: boolean): ViewStyle {
   };
 }
 
-export function CourseEditorPage(props: { readonly view: () => CourseEditorView }) {
+export function CourseEditorPage(props: {
+  readonly view: () => CourseEditorView;
+  readonly opacity?: () => number;
+}) {
   const c = () => palette();
   const view = () => props.view();
 
@@ -209,9 +213,12 @@ export function CourseEditorPage(props: { readonly view: () => CourseEditorView 
   const libraryTree = (
     <ExerciseLibraryView view={() => ({ ...view().library(), onClose: view().onCloseLibrary })} />
   );
+  // 竖屏动作库整屏：外层根节点铺动作库同一分组底色，顶部安全区跟着沉浸（不露白带）。
+  const librarySurface = () => view().narrow && libraryOpen();
 
   return (
     <View
+      testID="course-editor-page"
       class="flex-col"
       accessibilityLabel="课程编辑"
       style={{
@@ -220,10 +227,11 @@ export function CourseEditorPage(props: { readonly view: () => CourseEditorView 
         top: 0,
         right: 0,
         bottom: 0,
-        backgroundColor: c().winBg,
+        backgroundColor: librarySurface() ? ios27().backgrounds.groupedPrimary : c().winBg,
         // 与训练浮层同层：盖住壳上的工具栏（5）与 AI / Tab 条（6）。
         zIndex: 20,
         overflow: "hidden",
+        opacity: props.opacity?.() ?? 1,
       }}
     >
       <View

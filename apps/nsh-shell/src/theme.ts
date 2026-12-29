@@ -17,9 +17,14 @@ export interface Palette {
   readonly fill5: string;
   readonly fillSel: string;
   readonly separator: string;
-  /** 语义色：可作填充 / 图标 / 描边（图示非文本对比度 ≥ 3:1）。 */
+  /**
+   * 语义色：可作填充 / 图标 / 描边（图示非文本对比度 ≥ 3:1）。
+   *
+   * 蓝底压深到白字也达 AA：以前用亮蓝 `#0078f0` + 近黑字虽然公式能过线，但饱和蓝亮度低，
+   * 黑字压上去人眼发闷发糊；现在压深一档配白字 `accentContrast`。
+   */
   readonly accent: string;
-  /** 压在对应语义实底上的**文字色**（深墨字；四种填充 + 两套明暗上均 ≥ 4.7:1）。 */
+  /** 压在 `accent` 实底上的**白字**（两套明暗均 ≥ 4.5:1）。其余三种语义实底仍是深墨 `*Contrast`。 */
   readonly accentContrast: string;
   readonly accentSoft: string;
   readonly danger: string;
@@ -46,7 +51,7 @@ export interface Palette {
   readonly onBrand: string;
   /** 地图瓦片加载前的页面底色（与 OpenFreeMap liberty / dark 样式底接近，避免白闪）。 */
   readonly mapBg: string;
-  /** 压在 `danger / warning / success` 实底上的文字色（同 `accentContrast` 的深墨字）。 */
+  /** 压在 `danger / warning / success` 实底上的文字色（深墨字，与 `accentContrast` 的白字区分）。 */
   readonly dangerContrast: string;
   readonly warningContrast: string;
   readonly successContrast: string;
@@ -139,9 +144,10 @@ const LIGHT: Palette = {
   fill5: "rgba(0,0,0,0.15)",
   fillSel: "rgba(0,0,0,0.11)",
   separator: "rgba(0,0,0,0.10)",
-  accent: "#0078f0",
-  accentContrast: "#05080d",
-  accentSoft: "rgba(0,120,240,0.12)",
+  // 深一档的蓝：白字 5.57:1（AA），压在白底上 5.57:1、glassSolid 5.10:1、sheetBg 4.98:1。
+  accent: "#0066cc",
+  accentContrast: "#ffffff",
+  accentSoft: "rgba(0,102,204,0.12)",
   danger: "#f52f32",
   warning: "#ff8d28",
   success: "#26bf4d",
@@ -184,11 +190,11 @@ const LIGHT: Palette = {
   sheetShadow: "0 0 0 0.5px rgba(0,0,0,0.06), 0 10px 30px rgba(0,0,0,0.16), 0 2px 6px rgba(0,0,0,0.06)",
   sheetGrabber: "rgba(0,0,0,0.20)",
   sheetScrim: "rgba(0,0,0,0.28)",
-  appBg: "linear-gradient(180deg,#eaf3ff 0%,#f4f6fb 38%,#fbf5ef 100%)",
-  /** 窄屏背景的顶端色标：悬浮顶栏下沿的内容渐隐从这里起（与 `appBg` 顶色一致）。 */
-  appBgStart: "#eaf3ff",
+  appBg: "linear-gradient(180deg,#f5f6fa 0%,#f2f2f7 100%)",
+  /** 窄屏背景的顶端色标：悬浮顶栏下沿的内容渐隐从这里起（与 `appBg` 顶色一致，对齐 iOS 27 System Gray 6）。 */
+  appBgStart: "#f5f6fa",
   /** 窄屏背景的最后一个色标：底部渐隐用它收口，否则玻璃条底下会露出内容。 */
-  appBgEnd: "#fbf5ef",
+  appBgEnd: "#f2f2f7",
   deskBg: "linear-gradient(180deg,#e8f3ff 0%,#f8fbfd 52%,#fdf8f1 100%)",
   /**
    * 内容列的底色：半透明的中性面，叠在 `appBg` 之上。
@@ -200,11 +206,11 @@ const LIGHT: Palette = {
   contentBg: "rgba(255,255,255,0.10)",
   panelBg: "#ffffff",
   composerShadow: "0 0 0 0.5px rgba(0,0,0,0.14), 0 10px 26px rgba(0,0,0,0.14)",
-  composerFocusShadow: "0 0 0 1.5px #0078f0, 0 10px 26px rgba(0,0,0,0.16)",
+  composerFocusShadow: "0 0 0 1.5px #0066cc, 0 10px 26px rgba(0,0,0,0.16)",
   inspectorShadow: "0 0 0 0.5px rgba(0,0,0,0.18), 0 14px 38px rgba(0,0,0,0.26)",
   hitMark: "rgba(255,141,40,0.40)",
-  // 墨字 96%：在 light accent 上 4.6:1、dark accent 上 6.5:1（白 82% 只有 ~3.5 / ~2.5）。
-  onAccentMuted: "rgba(5,8,13,0.96)",
+  // 选中蓝底上的次级白字：92% 白压在 #0066cc 上 4.97:1（AA）。
+  onAccentMuted: "rgba(255,255,255,0.92)",
   onAccentBadge: "rgba(255,255,255,0.22)",
 };
 
@@ -223,9 +229,10 @@ const DARK: Palette = {
   fill5: "rgba(255,255,255,0.14)",
   fillSel: "rgba(255,255,255,0.11)",
   separator: "rgba(255,255,255,0.10)",
-  accent: "#0a99ff",
-  accentContrast: "#05080d",
-  accentSoft: "rgba(10,153,255,0.20)",
+  // 深色模式同样用白字：压深到 #0b74de 后白字 4.60:1（AA），在 #2c2c2c 材质上仍 ≥ 3:1。
+  accent: "#0b74de",
+  accentContrast: "#ffffff",
+  accentSoft: "rgba(11,116,222,0.20)",
   danger: "#ff4245",
   warning: "#ff9230",
   success: "#30d158",
@@ -268,18 +275,18 @@ const DARK: Palette = {
   sheetShadow: "0 0 0 0.5px rgba(255,255,255,0.10), 0 10px 30px rgba(0,0,0,0.60), 0 2px 6px rgba(0,0,0,0.40)",
   sheetGrabber: "rgba(255,255,255,0.26)",
   sheetScrim: "rgba(0,0,0,0.46)",
-  appBg: "linear-gradient(180deg,#16233b 0%,#1a1d27 40%,#231f1c 100%)",
-  appBgStart: "#16233b",
-  appBgEnd: "#231f1c",
+  appBg: "linear-gradient(180deg,#0a0a0c 0%,#000000 100%)",
+  appBgStart: "#0a0a0c",
+  appBgEnd: "#000000",
   deskBg: "linear-gradient(180deg,#161f2c 0%,#1a1a1c 52%,#201d19 100%)",
   contentBg: "rgba(30,30,30,0.20)",
   panelBg: "#1e1e1e",
   composerShadow: "0 0 0 0.5px rgba(255,255,255,0.16), 0 10px 26px rgba(0,0,0,0.50)",
-  composerFocusShadow: "0 0 0 1.5px #0a99ff, 0 10px 26px rgba(0,0,0,0.55)",
+  composerFocusShadow: "0 0 0 1.5px #0b74de, 0 10px 26px rgba(0,0,0,0.55)",
   inspectorShadow: "0 0 0 0.5px rgba(255,255,255,0.14), 0 14px 38px rgba(0,0,0,0.55)",
   hitMark: "rgba(255,146,48,0.40)",
-  // 墨字 96%：在 light accent 上 4.6:1、dark accent 上 6.5:1（白 82% 只有 ~3.5 / ~2.5）。
-  onAccentMuted: "rgba(5,8,13,0.96)",
+  // 深色 accent 较深，次级白字用纯白才达 4.60:1（半透明白会跌破 4.5）。
+  onAccentMuted: "#ffffff",
   onAccentBadge: "rgba(255,255,255,0.22)",
 };
 
@@ -500,7 +507,7 @@ export const METRICS = {
   segRadius: 8,
   segBtnH: 24,
   segBtnRadius: 6,
-  statusBarH: 44,
+  statusBarH: 54,
   /**
    * 对齐线（窄屏）：页面内容、悬浮工具栏、Tab Bar、常驻输入区、底部悬浮行共用。
    * 底部导航的左右边必须落在卡片竖线上，否则底栏看起来像浮在别处。
@@ -525,21 +532,17 @@ export const METRICS = {
   navKey: 48,
   navKeyRadius: 24,
   /**
-   * 窄屏导航键（38pt）：**所有页面的窄屏顶栏**都用这个尺寸（圆键 38×38、图标 17、
-   * 左右内边距 10；带文案的返回胶囊也取 38 高，整行只有一个高度）。
-   *
-   * 48pt 是拇指点击区的标准值，但窄屏顶栏要同时放「标题 + 两侧圆键」：390pt 宽的屏幕上
-   * 两颗 48pt 圆键就吃掉 104pt，标题只剩不到 100pt，320pt 的机型更挤。38pt 仍在可点
-   * 范围内（Apple 的 44pt 是「首选」，本项目其它圆键早已用 28–40pt）。
-   * 桌面端不受影响：它的工具栏是实心 52pt 高的一条，用 tbBtnH/tbIcon。
+   * 窄屏导航键（44pt）：1:1 对照 `Apple iOS 27 UI Kit.sketch` · `Toolbars / Buttons / 44pt`。
+   * 所有页面的窄屏顶栏单键均为 44×44 液态玻璃圆键，多中性键自动合成为 44pt 高水平玻璃胶囊组，
+   * 主操作采用蓝色染色玻璃 Prominent 圆键，返回胶囊同高 44pt。
    */
-  narrowKey: 38,
-  narrowKeyRadius: 19,
+  narrowKey: 44,
+  narrowKeyRadius: 22,
   /**
-   * 窄屏内容区顶部让位：悬浮工具栏行（上内边距 8 + 导航键 38）+ 与内容之间的 4。
+   * 窄屏内容区顶部让位：悬浮工具栏行（上内边距 6 + 导航键 44 + 下内边距 6）+ 2pt 呼吸间距 = 58pt。
    * 状态栏那一条由壳在最顶上统一让出，这里不再重复。
    */
-  narrowHeadH: 50,
+  narrowHeadH: 58,
   /** 窄屏底部悬浮的周期切换行高度；壳按它让出内容区底部内边距。 */
   periodBarH: 44,
   periodBarRadius: 22,
@@ -550,7 +553,7 @@ export const METRICS = {
   tabMainRadius: 31,
   tabH: 54,
   tabRadius: 27,
-  tabIcon: 24,
+  tabIcon: 20,
   tabFont: 10,
   tabKey: 62,
   tabGap: 8,

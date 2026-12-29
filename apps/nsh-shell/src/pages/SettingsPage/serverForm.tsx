@@ -3,30 +3,23 @@
 // 从 `SettingsPage.tsx`（2140 行）拆出时保留完整职责（约 720 行）。
 // 内部按「模式切换 / 个人服务器表单 / 本机模式 / 诊断」几块组织，下一层沿这些块切。
 
-import { Text, View, signal } from "nsh";
-import type { ViewStyle } from "nsh";
-import { Input } from "nsh/base";
-import { GlassSurface } from "../../components/GlassSurface";
-import { Icon } from "../../components/Icon";
+import { Text, View } from "nsh";
+import type { Signal } from "nsh";
 import type { ServerProbeResult } from "../../host/http";
 import {
-  DEFAULT_LOCAL_ACCOUNT_ID,
-  DEFAULT_LOCAL_DEVICE_ID,
   SERVER_PRESETS,
   generateAccountId,
   generateDeviceId,
-  normalizeServerUrl,
-  serverHostLabel,
-  validateProfileDraft,
   type ServerAuthMode,
-  type ServerProfile,
-  type ServerProfileDraft,
 } from "../../host/serverProfiles";
-import { focusRing, inputThemeColors, METRICS, palette } from "../../theme";
-import { cardStyle, MONO_FONT } from "../../ui/surfaces";
+import { palette } from "../../theme";
+import {
+  AppleButton,
+  AppleNoticeBanner,
+  AppleTextField,
+  IosSegmentedControl,
+} from "../../ui/controls";
 import type { SettingsServerPanelProps } from "./types";
-import { CardHead, NoticeBanner, buttonStyle, formatUptime, inputStyle } from "./shared";
-import type { Signal } from "nsh";
 
 /**
  * 「添加 / 编辑个人服务器」表单。
@@ -108,23 +101,13 @@ export function ServerFormCard(props: ServerFormCardProps) {
               <View class="flex-row items-center" style={{ gap: 6, flexWrap: "wrap" }}>
                 <Each of={SERVER_PRESETS} key={(p) => p.id}>
                   {(preset) => (
-                    <View focusVisibleStyle={focusRing()}
-                      role="button"
+                    <AppleButton
+                      label={preset().label}
                       accessibilityLabel={`填入模板 ${preset().label}`}
+                      narrow={false}
+                      size="small"
                       onPress={() => applyPreset(preset())}
-                      style={{
-                        paddingLeft: 8,
-                        paddingRight: 8,
-                        paddingTop: 4,
-                        paddingBottom: 4,
-                        borderRadius: 99,
-                        backgroundColor: c().ctlBg,
-                        boxShadow: c().ctlShadow,
-                      }}
-                      hoverStyle={{ backgroundColor: c().fill3 }}
-                    >
-                      <Text style={{ color: c().label2, fontSize: 11 }}>{preset().label}</Text>
-                    </View>
+                    />
                   )}
                 </Each>
               </View>
@@ -132,12 +115,12 @@ export function ServerFormCard(props: ServerFormCardProps) {
 
             <View class="flex-col" style={{ gap: 4 }}>
               <Text style={{ color: c().label2, fontSize: 11 }}>服务器名称</Text>
-              <Input
+              <AppleTextField
                 value={draftName()}
                 placeholder="例如：我的家庭 NAS / 个人云服务器"
                 accessibilityLabel="服务器名称"
-                style={inputStyle(props.narrow)}
-                onChange={({ value }) => draftName.set(value)}
+                narrow={props.narrow}
+                onChange={(value) => draftName.set(value)}
               />
             </View>
 
@@ -147,40 +130,35 @@ export function ServerFormCard(props: ServerFormCardProps) {
               </Text>
               <View class="flex-row items-center" style={{ gap: 8 }}>
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Input
+                  <AppleTextField
                     value={draftUrl()}
                     placeholder="例如：http://192.168.1.100:8080 或 https://rein.mydomain.com"
                     accessibilityLabel="服务器地址"
-                    style={{ ...inputStyle(props.narrow), fontFamily: MONO_FONT }}
-                    onChange={({ value }) => draftUrl.set(value)}
+                    narrow={props.narrow}
+                    mono
+                    onChange={(value) => draftUrl.set(value)}
                   />
                 </View>
-                <View focusVisibleStyle={focusRing()}
-                  role="button"
+                <AppleButton
+                  label={formProbing() ? "探测中…" : "探测地址"}
                   accessibilityLabel="探测此服务器地址"
                   disabled={formProbing()}
+                  narrow={props.narrow}
                   onPress={() => void probeDraftUrl()}
-                  class="flex-row items-center justify-center"
-                  style={buttonStyle(props.narrow)}
-                  hoverStyle={{ backgroundColor: c().fill3 }}
-                  disabledStyle={{ opacity: 0.45 }}
-                >
-                  <Text style={{ color: c().label1, fontSize: 12 }}>
-                    {formProbing() ? "探测中…" : "探测地址"}
-                  </Text>
-                </View>
+                />
               </View>
             </View>
 
             <If when={formProbe()}>
               {(res) => (
-                <NoticeBanner
-                  notice={{
-                    ok: res().ok,
-                    text: res().ok
+                <AppleNoticeBanner
+                  tone={res().ok ? "success" : "danger"}
+                  narrow={props.narrow}
+                  text={
+                    res().ok
                       ? `连接成功（${res().latencyMs} ms）· ${res().health?.service ?? "rein-server"} v${res().health?.version ?? "?"} · 认证=${res().protocol?.auth_mode ?? "未知"} · 存储=${res().protocol?.server_store ?? "未知"}`
-                      : res().error ?? "无法连接到该地址",
-                  }}
+                      : res().error ?? "无法连接到该地址"
+                  }
                 />
               )}
             </If>
@@ -188,52 +166,18 @@ export function ServerFormCard(props: ServerFormCardProps) {
             {/* 认证方式分段控件 */}
             <View class="flex-col" style={{ gap: 4 }}>
               <Text style={{ color: c().label2, fontSize: 11 }}>认证方式</Text>
-              <View
-                class="flex-row items-center"
-                style={{
-                  alignSelf: "flex-start",
-                  padding: METRICS.segPad,
-                  borderRadius: METRICS.segRadius,
-                  gap: 2,
-                  backgroundColor: c().fill3,
-                }}
-              >
-                {(
-                  [
-                    { id: "insecure-dev", label: "开发身份 (insecure-dev)" },
-                    { id: "ticket", label: "连接票据 (ticket)" },
-                  ] as const
-                ).map((opt) => {
-                  const selected = () => draftAuthMode() === opt.id;
-                  return (
-                    <View focusVisibleStyle={focusRing()}
-                      role="button"
-                      accessibilityLabel={opt.label}
-                      accessibilityState={{ pressed: selected() }}
-                      onPress={() => draftAuthMode.set(opt.id)}
-                      class="items-center justify-center"
-                      style={{
-                        height: props.narrow ? 34 : 26,
-                        paddingLeft: 10,
-                        paddingRight: 10,
-                        borderRadius: METRICS.segBtnRadius,
-                        backgroundColor: selected() ? c().ctlBg : "transparent",
-                        ...(selected() ? { boxShadow: c().ctlShadow } : {}),
-                      }}
-                    >
-                      <Text
-                        style={{
-                          fontSize: 12,
-                          fontWeight: selected() ? 600 : 400,
-                          color: selected() ? c().label1 : c().label2,
-                        }}
-                      >
-                        {opt.label}
-                      </Text>
-                    </View>
-                  );
-                })}
-              </View>
+              <IosSegmentedControl
+                size="small"
+                variant="surface"
+                accessibilityLabel="认证方式"
+                items={[
+                  { id: "insecure-dev", label: "开发身份 (insecure-dev)" },
+                  { id: "ticket", label: "连接票据 (ticket)" },
+                ]}
+                activeId={draftAuthMode()}
+                onChange={(id) => draftAuthMode.set(id as ServerAuthMode)}
+                style={{ alignSelf: "flex-start", minWidth: props.narrow ? 280 : 300 }}
+              />
             </View>
 
             <If
@@ -245,24 +189,21 @@ export function ServerFormCard(props: ServerFormCardProps) {
                   </Text>
                   <View class="flex-row items-center" style={{ gap: 8 }}>
                     <View style={{ flex: 1, minWidth: 0 }}>
-                      <Input
+                      <AppleTextField
                         value={draftAccountId()}
                         placeholder="acc_..."
                         accessibilityLabel="账号 ID"
-                        style={{ ...inputStyle(props.narrow), fontFamily: MONO_FONT }}
-                        onChange={({ value }) => draftAccountId.set(value)}
+                        narrow={props.narrow}
+                        mono
+                        onChange={(value) => draftAccountId.set(value)}
                       />
                     </View>
-                    <View focusVisibleStyle={focusRing()}
-                      role="button"
+                    <AppleButton
+                      label="随机生成"
                       accessibilityLabel="随机生成账号 ID"
+                      narrow={props.narrow}
                       onPress={() => draftAccountId.set(generateAccountId())}
-                      class="flex-row items-center justify-center"
-                      style={buttonStyle(props.narrow)}
-                      hoverStyle={{ backgroundColor: c().fill3 }}
-                    >
-                      <Text style={{ color: c().label1, fontSize: 12 }}>随机生成</Text>
-                    </View>
+                    />
                   </View>
                 </View>
               }
@@ -271,12 +212,13 @@ export function ServerFormCard(props: ServerFormCardProps) {
                 <Text style={{ color: c().label2, fontSize: 11 }}>
                   连接票据（服务端签发的十六进制 SessionTicket，通过 ?ticket= 传递）
                 </Text>
-                <Input
+                <AppleTextField
                   value={draftTicket()}
                   placeholder="粘贴十六进制连接票据…"
                   accessibilityLabel="连接票据"
-                  style={{ ...inputStyle(props.narrow), fontFamily: MONO_FONT }}
-                  onChange={({ value }) => draftTicket.set(value)}
+                  narrow={props.narrow}
+                  mono
+                  onChange={(value) => draftTicket.set(value)}
                 />
               </View>
             </If>
@@ -287,67 +229,54 @@ export function ServerFormCard(props: ServerFormCardProps) {
               </Text>
               <View class="flex-row items-center" style={{ gap: 8 }}>
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Input
+                  <AppleTextField
                     value={draftDeviceId()}
                     placeholder="dev_..."
                     accessibilityLabel="设备 ID"
-                    style={{ ...inputStyle(props.narrow), fontFamily: MONO_FONT }}
-                    onChange={({ value }) => draftDeviceId.set(value)}
+                    narrow={props.narrow}
+                    mono
+                    onChange={(value) => draftDeviceId.set(value)}
                   />
                 </View>
-                <View focusVisibleStyle={focusRing()}
-                  role="button"
+                <AppleButton
+                  label="随机生成"
                   accessibilityLabel="随机生成设备 ID"
+                  narrow={props.narrow}
                   onPress={() => draftDeviceId.set(generateDeviceId())}
-                  class="flex-row items-center justify-center"
-                  style={buttonStyle(props.narrow)}
-                  hoverStyle={{ backgroundColor: c().fill3 }}
-                >
-                  <Text style={{ color: c().label1, fontSize: 12 }}>随机生成</Text>
-                </View>
+                />
               </View>
             </View>
 
             <View class="flex-col" style={{ gap: 4 }}>
               <Text style={{ color: c().label2, fontSize: 11 }}>备注（可选）</Text>
-              <Input
+              <AppleTextField
                 value={draftNote()}
                 placeholder="例如：家里 24 小时运行的 SQLite 服务器"
                 accessibilityLabel="服务器备注"
-                style={inputStyle(props.narrow)}
-                onChange={({ value }) => draftNote.set(value)}
+                narrow={props.narrow}
+                onChange={(value) => draftNote.set(value)}
               />
             </View>
 
             <If when={formError()}>
-              {(err) => <NoticeBanner notice={{ ok: false, text: err() }} />}
+              {(err) => <AppleNoticeBanner tone="danger" text={err()} narrow={props.narrow} />}
             </If>
 
             <View class="flex-row items-center" style={{ gap: 8, marginTop: 2 }}>
-              <View focusVisibleStyle={focusRing()}
-                role="button"
+              <AppleButton
+                label={saving() ? "正在连接…" : "保存并连接"}
                 accessibilityLabel="保存并连接服务器"
                 disabled={saving()}
+                narrow={props.narrow}
+                tone="primary"
                 onPress={() => void submitForm()}
-                class="flex-row items-center justify-center"
-                style={buttonStyle(props.narrow, "primary")}
-                hoverStyle={{ opacity: 0.9 }}
-                disabledStyle={{ opacity: 0.45 }}
-              >
-                <Text style={{ color: c().accentContrast, fontSize: 12, fontWeight: 600 }}>
-                  {saving() ? "正在连接…" : "保存并连接"}
-                </Text>
-              </View>
-              <View focusVisibleStyle={focusRing()}
-                role="button"
+              />
+              <AppleButton
+                label="取消"
                 accessibilityLabel="取消编辑服务器"
+                narrow={props.narrow}
                 onPress={() => formOpen.set(false)}
-                class="flex-row items-center justify-center"
-                style={buttonStyle(props.narrow)}
-                hoverStyle={{ backgroundColor: c().fill3 }}
-              >
-                <Text style={{ color: c().label1, fontSize: 12 }}>取消</Text>
-              </View>
+              />
             </View>
           </View>
         </If>

@@ -13,7 +13,7 @@
 //
 // 五档区间与 v2 一致：热身 <60% / 燃脂 60–70% / 有氧 70–80% / 无氧 80–90% / 极限 ≥90%。
 
-import { Scroll, Text, View, createMotion, effect } from "nsh";
+import { Scroll, Text, View } from "nsh";
 import {
   HeartRateChart,
   HeartRateZoneLegend,
@@ -31,6 +31,7 @@ import {
 } from "../../lib/heartRate";
 import type { BleHeartRateState } from "../../host/ble";
 import { focusRing, palette } from "../../theme";
+import { IosActivityIndicator, IosProgressBar } from "../../ui/ios27";
 import { card } from "./surface";
 
 export interface HeartRateViewProps {
@@ -157,38 +158,17 @@ function connectLabel(props: HeartRateViewProps): string {
   return "连接最近的心率设备";
 }
 
-/**
- * 加载转圈：一圈环 + 一个亮着的缺口，用原生 `spin` 循环转。
- *
- * 用原生 motion 而不是 JS 定时器改角度：扫描/连接是同步的原生调用，JS 那时正堵在
- * 里面，只有原生动画还能继续转。
- */
+/** 加载转圈：统一委托至 Apple iOS 27 `IosActivityIndicator`（8 瓣辐射旋转指示器）。 */
 function Spinner(props: {
   readonly size: number;
   readonly color: string;
   readonly testID?: string;
 }) {
-  const c = () => palette();
-  const motion = createMotion();
-  effect(() => {
-    // 「减少动效」的系统设置下也照转：它是「在做事」的提示，不是装饰。
-    void motion.play("spin", { ignoreReduceMotion: true });
-    return () => motion.stop();
-  });
   return (
-    <View
+    <IosActivityIndicator
+      size={props.size <= 14 ? "small" : "regular"}
+      color={props.color}
       testID={props.testID}
-      style={[
-        {
-          width: props.size,
-          height: props.size,
-          borderRadius: props.size / 2,
-          borderWidth: 2,
-          borderColor: c().fill5,
-          borderTopColor: props.color,
-        },
-        motion.style,
-      ]}
     />
   );
 }
@@ -258,7 +238,7 @@ export function HeartRateCard(props: HeartRateViewProps) {
           class="line-clamp-2"
           style={{
             color:
-              props.state === "error" || props.state === "not-found" ? c().warning : c().label3,
+              props.state === "error" || props.state === "not-found" ? c().warningText : c().label3,
             fontSize: 10,
           }}
         >
@@ -287,15 +267,13 @@ function ZoneDurationRow(props: {
       <Text style={{ width: 44, color: c().label2, fontSize: 11 }}>
         {ZONES[props.zoneIndex]?.label ?? ""}
       </Text>
-      <View style={{ flex: 1, height: 6, borderRadius: 3, backgroundColor: c().fill4 }}>
-        <View
-          style={{
-            width: `${Math.round(ratio() * 100)}%`,
-            height: 6,
-            borderRadius: 3,
-            backgroundColor: zoneColor(props.zoneIndex, c()),
-            opacity: 0.9,
-          }}
+      <View style={{ flex: 1 }}>
+        <IosProgressBar
+          progress={ratio()}
+          height={6}
+          color={zoneColor(props.zoneIndex, c())}
+          trackColor={c().fill4}
+          accessibilityLabel={ZONES[props.zoneIndex]?.label ?? "心率区间"}
         />
       </View>
       <Text
@@ -520,7 +498,7 @@ export function HeartRateSheet(props: HeartRateViewProps) {
                 style={{
                   color:
                     props.state === "error" || props.state === "not-found"
-                      ? c().warning
+                      ? c().warningText
                       : c().label3,
                   fontSize: 11,
                 }}

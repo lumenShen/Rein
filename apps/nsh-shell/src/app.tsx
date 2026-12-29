@@ -2,7 +2,7 @@
 // 窄窗口下切到「列表屏 ↔ 详情屏」与悬浮式 Tab Bar、常驻 AI 输入框。
 // 壳按视图模型渲染并把交互上抛；数据投影、权限判断与路由解析由宿主/适配层负责。
 
-import { Canvas, Text, View, computed, signal, windowSize } from "nsh";
+import { Canvas, View, computed, effect, signal, windowSize } from "nsh";
 import type { JSX } from "nsh";
 import { Rail } from "./components/Rail";
 import { ListPane } from "./components/ListPane";
@@ -11,12 +11,22 @@ import { AiDock } from "./components/AiDock";
 import { GlassCaptureProvider } from "./components/GlassCaptureProvider";
 import { NarrowTopEdge, PageShell } from "./shell/PageShell.tsx";
 import { TitleBar } from "./shell/TitleBar.tsx";
+import { BottomBarLayer } from "./shell/BottomBarLayer.tsx";
+import { bottomBarActiveKind, type BottomBarKind, type BottomBarModel } from "./shell/bottomBar.ts";
+import { createBottomBarPresence } from "./shell/bottomBarRuntime.ts";
+import {
+  MobileBottomEdge,
+  MobileStatusBar,
+  largeTitleCollapseProgress,
+} from "./shell/mobile/index.ts";
 import { hideSyncWhenCramped, resolveShell } from "./shell/registry.ts";
 import { glassCaptureActive } from "./lib/glassCapture";
 import { HistPanel, Inspector } from "./components/Panels";
 import { buildToolbarView } from "./toolbar";
 import type { ToolbarInput } from "./toolbar";
 import { METRICS, NARROW_BREAK, palette } from "./theme";
+import { IOS27_METRICS, IosHomeIndicator } from "./ui/ios27";
+import type { MotionRect } from "./ui/containerMotionTokens";
 import { FLOAT_STACK_GAP, floatingTaskBottomOffset } from "./lib/taskFloat";
 import {
   homeBarSlot,
@@ -33,6 +43,7 @@ import type {
   InspectorView,
   ListRowView,
   ListView,
+  PastedFileLike,
   RailAccountView,
   RailGroupView,
   ShellPageId,
@@ -45,10 +56,12 @@ export interface ShellActions {
   readonly onNavigate: (id: string) => void;
   readonly onOpenAccount?: () => void;
   readonly onToggleRail: () => void;
-  readonly onToolbarAction: (id: string) => void;
+  /** origin = 被点工具栏键的矩形（容器遮罩过渡从按键起跳）。 */
+  readonly onToolbarAction: (id: string, origin?: MotionRect | null) => void;
   readonly onToolbarSegment: (id: string) => void;
   readonly onSearchChange: (value: string) => void;
-  readonly onListRow: (row: ListRowView) => void;
+  /** origin = 被点行的矩形（容器遮罩过渡从行起跳）。 */
+  readonly onListRow: (row: ListRowView, origin?: MotionRect | null) => void;
   readonly onToggleMore: () => void;
   readonly onToggleMobileSearch: () => void;
   readonly onComposerChange: (value: string) => void;
@@ -61,8 +74,8 @@ export interface ShellActions {
   readonly onPickAttachment?: (kind: AiComposerAttachmentKind) => void;
   /** 移除输入条里的待发送附件。 */
   readonly onRemoveAttachment?: (id: string) => void;
-  /** 输入框粘贴图片或文件。 */
-  readonly onPasteFiles?: (files: readonly File[]) => void;
+  /** 输入框粘贴 / 拖入图片或文件。 */
+  readonly onPasteFiles?: (files: readonly PastedFileLike[], uris?: readonly string[]) => void;
   readonly onHistQueryChange: (query: string) => void;
   readonly onHistJump: (id: string) => void;
   readonly onCloseHist: () => void;
@@ -135,13 +148,14 @@ export interface AppShellProps {
   readonly overlay?: JSX.Element;
   readonly inspectorContent?: JSX.Element;
   /**
-   * 窄屏底部、Tab Bar 之上的一行悬浮操作（目前只给日程放视角切换）。
+   * 窄屏底部、Tab Bar 之上的悬浮操作行（纯视图模型数据，不传 JSX）。
    *
-   * 视角切换是日程页最高频的操作：放页面顶部时拇指够不到，所以由壳把它放到
-   * 底部第二行（常驻输入区启用时是第三行）。传 JSX 而不是数据：这一行是页面自己的
-   * 交互，壳只负责把它摆在正确的位置并让出内容区的底部内边距。
+   * 哪一页用哪种控件、什么时候显示由 `registry.ts` 的 `bottomBar` 声明与壳上下文决定；
+   * 这里只传当前页的模型数据，显隐切换、种类替换与内部子件增删都由壳统一播动画。
    */
-  readonly bottomBar?: JSX.Element;
+  readonly bottomBar?: BottomBarModel;
+  /** 全屏训练 / 跑步任务覆盖层已挂载：底部悬浮行让位（走退场动画而非立即卸载）。 */
+  readonly taskOverlayActive?: boolean;
   /**
    * 跨页/收起后的进行中任务悬浮窗（力量训练 / 户外跑步 / 番茄钟）。
    * 挂在壳根节点而非 `content` 内的 `overlay`，确保窄屏列表屏也能看到，
@@ -156,7 +170,7 @@ export interface AppShellProps {
 }
 
 /**
- * 手机状态栏右侧的信号 / Wi-Fi / 电量图标（16×11 网格，用 Canvas 画）。
+ * 手机状态栏右侧的信号 / Wi-Fi / 电量图标（iOS 27 18 Pro 比例，用 Canvas 精细绘制）。
  * 装饰图标：读屏由上方时间文字承担，画布对无障碍树隐藏、不单独播报。
  */
 function StatusIcons() {
@@ -165,28 +179,50 @@ function StatusIcons() {
     <Canvas
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
-      style={{ width: 58, height: 11 }}
+      style={{ width: 68, height: 13 }}
       draw={(cx) => {
-        cx.fillStyle = c().label1;
-        for (let i = 0; i < 4; i += 1) {
-          cx.fillRect(i * 4, 11 - 4 - i * 2.2, 2.5, 4 + i * 2.2);
+        const ink = c().label1;
+        cx.fillStyle = ink;
+        // 4 根圆头信号柱（对照 Sketch Status Bars/iPhone 18 Pro）
+        const bars = [
+          { x: 0, h: 4.5 },
+          { x: 4.5, h: 6.8 },
+          { x: 9, h: 9.2 },
+          { x: 13.5, h: 11.5 },
+        ];
+        for (const b of bars) {
+          cx.beginPath();
+          cx.roundRect(b.x, 12.2 - b.h, 2.8, b.h, 1.4);
+          cx.fill();
         }
-        cx.strokeStyle = c().label1;
-        cx.lineWidth = 1.2;
+        // Wi-Fi 扇形三弧 + 底部圆点
+        cx.strokeStyle = ink;
+        cx.lineWidth = 1.5;
         cx.lineCap = "round";
         cx.beginPath();
-        cx.arc(27, 10.5, 1.3, 0, Math.PI * 2);
+        cx.arc(28, 11, 1.15, 0, Math.PI * 2);
+        cx.fill();
+        cx.beginPath();
+        cx.arc(28, 11.2, 4.4, Math.PI * 1.24, Math.PI * 1.76);
         cx.stroke();
         cx.beginPath();
-        cx.arc(27, 10.5, 4.2, Math.PI * 1.25, Math.PI * 1.75);
+        cx.arc(28, 11.2, 7.6, Math.PI * 1.24, Math.PI * 1.76);
         cx.stroke();
+        // 圆角电池外壳 + 内芯 + 右侧极头
+        cx.lineWidth = 1.1;
+        cx.globalAlpha = 0.42;
         cx.beginPath();
-        cx.arc(27, 10.5, 7.4, Math.PI * 1.25, Math.PI * 1.75);
+        cx.roundRect(41, 0.8, 22.5, 11.4, 3.2);
         cx.stroke();
-        cx.lineWidth = 1;
-        cx.strokeRect(41.5, 0.5, 12, 10);
-        cx.fillRect(43, 2, 9, 7);
-        cx.fillRect(54, 3.5, 1.5, 4);
+        cx.globalAlpha = 1;
+        cx.beginPath();
+        cx.roundRect(43, 2.7, 18.5, 7.6, 1.6);
+        cx.fill();
+        cx.globalAlpha = 0.45;
+        cx.beginPath();
+        cx.roundRect(64.6, 4.4, 1.8, 4.2, 0.9);
+        cx.fill();
+        cx.globalAlpha = 1;
       }}
     />
   );
@@ -205,6 +241,15 @@ export function AppShell(props: AppShellProps) {
   // 窄屏输入条现在是两行（输入 + 模型/发送），初始值取一行的近似高度即可，
   // 首次布局后 onDockHeight 会立即回传真实高度。
   const dockHeight = signal<number>(METRICS.composerDockHNarrow);
+  /** 窄屏列表屏的大标题滚动偏移（随切页重置为 0）。 */
+  const listScrollY = signal(0);
+  effect(() => {
+    void props.page;
+    void props.pane;
+    listScrollY.set(0);
+  });
+  const listTitleCollapse = () =>
+    props.mobileSearchOpen ? 1 : largeTitleCollapseProgress(listScrollY());
   /**
    * 断点与阈值一律走 `computed`：窗口尺寸每帧都在变，但这些值只在跨过阈值时才变。
    * 直接读 `windowSize()` 会让所有读它的 getter 每帧重跑——它们创建的元素会被整棵重建，
@@ -235,34 +280,59 @@ export function AppShell(props: AppShellProps) {
     ...buildToolbarView(props.toolbar),
     sync: toolbarSync(),
   });
+  /**
+   * 这一页的壳登记（`src/shell/registry.ts`）：标题栏、主内容区排版、底部导航与
+   * 悬浮操作行全按它声明渲染，不在这里按页面名分叉。查表是纯函数，所以不缓存。
+   */
+  const shell = () => resolveShell(props.page);
   const showFloatingTask = computed(
     () => props.floatingTaskVisible === true && !props.moreOpen && keyboardLift() === 0,
   );
+  /** 底部导航目标显隐：由窗口宽度与注册表 `tabBar` 共同决定（presence 负责退场期间继续挂载）。 */
+  const tabBarTarget = computed(() => narrow() && shell().tabBar);
+  const tabBarSlotH = () => (tabBarTarget() ? METRICS.tabBarH : 0);
+  /** 底部悬浮操作行的目标种类：只有这一处按上下文判定，宿主不再自己筛一遍条件。 */
+  const activeBottomBarKind = computed<BottomBarKind | null>(() =>
+    bottomBarActiveKind({
+      page: props.page,
+      narrow: narrow(),
+      pane: props.pane,
+      mobileSearchOpen: props.mobileSearchOpen,
+      moreOpen: props.moreOpen,
+      keyboardOpen: keyboardLift() > 0,
+      taskOverlayActive: props.taskOverlayActive === true,
+    }),
+  );
+  const bottomBarTarget = computed(() => activeBottomBarKind() !== null);
+  /** 底部导航条进出场（首次挂载直接落终值，窄→宽或声明翻转时先播退场再卸载）。 */
+  const tabBarPresence = createBottomBarPresence({
+    open: () => tabBarTarget(),
+    variant: "bar",
+  });
   const floatingTaskInset = () =>
     floatingTaskBottomOffset({
       narrow: narrow(),
-      tabBarH: METRICS.tabBarH,
+      tabBarH: tabBarSlotH(),
       homeBar: homeBarSlot(),
       dockEnabled: props.dock.enabled,
       dockHeight: dockHeight(),
-      hasBottomBar: narrow() && props.bottomBar !== undefined && keyboardLift() === 0,
+      hasBottomBar: bottomBarTarget(),
       periodBarH: METRICS.periodBarH,
     });
   /**
-   * 底部悬浮行的落点：Tab Bar 之上；常驻输入区启用时再让出它的高度与 8px 间距。
+   * 底部悬浮行的落点：Tab Bar（若本页声明显示）之上；常驻输入区启用时再让出它的高度与 8px 间距。
    * 输入区没启用时它就是底部第二行，启用时是第三行——两种都够得着。
    */
   const bottomBarInset = () =>
-    METRICS.tabBarH + homeBarSlot() + (props.dock.enabled ? dockHeight() + FLOAT_STACK_GAP : 0);
+    tabBarSlotH() + homeBarSlot() + (props.dock.enabled ? dockHeight() + FLOAT_STACK_GAP : 0);
   /**
-   * 底部叠起来的浮层总高：Tab Bar + 系统手势条让位 + 常驻输入区 + 悬浮行 + 任务胶囊。
-   * 内容区底部内边距按它让位，否则最后一行内容会被压在玻璃条底下——
-   * 输入区启用时原来只让了 96（只算了 Tab Bar），本来就少了一条输入区的高度。
+   * 底部叠起来的浮层总高：Tab Bar（若显示）+ 系统手势条让位 + 常驻输入区 + 目标悬浮行 + 任务胶囊。
+   * 内容区底部内边距按目标态让位：退场中的玻璃条可以短暂掠过内容上方，内容不必跟着多留一段再缩回。
    */
   const bottomStackHeight = () =>
-    METRICS.tabBarH +
+    tabBarSlotH() +
     (props.dock.enabled ? dockHeight() : 0) +
-    (props.bottomBar ? METRICS.periodBarH + FLOAT_STACK_GAP : 0) +
+    (bottomBarTarget() ? METRICS.periodBarH + FLOAT_STACK_GAP : 0) +
     (showFloatingTask() ? METRICS.taskFloatH + FLOAT_STACK_GAP : 0);
   /**
    * 内容区底部内边距：键盘打开时按键盘让位（它盖住的比浮层还多），
@@ -282,12 +352,8 @@ export function AppShell(props: AppShellProps) {
       : bottomStackHeight()) + 16;
 
   /**
-   * 这一页的壳登记（`src/shell/registry.ts`）：标题栏、标题按钮区、主内容区、
-   * 底栏高亮全按它渲染。查表是纯函数，所以不缓存——页面 id 变了这里跟着变。
+   * 主内容列只创建一次：宽度这类逐帧变化的值走属性表达式（只改样式，不重建子树）。
    */
-  const shell = () => resolveShell(props.page);
-
-  // 主内容列只创建一次：宽度这类逐帧变化的值走属性表达式（只改样式，不重建子树）。
   const content = (
     <View
       class="flex-col"
@@ -379,19 +445,7 @@ export function AppShell(props: AppShellProps) {
         两者都画就是截图里那种「两个时钟叠在一起」。
       */}
       {narrow() && showsMockStatusBar() ? (
-        <View
-          class="flex-row items-center justify-between"
-          style={{
-            height: METRICS.statusBarH,
-            paddingLeft: 28,
-            paddingRight: 22,
-          }}
-        >
-          <Text style={{ color: c().label1, fontSize: 14, fontWeight: 600 }}>
-            {props.statusTimeLabel}
-          </Text>
-          <StatusIcons />
-        </View>
+        <MobileStatusBar timeLabel={props.statusTimeLabel} icons={<StatusIcons />} />
       ) : null}
       {/* 系统状态栏的安全区空行：窄屏、宽屏（横屏三栏）都要，否则内容钻到时钟底下。 */}
       {showsMockStatusBar() ? null : <View style={{ height: statusBarSlot() }} />}
@@ -429,17 +483,18 @@ export function AppShell(props: AppShellProps) {
                       top: 0,
                       left: 0,
                       right: 0,
-                      height: METRICS.narrowHeadH + 12,
+                      height: Math.max(IOS27_METRICS.scrollEdgeTopSoftH, METRICS.narrowHeadH) + 8,
                       zIndex: 5,
                     }}
                   />
                 ) : null}
-                {/* 列表屏的标题栏与内容屏是同一个控件（`TitleBar`），只是这一屏永不隐藏。 */}
+                {/* 列表屏的标题栏与内容屏是同一个控件（`TitleBar`），滚缩大标题时行内标题渐显。 */}
                 <TitleBar
                   view={toolbarView()}
                   availableWidth={windowSize().width}
                   narrow
                   hidden={false}
+                  inlineTitleOpacity={listTitleCollapse()}
                   onAction={props.actions.onToolbarAction}
                   onSegment={props.actions.onToolbarSegment}
                   onSearchChange={props.actions.onSearchChange}
@@ -449,6 +504,9 @@ export function AppShell(props: AppShellProps) {
                   searchQuery={props.searchQuery}
                   narrow
                   header={props.listHeader}
+                  largeTitle={props.mobileSearchOpen ? undefined : toolbarView().title}
+                  largeTitleCollapse={listTitleCollapse()}
+                  onScrollY={(y) => listScrollY.set(y)}
                   narrowBottomInset={contentBottomInset()}
                   onSearchChange={props.actions.onSearchChange}
                   onRow={props.actions.onListRow}
@@ -486,6 +544,7 @@ export function AppShell(props: AppShellProps) {
       <AiDock
         view={props.dock}
         narrow={narrow()}
+        dimmed={narrow() && props.moreOpen}
         leftInset={leftInset()}
         page={props.page}
         onChange={props.actions.onComposerChange}
@@ -499,23 +558,12 @@ export function AppShell(props: AppShellProps) {
         onDockHeight={(height) => dockHeight.set(height)}
       />
 
-      {/* 键盘打开时这一行让给输入框：它本来就在底部第三行，抬到键盘上会压住输入区。 */}
-      {narrow() && props.bottomBar && keyboardLift() === 0 ? (
-        <View
-          style={{
-            position: "absolute",
-            left: 0,
-            right: 0,
-            bottom: bottomBarInset(),
-            zIndex: 6,
-            paddingLeft: METRICS.tabMarginX,
-            paddingRight: METRICS.tabMarginX,
-            pointerEvents: "none",
-          }}
-        >
-          {props.bottomBar}
-        </View>
-      ) : null}
+      {/* 键盘打开时这一行让给输入框：退场期间留在原槽位淡出，不跟着键盘升起。 */}
+      <BottomBarLayer
+        activeKind={activeBottomBarKind()}
+        bottomInset={bottomBarInset()}
+        model={props.bottomBar}
+      />
 
       <If when={showFloatingTask()}>
         <View
@@ -550,74 +598,74 @@ export function AppShell(props: AppShellProps) {
         </View>
       </If>
 
-      {/* 底部渐隐：内容滚到下面时先淡出，再从玻璃条上面穿过时不会露出文字与网格。 */}
+      {/* 底部滚动柔边：统一委托至 iOS 27 `MobileBottomEdge`（IosScrollEdgeEffect + GradualBlur）。 */}
       {narrow() ? (
+        <MobileBottomEdge height={bottomStackHeight() + homeBarSlot() + 28} />
+      ) : null}
+
+      {/* 底部标签栏按注册表 `tabBar` + 窄屏声明式驱动：非首次挂载的显隐走 presence 动画。 */}
+      <If when={tabBarPresence.mounted()}>
+        <TabBar
+          view={props.tabbar}
+          moreOpen={props.moreOpen}
+          // 底栏几何恒定：主胶囊 + 常驻「主页」圆键。搜索键在日程页顶栏左侧。
+          // 退场期间回调加 closing 守卫，避免退场残影触发导航。
+          onNavigate={(id) => {
+            if (!tabBarPresence.closing()) props.actions.onNavigate(id);
+          }}
+          onToggleMore={() => {
+            if (!tabBarPresence.closing()) props.actions.onToggleMore();
+          }}
+          style={tabBarPresence.panelStyle()}
+          disabled={tabBarPresence.closing()}
+        />
+      </If>
+      <If when={tabBarTarget()}>
+        <MorePanel
+          items={props.tabbar.items}
+          activeId={props.navPage ?? props.page}
+          open={props.moreOpen}
+          rightInset={METRICS.tabMarginX + METRICS.tabGap + METRICS.tabKey + 4}
+          onNavigate={props.actions.onNavigate}
+          onClose={props.actions.onToggleMore}
+        />
+      </If>
+
+      {/* 壳根部浮层插槽（模型选择 Sheet / 专注抽屉 / 沉浸层）：
+          显式抬到 zIndex 20（高于底栏 z6、输入条 z6..8、更多菜单 z12 与 Inspector z14），
+          避免 `overlay` 根容器缺省 zIndex 0 被底部常驻输入条拦截点击。 */}
+      {props.overlay ? (
+        <View
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            top: 0,
+            bottom: 0,
+            zIndex: 20,
+            pointerEvents: "box-none",
+          }}
+        >
+          {props.overlay}
+        </View>
+      ) : null}
+
+      {/*
+        底部横条：手机上有系统手势条，壳不再自绘（画了就是两条）；
+        桌面/网页预览里统一走 iOS 27 `IosHomeIndicator`（144×5pt）。
+      */}
+      {narrow() && showsMockHomeBar() ? (
         <View
           style={{
             position: "absolute",
             left: 0,
             right: 0,
             bottom: 0,
-            // 渐隐要盖到屏幕最底：浮层栈之外再加手势条让位，
-            // 否则手势条那一带会露出没被淡出的内容。
-            height: bottomStackHeight() + homeBarSlot() + 28,
-            zIndex: 5,
-            pointerEvents: "none",
-            backgroundImage: `linear-gradient(180deg, rgba(0,0,0,0) 0%, ${c().appBgEnd} 58%)`,
-          }}
-        />
-      ) : null}
-
-      {narrow() ? (
-        <TabBar
-          view={props.tabbar}
-          moreOpen={props.moreOpen}
-          // 底栏几何恒定：主胶囊 + 常驻「主页」圆键。以前那颗搜索键按页面显隐，
-          // 于是每切一次页面主胶囊就变宽、底栏跟着抖——搜索因此搬到日程页顶栏左侧。
-          onNavigate={props.actions.onNavigate}
-          onToggleMore={props.actions.onToggleMore}
-        />
-      ) : null}
-      {narrow() ? (
-        <MorePanel
-          items={props.tabbar.items}
-          activeId={props.navPage ?? props.page}
-          open={props.moreOpen}
-          rightInset={METRICS.tabMarginX + METRICS.tabGap + METRICS.tabKey + 6}
-          onNavigate={props.actions.onNavigate}
-          onClose={props.actions.onToggleMore}
-        />
-      ) : null}
-
-      {/* 壳根部浮层插槽（模型选择 Sheet / 专注抽屉 / 沉浸层）：
-          放在壳根节点而非 content 内，保证窄屏处于列表屏（如设置/插件列表）时同样可打开。 */}
-      {props.overlay}
-
-      {/*
-        底部横条：手机上有系统手势条，壳不再自绘（画了就是两条）；
-        桌面/网页预览里保留这一条代表 home indicator。
-      */}
-      {narrow() && showsMockHomeBar() ? (
-        <View
-          class="items-center"
-          style={{
-            position: "absolute",
-            left: 0,
-            right: 0,
-            bottom: 4,
-            zIndex: 7,
+            zIndex: 25,
             pointerEvents: "none",
           }}
         >
-          <View
-            style={{
-              width: 134,
-              height: 5,
-              borderRadius: 3,
-              backgroundColor: c().label1,
-              opacity: 0.85,
-            }}
-          />
+          <IosHomeIndicator />
         </View>
       ) : null}
     </View>

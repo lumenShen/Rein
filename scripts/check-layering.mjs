@@ -186,9 +186,13 @@ const ALLOWED = {
       "http-body-util",
       "tracing",
       "tracing-subscriber",
-    
       // 路由体直接 Deserialize 请求载荷；不需要为它单独造一层 DTO 模块。
       "serde",
+      // 本地记忆向量模型（multilingual-e5-small ONNX CPU）、离线 zip 导入与模型文件下载，
+      // 严格收口在服务端应用层，不进入 domain / protocol / agent-core。
+      "fastembed",
+      "ureq",
+      "zip",
     ],
     dev: ["http-body-util", "serde_json", "tokio", "tower"],
   },

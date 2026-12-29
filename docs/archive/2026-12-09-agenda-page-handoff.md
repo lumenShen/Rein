@@ -1,5 +1,7 @@
 # 日程页交接说明（Handoff）
 
+> **已归档（2026-12-28 整理）**：2026-12-09 的交接快照，正文中的“生产接线未完成 / 工作区未提交 git”等状态已过时。当前实现与进度以 [`README.md`](../../README.md)、[`CHANGELOG.md`](../../CHANGELOG.md) 为准；相关设计见 [`agenda-item-slots.md`](../design/agenda-item-slots.md) 与 [`agenda-page-architecture.md`](../design/agenda-page-architecture.md)。
+
 日期：2026-12-09  
 状态：**展示层已落地，生产接线未完成，工作区未提交 git**。  
 复核更新：2026-12-09（Rust 侧接线后）。本文件第 6 节的 P0 现状与 D8 已在下方标注修正；其余内容未改动。  
@@ -7,8 +9,8 @@
 
 配套文档：
 
-- [agenda-page-architecture.md](./agenda-page-architecture.md)：架构提案、边界、D1–D13 未决项。
-- [shell-ui-spec.md](./shell-ui-spec.md)：壳的视觉与度量基线。
+- [agenda-page-architecture.md](../design/agenda-page-architecture.md)：架构提案、边界、D1–D13 未决项。
+- [shell-ui-spec.md](../design/shell-ui-spec.md)：壳的视觉与度量基线。
 - [apps/nsh-shell/README.md](../../apps/nsh-shell/README.md)：NSH 壳的构建、运行与已验证项。
 
 ---

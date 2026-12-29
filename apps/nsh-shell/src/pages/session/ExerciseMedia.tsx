@@ -49,6 +49,8 @@ export interface ExerciseMediaProps {
   readonly poster?: string | null;
   /** 动画是否挂上去播放（默认 true）。false = 只显示静帧。 */
   readonly play?: boolean;
+  /** 媒体舞台底色：JPG 静帧为不透明白底时传白底，避免 `contain` 两侧露出灰边。 */
+  readonly surfaceColor?: string;
 }
 
 export function ExerciseMedia(props: ExerciseMediaProps) {
@@ -134,7 +136,7 @@ export function ExerciseMedia(props: ExerciseMediaProps) {
         width: "100%",
         height: props.fill === true ? "100%" : props.height,
         borderRadius: props.radius ?? 0,
-        backgroundColor: c().fill2,
+        backgroundColor: props.surfaceColor ?? c().fill2,
         overflow: "hidden",
       }}
     >

@@ -1,27 +1,33 @@
-// 左二栏：当前视图的列表（邮箱式）。桌面端常驻，手机端作为列表屏。
+// 左二栏：当前视图的列表（桌面端 macOS 27 邮箱式侧栏列表；
+// 窄窗口 1:1 对照 `Apple iOS 27 UI Kit.sketch` · `Lists / Grouped Table View`：
+// 34pt 大标题 + r=26 分组卡片 + 52pt 行 + 0.5px 内缩发丝分隔线）。
 // 行数据、徽标与选中态都由宿主投影后传入。
 
 import { Scroll, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import type { ViewRef } from "nsh";
 import { Icon } from "./Icon";
-import { glass } from "../lib/glassRuntime";
-import { METRICS, focusRing, inputThemeColors, palette, sourceColor } from "../theme";
+import { METRICS, cardOutline, focusRing, palette, sourceColor } from "../theme";
+import { IOS27_METRICS, IosBadge, IosEmptyState, IosSearchField, ios27 } from "../ui/ios27";
+import { MobileLargeTitle } from "../shell/mobile/MobileNavBar";
 import type { ListRowView, ListView } from "../view";
+import { measureMotionRect } from "../lib/containerMotionRuntime";
+import type { MotionRect } from "../ui/containerMotionTokens";
 
 export interface ListPaneProps {
   readonly view: ListView;
   readonly searchQuery: string;
-  /** 窄窗口：行变玻璃材质卡片，列表头隐藏 */
+  /** 窄窗口：iOS 27 Inset Grouped 分组列表（r=26 容器 + 52pt 行 + 内缩发丝线） */
   readonly narrow: boolean;
   readonly onSearchChange: (value: string) => void;
-  readonly onRow: (row: ListRowView) => void;
-  /**
-   * 列表顶部的自定义区块（目前只给「健身」放肌肉热力图）。
-   *
-   * 传 JSX 而不是把它塞进 `ListView`：热力图是图形，不是行数据；
-   * 硬塞进 sections 会让它被当成可点行，还会继承列表的选中态。
-   */
+  /** origin = 被点行的矩形（容器遮罩过渡从行起跳）；量不到时为 null。 */
+  readonly onRow: (row: ListRowView, origin?: MotionRect | null) => void;
+  /** 列表顶部的自定义区块（如健身页的肌肉热力图）。 */
   readonly header?: unknown;
+  /** 窄屏大标题（与悬浮顶栏联动收敛）。 */
+  readonly largeTitle?: string;
+  readonly largeTitleCollapse?: number;
+  /** 窄屏滚动偏移回传，驱动大标题收敛。 */
+  readonly onScrollY?: (y: number) => void;
   /**
    * 窄屏列表底部的让位高度：底部浮层（Tab Bar / 常驻输入）盖住的高度。
    * 缺省按只算 Tab Bar 的 96，壳有输入区或悬浮行时传实测值，否则最后一行被压住。
@@ -40,16 +46,29 @@ function badgeTone(row: ListRowView, label: string, fallback: string): string {
 function ListRow(props: {
   readonly row: () => ListRowView;
   readonly narrow: boolean;
+  readonly last?: boolean;
   /**
-   * 整份清单里至少有一行带行首标记：那么**每一行**都要空出那个定宽盒子。
-   *
-   * 只给「本来就有标记」的行留盒子是不够的：同一份清单里有的标题在 46、有的在 14，
-   * 左右参差比整体缩进更难看。按清单统一决定，行与行才落在同一条竖线上。
+   * 整份清单里至少有一行带行首标记：那么**每一行**都要空出那个定宽盒子，
+   * 保证长列表扫下去标题起排落在同一条竖线上。
    */
   readonly reserveLeading: boolean;
-  readonly onPress: (row: ListRowView) => void;
+  readonly onPress: (row: ListRowView, origin?: MotionRect | null) => void;
 }) {
   const c = () => palette();
+  let rowRef: ViewRef | undefined;
+  const handlePress = (): void => {
+    const current = row();
+    const node = rowRef;
+    if (node === undefined) {
+      props.onPress(current, null);
+      return;
+    }
+    void measureMotionRect(node).then(
+      (origin) => props.onPress(current, origin),
+      () => props.onPress(current, null),
+    );
+  };
+  const k = () => ios27();
   const row = () => props.row();
   const selected = () => row().selected === true;
   const disabled = () => row().disabled === true;
@@ -63,33 +82,27 @@ function ListRow(props: {
 
   const meta = () =>
     row().meta ? (
-      <Text style={{ color: muted(), fontSize: narrow() ? 13 : 11, flexShrink: 0 }}>{row().meta}</Text>
+      <Text style={{ color: muted(), fontSize: narrow() ? 14 : 11, flexShrink: 0 }}>{row().meta}</Text>
     ) : null;
 
   return (
     <View
+      ref={(node: ViewRef | null) => {
+        rowRef = node ?? undefined;
+      }}
       role="button"
       accessibilityState={{ selected: selected(), disabled: disabled() }}
       disabled={disabled()}
-      onPress={() => props.onPress(row())}
+      onPress={handlePress}
       class={narrow() ? "flex-row items-center" : "flex-row items-start"}
       style={
         narrow()
           ? {
-              minHeight: METRICS.rowMinHNarrow,
+              minHeight: IOS27_METRICS.listRowH,
               gap: 12,
-              paddingLeft: 14,
-              paddingRight: 14,
-              paddingTop: 10,
-              paddingBottom: 10,
-              borderRadius: METRICS.rowRadiusNarrow,
-              // 行是内容层：用标准材质（HIG《Materials》：液态玻璃只给悬浮控制面）。
-              // 引擎对 panel 在三个档位都给出 `glassBg` 底，不画镜面与倒角，
-              // 所以来源色只由行首色点承担，不再往镜面里掺色相。
-              ...glass("panel"),
-              ...(selected() ? { backgroundColor: c().iosSel } : {}),
-              // 行是内容层：只保留发丝描边，不拿玻璃的层级投影（长列表上阴影很贵）。
-              boxShadow: c().hairlineShadow,
+              paddingLeft: IOS27_METRICS.listInsetX,
+              paddingRight: IOS27_METRICS.listInsetX,
+              backgroundColor: selected() ? c().iosSel : "transparent",
               opacity: disabled() ? 0.45 : 1,
             }
           : {
@@ -104,20 +117,15 @@ function ListRow(props: {
             }
       }
       focusVisibleStyle={focusRing()}
-      hoverStyle={{ backgroundColor: selected() ? (narrow() ? c().iosSel : c().accent) : narrow() ? c().iosSel : c().fill3 }}
+      hoverStyle={{ backgroundColor: selected() ? (narrow() ? c().iosSel : c().accent) : narrow() ? c().fill2 : c().fill3 }}
+      activeStyle={narrow() ? { backgroundColor: c().fill3 } : undefined}
     >
       {hasLeading() !== null || (narrow() && props.reserveLeading) ? (
-        /* 行首标记（图标 / 连通点 / 来源色点）装进一个**定宽**的盒子：
-           以前它们各自的宽度就是自己的宽度（20 / 8 / 8），于是「有图标」的行和
-           「只有色点」的行标题差出 12px，长列表扫下去像两列参差的文字。
-           定宽之后每一行的标题、副标题都从同一条竖线起排。 */
         <View
-          /* 左对齐而不是居中：图标 / 色点各自的左边缘也落在卡片内边线的同一条竖线上，
-             只有「标记 → 标题」这段距离是常数，整份清单才是两列整齐的网格。 */
           class={narrow() ? "flex-row items-center justify-start" : "flex-row items-start"}
           style={
             narrow()
-              ? { width: METRICS.cardIconBox, flexShrink: 0, gap: 4 }
+              ? { minWidth: METRICS.cardIconBox, flexShrink: 0, gap: 5 }
               : { gap: 6, marginTop: 2 }
           }
         >
@@ -152,64 +160,110 @@ function ListRow(props: {
           ) : null}
         </View>
       ) : null}
-      {row().metaLast ? null : meta()}
 
-      <View class="flex-col" style={{ flexGrow: 1, flexShrink: 1, minWidth: 0, gap: 1 }}>
-        <Text
-          class="truncate"
-          style={{ color: fg(), fontSize: narrow() ? 15 : 13, fontWeight: 500 }}
-        >
-          {row().title}
-        </Text>
-        {row().sub ? (
+      {/* 窄屏行内内容容器承担 0.5px 内缩发丝分隔线（与 Sketch Grouped Table View 对齐）。 */}
+      <View
+        class="flex-row items-center"
+        style={
+          narrow()
+            ? {
+                flexGrow: 1,
+                flexShrink: 1,
+                minWidth: 0,
+                minHeight: IOS27_METRICS.listRowH,
+                paddingTop: 10,
+                paddingBottom: 10,
+                gap: 10,
+                borderBottomWidth: props.last === true ? 0 : 0.5,
+                borderBottomColor: k().separators.nonOpaque,
+              }
+            : {
+                flexGrow: 1,
+                flexShrink: 1,
+                minWidth: 0,
+                gap: 8,
+              }
+        }
+      >
+        {row().metaLast ? null : meta()}
+
+        <View class="flex-col" style={{ flexGrow: 1, flexShrink: 1, minWidth: 0, gap: 2 }}>
           <Text
-            class={narrow() ? "line-clamp-2" : "truncate"}
-            style={{ color: muted(), fontSize: narrow() ? 13 : 11 }}
+            class="truncate"
+            style={{ color: fg(), fontSize: narrow() ? 16 : 13, lineHeight: narrow() ? 21 : undefined, fontWeight: narrow() ? 500 : 500 }}
           >
-            {row().sub}
+            {row().title}
           </Text>
+          {row().sub ? (
+            <Text
+              class={narrow() ? "line-clamp-2" : "truncate"}
+              style={{ color: muted(), fontSize: narrow() ? 13.5 : 11, lineHeight: narrow() ? 18 : undefined }}
+            >
+              {row().sub}
+            </Text>
+          ) : null}
+        </View>
+
+        {row().metaLast ? meta() : null}
+        <Each of={row().badges}>
+          {(badge) => {
+            const tone = () => badgeTone(row(), badge().label, "");
+            if (selected() && !narrow()) {
+              return (
+                <View
+                  class="flex-row items-center"
+                  style={{
+                    height: 16,
+                    paddingLeft: 6,
+                    paddingRight: 6,
+                    borderRadius: 999,
+                    // 白字压蓝底：徽章改用细描边，不再垫一层半透明白（白压白会没对比度）。
+                    borderWidth: 0.5,
+                    borderColor: c().onAccentBadge,
+                  }}
+                >
+                  <Text style={{ color: c().accentContrast, fontSize: 10 }}>{badge().label}</Text>
+                </View>
+              );
+            }
+            const mappedTone = () =>
+              tone() === "danger"
+                ? ("danger" as const)
+                : tone() === "accent"
+                  ? ("accent" as const)
+                  : tone() === "warn"
+                    ? ("warning" as const)
+                    : ("neutral" as const);
+            return (
+              <IosBadge
+                label={badge().label}
+                variant="soft"
+                size="compact"
+                tone={mappedTone()}
+                style={{
+                  height: narrow() ? 22 : 16,
+                  minWidth: narrow() ? 22 : 16,
+                  paddingLeft: narrow() ? 9 : 6,
+                  paddingRight: narrow() ? 9 : 6,
+                }}
+              />
+            );
+          }}
+        </Each>
+        {narrow() && row().kind !== "preset" ? (
+          <View style={{ opacity: selected() ? 0.85 : 0.35 }}>
+            <Icon name="chevR" size={14} color={fg()} strokeWidth={2.2} />
+          </View>
         ) : null}
       </View>
-
-      {row().metaLast ? meta() : null}
-      <Each of={row().badges}>
-        {(badge) => {
-          const tone = () => badgeTone(row(), badge().label, "");
-          const colors = () => {
-            if (selected() && !narrow()) return { bg: c().onAccentBadge, fg: c().accentContrast };
-            if (tone() === "danger") return { bg: c().dangerSoft, fg: c().dangerText };
-            if (tone() === "accent") return { bg: c().accentSoft, fg: c().accentText };
-            if (tone() === "warn") return { bg: c().warningSoft, fg: c().warningText };
-            return { bg: c().fill4, fg: c().label2 };
-          };
-          return (
-            <View
-              class="flex-row items-center"
-              style={{
-                height: narrow() ? 22 : 16,
-                paddingLeft: narrow() ? 9 : 6,
-                paddingRight: narrow() ? 9 : 6,
-                borderRadius: 999,
-                backgroundColor: colors().bg,
-              }}
-            >
-              <Text style={{ color: colors().fg, fontSize: narrow() ? 12 : 10 }}>{badge().label}</Text>
-            </View>
-          );
-        }}
-      </Each>
-      {narrow() && row().kind !== "preset" ? (
-        <View style={{ opacity: selected() ? 0.8 : 0.28 }}>
-          <Icon name="chevR" size={13} color={fg()} strokeWidth={2} />
-        </View>
-      ) : null}
     </View>
   );
 }
 
-/** 左二栏列表。 */
+/** 左二栏列表（宽屏） / iOS 27 Grouped Table View 列表屏（窄屏）。 */
 export function ListPane(props: ListPaneProps) {
   const c = () => palette();
+  const k = () => ios27();
   const narrow = () => props.narrow;
   const hasRows = () => props.view.sections.some((section) => section.rows.length > 0);
   /** 清单里有没有行首标记：有就每行都留出同一个定宽盒子（见 `ListRow.reserveLeading`）。 */
@@ -246,60 +300,65 @@ export function ListPane(props: ListPaneProps) {
           ) : null}
           <View class="flex-row items-center justify-end" style={{ flexGrow: 1, minWidth: 0 }}>
             {props.view.searchPlaceholder ? (
-              <View
-                class="flex-row items-center"
-                style={{
-                  height: METRICS.searchH,
-                  width: 190,
-                  minWidth: 0,
-                  gap: 6,
-                  paddingLeft: 8,
-                  paddingRight: 8,
-                  borderRadius: METRICS.searchRadius,
-                  backgroundColor: c().fill3,
-                }}
-              >
-                <Icon name="search" size={13} color={c().label2} />
-                <Input
-                  class="flex-1"
-                  style={{
-                    height: METRICS.searchH,
-                    fontSize: METRICS.tbFont,
-                    ...inputThemeColors("solid", false),
-                    backgroundColor: "transparent",
-                  }}
-                  value={props.searchQuery}
-                  placeholder={props.view.searchPlaceholder}
-                  accessibilityLabel={props.view.searchPlaceholder}
-                  onChange={({ value }) => props.onSearchChange(value)}
-                />
-              </View>
+              <IosSearchField
+                variant="filled"
+                height={METRICS.searchH}
+                value={props.searchQuery}
+                placeholder={props.view.searchPlaceholder}
+                accessibilityLabel={props.view.searchPlaceholder}
+                onChange={props.onSearchChange}
+                style={{ width: 190, minWidth: 0 }}
+              />
             ) : null}
           </View>
         </View>
       )}
 
-      <Scroll class="flex-1">
+      <Scroll
+        class="flex-1"
+        scrollEventThrottle={16}
+        onScroll={(event) => {
+          if (narrow()) props.onScrollY?.(Math.max(0, event.offset.y));
+        }}
+      >
         <View
           class="flex-col"
           style={
             narrow()
               ? {
-                  gap: 8,
-                  paddingLeft: 16,
-                  paddingRight: 16,
+                  gap: 16,
+                  paddingLeft: METRICS.gutterNarrow,
+                  paddingRight: METRICS.gutterNarrow,
                   paddingTop: METRICS.narrowHeadH,
                   paddingBottom: props.narrowBottomInset ?? 96,
                 }
               : { gap: 2, paddingLeft: 8, paddingRight: 8, paddingBottom: 12 }
           }
         >
+          <If when={narrow() && (props.largeTitle ?? "").length > 0}>
+            <MobileLargeTitle
+              title={props.largeTitle ?? ""}
+              subtitle={props.view.count}
+              collapseProgress={props.largeTitleCollapse}
+            />
+          </If>
+
           {props.header === undefined ? null : (props.header as never)}
 
-          <If when={hasRows()} else={<Text style={{ color: c().label2, fontSize: narrow() ? 13 : 12, textAlign: "center", paddingTop: 32, paddingBottom: 32 }}>{props.view.emptyHint ?? "没有内容。"}</Text>}>
+          <If
+            when={hasRows()}
+            else={
+              <IosEmptyState
+                title={props.view.emptyHint ?? "没有内容。"}
+                variant="titleOnly"
+                density="inline"
+                style={{ paddingTop: 32, paddingBottom: 32 }}
+              />
+            }
+          >
             <Each of={props.view.sections}>
               {(section) => (
-                <View class="flex-col" style={{ gap: narrow() ? 8 : 2 }}>
+                <View class="flex-col" style={{ gap: narrow() ? 0 : 2 }}>
                   {section().title ? (
                     <Text
                       style={
@@ -307,11 +366,12 @@ export function ListPane(props: ListPaneProps) {
                           ? {
                               color: c().label2,
                               fontSize: 13,
+                              lineHeight: 18,
                               fontWeight: 600,
-                              paddingLeft: 4,
-                              paddingRight: 4,
-                              paddingTop: 14,
-                              paddingBottom: 2,
+                              paddingLeft: IOS27_METRICS.listInsetX,
+                              paddingRight: IOS27_METRICS.listInsetX,
+                              paddingTop: 4,
+                              paddingBottom: 8,
                             }
                           : {
                               color: c().label3,
@@ -327,16 +387,44 @@ export function ListPane(props: ListPaneProps) {
                       {section().title}
                     </Text>
                   ) : null}
-                  <Each of={section().rows}>
-                    {(row) => (
-                      <ListRow
-                        row={row}
-                        narrow={narrow()}
-                        reserveLeading={reserveLeading()}
-                        onPress={props.onRow}
-                      />
-                    )}
-                  </Each>
+
+                  <If
+                    when={narrow()}
+                    else={
+                      <Each of={section().rows}>
+                        {(row) => (
+                          <ListRow
+                            row={row}
+                            narrow={false}
+                            reserveLeading={reserveLeading()}
+                            onPress={props.onRow}
+                          />
+                        )}
+                      </Each>
+                    }
+                  >
+                    <View
+                      class="flex-col"
+                      style={{
+                        borderRadius: IOS27_METRICS.listGroupRadius,
+                        backgroundColor: k().backgrounds.groupedSecondary,
+                        boxShadow: cardOutline(),
+                        overflow: "hidden",
+                      }}
+                    >
+                      <Each of={section().rows}>
+                        {(row, idx) => (
+                          <ListRow
+                            row={row}
+                            narrow
+                            last={idx() === section().rows.length - 1}
+                            reserveLeading={reserveLeading()}
+                            onPress={props.onRow}
+                          />
+                        )}
+                      </Each>
+                    </View>
+                  </If>
                 </View>
               )}
             </Each>

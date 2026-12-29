@@ -4,11 +4,9 @@
 
 import { Text, View } from "nsh";
 import { Icon } from "../../../components/Icon";
-import { PRIORITY_LABEL, priorityNeedsMark } from "../../../lib/agendaPriority";
-import type { AgendaPriority } from "../../../lib/agendaPriority";
-import { describeRecurrence } from "../../../lib/agendaRecurrence";
-import { focusRing, inputThemeColors, palette } from "../../../theme";
-import { FieldRow, InfoRow, SheetButton, SourceDot, pad2 } from "../shared";
+import { focusRing, palette } from "../../../theme";
+import { IosButton, IosProgressBar } from "../../../ui/ios27";
+import { FieldRow, SourceDot } from "../shared";
 import type {
   AgendaBindingView,
   AgendaCheckInView,
@@ -39,19 +37,14 @@ export function DetailCard(props: {
         </Text>
         <View style={{ flex: 1 }} />
         {props.action ? (
-          <View focusVisibleStyle={focusRing()}
-            role="button"
+          <IosButton
+            label={props.action.label}
             accessibilityLabel={props.action.label}
+            size="small"
+            variant="borderless"
             onPress={props.action.onPress}
-            class="items-center justify-center"
-            style={{ minHeight: 26, paddingLeft: 8, paddingRight: 8, borderRadius: 8 }}
-            activeStyle={{ backgroundColor: c().fill4 }}
-            hoverStyle={{ backgroundColor: c().fill3 }}
-          >
-            <Text style={{ color: c().accentText, fontSize: 12, fontWeight: 600 }}>
-              {props.action.label}
-            </Text>
-          </View>
+            style={{ height: 26, borderRadius: 13 }}
+          />
         ) : null}
       </View>
       {props.children as never}
@@ -101,16 +94,13 @@ export function CheckInCard(props: {
           <Text style={{ color: c().label3, fontSize: 12 }}>{`连续 ${checkIn().streak} 天`}</Text>
         </If>
       </View>
-      <View style={{ height: 6, borderRadius: 3, overflow: "hidden", backgroundColor: c().fill4 }}>
-        <View
-          style={{
-            width: `${percent()}%`,
-            height: 6,
-            borderRadius: 3,
-            backgroundColor: done() ? c().accent : c().accentSoft,
-          }}
-        />
-      </View>
+      <IosProgressBar
+        progress={percent() / 100}
+        height={6}
+        color={done() ? c().accent : c().accentSoft}
+        trackColor={c().fill4}
+        accessibilityLabel="打卡进度"
+      />
       <If when={checkIn().lastLabel !== undefined}>
         <Text style={{ color: c().label3, fontSize: 11 }}>{checkIn().lastLabel}</Text>
       </If>
@@ -162,7 +152,7 @@ export function BindingCard(props: {
     if (mode === "shared") return "插件投影 · 可备注";
     return "插件投影 · 只读";
   };
-  const modeTone = () => (binding().mode === "plugin" ? c().warning : c().label3);
+  const modeTone = () => (binding().mode === "plugin" ? c().warningText : c().label3);
   return (
     <DetailCard
       icon="link"
@@ -188,23 +178,13 @@ export function BindingCard(props: {
       <If when={binding().links.length > 0}>
         <View class="flex-row" style={{ gap: 8, flexWrap: "wrap" }}>
           {binding().links.map((link) => (
-            <View focusVisibleStyle={focusRing()}
-             
-              role="button"
+            <IosButton
+              label={link.label}
               accessibilityLabel={link.label}
+              size="small"
+              variant="bordered"
               onPress={() => props.onOpen(link.route, link.label)}
-              class="items-center justify-center"
-              style={{
-                minHeight: 28,
-                paddingLeft: 10,
-                paddingRight: 10,
-                borderRadius: 9,
-                backgroundColor: c().accentSoft,
-              }}
-              activeStyle={{ opacity: 0.6 }}
-            >
-              <Text style={{ color: c().accentText, fontSize: 12, fontWeight: 600 }}>{link.label}</Text>
-            </View>
+            />
           ))}
         </View>
       </If>
@@ -216,9 +196,9 @@ export function BindingCard(props: {
 export function SlotFields(props: { readonly fields: () => readonly AgendaDetailFieldView[] }) {
   const c = () => palette();
   const toneColor = (tone: string | undefined) => {
-    if (tone === "danger") return c().danger;
-    if (tone === "warn") return c().warning;
-    if (tone === "accent") return c().accent;
+    if (tone === "danger") return c().dangerText;
+    if (tone === "warn") return c().warningText;
+    if (tone === "accent") return c().accentText;
     return c().label1;
   };
   return (
@@ -236,42 +216,6 @@ export function SlotFields(props: { readonly fields: () => readonly AgendaDetail
     </View>
   );
 }
-
-/** 分段里的一格：优先级、重复模式共用。 */
-export function ToggleButton(props: {
-  readonly label: string;
-  readonly active: boolean;
-  readonly onPress: () => void;
-}) {
-  const c = () => palette();
-  return (
-    <View hitSlop={6} focusVisibleStyle={focusRing()}
-      role="button"
-      accessibilityState={{ selected: props.active }}
-      onPress={props.onPress}
-      class="items-center justify-center"
-      style={{
-        flex: 1,
-        height: 32,
-        borderRadius: 8,
-        backgroundColor: props.active ? c().ctlBg : "transparent",
-        boxShadow: props.active ? c().ctlShadow : undefined,
-      }}
-      activeStyle={{ opacity: 0.7 }}
-    >
-      <Text
-        style={{
-          color: props.active ? c().label1 : c().label2,
-          fontSize: 14,
-          fontWeight: props.active ? 600 : 400,
-        }}
-      >
-        {props.label}
-      </Text>
-    </View>
-  );
-}
-
 
 export function LockedRow(props: { readonly label: string; readonly value: string; readonly last?: boolean }) {
   const c = () => palette();

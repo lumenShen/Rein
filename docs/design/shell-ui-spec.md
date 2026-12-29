@@ -122,7 +122,9 @@
   `NarrowTopEdge`（`src/app.tsx`）：高 `METRICS.narrowHeadH`、`zIndex 4`（工具栏是 5）、
   颜色取 `appBgStart` → 透明渐隐，静止时正好落在内容起点之上；底部渐隐沿用 `appBgEnd`。
 - **浮层进出场**：唤出菜单 / 面板统一走 `src/lib/motion.ts` + `motionRuntime.createPresence()`
-  （五类层、可打断、遵守减弱动态效果），见 [`motion.md`](./motion.md)。
+  （五类层、可打断、遵守减弱动态效果）；控件按压、开关滑块、折叠箭头、Toast 与页面内
+  渐进入场统一走 `src/ui/motionTokens.ts` + `src/lib/componentMotionRuntime.ts`，见
+  [`motion.md`](./motion.md)。
 - **减弱动态效果**：六处自动动画都读 NSH 的 `reduceMotion()`——任务悬浮窗入场、
   抽屉滑出 / 回弹（`Drawer.createDrawerDrag`）、跑步多档位抽屉吸附、周期翻页
   （`Pager`）、运动页放大 / 收起与分页滚动（`SessionPage`）、浏览列表跳转
@@ -391,7 +393,7 @@ Rein 当前没有思考深度/渠道登录/余额接口，不画这些 DSH Go �
 
 ## 8. 已知缺口（未验证 / 未实现）
 
-- 悬浮导航键、Tab Bar、收纳面板的进出场已统一走 `src/lib/motion.ts`（见 `motion.md`）；仍未做的是页面内展开卡片的渐进出现。
+- 悬浮导航键、Tab Bar、收纳面板的进出场已统一走 `src/lib/motion.ts`（见 `motion.md`）；控件级反馈与页面内卡片渐进入场统一走 `motionTokens.ts` + `componentMotionRuntime.ts`（`IosEmptyState` 等已接入），列表级联通过 `createRevealMotion({ preset: "listItem", index })` 按需启用。
 - 手机端用固定 370px 宽的手机框演示，未验证真机安全区、动态岛、输入法顶起与旋转。
 - 全部为演示数据，未接 Host API、插件宿主与 Rust 领域层。
 - 原型的真实指针验收只在无头 Edge 上做过；NSH 侧目前只验证到键盘与渲染，指针交互未验收。

@@ -1,28 +1,10 @@
 // 设备卡：已登录设备列表、当前设备标记、撤销与全部撤销。
 
 import { Text, View, signal } from "nsh";
-import type { ViewStyle } from "nsh";
-import { Input } from "nsh/base";
-import { GlassSurface } from "../../components/GlassSurface";
-import { Icon } from "../../components/Icon";
-import type { ServerProbeResult } from "../../host/http";
-import {
-  DEFAULT_LOCAL_ACCOUNT_ID,
-  DEFAULT_LOCAL_DEVICE_ID,
-  SERVER_PRESETS,
-  generateAccountId,
-  generateDeviceId,
-  normalizeServerUrl,
-  serverHostLabel,
-  validateProfileDraft,
-  type ServerAuthMode,
-  type ServerProfile,
-  type ServerProfileDraft,
-} from "../../host/serverProfiles";
-import { focusRing, inputThemeColors, METRICS, palette } from "../../theme";
+import { palette } from "../../theme";
 import { cardStyle, MONO_FONT } from "../../ui/surfaces";
+import { AppleButton, AppleCardHead, AppleNoticeBanner, IosBadge } from "../../ui/controls";
 import type { DevicesSectionView, SettingsNotice } from "./types";
-import { CardHead, NoticeBanner, buttonStyle } from "./shared";
 
 export function DevicesCard(props: {
   readonly section: () => DevicesSectionView;
@@ -45,12 +27,16 @@ export function DevicesCard(props: {
   });
   return (
     <View style={cardStyle(props.narrow)}>
-      <CardHead title={section().title} note={section().note} narrow={props.narrow} />
+      <AppleCardHead title={section().title} note={section().note} narrow={props.narrow} />
 
       <If when={props.notice}>
         {(notice) => (
           <View style={{ marginBottom: 8 }}>
-            <NoticeBanner notice={notice()} />
+            <AppleNoticeBanner
+              tone={notice().ok ? "success" : "danger"}
+              text={notice().text}
+              narrow={props.narrow}
+            />
           </View>
         )}
       </If>
@@ -109,20 +95,7 @@ export function DevicesCard(props: {
                               </Text>
                             </Text>
                             {device().isCurrent ? (
-                              <View
-                                style={{
-                                  paddingLeft: 6,
-                                  paddingRight: 6,
-                                  paddingTop: 1,
-                                  paddingBottom: 1,
-                                  borderRadius: 99,
-                                  backgroundColor: c().accentSoft,
-                                }}
-                              >
-                                <Text style={{ color: c().accentText, fontSize: 10, fontWeight: 600 }}>
-                                  本机
-                                </Text>
-                              </View>
+                              <IosBadge label="本机" variant="soft" tone="accent" size="micro" />
                             ) : null}
                           </View>
                           <Text style={{ color: c().label2, fontSize: 11 }}>
@@ -133,47 +106,25 @@ export function DevicesCard(props: {
                         <View class="flex-row items-center" style={{ gap: 8, flexShrink: 0 }}>
                           {/* 窄容器下状态胶囊整颗隐藏 */}
                           {props.narrow ? null : (
-                            <View
-                              class="flex-row items-center"
-                              style={{
-                                height: 22,
-                                gap: 6,
-                                paddingLeft: 9,
-                                paddingRight: 9,
-                                borderRadius: 11,
-                                flexShrink: 0,
-                                backgroundColor:
-                                  device().statusTone === "ok" ? c().fill3 : c().warningSoft,
-                              }}
-                            >
-                              <View
-                                style={{
-                                  width: 7,
-                                  height: 7,
-                                  borderRadius: 4,
-                                  backgroundColor:
-                                    device().statusTone === "ok" ? c().success : c().warning,
-                                }}
-                              />
-                              <Text
-                                style={{
-                                  color:
-                                    device().statusTone === "ok" ? c().label2 : c().warning,
-                                  fontSize: 11,
-                                }}
-                              >
-                                {device().statusLabel}
-                              </Text>
-                            </View>
+                            <IosBadge
+                              label={device().statusLabel}
+                              variant="soft"
+                              size="compact"
+                              tone={device().statusTone === "ok" ? "neutral" : "warning"}
+                              dotColor={device().statusTone === "ok" ? c().success : c().warning}
+                            />
                           )}
 
                           {props.onRevokeDevice && !device().revoked ? (
-                            <View focusVisibleStyle={focusRing()}
-                              role="button"
+                            <AppleButton
+                              label={revoking() ? "撤销中…" : armed() ? "确认撤销" : "撤销"}
                               accessibilityLabel={
                                 armed() ? `确认撤销设备 ${device().name}` : `撤销设备 ${device().name}`
                               }
                               disabled={revoking()}
+                              narrow={false}
+                              size="small"
+                              tone={armed() ? "danger" : "default"}
                               onPress={() => {
                                 if (armed()) {
                                   armedRevokeId.set(null);
@@ -182,21 +133,7 @@ export function DevicesCard(props: {
                                   armedRevokeId.set(device().id);
                                 }
                               }}
-                              class="flex-row items-center justify-center"
-                              style={buttonStyle(false, armed() ? "danger" : "default")}
-                              hoverStyle={{ backgroundColor: c().dangerSoft }}
-                              disabledStyle={{ opacity: 0.45 }}
-                            >
-                              <Text
-                                style={{
-                                  color: armed() ? c().dangerText : c().label2,
-                                  fontSize: 11,
-                                  fontWeight: armed() ? 600 : 400,
-                                }}
-                              >
-                                {revoking() ? "撤销中…" : armed() ? "确认撤销" : "撤销"}
-                              </Text>
-                            </View>
+                            />
                           ) : null}
                         </View>
                       </View>
@@ -218,16 +155,13 @@ export function DevicesCard(props: {
             <Text style={{ color: c().label2, fontSize: 11 }}>
               这不代表「没有设备」：请求没有拿到结果。
             </Text>
-            <View focusVisibleStyle={focusRing()}
-              role="button"
+            <AppleButton
+              label="重试"
               accessibilityLabel="重试读取设备列表"
+              narrow={props.narrow}
               onPress={() => props.onAction("settings-retry")}
-              class="flex-row items-center justify-center"
-              style={{ alignSelf: "flex-start", ...buttonStyle(props.narrow) }}
-              hoverStyle={{ backgroundColor: c().fill2 }}
-            >
-              <Text style={{ color: c().label1, fontSize: props.narrow ? 15 : 12 }}>重试</Text>
-            </View>
+              style={{ alignSelf: "flex-start" }}
+            />
           </View>
         )}
       </If>

@@ -280,6 +280,12 @@ async fn main() -> ExitCode {
     // 装载账号级「以后都不用问」：落在 providers.json 里，与模型配置同一份文件。
     state.load_standing_from_disk();
 
+    // 后台预热已缓存的本地记忆向量模型（只加载已落盘的 ONNX，绝不触发静默下载）。
+    let warmup_state = state.clone();
+    tokio::task::spawn_blocking(move || {
+        warmup_state.warm_up_memory_embedding();
+    });
+
     // 每日 reflect 的定时器。
     //
     // 需要显式指定账号（`REIN_REFLECT_ACCOUNT`）：本服务还没有"账号清单"这种东西，

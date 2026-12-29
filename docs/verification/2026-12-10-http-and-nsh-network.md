@@ -91,7 +91,7 @@ OK 200 {"protocol_version":1,"service":"rein-server","status":"ok",…
 
 传输层通了，但 **Rein 应用本身还没接线**：`App.tsx` 仍用 demo 数据，日程页读不到真实数据。
 
-原因是服务端**没有 agenda 端点**（`agenda.query` 一直是 static catalogue，没有 dispatch，见 `docs/design/agenda-page-handoff.md` 的 D8 行）。
+原因是服务端**没有 agenda 端点**（`agenda.query` 一直是 static catalogue，没有 dispatch，见 `docs/archive/2026-12-09-agenda-page-handoff.md` 的 D8 行）。
 
 所以「全部预期效果」的剩余部分是：
 

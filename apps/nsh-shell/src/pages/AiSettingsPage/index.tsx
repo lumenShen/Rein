@@ -10,30 +10,8 @@
 // 类型在 `./types`，分段与预设常量在 `./constants`，共用小件在 `./shared`。
 
 
-import { Text, View, signal } from "nsh";
-import type { ViewStyle } from "nsh";
-import { Input } from "nsh/base";
-import type { IconName } from "../../icons";
-import type {
-  ConnectorsResponse,
-  MemoriesResponse,
-  ProfileResponse,
-  ProviderView,
-  ProvidersResponse,
-  ReflectResponse,
-  StandingApprovalsResponse,
-} from "../../host/http";
-import { glass } from "../../lib/glassRuntime";
-import {
-  capabilityLabel,
-  formatTokenCount,
-  modelMeta,
-  providerCountLabel,
-  providerInitial,
-  providerIsUsable,
-} from "../../lib/aiModel";
-import { cardOutline, focusRing, inputThemeColors, METRICS, palette } from "../../theme";
-import { cardStyle, MONO_FONT } from "../../ui/surfaces";
+import { View } from "nsh";
+import { IosSegmentedControl } from "../../ui/ios27";
 import type { AiSettingsPageProps } from "./types";
 import { TABS } from "./constants";
 import { ProvidersTab } from "./providers";
@@ -44,7 +22,6 @@ import { ConnectorsTab } from "./connectors";
 export type { AiSettingsTab, AiSettingsNotice, ProviderFormDraft, AiSettingsPageProps } from "./types";
 
 export function AiSettingsPage(props: AiSettingsPageProps) {
-  const c = () => palette();
   const narrow = () => props.narrow === true;
 
   return (
@@ -62,52 +39,18 @@ export function AiSettingsPage(props: AiSettingsPageProps) {
       {/*
         标题与返回键都交给页面壳的标题栏：这一页在注册表里是「二级页 + hierarchy」，
         宽屏标题栏左侧就是「返回 AI」，窄屏是返回胶囊——页面不再自绘一份。
-        内容区这里只留分区切换。
+        内容区这里只留分区切换（统一委托至 Apple iOS 27 `IosSegmentedControl`）。
       */}
       <View class="flex-row items-center justify-between" style={{ gap: 10, flexWrap: "wrap" }}>
-        {/* 分段控件 */}
-        <View
-          role="group"
-          accessibilityLabel="AI 管理分区"
-          class="flex-row items-center"
-          style={{
-            padding: 3,
-            borderRadius: 10,
-            gap: 2,
-            flexWrap: "wrap",
-            backgroundColor: c().fill3,
-          }}
-        >
-          {TABS.map((tab) => {
-            const active = () => props.activeTab === tab.id;
-            return (
-              <View focusVisibleStyle={focusRing()}
-                role="button"
-                accessibilityState={{ pressed: active() }}
-                onPress={() => props.onSelectTab(tab.id)}
-                class="items-center justify-center"
-                style={{
-                  height: narrow() ? 32 : 26,
-                  paddingLeft: narrow() ? 12 : 10,
-                  paddingRight: narrow() ? 12 : 10,
-                  borderRadius: 8,
-                  backgroundColor: active() ? c().ctlBg : "transparent",
-                  boxShadow: active() ? c().ctlShadow : undefined,
-                }}
-              >
-                <Text
-                  style={{
-                    color: active() ? c().label1 : c().label2,
-                    fontSize: narrow() ? 13 : 12,
-                    fontWeight: active() ? 600 : 400,
-                  }}
-                >
-                  {tab.label}
-                </Text>
-              </View>
-            );
-          })}
-        </View>
+        <IosSegmentedControl
+          items={TABS}
+          activeId={props.activeTab}
+          onChange={(id) => props.onSelectTab(id as AiSettingsPageProps["activeTab"])}
+          variant="surface"
+          size={narrow() ? "compact" : "small"}
+          accessibilityLabel="AI 控制中心分区"
+          style={{ width: "100%", maxWidth: 420 }}
+        />
       </View>
 
       <If when={props.activeTab === "providers"}>
@@ -119,6 +62,7 @@ export function AiSettingsPage(props: AiSettingsPageProps) {
           onSelectModel={props.onSelectModel}
           onTestProvider={props.onTestProvider}
           onOpenModelPicker={props.onOpenModelPicker}
+          onFetchProviderModels={props.onFetchProviderModels}
           onSaveProvider={props.onSaveProvider}
           onDeleteProvider={props.onDeleteProvider}
           onRefresh={props.onRefreshProviders}

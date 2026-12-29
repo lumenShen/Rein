@@ -62,22 +62,30 @@ export interface GlassRefractionInput {
   readonly rimAngle?: number;
   /** 方向性高光锐度（`pow(|dot(n,dir)|, falloff)`）。0 = 同上，走通用路径。 */
   readonly rimFalloff?: number;
+  /** 方向性高光是否叠加单侧上亮下暗环境偏置（AI-Bulter `ambientHighlight`）。 */
+  readonly rimAmbient?: boolean;
   /** 内阴影色（含 α）。不传 = 不画。 */
   readonly innerColor?: string;
   /** 内阴影模糊半径（点）。 */
   readonly innerBlur?: number;
   /** 内阴影垂直偏移（点）。 */
   readonly innerOffset?: number;
-  /** 模糊半径 → 采样核的折算比例。通用玻璃 0.42，胶囊 0.66（要更糊）。 */
+  /** 模糊半径 → 采样核的折算比例。 */
   readonly blurScale?: number;
-  /** 折算后的采样核上限（点）。通用玻璃 10，胶囊 12。 */
+  /** 折算后的采样核上限（点）。 */
   readonly blurMax?: number;
-  /**
-   * 折射带高度（点）。0 = 沿用 `refract * 2`（本仓既有四个表面的口径）。
-   * 搜索胶囊按 Kimi 的比例传 `refract * 0.5`：带高 10%、位移 20%，
-   * 这样只有最外一圈被折，而不是整块玻璃变成放大镜。
-   */
+  /** 折射带高度（点，兼容旧调用方）。若同时传 `refractHeightRatio > 0`，优先按短边比例计算。 */
   readonly refractBand?: number;
+  /** AI-Bulter 精确 SDF 折射带占短边比例（capsule 0.24 / card 0.10 / surface 0.10）。 */
+  readonly refractHeightRatio?: number;
+  /** AI-Bulter 精确 SDF 最大折射位移占短边比例（capsule 0.38 / card 0.15 / surface 0.20）。 */
+  readonly refractAmountRatio?: number;
+  /** AI-Bulter 径向深度透镜偏置（默认 1.0）。 */
+  readonly depthEffect?: number;
+  /** 着色模式：`0` = subtle/uniform，`1` = gradient（顶部→中点 0.6/0.35→透明）。 */
+  readonly tintMode?: number;
+  /** 是否开启 AI-Bulter `card` 浅色顶部 22px 重力柔光光泽。 */
+  readonly gravitySheen?: boolean;
   /** 覆盖 `renderScale`。 */
   readonly renderScale?: number;
   /**
@@ -96,7 +104,7 @@ export interface GlassRefractionPlan {
   /** 直接交给 `<Shader source>` 的 WGSL。 */
   readonly source: string;
   /** 交给 `<Shader uniforms>` 的值，键必须与 `struct Uniforms` 的成员一一对应。 */
-  readonly uniforms: Readonly<Record<string, number | string>>;
+  readonly uniforms: Readonly<Record<string, number | string | readonly number[]>>;
   /** 交给 `<Shader renderScale>` 的渲染缩放系数（0..1]。 */
   readonly renderScale: number;
   /** 向内折射 + UV 夹紧不再需要盒外采样，固定为 0。 */
@@ -161,10 +169,20 @@ struct Uniforms {
   sat: f32,
   rimAngle: f32,
   rimFalloff: f32,
+  rimAmbient: f32,
   innerBlur: f32,
   innerOffset: f32,
   refractBand: f32,
+  refractHeightRatio: f32,
+  refractAmountRatio: f32,
+  depthEffect: f32,
+  tintMode: f32,
+  gravitySheen: f32,
   blurPass: f32,
+  light0: vec4f,
+  light1: vec4f,
+  lightBleed: vec4f,
+  emitLight: vec4f,
 }
 
 // 预计算 32 点黄金角 Vogel 盘：(cos(i * golden) * sqrt(i + 0.5), sin(i * golden) * sqrt(i + 0.5), i + 0.5)
@@ -280,11 +298,27 @@ fn sample_glass(
   return vec4f(acc.rgb / acc.a, alpha);
 }
 
+// 逆 Hermite smoothstep 距离衰减：(1 - t)²(1 + 2t)。
+fn inv_hermite(dist: f32, radius: f32) -> f32 {
+  if (radius <= 0.001) { return 0.0; }
+  let t = clamp(dist / radius, 0.0, 1.0);
+  let inv = 1.0 - t;
+  return inv * inv * (1.0 + 2.0 * t);
+}
+
+// Kimi / AI-Bulter 圆弧折射映射：circleMap(x) = 1 - sqrt(1 - x²)。
+fn circle_map(x: f32) -> f32 {
+  let c = clamp(x, 0.0, 1.0);
+  return 1.0 - sqrt(max(0.0, 1.0 - c * c));
+}
+
 fn shade(uv: vec2f) -> vec4f {
   let size = max(nsh.size, vec2f(1.0));
   let inv_size = vec2f(1.0) / size;
   let ext = size * 0.5;
-  let r = clamp(uniforms.radius, 0.0, min(ext.x, ext.y));
+  let min_dim = min(size.x, size.y);
+  let max_r = min_dim * 0.5;
+  let r = clamp(uniforms.radius, 0.0, max_r);
   let p = (uv - 0.5) * size;
 
   let d = sdf_round_box(p, ext, r);
@@ -297,19 +331,46 @@ fn shade(uv: vec2f) -> vec4f {
     return vec4f(0.0);
   }
 
-  // 凸透镜向内折射：沿 SDF 内法线做平滑二次衰减，内侧斜率为 0 无折痕，且采样点严格留在盒内。
-  let band = select(max(uniforms.refract * 2.0, 1.0), uniforms.refractBand, uniforms.refractBand > 0.0);
-  let t = clamp(1.0 - (-d) / band, 0.0, 1.0);
-  let edge = t * t;
-  let inward = -sdf_round_box_normal(p, ext, r) * uniforms.refract * edge;
-  let shift = inward * inv_size;
+  // 凸透镜向内折射：
+  // 优先走 AI-Bulter 精确公式（refractHeightRatio / refractAmountRatio × minDim + circleMap + depthEffect），
+  // 采样点严格向内弯曲，不越出元素边界；未传比例参数时回退到定长 refract 兼容路径。
+  var shift = vec2f(0.0);
+  if (uniforms.refractHeightRatio > 0.0 && uniforms.refractAmountRatio > 0.0) {
+    let band = max(1.0, uniforms.refractHeightRatio * min_dim);
+    let amount = max(0.0, uniforms.refractAmountRatio * min_dim);
+    if (-d < band) {
+      let clamped_sd = min(d, 0.0);
+      let edge_progress = clamp(1.0 - (-clamped_sd) / band, 0.0, 1.0);
+      let norm_d = circle_map(edge_progress);
+      let grad_r = min(r * 1.5, max_r);
+      var g = sdf_round_box_normal(p, ext, grad_r);
+      if (uniforms.depthEffect != 0.0) {
+        let c_len = length(p);
+        if (c_len > 1e-4) {
+          g = g + uniforms.depthEffect * (p / c_len);
+        }
+      }
+      let g_len = length(g);
+      if (g_len > 1e-6) {
+        g = g / g_len;
+      } else {
+        g = vec2f(0.0);
+      }
+      shift = (-g * amount * norm_d) * inv_size;
+    }
+  } else if (uniforms.refract > 0.0) {
+    let band = select(max(uniforms.refract * 2.0, 1.0), uniforms.refractBand, uniforms.refractBand > 0.0);
+    let t = clamp(1.0 - (-d) / band, 0.0, 1.0);
+    let edge = t * t;
+    let inward = -sdf_round_box_normal(p, ext, r) * uniforms.refract * edge;
+    shift = inward * inv_size;
+  }
 
   let uv_min = vec2f(0.5) / max(size * eff_scale, vec2f(1.0));
   let uv_max = vec2f(1.0) - uv_min;
   // 两条路：
-  //  · blurPass = 1：底下已经有一层 backdropFilter 做过真高斯，这里只做折射位移，
-  //    一次采样就够——零颗粒、也是唯一能在观感上和 Kimi（RenderEffect 真高斯）对齐的走法；
-  //  · blurPass = 0：平台没有 backdropFilter（如 Android 12 以下），退回自撒采样盘。
+  //  · blurPass = 1：底下已经有一层 backdropFilter 做过真高斯，这里只做折射位移与单次饱和提振；
+  //  · blurPass = 0：平台没有 backdropFilter（如 Android 12 以下或共享采图），退回自撒采样盘。
   var behind = vec4f(0.0);
   if (uniforms.blurPass > 0.5) {
     behind = sample_backdrop(clamp(uv + shift, uv_min, uv_max));
@@ -322,36 +383,65 @@ fn shade(uv: vec2f) -> vec4f {
 
   // 背景取不到（alpha 0，例如超出窗口边缘）时压回实色兜底，绝不画成透明的洞。
   var under = mix(uniforms.solid.rgb, vibrant, behind.a);
-  // 内阴影必须画在**染色之前**：它属于玻璃的「体」，染色是玻璃的「面」。
-  // 压在染色之上时 10% 黑会整层盖上去（实机对照里顶部被压暗 5/255，
-  // 与截图里「顶部比中部亮 15/255」正好相反）；先压暗再染色，效果被染色的
-  // 68% 不透明度稀释到 3%，正好是 Kimi 那种「几乎看不见但摸得到」的暗角。
-  if (uniforms.innerBlur > 0.0) {
+  // 深色柔和内阴影（inset 0 4px 24px rgba(0,0,0,0.10)）画在染色之前，属于玻璃体块暗角。
+  if (uniforms.innerBlur > 2.5 && uniforms.inner.a > 0.001) {
     let ds = sdf_round_box(p - vec2f(0.0, uniforms.innerOffset), ext, r);
     let g = exp(-(ds * ds) / max(2.0 * uniforms.innerBlur * uniforms.innerBlur, 0.001));
     under = mix(under, uniforms.inner.rgb, g * uniforms.inner.a);
   }
-  let glass = mix(under, uniforms.tint.rgb, uniforms.tint.a);
 
-  // 顶部镜面：上亮下暗，中段衰减到透明。
-  let sheen = uniforms.sheen.a * (1.0 - smoothstep(0.0, 0.56, uv.y));
-  var surface = mix(glass, uniforms.sheen.rgb, sheen);
+  // 着色层：tintMode = 0 均匀/轻着色，tintMode = 1 垂直三段渐变（1.0 → 0.6/0.35 → 0.0）。
+  var tint_alpha = uniforms.tint.a;
+  if (uniforms.tintMode > 0.5) {
+    let mid_factor = select(0.6, 0.35, uniforms.dark > 0.5);
+    let grad = select(
+      mix(mid_factor, 0.0, clamp((uv.y - 0.5) * 2.0, 0.0, 1.0)),
+      mix(1.0, mid_factor, clamp(uv.y * 2.0, 0.0, 1.0)),
+      uv.y <= 0.5,
+    );
+    tint_alpha = tint_alpha * grad;
+  }
+  var surface = mix(under, uniforms.tint.rgb, tint_alpha);
 
-  // 外缘菲涅尔已移除：Kimi 的边缘只有 1px 方向性描边，再叠一道 4.5pt 的弧形高光
-  // 会在圆弧上糊出一条宽亮带，看起来像「塑料倒角」，不像玻璃。
+  // 浅色顶部 1–2px 极轻内高光（AI-Bulter buildGlassShadow: inset 0 1px 2px rgb(255 255 255 / 0.22)）。
+  if (uniforms.dark < 0.5 && uniforms.innerBlur > 0.0 && uniforms.innerBlur <= 2.5 && uniforms.inner.a > 0.001) {
+    let top_bevel = 1.0 - smoothstep(0.0, max(uniforms.innerBlur, 1.0), p.y + ext.y);
+    surface = mix(surface, uniforms.inner.rgb, top_bevel * uniforms.inner.a);
+  }
 
-  // 上下两条内描边（倒角），叠加极细的全周发丝边让左右圆弧也清晰收口。
-  let rim = 1.0 - smoothstep(0.0, 1.25, -d);
+  // AI-Bulter card 专属顶部 22px 重力渐变柔光（仅浅色，opacity 0.55）；capsule 不叠此层，保持清透。
+  if (uniforms.gravitySheen > 0.5 && uniforms.dark < 0.5) {
+    let y_px = uv.y * size.y;
+    let sheen_h = min(22.0, size.y);
+    if (y_px < sheen_h) {
+      let u = clamp(y_px / max(sheen_h, 1.0), 0.0, 1.0);
+      let gs_rgb = mix(vec3f(0.992, 0.992, 0.992), vec3f(0.933, 0.933, 0.976), sin(u * 3.1415926));
+      let gs_a = 0.55 * 0.85 * pow(1.0 - u, 1.45);
+      surface = mix(surface, gs_rgb, gs_a);
+    }
+  } else if (uniforms.sheen.a > 0.001) {
+    let sheen = uniforms.sheen.a * (1.0 - smoothstep(0.0, 0.56, uv.y));
+    surface = mix(surface, uniforms.sheen.rgb, sheen);
+  }
+
+  // 方向性 1px 高光描边（AI-Bulter: -40° / falloff 3.0 / ambient 单侧顶偏置 / 1 logical px）。
   if (uniforms.rimFalloff > 0.5) {
-    // 方向性高光（Kimi 胶囊）：整圈一条弱边打底，受光侧按 SDF 法线点乘 35°
-    // 方向补亮。falloff=3 让亮部只落在最外 1px，粉不到内侧。
     let dir = vec2f(cos(radians(uniforms.rimAngle)), sin(radians(uniforms.rimAngle)));
     let nrm = sdf_round_box_normal(p, ext, r);
-    let lobe = pow(abs(dot(nrm, dir)), uniforms.rimFalloff);
-    let ring = 1.0 - smoothstep(0.0, 1.0 / eff_scale, -d);
-    surface = mix(surface, uniforms.rimBottom.rgb, ring * uniforms.rimBottom.a);
-    surface = mix(surface, uniforms.rimTop.rgb, ring * lobe * uniforms.rimTop.a);
+    var spec = pow(abs(dot(nrm, dir)), uniforms.rimFalloff);
+    if (uniforms.rimAmbient > 0.5) {
+      let top_bias = select(1.0 - 0.52 * nrm.y, 1.0, nrm.y <= 0.0);
+      spec = spec * top_bias;
+    }
+    let ring = 1.0 - smoothstep(max(0.0, 1.0 - aa), 1.0 + aa, -d);
+    let rim_a = clamp(
+      uniforms.rimBottom.a + (uniforms.rimTop.a - uniforms.rimBottom.a) * spec,
+      0.0,
+      1.0,
+    );
+    surface = mix(surface, uniforms.rimTop.rgb, ring * rim_a);
   } else {
+    let rim = 1.0 - smoothstep(0.0, 1.25, -d);
     let side_span = max(r, 1.0);
     let top_side = 1.0 - smoothstep(0.0, side_span, p.y + ext.y);
     let bottom_side = 1.0 - smoothstep(0.0, side_span, ext.y - p.y);
@@ -360,11 +450,43 @@ fn shade(uv: vec2f) -> vec4f {
     surface = mix(surface, uniforms.rimBottom.rgb, rim * bottom_side * uniforms.rimBottom.a);
   }
 
-  // 深色玻璃在底部收一点，压住整片发灰。
-  surface = surface * (1.0 - uniforms.dark * 0.05 * smoothstep(0.4, 1.0, uv.y));
-
   // 按下 / 选中态。
   surface = mix(surface, uniforms.press.rgb, uniforms.press.a * clamp(uniforms.pressAmount, 0.0, 1.0));
+
+  // 2.5D 点光源联动：邻近边框亮环（1.5px）+ 内部柔光漫射 + 同源发射闪光。
+  if (uniforms.light0.z > 0.001 || uniforms.light1.z > 0.001 || uniforms.emitLight.z > 0.001) {
+    let pixel = uv * size;
+    let point_ring = 1.0 - smoothstep(0.0, 1.5, -d);
+    var rim_glow = 0.0;
+    var bleed_glow = 0.0;
+    if (uniforms.light0.z > 0.001) {
+      let d0 = length(pixel - uniforms.light0.xy);
+      rim_glow = rim_glow + inv_hermite(d0, uniforms.light0.w) * uniforms.light0.z;
+      bleed_glow = bleed_glow + inv_hermite(d0, uniforms.lightBleed.x) * uniforms.light0.z;
+    }
+    if (uniforms.light1.z > 0.001) {
+      let d1 = length(pixel - uniforms.light1.xy);
+      rim_glow = rim_glow + inv_hermite(d1, uniforms.light1.w) * uniforms.light1.z;
+      bleed_glow = bleed_glow + inv_hermite(d1, uniforms.lightBleed.y) * uniforms.light1.z;
+    }
+    var emit_glow = 0.0;
+    if (uniforms.emitLight.z > 0.001) {
+      let de = length(pixel - uniforms.emitLight.xy);
+      let core = inv_hermite(de, 36.0) * uniforms.emitLight.w;
+      let halo = inv_hermite(de, 120.0) * (uniforms.emitLight.w * 0.35);
+      emit_glow = (core + halo) * uniforms.emitLight.z;
+    }
+    let rim_a = clamp(point_ring * rim_glow * uniforms.lightBleed.z, 0.0, 1.0);
+    let bleed_a = clamp(bleed_glow * uniforms.lightBleed.w, 0.0, 1.0);
+    let emit_a = clamp(emit_glow, 0.0, 1.0);
+    // 内部漫射走 screen 混合；深色下边框与自发光走 plus-lighter 提亮。
+    surface = vec3f(1.0) - (vec3f(1.0) - surface) * (1.0 - bleed_a);
+    if (uniforms.dark > 0.5) {
+      surface = min(surface + vec3f(rim_a + emit_a), vec3f(1.0));
+    } else {
+      surface = mix(surface, vec3f(1.0), clamp(rim_a + emit_a, 0.0, 1.0));
+    }
+  }
 
   return vec4f(surface, mask);
 }
@@ -389,6 +511,14 @@ export const GLASS_CAPTURE_CONSUMER_MARK = "// nsh:capture-consumer";
  * 让 Java 每帧只为它拍一张覆盖整条外壳区域的背景（`docs/performance.md` §17）。
  */
 export const GLASS_CAPTURE_PROVIDER_WGSL = `// nsh:capture-provider
+// 逆 Hermite smoothstep 距离衰减：(1 - t)²(1 + 2t)。
+fn inv_hermite(dist: f32, radius: f32) -> f32 {
+  if (radius <= 0.001) { return 0.0; }
+  let t = clamp(dist / radius, 0.0, 1.0);
+  let inv = 1.0 - t;
+  return inv * inv * (1.0 + 2.0 * t);
+}
+
 fn shade(uv: vec2f) -> vec4f {
   let b = sample_backdrop(uv);
   return vec4f(b.r * 0.0, b.g * 0.0, b.b * 0.0, b.a * 0.0);
@@ -418,12 +548,22 @@ export function glassRefractionPlan(input: GlassRefractionInput): GlassRefractio
       dark: input.dark ? 1 : 0,
       inner: input.innerColor ?? "rgba(0,0,0,0)",
       sat: clamp(input.sat ?? 0, 0, 3),
-      rimAngle: clamp(input.rimAngle ?? 0, 0, 360),
+      rimAngle: clamp(input.rimAngle ?? 0, -360, 360),
       rimFalloff: clamp(input.rimFalloff ?? 0, 0, 8),
+      rimAmbient: input.rimAmbient === true ? 1 : 0,
       innerBlur: clamp(input.innerBlur ?? 0, 0, 48),
       innerOffset: clamp(input.innerOffset ?? 0, -48, 48),
       refractBand: clamp(input.refractBand ?? 0, 0, 96),
+      refractHeightRatio: clamp(input.refractHeightRatio ?? 0, 0, 0.5),
+      refractAmountRatio: clamp(input.refractAmountRatio ?? 0, 0, 0.8),
+      depthEffect: clamp(input.depthEffect ?? 0, -2, 2),
+      tintMode: clamp(input.tintMode ?? 0, 0, 1),
+      gravitySheen: input.gravitySheen === true ? 1 : 0,
       blurPass: input.blurPass === true ? 1 : 0,
+      light0: [0, 0, 0, 220],
+      light1: [0, 0, 0, 220],
+      lightBleed: [260, 260, input.dark ? 0.9 : 0.78, input.dark ? 0.2 : 0.1],
+      emitLight: [0, 0, 0, input.dark ? 0.95 : 0.7],
     },
     renderScale: input.renderScale ?? refractionRenderScale(input.divisor, input.mobile === true),
     maxSampleOffset: 0,

@@ -18,6 +18,7 @@ import { DatePicker } from "nsh/base";
 
 import { Icon } from "../Icon";
 import { focusRing, palette } from "../../theme";
+import { IOS27_METRICS, ios27 } from "../../ui/ios27";
 
 export interface DateFieldProps {
   /** 当前日期（本地日历 `YYYY-MM-DD`）；`null` = 没有值，显示占位符。 */
@@ -51,11 +52,11 @@ export function DateField(props: DateFieldProps): JSX.Element {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    height: 36,
-    paddingLeft: 10,
-    paddingRight: 10,
-    borderRadius: 8,
-    backgroundColor: c().fill4,
+    height: IOS27_METRICS.dateTimeTriggerH,
+    paddingLeft: 12,
+    paddingRight: 12,
+    borderRadius: IOS27_METRICS.dateTimeTriggerH / 2,
+    backgroundColor: ios27().fills.tertiary,
     opacity: props.disabled === true ? 0.5 : 1,
     ...props.style,
   });

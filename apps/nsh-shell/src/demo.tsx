@@ -21,6 +21,7 @@ export type { UntilValueShape } from "./demo/plan";
 export type { TimerEmptyReason } from "./pages/TimerPage";
 import { NUTRITION_CONFIG, FITNESS_CONFIG, collectionEntries } from "./demo/collections";
 import { humanizeCategory } from "./lib/category";
+import { IosToggle } from "./ui/ios27";
 
 export {
   FITNESS_CONFIG,
@@ -96,7 +97,7 @@ import type {
   AgendaWeekPeriod,
   AgendaWeekStripDay,
 } from "./pages/AgendaPage";
-import type { AiMessageView, AiPageProps } from "./pages/AiPage";
+import type { AiMessageView } from "./lib/aiChatTypes";
 import type { PluginsPageProps } from "./pages/PluginsPage";
 import type { ManagedPlugin } from "./lib/plugins";
 import type {
@@ -801,36 +802,19 @@ function ToggleRow(props: {
 }) {
   const c = () => palette();
   return (
-    <View focusVisibleStyle={focusRing()}
-      role="button"
-      accessibilityState={{ checked: props.on }}
-      onPress={props.onPress}
+    <View
       class="flex-row items-center justify-between"
       style={{ gap: 12, paddingTop: 6, paddingBottom: 6 }}
     >
-      <View class="flex-col" style={{ gap: 1 }}>
+      <View class="flex-col" style={{ gap: 1, flex: 1, minWidth: 0 }}>
         <Text style={{ color: c().label1, fontSize: 13 }}>{props.label}</Text>
         <Text style={{ color: c().label2, fontSize: 11 }}>{props.note}</Text>
       </View>
-      <View
-        class="items-center justify-center"
-        style={{
-          width: 38,
-          height: 22,
-          borderRadius: 11,
-          backgroundColor: props.on ? c().success : c().fill5,
-        }}
-      >
-        <View
-          style={{
-            width: 18,
-            height: 18,
-            borderRadius: 9,
-            alignSelf: props.on ? "flex-end" : "flex-start",
-            backgroundColor: "#ffffff",
-          }}
-        />
-      </View>
+      <IosToggle
+        checked={props.on}
+        accessibilityLabel={props.label}
+        onChange={() => props.onPress()}
+      />
     </View>
   );
 }

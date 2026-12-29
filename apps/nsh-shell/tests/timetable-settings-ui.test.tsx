@@ -112,12 +112,12 @@ test("窄屏课表：顶栏动作键收成紧凑圆键，底部悬浮行不与�
   await app.press("课表");
   await app.waitFor("导入学期课表与考试安排");
 
-  // 顶栏三颗键（设置 / 登录 / 添加）都是 38pt 紧凑圆键：48pt 两颗粒键会把标题挤没。
+  // iOS 27 顶栏：左侧/右侧中性键合入 44pt 水平玻璃胶囊（内槽 36×36），主操作「添加」为 44×44 Prominent 蓝玻璃圆键。
   for (const label of ["课表设置", "教务登录", "添加课程或考试"]) {
     const box = app.layout(`label:${label}`);
     expect(box === null).toBe(false);
-    expect(box!.width <= 38.5).toBe(true);
-    expect(box!.height <= 38.5).toBe(true);
+    expect(box!.width <= 44.5).toBe(true);
+    expect(box!.height <= 44.5).toBe(true);
   }
 
   // 底部悬浮行：周次胶囊与视图分段并排，互不重叠，且整行落在窗口内、在底栏之上。

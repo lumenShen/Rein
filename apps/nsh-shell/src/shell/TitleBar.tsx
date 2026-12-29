@@ -7,6 +7,7 @@
 
 import { Toolbar } from "../components/Toolbar";
 import type { ToolbarView } from "../view";
+import type { MotionRect } from "../ui/containerMotionTokens";
 
 export interface TitleBarProps {
   readonly view: ToolbarView;
@@ -14,7 +15,9 @@ export interface TitleBarProps {
   readonly narrow: boolean;
   /** 这一页不画标题栏（沉浸式整页排版）。 */
   readonly hidden: boolean;
-  readonly onAction: (id: string) => void;
+  /** 窄屏大标题模式下行内居中标题的渐显透明度（0..1）。 */
+  readonly inlineTitleOpacity?: number;
+  readonly onAction: (id: string, origin?: MotionRect | null) => void;
   readonly onSegment: (id: string) => void;
   readonly onSearchChange: (value: string) => void;
 }
@@ -26,6 +29,7 @@ export function TitleBar(props: TitleBarProps) {
         view={props.view}
         availableWidth={props.availableWidth}
         narrow={props.narrow}
+        inlineTitleOpacity={props.inlineTitleOpacity}
         onAction={props.onAction}
         onSegment={props.onSegment}
         onSearchChange={props.onSearchChange}

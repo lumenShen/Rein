@@ -30,6 +30,7 @@ export function capabilityLabel(cap: string): string {
     case "search":
       return "联网搜索";
     case "imageOutput":
+    case "image_output":
       return "生图";
     case "video":
       return "视频";
@@ -46,14 +47,43 @@ export function providerInitial(provider: Pick<ProviderView, "name" | "id">): st
   return (label[0] ?? "?").toUpperCase();
 }
 
+/** 判断基址是否指向本机回环（localhost / 127.* / [::1]）。 */
+export function isLocalBaseUrl(baseUrl: string): boolean {
+  try {
+    const host = new URL(baseUrl.trim()).hostname.toLowerCase();
+    return host === "localhost" || host === "::1" || host === "[::1]" || /^127(?:\.\d+){3}$/.test(host);
+  } catch {
+    return false;
+  }
+}
+
+/** 判断基址是否指向私有局域网 IPv4（10.* / 192.168.* / 172.16-31.*）。 */
+export function isLanBaseUrl(baseUrl: string): boolean {
+  try {
+    const host = new URL(baseUrl.trim()).hostname.toLowerCase();
+    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+    if (!m) return false;
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    return a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
+  } catch {
+    return false;
+  }
+}
+
+/** 本机回环或私网自托管服务（Ollama / LM Studio / vLLM 等）允许免 API Key。 */
+export function allowsKeylessBaseUrl(baseUrl: string): boolean {
+  return isLocalBaseUrl(baseUrl) || isLanBaseUrl(baseUrl);
+}
+
 /**
- * 「可用」的口径：有密钥且至少声明了一个模型。
+ * 「可用」的口径：已启用、至少声明一个模型，并且（有密钥 或 属于可免 Key 的本机/局域网地址）。
  *
- * 不把「配置存在」当成「可用」——停用、没填密钥或没有声明模型的服务商
- * 在列表里照样显示，只是不计入「可用」数，也不被当成当前模型。
+ * 云端地址没填密钥仍视为不可用（与服务端门禁一致）。
  */
 export function providerIsUsable(provider: ProviderView): boolean {
-  return provider.enabled && provider.has_key && provider.models.length > 0;
+  const keyOk = provider.has_key || provider.is_local === true || allowsKeylessBaseUrl(provider.base_url);
+  return provider.enabled && keyOk && provider.models.length > 0;
 }
 
 /** 列表页副标题：`N 个服务商 · M 个可用`。 */
@@ -91,4 +121,41 @@ export function activeModelPair(view: ProvidersResponse | undefined): {
   const model =
     provider && active ? provider.models.find((item) => item.id === active.model) : undefined;
   return { provider, model };
+}
+
+/** LobeHub 条目里的模型 ID（`+id->deploy=Name<...>` 取 `+` 到 `=`/`<`/`->` 前的部分）。 */
+function modelEntryId(entry: string): string {
+  const trimmed = entry.trim().replace(/^\+/, "");
+  const stop = trimmed.search(/[=<>]|->/);
+  return (stop >= 0 ? trimmed.slice(0, stop) : trimmed).trim();
+}
+
+/**
+ * 把从上游 `/models` 拉到的模型合并进 LobeHub 模型列表：
+ * 已有的自定义别名/能力参数原样保留，新模型以 `+id<ctx:fc>` 追加（`-all` 前缀保留）。
+ */
+export function mergeFetchedModels(
+  currentList: string,
+  fetched: readonly { id: string; context_window: number | null; supports_tools: boolean }[],
+): string {
+  const existingEntries = currentList
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => part.startsWith("+"));
+  const seen = new Set(existingEntries.map(modelEntryId).filter((id) => id.length > 0));
+  const merged = [...existingEntries];
+  for (const model of fetched) {
+    const id = model.id.trim();
+    if (id.length === 0 || id.includes(",") || seen.has(id)) continue;
+    seen.add(id);
+    const meta = model.supports_tools
+      ? model.context_window && model.context_window > 0
+        ? `<${model.context_window}:fc>`
+        : "<fc>"
+      : model.context_window && model.context_window > 0
+        ? `<${model.context_window}>`
+        : "";
+    merged.push(`+${id}${meta}`);
+  }
+  return merged.length > 0 ? `-all,${merged.join(",")}` : "";
 }

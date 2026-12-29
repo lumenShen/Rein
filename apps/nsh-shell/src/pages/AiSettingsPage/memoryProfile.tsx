@@ -1,42 +1,12 @@
-// 「记忆与总结」分段：用户画像、每日 Reflect 卡片、手动添加记忆、记忆列表。
-
+// 「记忆与总结」的上半部分：用户画像（每次聊天完整注入）+ 每日 Reflect 卡片。
 
 import { Text, View, signal } from "nsh";
-import type { ViewStyle } from "nsh";
-import { Input } from "nsh/base";
-import { Icon } from "../../components/Icon";
-import type { IconName } from "../../icons";
-import type {
-  ConnectorsResponse,
-  MemoriesResponse,
-  ProfileResponse,
-  ProviderView,
-  ProvidersResponse,
-  ReflectResponse,
-  StandingApprovalsResponse,
-} from "../../host/http";
-import { glass } from "../../lib/glassRuntime";
-import {
-  capabilityLabel,
-  formatTokenCount,
-  modelMeta,
-  providerCountLabel,
-  providerInitial,
-  providerIsUsable,
-} from "../../lib/aiModel";
-import { cardOutline, focusRing, inputThemeColors, METRICS, palette } from "../../theme";
+import type { ProfileResponse, ReflectResponse } from "../../host/http";
+import { palette } from "../../theme";
+import { AppleButton, AppleNoticeBanner, AppleTextField } from "../../ui/controls";
 import { cardStyle, MONO_FONT } from "../../ui/surfaces";
 import type { AiSettingsNotice } from "./types";
-import { NoticeBanner, buttonStyle, formatDate, inputStyle } from "./shared";
 
-
-/**
- * 「记忆与总结」的上半部分：用户画像（每次聊天完整注入）+ 每日 Reflect 卡片。
- *
- * 从 `memory.tsx`（430 行）拆出。这两块只被本文件使用，所以连同
- * `editingProfile` / `profileDraft` 两个 signal 一起下沉——组件自治，
- * 不需要从父组件透传编辑态。下半部分「手动添加记忆 + 记忆列表」留在原文件。
- */
 export interface MemoryProfileViewProps {
   readonly narrow: boolean;
   readonly profile?: ProfileResponse;
@@ -114,16 +84,15 @@ export function MemoryProfileView(props: MemoryProfileViewProps) {
               </Text>
             </View>
             <View class="flex-row items-center" style={{ gap: 8, flexWrap: "wrap" }}>
-              <View focusVisibleStyle={focusRing()}
-                role="button"
+              <AppleButton
+                label="编辑画像"
+                icon="edit"
                 accessibilityLabel="编辑用户画像"
+                narrow={narrow()}
+                tone="primary"
+                size="small"
                 onPress={beginProfileEdit}
-                class="flex-row items-center justify-center"
-                style={buttonStyle(narrow(), true)}
-              >
-                <Icon name="edit" size={13} color={c().accentContrast} />
-                <Text style={{ color: c().accentContrast, fontSize: 12 }}>编辑画像</Text>
-              </View>
+              />
               <Text style={{ color: c().label3, fontSize: 10.5, flex: 1 }}>
                 {props.profile?.updated_at_ms
                   ? `上次更新：${new Date(props.profile?.updated_at_ms ?? 0).toLocaleString()}`
@@ -138,51 +107,43 @@ export function MemoryProfileView(props: MemoryProfileViewProps) {
 
         <If when={editingProfile()}>
           <View class="flex-col" style={{ gap: 8 }}>
-            <Input
+            <AppleTextField
               multiline
+              variant="filled"
+              narrow={narrow()}
               value={profileDraft()}
               placeholder="例如：称呼李雷，后端工程师；喜欢早上专注；不吃香菜。"
               accessibilityLabel="用户画像内容"
-              style={{
-                minHeight: 132,
-                padding: 12,
-                fontSize: 14,
-                ...inputThemeColors("solid", narrow()),
-                backgroundColor: c().fill2,
-                borderRadius: 10,
-              }}
-              onChange={({ value }) => profileDraft.set(value)}
+              inputStyle={{ minHeight: 132, paddingTop: 10, paddingBottom: 10 }}
+              onChange={(value) => profileDraft.set(value)}
             />
             <View class="flex-row items-center" style={{ gap: 8, flexWrap: "wrap" }}>
-              <View focusVisibleStyle={focusRing()}
-                role="button"
+              <AppleButton
+                label={props.profileBusy ? "保存中…" : "保存画像"}
                 accessibilityLabel="保存用户画像"
+                narrow={narrow()}
+                tone="primary"
+                size="small"
+                disabled={props.profileBusy}
                 onPress={() => void saveProfileEdit()}
-                class="flex-row items-center justify-center"
-                style={{
-                  ...buttonStyle(narrow(), true),
-                  opacity: props.profileBusy ? 0.5 : 1,
-                }}
-              >
-                <Text style={{ color: c().accentContrast, fontSize: 12 }}>
-                  {props.profileBusy ? "保存中…" : "保存画像"}
-                </Text>
-              </View>
-              <View focusVisibleStyle={focusRing()}
-                role="button"
+              />
+              <AppleButton
+                label="取消"
                 accessibilityLabel="取消编辑用户画像"
+                narrow={narrow()}
+                size="small"
                 onPress={() => editingProfile.set(false)}
-                class="flex-row items-center justify-center"
-                style={buttonStyle(narrow())}
-              >
-                <Text style={{ color: c().label1, fontSize: 12 }}>取消</Text>
-              </View>
+              />
             </View>
           </View>
         </If>
 
         <If when={props.profileNotice !== null && props.profileNotice !== undefined}>
-          <NoticeBanner notice={props.profileNotice!} />
+          <AppleNoticeBanner
+            tone={props.profileNotice!.ok ? "success" : "danger"}
+            text={props.profileNotice!.text}
+            narrow={narrow()}
+          />
         </If>
         <If when={(props.profileError ?? "") !== ""}>
           <Text style={{ color: c().dangerText, fontSize: 11.5 }}>{props.profileError}</Text>
@@ -203,45 +164,42 @@ export function MemoryProfileView(props: MemoryProfileViewProps) {
         </View>
 
         <View class="flex-row items-center" style={{ gap: 8, flexWrap: "wrap" }}>
-          <View focusVisibleStyle={focusRing()}
-            role="button"
+          <AppleButton
+            label={props.reflectBusy ? "总结中…" : "立即总结今天"}
+            icon="spark"
             accessibilityLabel="立即总结今天"
+            narrow={narrow()}
+            tone="primary"
+            size="small"
             disabled={props.reflectBusy}
             onPress={() => props.onRunReflect(false)}
-            class="flex-row items-center justify-center"
-            style={{ ...buttonStyle(narrow(), true), opacity: props.reflectBusy ? 0.5 : 1 }}
-          >
-            <Icon name="spark" size={13} color={c().accentContrast} />
-            <Text style={{ color: c().accentContrast, fontSize: 12, fontWeight: 600 }}>
-              {props.reflectBusy ? "总结中…" : "立即总结今天"}
-            </Text>
-          </View>
-          <View focusVisibleStyle={focusRing()}
-            role="button"
+          />
+          <AppleButton
+            label="强制重跑"
             accessibilityLabel="强制重跑今日总结"
+            narrow={narrow()}
+            size="small"
             disabled={props.reflectBusy}
             onPress={() => props.onRunReflect(true)}
-            class="flex-row items-center justify-center"
-            style={{ ...buttonStyle(narrow()), opacity: props.reflectBusy ? 0.5 : 1 }}
-          >
-            <Text style={{ color: c().label1, fontSize: 12 }}>强制重跑</Text>
-          </View>
+          />
         </View>
 
         <If when={props.reflectError !== null && props.reflectError !== undefined}>
-          <NoticeBanner notice={{ ok: false, text: `总结失败：${props.reflectError ?? ""}` }} />
+          <AppleNoticeBanner
+            tone="danger"
+            text={`总结失败：${props.reflectError ?? ""}`}
+            narrow={narrow()}
+          />
         </If>
 
         <If when={reflectSummary() !== null}>
-          <NoticeBanner
-            notice={{
-              ok: !(props.reflectResult?.already_ran_today === true),
-              text: reflectSummary() ?? "",
-            }}
+          <AppleNoticeBanner
+            tone={props.reflectResult?.already_ran_today === true ? "warning" : "success"}
+            text={reflectSummary() ?? ""}
+            narrow={narrow()}
           />
         </If>
       </View>
-
     </View>
   );
 }

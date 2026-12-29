@@ -75,7 +75,12 @@ export function parseColor(text: string): { rgb: Rgb; alpha: number } | null {
 export const AA_NORMAL_TEXT = 4.5;
 export const AA_LARGE_TEXT = 3;
 
-/** 语义实底上的深墨文字色（与 `Palette.*Contrast` 同值）：浅 / 深两套下对 vivid 填充都 ≥ 4.7:1。 */
+/**
+ * vivid 填充上的深墨文字色（与 `Palette.dangerContrast / warningContrast / successContrast`
+ * 同值）：浅 / 深两套下对这些亮底都 ≥ 4.7:1。
+ *
+ * 注意 `Palette.accentContrast` 不在这里：蓝色实底改用白字（`readableOn` 会在 accent 上选白）。
+ */
 export const INK_ON_FILL = "#05080d";
 
 /**

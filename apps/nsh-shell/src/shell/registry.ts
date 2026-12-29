@@ -11,7 +11,7 @@
 //
 // 本文件不 import nsh 运行时，纯数据 + 纯函数，方便单测。
 
-import type { PageShellDefinition } from "./types.ts";
+import type { BottomBarKind, PageShellDefinition } from "./types.ts";
 import { agendaToolbar } from "./toolbars/agenda.ts";
 import { aiToolbar } from "./toolbars/ai.ts";
 import { fitnessToolbar } from "./toolbars/fitness.ts";
@@ -47,6 +47,7 @@ export const PAGE_SHELLS: Readonly<Record<string, PageShellDefinition>> = {
     kind: "root",
     title: "日程",
     tabBar: true,
+    bottomBar: { kind: "period-switch" },
     // 窄屏必须直接落到视角页：落到清单屏会让五个视角与日期导航整体消失。
     chrome: { ...NO_BACK, pane: "narrow-content", searchDrivesPane: true, hideSyncWhenCramped: true },
     toolbar: agendaToolbar,
@@ -56,8 +57,8 @@ export const PAGE_SHELLS: Readonly<Record<string, PageShellDefinition>> = {
     kind: "root",
     title: "运动",
     tabBar: true,
-    // 窄屏直接给概览 + 最近训练 + 播放键（全量记录从顶部入口进）。
-    chrome: { ...NO_BACK, pane: "narrow-content" },
+    // 窄屏直接给概览 + 最近训练 + 播放键（全量记录从顶部入口进），顶部走 iOS 27 34pt 大标题滚缩。
+    chrome: { ...NO_BACK, pane: "narrow-content", largeTitle: true },
     toolbar: fitnessToolbar,
   },
   // 营养页在窄屏上仍是「清单屏 ↔ 详情屏」推送：它有自己的清单投影，返回键回清单。
@@ -74,8 +75,9 @@ export const PAGE_SHELLS: Readonly<Record<string, PageShellDefinition>> = {
     kind: "root",
     title: "AI",
     tabBar: true,
-    // 会话页的输入条在键盘上方，底部让位要连输入条本身一起算（见 `PageShell`）。
-    chrome: { ...NO_BACK, bottomInset: "composer" },
+    // AI 正一层（主动服务）与负一层（全部历史）共用自绘顶栏的持久舞台，
+    // 壳不再画默认 TitleBar；底部让位常驻输入条。
+    chrome: { titleBar: false, back: "none", bottomInset: "composer" },
     toolbar: aiToolbar,
   },
   timer: {
@@ -93,6 +95,7 @@ export const PAGE_SHELLS: Readonly<Record<string, PageShellDefinition>> = {
     kind: "root",
     title: "课表",
     tabBar: true,
+    bottomBar: { kind: "timetable" },
     chrome: { ...NO_BACK, pane: "narrow-content", hideSyncWhenCramped: true },
     toolbar: timetableToolbar,
   },
@@ -132,6 +135,7 @@ export const PAGE_SHELLS: Readonly<Record<string, PageShellDefinition>> = {
     title: "历史统计",
     backLabel: "运动",
     tabBar: true,
+    bottomBar: { kind: "period-switch" },
     // 统计页的根屏就是内容页（窄屏直接给统计）：返回键回清单屏而不是父页。
     // 搜索也只对清单屏生效（统计卡片不吃 query），所以搜索键与清单屏联动。
     chrome: {
@@ -140,6 +144,16 @@ export const PAGE_SHELLS: Readonly<Record<string, PageShellDefinition>> = {
       pane: "narrow-content",
       searchDrivesPane: true,
     },
+    toolbar: subPageToolbar,
+  },
+  "ai-history": {
+    id: "ai-history",
+    kind: "sub",
+    parent: "ai",
+    title: "全部历史",
+    backLabel: "AI",
+    tabBar: true,
+    chrome: { titleBar: false, back: "none", bottomInset: "composer" },
     toolbar: subPageToolbar,
   },
   "ai-settings": {
@@ -285,6 +299,11 @@ export function registeredShellPages(): readonly string[] {
 /** 底栏是否需要为这一页出现。 */
 export function shellTabBarVisible(page: string): boolean {
   return resolveShell(page).tabBar;
+}
+
+/** 这一页登记的底部悬浮行控件种类；没有悬浮行的页面返回 `undefined`。 */
+export function shellBottomBarKind(page: string): BottomBarKind | undefined {
+  return resolveShell(page).bottomBar?.kind;
 }
 
 /**

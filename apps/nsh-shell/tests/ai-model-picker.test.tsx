@@ -198,29 +198,29 @@ test("输入条显示当前模型，点开选择 Sheet 能看全清单并切换"
   const app = await boot(state, memories());
   await app.waitFor("DeepSeek V4 Flash（快）");
 
-  const texts = app.texts();
-  expect(texts).toContain("DeepSeek V4 Flash（快）");
-  expect(texts).toContain("1M");
+  expect(app.texts()).toContain("DeepSeek V4 Flash（快）");
 
-  await app.press("当前模型 DeepSeek V4 Flash（快），1M 上下文，打开模型选择");
-  await app.waitFor("选择模型");
+  await app.press("id:model-selector-trigger");
+  await app.waitFor("id:model-card-deepseek-v4.1-pro");
   const sheetTexts = app.texts();
   expect(sheetTexts).toContain("OpenCode");
   expect(sheetTexts).toContain("DeepSeek V4 Pro");
-  // 清单里要有上下文/能力摘要，不能只有模型 ID。
-  expect(sheetTexts.some((text) => text.includes("1M 上下文"))).toBe(true);
+  // 模型卡带 ≥1M 上下文档位胶囊（AI-Bulter formatContextTierPill）。
+  expect(sheetTexts.some((text) => text.includes("1M"))).toBe(true);
 
-  await app.press("DeepSeek V4 Pro");
-  await app.waitUntil(() => app.texts().includes("DeepSeek V4 Pro"));
-  await app.waitUntil(() => !app.texts().includes("选择模型"));
+  await app.press("id:model-card-deepseek-v4.1-pro");
+  await app.waitUntil(() => state.switchedTo === "deepseek-v4.1-pro");
   expect(state.switchedTo).toBe("deepseek-v4.1-pro");
 });
 
 test("记忆入口显示条数，展开后能看到内容与来源", async () => {
   const app = await boot(createState(), memories());
-  await app.waitFor("🧠 记忆 2");
-
-  await app.press("查看");
+  await app.waitFor("id:model-selector-trigger");
+  await app.press("id:model-selector-trigger");
+  await app.waitFor("管理模型配置");
+  await app.press("管理模型配置");
+  await app.waitFor("AI 控制中心");
+  await app.press("记忆与画像");
   await app.waitFor("用户叫李雷");
 
   const texts = app.texts();
@@ -237,12 +237,12 @@ test("没有配置模型时入口写「配置模型」，Sheet 里引导去添�
   state.providers = [];
   state.active = null;
   const app = await boot(state, []);
-  await app.waitFor("配置模型");
+  await app.waitFor("id:model-selector-trigger");
+  await app.press("id:model-selector-trigger");
+  await app.waitFor("还没有配置模型服务商");
+  expect(app.texts()).toContain("管理模型配置");
 
-  await app.press("还没有配置模型，打开模型选择");
-  await app.waitFor("还没有配置模型");
-  expect(app.texts()).toContain("去添加服务商");
-
-  await app.press("去添加服务商");
+  await app.press("管理模型配置");
   await app.waitFor("AI 控制中心");
+  expect(app.texts()).toContain("还没有配置模型");
 });

@@ -1,33 +1,12 @@
 // 「工具放行」分段：已放行工具列表与服务端已注册工具一览。
 
-
-import { Text, View, signal } from "nsh";
-import type { ViewStyle } from "nsh";
-import { Input } from "nsh/base";
-import { Icon } from "../../components/Icon";
-import type { IconName } from "../../icons";
-import type {
-  ConnectorsResponse,
-  MemoriesResponse,
-  ProfileResponse,
-  ProviderView,
-  ProvidersResponse,
-  ReflectResponse,
-  StandingApprovalsResponse,
-} from "../../host/http";
-import { glass } from "../../lib/glassRuntime";
-import {
-  capabilityLabel,
-  formatTokenCount,
-  modelMeta,
-  providerCountLabel,
-  providerInitial,
-  providerIsUsable,
-} from "../../lib/aiModel";
-import { cardOutline, focusRing, inputThemeColors, METRICS, palette } from "../../theme";
+import { Text, View } from "nsh";
+import type { StandingApprovalsResponse } from "../../host/http";
+import { palette } from "../../theme";
+import { AppleButton, AppleNoticeBanner, IosBadge } from "../../ui/controls";
 import { cardStyle, MONO_FONT } from "../../ui/surfaces";
 import type { AiSettingsNotice } from "./types";
-import { NoticeBanner, buttonStyle, formatDate, riskBadge } from "./shared";
+import { formatDate, riskBadge } from "./shared";
 
 export function ApprovalsTab(props: {
   readonly view?: StandingApprovalsResponse;
@@ -46,31 +25,27 @@ export function ApprovalsTab(props: {
   return (
     <View class="flex-col" style={{ gap: 12 }}>
       <If when={props.error}>
-        <View
-          class="flex-row items-center justify-between"
-          style={{
-            gap: 10,
-            padding: 12,
-            borderRadius: 12,
-            backgroundColor: c().dangerSoft,
-          }}
-        >
-          <Text style={{ color: c().dangerText, fontSize: 12, flex: 1 }}>
-            {`读取自动放行列表失败：${props.error ?? ""}`}
-          </Text>
-          <View focusVisibleStyle={focusRing()}
-            role="button"
-            onPress={props.onRefresh}
-            class="items-center justify-center"
-            style={buttonStyle(narrow())}
-          >
-            <Text style={{ color: c().label1, fontSize: 12 }}>重试</Text>
-          </View>
-        </View>
+        <AppleNoticeBanner
+          tone="danger"
+          text={`读取自动放行列表失败：${props.error ?? ""}`}
+          narrow={narrow()}
+          action={
+            <AppleButton
+              label="重试"
+              narrow={narrow()}
+              size="small"
+              onPress={props.onRefresh}
+            />
+          }
+        />
       </If>
 
       <If when={props.notice !== null && props.notice !== undefined}>
-        <NoticeBanner notice={props.notice!} />
+        <AppleNoticeBanner
+          tone={props.notice!.ok ? "success" : "danger"}
+          text={props.notice!.text}
+          narrow={narrow()}
+        />
       </If>
 
       {/* 已放行工具列表 */}
@@ -111,33 +86,26 @@ export function ApprovalsTab(props: {
                       <Text style={{ color: c().label1, fontSize: 13, fontWeight: 600 }}>
                         {item.title}
                       </Text>
-                      <View
-                        style={{
-                          paddingLeft: 6,
-                          paddingRight: 6,
-                          paddingTop: 1,
-                          paddingBottom: 1,
-                          borderRadius: 999,
-                          backgroundColor: badge.bg,
-                        }}
-                      >
-                        <Text style={{ color: badge.color, fontSize: 10 }}>{badge.label}</Text>
-                      </View>
+                      <IosBadge
+                        label={badge.label}
+                        tone={badge.tone}
+                        variant="soft"
+                        size="micro"
+                      />
                     </View>
                     <Text style={{ color: c().label3, fontSize: 11, fontFamily: MONO_FONT }}>
                       {`${item.tool}${item.created_at_ms > 0 ? ` · 放行于 ${formatDate(item.created_at_ms)}` : ""}`}
                     </Text>
                   </View>
-                  <View focusVisibleStyle={focusRing()}
-                    role="button"
+                  <AppleButton
+                    label="撤销放行"
                     accessibilityLabel={`撤销 ${item.tool} 自动放行`}
+                    narrow={narrow()}
+                    size="small"
+                    tone="danger"
                     disabled={props.busy}
                     onPress={() => props.onRevoke(item.tool)}
-                    class="items-center justify-center"
-                    style={{ ...buttonStyle(narrow()), opacity: props.busy ? 0.5 : 1 }}
-                  >
-                    <Text style={{ color: c().dangerText, fontSize: 12 }}>撤销放行</Text>
-                  </View>
+                  />
                 </View>
               );
             })}
@@ -181,31 +149,19 @@ export function ApprovalsTab(props: {
                   </View>
                   <View class="flex-row items-center" style={{ gap: 6 }}>
                     <If when={isStanding}>
-                      <View
-                        style={{
-                          paddingLeft: 7,
-                          paddingRight: 7,
-                          paddingTop: 2,
-                          paddingBottom: 2,
-                          borderRadius: 999,
-                          backgroundColor: c().accentSoft,
-                        }}
-                      >
-                        <Text style={{ color: c().accentText, fontSize: 10 }}>已自动放行</Text>
-                      </View>
+                      <IosBadge
+                        label="已自动放行"
+                        tone="accent"
+                        variant="soft"
+                        size="micro"
+                      />
                     </If>
-                    <View
-                      style={{
-                        paddingLeft: 7,
-                        paddingRight: 7,
-                        paddingTop: 2,
-                        paddingBottom: 2,
-                        borderRadius: 999,
-                        backgroundColor: badge.bg,
-                      }}
-                    >
-                      <Text style={{ color: badge.color, fontSize: 10 }}>{badge.label}</Text>
-                    </View>
+                    <IosBadge
+                      label={badge.label}
+                      tone={badge.tone}
+                      variant="soft"
+                      size="micro"
+                    />
                   </View>
                 </View>
               );
@@ -216,5 +172,3 @@ export function ApprovalsTab(props: {
     </View>
   );
 }
-
-/** AI 连接器：把工具按能力分组，从库里导入、一键开关。 */

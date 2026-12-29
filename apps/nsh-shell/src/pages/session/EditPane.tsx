@@ -8,10 +8,11 @@
 
 import { Input } from "nsh/base";
 import { PanResponder, Text, View, createAnimatedValue, effect, signal } from "nsh";
-import type { InputStyle, ViewRef } from "nsh";
+import type { ViewRef } from "nsh";
 import { GlassSurface } from "../../components/GlassSurface";
 import { Icon } from "../../components/Icon";
 import { focusRing, inputThemeColors, palette } from "../../theme";
+import { AppleButton, appleInputStyle } from "../../ui/controls";
 import { ExerciseMedia } from "./ExerciseMedia";
 import { card } from "./surface";
 
@@ -109,21 +110,6 @@ function parseNumber(text: string): number | null {
   }
   const value = Number.parseFloat(trimmed);
   return Number.isFinite(value) ? value : null;
-}
-
-// modularity-allow: 训练编辑页的输入框度量（40/34 高、fill3 底、圆角固定 10、14 号字），
-// 与设置页、AI 控制中心都不同，合并会改视觉。
-function inputStyle(narrow: boolean): InputStyle {
-  const c = palette();
-  return {
-    height: narrow ? 40 : 34,
-    paddingLeft: 10,
-    paddingRight: 10,
-    borderRadius: 10,
-    fontSize: 14,
-    ...inputThemeColors("solid", narrow),
-    backgroundColor: c.fill3,
-  };
 }
 
 export function EditPane(props: EditPaneProps) {
@@ -417,7 +403,7 @@ export function EditPane(props: EditPaneProps) {
                         </View>
                         <Input
                           testID={`edit-set-weight-${exercise().index}-${set().index}`}
-                          style={[inputStyle(narrow()), { flex: 1 }]}
+                          style={[appleInputStyle(narrow(), { variant: "filled" }), { flex: 1 }]}
                           keyboardType="decimal-pad"
                           value={
                             drafts()[`${exercise().index}:${set().index}:weight`] ??
@@ -435,7 +421,7 @@ export function EditPane(props: EditPaneProps) {
                         />
                         <Input
                           testID={`edit-set-reps-${exercise().index}-${set().index}`}
-                          style={[inputStyle(narrow()), { flex: 1 }]}
+                          style={[appleInputStyle(narrow(), { variant: "filled" }), { flex: 1 }]}
                           keyboardType="number-pad"
                           value={
                             drafts()[`${exercise().index}:${set().index}:reps`] ??
@@ -587,10 +573,10 @@ export function EditPane(props: EditPaneProps) {
                           style={{
                             color:
                               option().id === "easy"
-                                ? c().success
+                                ? c().successText
                                 : option().id === "normal"
-                                  ? c().warning
-                                  : c().danger,
+                                  ? c().warningText
+                                  : c().dangerText,
                             fontSize: 12,
                             fontWeight: "600",
                           }}
@@ -624,40 +610,28 @@ export function EditPane(props: EditPaneProps) {
                 <View
                   style={{ display: props.onRemoveExercise === undefined ? "none" : "flex" }}
                 >
-                  <View focusVisibleStyle={focusRing()}
-                    role="button"
+                  <AppleButton
                     testID={`edit-remove-exercise-${exercise().index}`}
+                    label="移出课程"
                     accessibilityLabel={`把 ${exercise().name} 移出课程`}
+                    narrow={narrow()}
+                    tone="danger"
+                    fullWidth
                     onPress={() => props.onRemoveExercise?.(exercise().index)}
-                    class="items-center justify-center"
-                    style={{ height: 40, borderRadius: 12, backgroundColor: c().fill3 }}
-                  >
-                    <Text style={{ color: c().dangerText, fontSize: 13, fontWeight: "600" }}>
-                      移出课程
-                    </Text>
-                  </View>
+                    style={{ height: 40, borderRadius: 12 }}
+                  />
                 </View>
 
-                <View focusVisibleStyle={focusRing()}
-                  role="button"
+                <AppleButton
                   testID={`edit-add-set-${exercise().index}`}
+                  label="新增一组"
                   accessibilityLabel={`给 ${exercise().name} 新增一组`}
-                  onPress={() => props.onAddSet?.(exercise().index)}
-                  class="items-center justify-center"
-                  style={[
-                    {
-                      height: 40,
-                      borderRadius: 12,
-                      backgroundColor: c().fill3,
-                      opacity: exercise().canAddSet ? 1 : 0.4,
-                    },
-                  ]}
+                  narrow={narrow()}
+                  fullWidth
                   disabled={!exercise().canAddSet}
-                >
-                  <Text style={{ color: c().label1, fontSize: 13, fontWeight: "600" }}>
-                    新增一组
-                  </Text>
-                </View>
+                  onPress={() => props.onAddSet?.(exercise().index)}
+                  style={{ height: 40, borderRadius: 12 }}
+                />
               </View>
             </If>
           </View>

@@ -9,28 +9,12 @@
 // 原来是一个 2140 行的单文件，按卡片拆成独立模块，本文件只做编排：
 // 顶部标题、分段 Tab、账号卡、按选中分段渲染服务器 / 设备 / 通用分段。
 
-import { Text, View, signal } from "nsh";
-import type { ViewStyle } from "nsh";
-import { Input } from "nsh/base";
-import { GlassSurface } from "../../components/GlassSurface";
+import { Text, View } from "nsh";
 import { PageHeader } from "../../shell/PageHeader.tsx";
 import { Icon } from "../../components/Icon";
-import type { ServerProbeResult } from "../../host/http";
-import {
-  DEFAULT_LOCAL_ACCOUNT_ID,
-  DEFAULT_LOCAL_DEVICE_ID,
-  SERVER_PRESETS,
-  generateAccountId,
-  generateDeviceId,
-  normalizeServerUrl,
-  serverHostLabel,
-  validateProfileDraft,
-  type ServerAuthMode,
-  type ServerProfile,
-  type ServerProfileDraft,
-} from "../../host/serverProfiles";
-import { focusRing, inputThemeColors, METRICS, palette } from "../../theme";
+import { palette } from "../../theme";
 import { cardStyle, MONO_FONT } from "../../ui/surfaces";
+import { AppleButton, IosBadge } from "../../ui/controls";
 import type {
   DevicesSectionView,
   SettingsAppUpdateProps,
@@ -40,7 +24,6 @@ import type {
 } from "./types";
 import { SECTION_TABS } from "./types";
 import { asActions, asChoice, asDevices, asKeyValues, ActionsCard, ChoiceCard, KeyValuesCard, sectionGroupId } from "./sections";
-import { buttonStyle } from "./shared";
 import { AccountHeroCard } from "./account";
 import { ServerConnectionCard } from "./server";
 import { DevicesCard } from "./devices";
@@ -152,20 +135,12 @@ export function AppUpdateCard(props: {
                 {`v${u().currentVersion}`}
               </Text>
               <If when={u().hasUpdate && u().latestVersion !== null}>
-                <View
-                  style={{
-                    paddingLeft: 6,
-                    paddingRight: 6,
-                    paddingTop: 1,
-                    paddingBottom: 1,
-                    borderRadius: 999,
-                    backgroundColor: c().warningSoft,
-                  }}
-                >
-                  <Text style={{ color: c().warningText, fontSize: 10, fontWeight: 600 }}>
-                    {`新版本 v${u().latestVersion}`}
-                  </Text>
-                </View>
+                <IosBadge
+                  label={`新版本 v${u().latestVersion}`}
+                  variant="soft"
+                  tone="warning"
+                  size="micro"
+                />
               </If>
             </View>
             <Text style={{ color: u().errorMessage ? c().dangerText : c().label2, fontSize: 11 }}>
@@ -180,35 +155,23 @@ export function AppUpdateCard(props: {
 
         <View class="flex-row items-center" style={{ gap: 6, flexShrink: 0 }}>
           <If when={u().hasUpdate}>
-            <View focusVisibleStyle={focusRing()}
-              role="button"
+            <AppleButton
+              label="立即更新"
               accessibilityLabel="查看新版本"
+              narrow={props.narrow}
+              tone="primary"
               onPress={() => u().onOpenUpdateDialog()}
-              class="flex-row items-center justify-center"
-              style={buttonStyle(props.narrow, "primary")}
-            >
-              <Text style={{ color: c().accentContrast, fontSize: 12, fontWeight: 500 }}>
-                立即更新
-              </Text>
-            </View>
+            />
           </If>
-          <View focusVisibleStyle={focusRing()}
-            role="button"
+          <AppleButton
+            label={u().checking ? "检查中…" : "检查更新"}
             accessibilityLabel="检查更新"
             accessibilityState={{ disabled: u().checking === true }}
             disabled={u().checking === true}
-            onPress={u().checking ? undefined : () => u().onCheckUpdate()}
-            class="flex-row items-center justify-center"
-            style={{
-              ...buttonStyle(props.narrow, "default"),
-              opacity: u().checking ? 0.55 : 1,
-            }}
-            hoverStyle={{ backgroundColor: c().fill2 }}
-          >
-            <Text style={{ color: c().label1, fontSize: 12 }}>
-              {u().checking ? "检查中…" : "检查更新"}
-            </Text>
-          </View>
+            narrow={props.narrow}
+            tone="default"
+            onPress={() => u().onCheckUpdate()}
+          />
         </View>
       </View>
     </View>
@@ -251,31 +214,15 @@ export function SettingsPage(props: SettingsPageProps) {
             {(tab) => {
               const selected = () => active() === tab().id;
               return (
-                <View focusVisibleStyle={focusRing()}
-                  role="button"
+                <AppleButton
+                  label={tab().label}
                   accessibilityLabel={tab().label}
-                  accessibilityState={{ selected: selected() }}
+                  narrow={narrow()}
+                  size="small"
+                  tone={selected() ? "primary" : "default"}
+                  selected={selected()}
                   onPress={() => props.onSelectSection?.(tab().id)}
-                  style={{
-                    height: narrow() ? 32 : 26,
-                    paddingLeft: narrow() ? 12 : 10,
-                    paddingRight: narrow() ? 12 : 10,
-                    borderRadius: narrow() ? 16 : 13,
-                    justifyContent: "center",
-                    backgroundColor: selected() ? c().accent : c().fill3,
-                  }}
-                  hoverStyle={{ opacity: 0.88 }}
-                >
-                  <Text
-                    style={{
-                      fontSize: narrow() ? 13 : 12,
-                      fontWeight: selected() ? 600 : 400,
-                      color: selected() ? c().accentContrast : c().label2,
-                    }}
-                  >
-                    {tab().label}
-                  </Text>
-                </View>
+                />
               );
             }}
           </Each>

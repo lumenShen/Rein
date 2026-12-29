@@ -19,6 +19,7 @@ pub mod coalesce;
 pub mod echo;
 pub mod error;
 pub mod memory;
+pub mod memory_select;
 pub mod retrieval;
 pub mod run;
 pub mod tools;
@@ -34,14 +35,19 @@ pub use error::AgentError;
 pub use memory::{
     MemoryItem, MemoryKind, MemorySensitivity, MemorySnippet, MemorySource, MemoryStatus,
 };
+pub use memory_select::{
+    EmbeddedBatch, LocalHashEmbedder, MemoryEmbedder, MemoryMatch, PREINJECT_BUDGET_CHARS,
+    PREINJECT_ITEM_CHARS, PREINJECT_TOP_K, RECALL_HEADER, render_recall_block, search_top_k,
+    select_preinject,
+};
 pub use retrieval::{MemoryIndex, MemoryQuery, ScoredMemory};
 pub use run::{RunRecord, RunStatus};
 pub use tools::{
     AddAgendaItemTool, AgendaEntry, AgendaPort, AgendaWritePort, FocusRecordDraft,
-    FocusRecordEntry, FocusRecordPort, GoalTool, ListAgendaDayTool, NotesPort, ParamKind,
-    ProfilePort, ProfileRememberTool, Tool, ToolCall, ToolContext, ToolOutcome, ToolParam,
-    ToolRegistry, ToolRisk, ToolSpec, focus_tools, int_param, number_param, text_param,
-    utility_tools,
+    FocusRecordEntry, FocusRecordPort, GoalTool, ListAgendaDayTool, MemorySearchPort, NotesPort,
+    ParamKind, ProfilePort, ProfileRememberTool, SearchMemoryTool, Tool, ToolCall, ToolContext,
+    ToolOutcome, ToolParam, ToolRegistry, ToolRisk, ToolSpec, focus_tools, int_param, number_param,
+    text_param, utility_tools,
 };
 pub use worker::{
     FinishReason, ModelClient, ModelRequest, ModelResponse, ModelStep, RunSnapshot, RunWorker,

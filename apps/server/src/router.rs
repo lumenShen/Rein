@@ -148,6 +148,31 @@ pub fn app(state: Arc<AppState>) -> Router {
             "/v1/memories",
             get(routes_memories::list_memories).post(routes_memories::create_memory),
         )
+        .route(
+            "/v1/memories/search",
+            post(routes_memories::search_memories),
+        )
+        .route(
+            "/v1/memories/embedding",
+            get(routes_memories::get_embedding_status)
+                .put(routes_memories::save_embedding_config),
+        )
+        .route(
+            "/v1/memories/embedding/load",
+            post(routes_memories::load_local_embedding),
+        )
+        .route(
+            "/v1/memories/embedding/import",
+            post(routes_memories::import_local_embedding),
+        )
+        .route(
+            "/v1/memories/embedding/test",
+            post(routes_memories::test_embedding),
+        )
+        .route(
+            "/v1/memories/embedding/rebuild",
+            post(routes_memories::rebuild_embeddings),
+        )
         .route("/v1/memories/{memory_id}", delete(routes_memories::delete_memory))
         // 用户画像：每次聊天完整注入的个人资料。用户可读写，界面显示真实落盘路径。
         .route(
@@ -177,6 +202,7 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route("/v1/providers/{provider_id}", delete(routes_providers::delete_provider))
         .route("/v1/providers/active", post(routes_providers::set_active_model))
         .route("/v1/providers/test", post(routes_providers::test_provider))
+        .route("/v1/providers/models", post(routes_providers::fetch_provider_models))
         // 插件管理：四态开关、能力授权、配置项、插槽视图、自定义插件安装与 Host API 实时鉴权。
         .route(
             "/v1/plugins",

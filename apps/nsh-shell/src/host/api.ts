@@ -83,6 +83,7 @@ export interface HostApi {
   deleteProvider: Method<"deleteProvider">;
   setActiveModel: Method<"setActiveModel">;
   testProvider: Method<"testProvider">;
+  fetchProviderModels: Method<"fetchProviderModels">;
   listConnectors: Method<"listConnectors">;
   patchConnector: Method<"patchConnector">;
 

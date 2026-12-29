@@ -84,6 +84,12 @@ export interface ProviderModelView {
 
 /** 一个模型服务商。`api_key` 永远是打码后的值。 */
 
+/** 服务商自定义固定请求头。 */
+export interface ProviderCustomHeader {
+  key: string;
+  value: string;
+}
+
 export interface ProviderView {
   id: string;
   name: string;
@@ -91,7 +97,34 @@ export interface ProviderView {
   enabled: boolean;
   has_key: boolean;
   api_key: string;
+  /** 协议格式：`chat`（/chat/completions）或 `responses`（/responses）。 */
+  api_format?: string;
+  /** 是否为可免 Key 的本机/局域网模型。 */
+  is_local?: boolean;
+  reasoning_dialect?: string;
+  reasoning_effort?: string;
+  custom_headers?: ProviderCustomHeader[];
   models: ProviderModelView[];
+}
+
+/** 服务端内置服务商预设（`GET /v1/providers` 的 `presets` 字段）。 */
+export interface ProviderPresetView {
+  id: string;
+  label: string;
+  base_url: string;
+  model: string;
+  context_window: number | null;
+  reasoning_dialect: string;
+  reasoning_effort: string;
+  api_format: string;
+  local: boolean;
+}
+
+/** 上游 `/models` 拉取到的一条模型信息。 */
+export interface RemoteProviderModel {
+  id: string;
+  context_window: number | null;
+  supports_tools: boolean;
 }
 
 /**
@@ -251,6 +284,8 @@ export interface ProvidersResponse {
   warnings: string[];
   /** 配置文件位置：用户手改时要知道它在哪。 */
   config_path: string;
+  /** 内置预设列表（本机存储模式可缺省，前端有同名内置预设）。 */
+  presets?: ProviderPresetView[];
 }
 
 

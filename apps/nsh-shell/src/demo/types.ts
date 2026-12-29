@@ -15,7 +15,7 @@ import type {
   AgendaMonthMode,
   AgendaScale,
 } from "../pages/agenda/types";
-import type { AiMessageView } from "../pages/AiPage";
+import type { AiMessageView } from "../lib/aiChatTypes";
 import type { ShellNavItem } from "../nav";
 import type { DeviceDto } from "../host/http";
 import type { TimerStatus } from "../pages/TimerPage";

@@ -1,14 +1,13 @@
 // 全部课程目录视图：按课程名聚合本学期所有课程，展示学分、属性、考核方式、教师与全部上课时段。
 
 import { Text, View, signal } from "nsh";
-import { Input } from "nsh/base";
-import { Icon } from "../../components/Icon";
 import {
   ISO_WEEKDAY_SHORT,
   groupCoursesByCourse,
   type TimetableCourseSession,
 } from "../../lib/timetable";
-import { focusRing, METRICS, inputThemeColors, palette } from "../../theme";
+import { focusRing, METRICS, palette } from "../../theme";
+import { IosButton, IosEmptyState, IosSearchField } from "../../ui/ios27";
 import { TIMETABLE_MONO_FONT, courseSwatch } from "./palette";
 
 export interface CoursesViewProps {
@@ -65,57 +64,41 @@ export function CoursesView(props: CoursesViewProps) {
         </View>
 
         <View class="flex-row items-center" style={{ gap: 8, flexWrap: "wrap" }}>
-          <Input
+          <IosSearchField
+            variant="filled"
+            height={30}
             value={query()}
             placeholder="筛选课程 / 教师 / 教室"
             accessibilityLabel="筛选课程"
-            onChange={({ value }) => query.set(value)}
-            style={{
-              width: props.narrow ? 170 : 210,
-              height: 28,
-              paddingLeft: 9,
-              paddingRight: 9,
-              borderRadius: 7,
-              backgroundColor: c().fill2,
-              ...inputThemeColors("solid", props.narrow),
-              fontSize: 12,
-            }}
+            onChange={(value) => query.set(value)}
+            style={{ width: props.narrow ? 180 : 210 }}
           />
-          <View hitSlop={8} focusVisibleStyle={focusRing()}
-            role="button"
+          <IosButton
+            icon="plus"
+            label="添加课程"
             accessibilityLabel="手动添加课程"
+            size="small"
+            variant="bordered"
             onPress={props.onAddCourse}
-            class="flex-row items-center justify-center"
-            style={{
-              height: 28,
-              paddingLeft: 10,
-              paddingRight: 10,
-              gap: 4,
-              borderRadius: METRICS.radiusCtl,
-              backgroundColor: c().ctlBg,
-              boxShadow: c().ctlShadow,
-            }}
-          >
-            <Icon name="plus" size={13} color={c().label1} />
-            <Text style={{ color: c().label1, fontSize: 12 }}>添加课程</Text>
-          </View>
+          />
         </View>
       </View>
 
       {/* 课程列表 */}
       {filteredGroups().length === 0 ? (
         <View
-          class="items-center justify-center"
           style={{
-            padding: 24,
             borderRadius: METRICS.radiusCard,
             backgroundColor: c().panelBg,
             boxShadow: `0 0 0 0.5px ${c().separator}`,
           }}
         >
-          <Text style={{ color: c().label2, fontSize: 13 }}>
-            {allGroups().length === 0 ? "当前学期还没有保存的课程" : "没有匹配的课程"}
-          </Text>
+          <IosEmptyState
+            title={allGroups().length === 0 ? "当前学期还没有保存的课程" : "没有匹配的课程"}
+            variant="titleOnly"
+            density="inline"
+            style={{ paddingTop: 24, paddingBottom: 24 }}
+          />
         </View>
       ) : (
         <View class="flex-col" style={{ gap: 8 }}>

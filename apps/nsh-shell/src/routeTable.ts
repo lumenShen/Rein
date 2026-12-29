@@ -9,6 +9,7 @@ export type ShellRouteName =
   | "nutrition"
   | "agenda-item"
   | "ai"
+  | "ai-history"
   | "ai-settings"
   /** 二级页：AI 控制中心里的「模型服务商」详情（`/ai/settings/providers/:id`）。 */
   | "ai-provider"
@@ -38,6 +39,7 @@ const ROOT_PATHS: Readonly<Record<string, string>> = {
   "fitness-stats": "/fitness/stats",
   nutrition: "/nutrition",
   ai: "/ai",
+  "ai-history": "/ai/history",
   "ai-settings": "/ai/settings",
   timer: "/timer",
   timetable: "/timetable",
@@ -92,6 +94,7 @@ export function parseRoute(input: string): ShellRouteLocation {
   if (path === "/fitness/all") return route("fitness-all", path);
   if (path === "/fitness") return route("fitness", path);
   if (path === "/nutrition") return route("nutrition", path);
+  if (path === "/ai/history") return route("ai-history", path);
   if (path === "/ai/settings") return route("ai-settings", path);
   if (path === "/ai") return route("ai", path);
   if (path === "/timer") return route("timer", path);
@@ -179,6 +182,8 @@ export function pageForRoute(location: ShellRouteLocation): string {
       return "nutrition";
     case "ai":
       return "ai";
+    case "ai-history":
+      return "ai-history";
     case "ai-settings":
       return "ai-settings";
     case "ai-provider":
