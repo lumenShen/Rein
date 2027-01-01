@@ -616,7 +616,6 @@ export function AiDock(props: AiDockProps): JSX.Element {
             transitionTimingFunction: EASE_IN_OUT,
             pointerEvents: "auto",
           }}
-          focusWithinStyle={{ boxShadow: c().composerFocusShadow }}
         >
           {/* 拖拽文件到输入条：显示提示层 */}
           <If when={dragging()}>
@@ -937,6 +936,29 @@ export function AiDock(props: AiDockProps): JSX.Element {
               </If>
             </If>
           </View>
+
+          {/*
+            聚焦描边：用绝对定位内描边层而不是 focusWithinStyle 的外投影。
+            Android 上 overflow: hidden + 外投影会让 Box.updateClip() 把子节点搬进
+            新的裁剪容器（removeView/addView），把正在聚焦的 RichEditor 输入框 detach
+            并立刻失焦，表现为“点一下就取消 focus、无法输入”。内描边层无子节点、不会触发该拆分。
+          */}
+          <If when={focused()}>
+            <View
+              testID="ai-dock-focus-ring"
+              style={{
+                position: "absolute",
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+                zIndex: 40,
+                borderRadius: COMPOSER_LAYOUT.capsuleRadius,
+                boxShadow: `inset 0 0 0 1.5px ${c().accent}`,
+                pointerEvents: "none",
+              }}
+            />
+          </If>
         </GlassSurface>
         </View>
       </View>
