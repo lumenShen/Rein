@@ -2,6 +2,51 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；版本号遵循语义化版本。
 
+## [0.25.0] - 2027-01-01
+
+### 新增（AI 控制中心：模型配置、思考过程与记忆嵌入）
+
+- **模型配置三段式**（新增 `src/lib/modelConfig.ts`、`modelPresets.ts`、`processSettings.ts`、`embeddingStatus.ts`，`src/host/local/ai/{providerRegistry,providerModelList,methods/embedding}.ts`，`src/components/model-config/*`、`model-selector/*`、`chat/ModelEditSheet.tsx`、`ModelBrandIcon.tsx`，`pages/AiSettingsPage/{modelSelection,memoryEmbedding}.tsx`）：服务商列表 / 新增来源 / 选用模型分三段；支持供应商预设选择、模型级启用与推理档位、上下文窗口 / 最大输出 / 温度、自定义请求头停用；新增 `/v1/providers/reveal` 查看密钥与 `/v1/ai/process-settings` 聊天过程设置（思考摘要策略、摘要模型、摘要行常驻）。
+- **记忆嵌入与两阶段召回**（`apps/server/src/{router,routes_providers,memory_store,state}.rs`、`crates/model-openai/src/*`、`src/lib/memorySelect.ts`、`host/local/ai/methods/drive.ts`）：记忆设置增加本地 ONNX / 在线服务商嵌入模型切换、下载进度、连通性测试与重建索引；对话前由嵌入相似度选择性预注入，对话中仍可调用 `search_memory`；`model-openai` 支持模型级 `temperature` 与持久化模型设置；`server_store == "memory"` 时使用纯内存 `MemoryStore`，不落盘污染工作目录。
+- **测试**：新增 `ai-model-settings.test.tsx`、`ai-page-shell.test.tsx`、`model-config.test.mjs`。
+
+### 变更（菜单 / 弹窗 / 抽屉统一为 iOS 27 × macOS 27 原语）
+
+- **唯一入口**（`src/ui/ios27/{MenuRow,SheetChrome,modalDismiss}.tsx`、`src/lib/menuAnchor.ts`、`src/components/{AlertDialog,Drawer,FloatingSheet,Panels}.tsx`、`components/chat/{AttachmentSheet,MessageActions}.tsx`、`pages/SessionPage.tsx`、`pages/session/*`、`pages/agenda/ItemSheet/*`、`pages/timetable/TimetableSheets/*`）：全仓菜单、动作表、气泡、Sheet、确认弹窗分别收口到 `IosMenu` / `IosActionSheet` / `IosPopover` / `IosSheet` / `IosAlert`；触发式浮层统一 `position: fixed` 并按触发键矩形 + 6pt 间距定位，不再挤占文档流；`AlertDialog` 改为根级 `<Overlay>` 宿主，压在所有 Sheet 之上；删除未被引用的 `SettingsOverlay.tsx` 与 `DrawerGrabber` / `sheetGrabberStyle`，移除 `nsh/base` 的 `Sheet` / `AlertDialog` / `Menu` 依赖。清单见新增 `docs/design/menu-surfaces.md` 与 `docs/design/modal-drawer-inventory.md`。
+- **测试**：新增 `menu-anchor.test.mjs`、`menu-surfaces-ui.test.tsx`、`modal-drawer-consistency.test.mjs`、`modal-sheets-ui.test.tsx`。
+
+### 新增（整页橡皮筋滚动系统与虚拟化列表）
+
+- **统一运行时**（新增 `src/lib/rubberBandTypes.ts`、`src/lib/rubberBandController.ts`、`src/components/RubberBandList.tsx`，重构 `RubberBandScrollView.tsx` / `ElasticScrollView.tsx`）：同一套控制器服务普通 `Scroll`、虚拟化 `List` 与跨层首页，支持任意位置起拖、`scrollTo` 驱动界内滚动、松手惯性、撞边交给 `SPRING.elastic` 超伸回弹、滚轮/触控板越界、跨层下拉/上拉阈值提交；Android 宿主关闭原生滚动输入改由 JS 全权驱动；各主要页面（AI / 日程 / 课表 / 运动 / 课程 / 动作库）统一接入。为守住模块化行数门禁，类型与常量拆到 `rubberBandTypes.ts`。
+- **测试**：新增 `cross-layer-scroll-ui.test.tsx`、`elastic-pull-fixture.tsx`、`rubber-band-list-ui.test.tsx`、`rubber-band-list-fixture.tsx`。
+
+### 新增（训练计时反馈与专注偏好）
+
+- **计时反馈**（新增 `src/lib/sessionCue.ts`、`sessionMood.ts`、`pages/session/SessionCueOverlay.tsx`、`StageTimerChip.tsx`，改动 `SessionPage.tsx`、`sessionMachine.ts`、`App.tsx`）：悬浮计时条按状态切换情绪底色并保持 4.5:1 对比度；按节拍逐次闪烁；`rest → prepare` 时全屏提示「休息结束 / 下一组」约 1.6 秒且不挡操作；触感按状态转换触发（单组完成 / 休息结束 / 跳过休息 / 整场完成）。新增 `focusPrefs.ts` 持久化专注沉浸强制模式（默认关闭）。
+- **测试**：新增 `session-cue.test.mjs`、`focus-prefs.test.mjs`。
+
+### 变更（托举容器过渡改用裁切揭幕）
+
+- **容器过渡**（新增 `src/ui/containerClip.ts`，改动 `containerMotionTokens.ts`、`containerMotionRuntime.ts`、`docs/design/motion.md`）：展开/收回改走 `EASE.glide` 400ms / 220ms；B 内容保持不透明并由 `clipPath: inset(... round ...)` 随外框逐帧扩张「揭幕」露出，不再整屏淡入；commit 时重新测量目标内容盒并 `retarget`。
+- **测试**：新增 `container-clip-fixture.tsx`、`fitness-morph-perf.test.tsx`，更新 `container-motion*` 用例。
+
+### 变更（Android 性能与液态玻璃：共享采图、异步拍图与同效优化）
+
+- **真机采图链路**（`vendor/nsh-platform-android/java/com/longbridge/nsh/{Pictures,Backdrop,Box,Mounter,NshView,Decor,CanvasBox,TextBox,...}.java`、`vendor/nsh-platform-android/src/{encode,shader,java,host}.rs`、`vendor/nsh-engine/src/*`、`src/app.tsx`、`src/lib/{glass,glassRuntime,glassShader,glassCapture}.ts`、新增 `glassShaderWgsl.ts` 与 `ProgressiveBlur.java`）：`Pictures` 改用 `FrameRenderRequest.setFrameCommitCallback` + `HandlerThread` 异步回读并复用 direct `ByteBuffer` 池，修复 provider 不产图导致 `sharedBackdrop` 玻璃集体失去模糊/折射的问题；`Backdrop` 同几何模糊层共享背景 `RenderNode`、离屏裁剪；`SHADER` 挂载协议加入 `captureScale`，provider 直接按 `renderScale` 在 GPU 缩尺，Rust 侧按缩放坐标切子矩形并去掉 CPU 2×2 下采样；支持 `captureGroup` 隔离整屏浮层共享采图；低/中档不再挂 provider 与开启 capture；液态玻璃折射带/位移固定为 10.6pt / 16.7pt，主体色可替换基底色。WGSL 源码拆到 `glassShaderWgsl.ts` 守住行数预算。
+- **构建脚本**（新增 `scripts/android-runtime-dex.mjs`，改动 `scripts/build-android-apk.mjs`）：新增 `--id <packageId>` 与 `--no-runtime-dex`；默认用 javac + d8 重编 vendor Java 为 `classes.dex` 注入 APK 并用正式 keystore 重签名，方便独立测试包验证。
+- **测试**：新增 `android-runtime-dex.test.mjs`、`library-shared-backdrop.test.tsx`；`docs/performance.md` 新增 §18–§20 与 `docs/perf-120hz-handoff.md` 记录真机实测与交接。
+
+### 文档
+
+- 更新 `docs/design/{motion,shell-ui-spec,workout-immersive}.md`、`docs/modularization.md`、`docs/performance.md`；新增 `docs/design/{menu-surfaces,modal-drawer-inventory}.md`、`docs/perf-120hz-handoff.md`。`GlassRefractionInput` 新增 `refractAmount` / `captureGroup`，`glassShader.ts` 继续 re-export 拆出的 WGSL 与常量。
+
+### 验证（本轮）
+
+- `node --test apps/nsh-shell/tests/*.mjs`：**657 passed / 0 failed**。
+- `cd apps/nsh-shell && nsh check`：通过（`rein-ble` 1 条既有 warning）。
+- `cargo test --workspace`、`cargo fmt --all --check`：通过。
+- `node scripts/check-modularity.mjs`（449 文件、39 条基线内违规、0 新增）、`node scripts/check-layering.mjs`（19 crates 通过）、`node scripts/release-version.mjs --check` 通过。
+
 ## [0.23.0] - 2026-12-20
 
 ### 新增（基础选择器：滚轮与日期字段）
