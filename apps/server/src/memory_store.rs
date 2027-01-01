@@ -52,12 +52,23 @@ pub struct MemoryStore {
     /// 有序副本：`memory_id → 条目`。删除需要重写文件，靠它。
     items: BTreeMap<String, MemoryItem>,
     index: MemoryIndex,
-    path: PathBuf,
+    path: Option<PathBuf>,
     /// 读取时跳过的坏行数量。>0 说明文件被手改坏过或写了一半。
     corrupt_lines: usize,
 }
 
 impl MemoryStore {
+    /// 仅内存模式（供 `server_store == "memory"` 的测试与无盘运行使用，不污染工作目录）。
+    #[must_use]
+    pub fn in_memory() -> Self {
+        Self {
+            items: BTreeMap::new(),
+            index: MemoryIndex::new(),
+            path: None,
+            corrupt_lines: 0,
+        }
+    }
+
     /// 从 `REIN_CONFIG_DIR/memory.jsonl` 装载。
     #[must_use]
     pub fn load_from_env() -> Self {
@@ -109,7 +120,7 @@ impl MemoryStore {
         Self {
             items,
             index,
-            path,
+            path: Some(path),
             corrupt_lines,
         }
     }
@@ -343,11 +354,17 @@ impl MemoryStore {
     /// 文件位置（界面要显示"记忆存在哪"）。
     #[must_use]
     pub fn location(&self) -> String {
-        self.path.display().to_string()
+        self.path.as_ref().map_or_else(
+            || "（仅内存，不落盘）".to_owned(),
+            |path| path.display().to_string(),
+        )
     }
 
     fn append_line(&self, item: &MemoryItem) -> Result<(), String> {
-        if let Some(parent) = self.path.parent() {
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
+        if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|error| format!("建不了记忆目录 {}：{error}", parent.display()))?;
         }
@@ -356,13 +373,16 @@ impl MemoryStore {
         let mut file = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(&self.path)
-            .map_err(|error| format!("打不开记忆文件 {}：{error}", self.path.display()))?;
+            .open(path)
+            .map_err(|error| format!("打不开记忆文件 {}：{error}", path.display()))?;
         writeln!(file, "{line}").map_err(|error| format!("写不进记忆文件：{error}"))
     }
 
     /// 全量重写：只保留**未删除**的条目。
     fn rewrite(&self) -> Result<(), String> {
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
         let mut body = String::new();
         for item in self.items.values() {
             if item.status == MemoryStatus::Deleted {
@@ -373,13 +393,13 @@ impl MemoryStore {
             body.push_str(&line);
             body.push('\n');
         }
-        if let Some(parent) = self.path.parent() {
+        if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
         // 原子替换：直接覆写时进程被杀会留下半个文件，而"文件在、内容坏了"最难排查。
-        let temp = self.path.with_extension("jsonl.tmp");
+        let temp = path.with_extension("jsonl.tmp");
         std::fs::write(&temp, body).map_err(|error| format!("写不了临时文件：{error}"))?;
-        std::fs::rename(&temp, &self.path).map_err(|error| format!("替换记忆文件失败：{error}"))
+        std::fs::rename(&temp, path).map_err(|error| format!("替换记忆文件失败：{error}"))
     }
 }
 

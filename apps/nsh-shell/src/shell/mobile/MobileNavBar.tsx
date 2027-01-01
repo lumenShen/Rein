@@ -58,7 +58,7 @@ function ProminentNavKey(props: {
       lightRimRadius={180}
       kind="key"
       tint={c().iosAccent}
-      testID={`tb-${button().id}`}
+      testID={button().testID ?? `tb-${button().id}`}
       nodeRef={(node) => props.register?.(button().id, node)}
       role="button"
       accessibilityLabel={button().ariaLabel ?? button().label}
@@ -130,7 +130,7 @@ function SingleNavKey(props: {
       lightRimRadius={180}
       kind="key"
       pressed={false}
-      testID={`tb-${button().id}`}
+      testID={button().testID ?? `tb-${button().id}`}
       nodeRef={(node) => props.register?.(button().id, node)}
       role="button"
       accessibilityLabel={button().ariaLabel ?? button().label}
@@ -229,7 +229,7 @@ function GroupedNavKeys(props: {
           return (
             <View
               ref={(node: ViewRef | null) => props.register?.(button().id, node ?? undefined)}
-              testID={`tb-${button().id}`}
+              testID={button().testID ?? `tb-${button().id}`}
               role="button"
               hitSlop={4}
               accessibilityLabel={button().ariaLabel ?? button().label}

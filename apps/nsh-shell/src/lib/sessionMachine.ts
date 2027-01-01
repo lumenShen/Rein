@@ -811,15 +811,49 @@ export function expectedSetSeconds(state: SessionState): number {
   return reps > 0 ? Math.max(1, Math.round(reps * repSec)) : FALLBACK_SET_SECONDS;
 }
 
+/**
+ * 当前组已完成的「单个动作」数（计时条闪烁的节拍）。
+ *
+ * - 计数组：`已完成 = floor(setElapsed / 目标总秒数 * 目标次数)`，每完成一次 +1，最多 n 次；
+ *   与 `expectedSetSeconds`、`repIndex` 同一公式，所以「第 k 个」跳字和第 n 下闪烁同拍。
+ * - 计时组 / 无次数组：整段算一个动作，到目标秒数记 1 次（到点闪一下）。
+ * - 非做组阶段返回 0。
+ */
+export function completedBeats(state: SessionState): number {
+  if (state.phase !== "work") {
+    return 0;
+  }
+  const set = currentSet(state);
+  if (set === undefined) {
+    return 0;
+  }
+  if (set.reps !== null && set.reps > 0) {
+    const expected = expectedSetSeconds(state);
+    const progressed = Math.floor((state.setElapsed / expected) * set.reps);
+    return Math.min(set.reps, Math.max(0, progressed));
+  }
+  return state.setElapsed >= expectedSetSeconds(state) ? 1 : 0;
+}
+
+/** 当前组一共有几个「单个动作」：计数组 = 目标次数；计时组 / 无次数组 = 1。 */
+export function totalBeats(state: SessionState): number {
+  if (state.phase === "done") {
+    return 0;
+  }
+  const set = currentSet(state);
+  if (set === undefined) {
+    return 0;
+  }
+  return set.reps !== null && set.reps > 0 ? set.reps : 1;
+}
+
 /** 做组中的第几个（从 1 开始）；计时组没有「第几个」。 */
 export function repIndex(state: SessionState): number | null {
   const set = currentSet(state);
   if (set === undefined || set.reps === null || set.reps <= 0) {
     return null;
   }
-  const expected = expectedSetSeconds(state);
-  const progressed = Math.floor((state.setElapsed / expected) * set.reps) + 1;
-  return Math.min(set.reps, Math.max(1, progressed));
+  return Math.min(set.reps, completedBeats(state) + 1);
 }
 
 /** 悬浮计时条的三态文案（准备 / 做组 / 该结束了）加休息。 */
@@ -831,11 +865,15 @@ export interface StageView {
   readonly detail: string;
   /** 计时数字：准备与休息是倒计时，做组是正计时 */
   readonly seconds: number;
+  /** 本组已完成的单个动作数（闪烁节拍）；非做组阶段为 0 */
+  readonly beatsDone: number;
+  /** 本组一共几下：计数组 = 次数；计时组 = 1 */
+  readonly beatsTotal: number;
 }
 
 export function stage(state: SessionState): StageView {
   if (state.phase === "done") {
-    return { kind: "done", title: "训练结束", detail: "", seconds: 0 };
+    return { kind: "done", title: "训练结束", detail: "", seconds: 0, beatsDone: 0, beatsTotal: 0 };
   }
   if (state.phase === "prepare") {
     return {
@@ -843,10 +881,19 @@ export function stage(state: SessionState): StageView {
       title: "准备开做",
       detail: `${state.prepareLeft} 秒后开始`,
       seconds: state.prepareLeft,
+      beatsDone: 0,
+      beatsTotal: totalBeats(state),
     };
   }
   if (state.phase === "rest") {
-    return { kind: "rest", title: `休息 ${state.restLeft} 秒`, detail: restHint(state), seconds: state.restLeft };
+    return {
+      kind: "rest",
+      title: `休息 ${state.restLeft} 秒`,
+      detail: restHint(state),
+      seconds: state.restLeft,
+      beatsDone: 0,
+      beatsTotal: totalBeats(state),
+    };
   }
   const expected = expectedSetSeconds(state);
   if (state.setElapsed >= expected) {
@@ -855,6 +902,8 @@ export function stage(state: SessionState): StageView {
       title: "请结束休息",
       detail: `本组总用时 ${state.setElapsed} 秒`,
       seconds: state.setElapsed,
+      beatsDone: completedBeats(state),
+      beatsTotal: totalBeats(state),
     };
   }
   const index = repIndex(state);
@@ -863,6 +912,8 @@ export function stage(state: SessionState): StageView {
     title: index === null ? `第 ${state.setElapsed} 秒` : `第 ${index} 个 · 第 ${state.setElapsed} 秒`,
     detail: index === null ? `目标 ${expected} 秒` : `共 ${currentSet(state)?.reps ?? 0} 个`,
     seconds: state.setElapsed,
+    beatsDone: completedBeats(state),
+    beatsTotal: totalBeats(state),
   };
 }
 

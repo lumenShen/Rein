@@ -403,7 +403,12 @@ function SplitsTable(props: {
 
 export type RunPageInput = RunPageProps | { readonly view: () => RunPageProps };
 
-export function RunPage(rawProps: RunPageInput & { readonly opacity?: () => number }) {
+export function RunPage(
+  rawProps: RunPageInput & {
+    readonly opacity?: () => number;
+    readonly clipPath?: () => string | undefined;
+  },
+) {
   const p = (): RunPageProps =>
     "view" in rawProps && typeof rawProps.view === "function"
       ? rawProps.view()
@@ -662,6 +667,7 @@ export function RunPage(rawProps: RunPageInput & { readonly opacity?: () => numb
         zIndex: 20,
         backgroundColor: c().winBg,
         opacity: rawProps.opacity?.() ?? 1,
+        clipPath: rawProps.clipPath?.() ?? "none",
       }}
     >
       {/* 1. 全屏沉浸式地图背景（与 v2 一致铺满整个视图） */}

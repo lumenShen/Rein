@@ -31,8 +31,14 @@ export function buildToolbarView(input: ToolbarInput): ToolbarView {
   const context: ToolbarBuildContext = { placeholder };
   /** 窄屏清单屏：标题栏只留标题（清单自己带标题与搜索框）。 */
   const listMode = input.narrow && input.pane === "list";
-  /** 详情屏左上角的返回胶囊：由注册表决定这一页有没有可回的地方。 */
-  const wantsBack = input.narrow && !listMode && shell.chrome.back !== "none";
+  /**
+   * 详情屏左上角的返回胶囊：由注册表决定这一页有没有可回的地方。
+   * 单会话模式自带「返回上一层」键（来自主页回主页、来自历史回历史），不再叠加路由返回。
+   */
+  const aiChatBack = input.page === "ai" || input.page === "ai-history"
+    ? input.ai?.mode === "chat"
+    : false;
+  const wantsBack = input.narrow && !listMode && shell.chrome.back !== "none" && !aiChatBack;
   const backButton = (): ToolbarButtonView => ({
     id: "backToList",
     icon: "chevL",
@@ -62,7 +68,7 @@ export function buildToolbarView(input: ToolbarInput): ToolbarView {
   if (wantsBack) lead.push(backButton());
   // 宽屏二级页：标题栏左侧就是「返回上一页」（AI 控制中心 → AI、课表设置 → 课表）。
   // 以前这一步由页面自己在内容区画一颗按钮，每页的字号 / 内边距都不一样。
-  else if (!input.narrow && shell.chrome.back === "hierarchy") lead.push(backButton());
+  else if (!input.narrow && shell.chrome.back === "hierarchy" && !aiChatBack) lead.push(backButton());
   lead.push(...(draft.lead ?? []));
   // 二级清单页（全部记录 / 历史统计）自己吃 query：详情屏左侧补一颗搜索键，
   // 否则手机上就再也搜不到东西了（底栏那颗键已经换成「主页」）。

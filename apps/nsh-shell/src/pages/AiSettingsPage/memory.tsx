@@ -5,7 +5,11 @@ import { Text, View, signal } from "nsh";
 import { AlertDialog } from "../../components/AlertDialog";
 import type {
   MemoriesResponse,
+  MemoryEmbeddingConfigInput,
+  MemoryEmbeddingStatusView,
+  MemoryEmbeddingTestResult,
   ProfileResponse,
+  ProviderView,
   ReflectResponse,
 } from "../../host/http";
 import {
@@ -26,6 +30,7 @@ import { cardStyle, MONO_FONT } from "../../ui/surfaces";
 import type { AiSettingsNotice } from "./types";
 import { formatDate } from "./shared";
 import { MemoryProfileView } from "./memoryProfile";
+import { MemoryEmbeddingCard } from "./memoryEmbedding";
 
 const SOURCE_FILTER_ITEMS = [
   { id: "all", label: "全部" },
@@ -49,6 +54,19 @@ export function MemoryTab(props: {
   readonly profileBusy: boolean;
   readonly profileNotice?: AiSettingsNotice | null;
   readonly onSaveProfile: (text: string) => Promise<boolean>;
+  readonly providers?: readonly ProviderView[];
+  readonly embeddingStatus?: MemoryEmbeddingStatusView;
+  readonly embeddingBusy?: boolean;
+  readonly embeddingError?: string | null;
+  readonly embeddingNotice?: AiSettingsNotice | null;
+  readonly onSaveEmbedding?: (input: MemoryEmbeddingConfigInput) => Promise<boolean>;
+  readonly onLoadLocalEmbedding?: () => Promise<boolean>;
+  readonly onImportLocalEmbedding?: (path: string) => Promise<boolean>;
+  readonly onTestEmbedding?: (
+    input: MemoryEmbeddingConfigInput,
+  ) => Promise<MemoryEmbeddingTestResult | null>;
+  readonly onRebuildEmbeddings?: () => Promise<boolean>;
+  readonly onRefreshEmbedding?: () => void;
   readonly narrow: boolean;
 }) {
   const c = () => palette();
@@ -89,6 +107,23 @@ export function MemoryTab(props: {
         reflectError={props.reflectError}
         onRunReflect={props.onRunReflect}
       />
+
+      <If when={props.onSaveEmbedding !== undefined}>
+        <MemoryEmbeddingCard
+          narrow={props.narrow}
+          status={props.embeddingStatus}
+          providers={props.providers}
+          busy={props.embeddingBusy === true}
+          error={props.embeddingError}
+          notice={props.embeddingNotice}
+          onSave={props.onSaveEmbedding!}
+          onLoadLocal={props.onLoadLocalEmbedding ?? (async () => false)}
+          onImportLocal={props.onImportLocalEmbedding ?? (async () => false)}
+          onTest={props.onTestEmbedding ?? (async () => null)}
+          onRebuild={props.onRebuildEmbeddings ?? (async () => false)}
+          onRefresh={props.onRefreshEmbedding ?? (() => undefined)}
+        />
+      </If>
 
       {/* 手动添加记忆 */}
       <View class="flex-col" style={{ ...cardStyle(narrow()), gap: 8 }}>

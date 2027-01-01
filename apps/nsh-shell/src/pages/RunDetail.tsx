@@ -22,6 +22,8 @@ export interface RunDetailProps {
   readonly onRetry?: () => void;
   /** 托举容器过渡期间由壳注入的入场不透明度（0..1）；平时不传或为 1。 */
   readonly opacity?: () => number;
+  /** 托举容器过渡期间由壳注入的裁切遮罩（`inset(... round ...)`）；平时不传或为 `"none"`。 */
+  readonly clipPath?: () => string | undefined;
 }
 
 export function RunDetail(props: RunDetailProps) {
@@ -56,6 +58,7 @@ export function RunDetail(props: RunDetailProps) {
         paddingRight: sideInsets().right,
         boxSizing: "border-box",
         opacity: props.opacity?.() ?? 1,
+        clipPath: props.clipPath?.() ?? "none",
       }}
     >
       <View

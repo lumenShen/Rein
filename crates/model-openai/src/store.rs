@@ -17,6 +17,7 @@
 //!   **不要**把它放进会被同步/提交的目录（仓库的 `.gitignore` 已排除 `.rein/`）。
 //! - 环境变量里的密钥**不写回文件**：环境变量是覆盖层，写回会把"临时覆盖"变成永久配置。
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -24,11 +25,75 @@ use serde::{Deserialize, Serialize};
 /// 文件格式版本。改结构时递增，`load` 遇到不认识的版本要拒绝而不是猜。
 pub const CONFIG_VERSION: u32 = 1;
 
+/// 单个模型的覆盖设置（与 AI-Bulter `ModelSetting` 字段对齐）。
+///
+/// 缺省条目表示模型继承服务商级默认并通过模型名/能力标签推断；
+/// 只有用户显式编辑过该模型或批量拉取后才会出现条目。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StoredModelSetting {
+    /// 是否向该模型发送思考参数。
+    #[serde(default)]
+    pub supports_reasoning: bool,
+    /// 推理参数方言（`none` / `openai` / `deepseek` / `anthropic` / `gemini`）。
+    #[serde(default = "default_reasoning_dialect")]
+    pub reasoning_dialect: String,
+    /// 默认思考档位；`None` / `off` 表示不发送。
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+    /// 是否在对话页模型选择器列出该模型。
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+    /// 模型上下文窗口（覆盖 `model_list` 的上下文与供应商默认值）。
+    #[serde(default)]
+    pub context_window: Option<u32>,
+    /// 模型最大输出 token。
+    #[serde(default)]
+    pub max_output_tokens: Option<u32>,
+    /// 输入类型：text / image / video / audio / pdf。
+    #[serde(default)]
+    pub input_types: Vec<String>,
+    /// 模型能力：structuredOutput / nativeSearch / systemMessage。
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    /// 该模型可选思考档位（从低到高）；空列表表示未配置。
+    #[serde(default)]
+    pub reasoning_levels: Vec<String>,
+    /// 模型级采样温度。
+    #[serde(default)]
+    pub temperature: Option<f64>,
+    /// 与 `max_output_tokens` 同义的旧字段。
+    #[serde(default)]
+    pub max_tokens: Option<u32>,
+    /// 思考强度的请求体字段名；`None` 表示走内置方言映射。
+    #[serde(default)]
+    pub reasoning_param_name: Option<String>,
+}
+
+impl Default for StoredModelSetting {
+    fn default() -> Self {
+        Self {
+            supports_reasoning: false,
+            reasoning_dialect: default_reasoning_dialect(),
+            reasoning_effort: None,
+            enabled: true,
+            context_window: None,
+            max_output_tokens: None,
+            input_types: Vec::new(),
+            capabilities: Vec::new(),
+            reasoning_levels: Vec::new(),
+            temperature: None,
+            max_tokens: None,
+            reasoning_param_name: None,
+        }
+    }
+}
+
 /// 文件里保存的一个服务商。
 ///
 /// 存的是**列表语法原文**而不是解析后的模型数组：文件因此保持人可读、可手改，
 /// 且"语法"始终是唯一事实来源——不会出现"文件里的模型和能力跟解析结果不一致"。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// 模型级覆盖设置另存 `model_settings`，旧调用方不传时原样保留。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StoredProvider {
     /// 标识（小写）。
     pub id: String,
@@ -57,6 +122,21 @@ pub struct StoredProvider {
     /// 自定义固定请求头（不含密钥本身也可以在这里放非敏感网关参数）。
     #[serde(default)]
     pub custom_headers: Vec<StoredHeader>,
+    /// 供应商预设 id（`openai` / `deepseek` / `custom` …）。
+    #[serde(default)]
+    pub preset_id: Option<String>,
+    /// 供应商级默认上下文窗口。
+    #[serde(default)]
+    pub context_window: Option<u32>,
+    /// 供应商级默认最大输出 token。
+    #[serde(default)]
+    pub max_tokens: Option<u32>,
+    /// 供应商级默认采样温度。
+    #[serde(default)]
+    pub temperature: Option<f64>,
+    /// 模型级覆盖设置：key 为模型 ID。
+    #[serde(default)]
+    pub model_settings: BTreeMap<String, StoredModelSetting>,
 }
 
 /// 一个自定义请求头。
@@ -64,9 +144,16 @@ pub struct StoredProvider {
 pub struct StoredHeader {
     pub key: String,
     pub value: String,
+    /// 停用的请求头保留在配置里但不随请求发送；缺省视为启用。
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
 }
 
 fn default_enabled() -> bool {
+    true
+}
+
+fn default_true() -> bool {
     true
 }
 
@@ -110,8 +197,87 @@ impl Default for StoredEmbeddingConfig {
     }
 }
 
+/// 聊天过程配置（思考摘要策略 / 摘要模型 / 摘要行常驻）。
+///
+/// 与 AI-Bulter `ChatProcessSettings` 字段一一对应；服务端用 snake_case（与 Rein 其它接口一致）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StoredChatProcessSettings {
+    #[serde(default)]
+    pub summary_model_config_id: Option<String>,
+    #[serde(default)]
+    pub summary_model: Option<String>,
+    #[serde(default = "default_thinking_summary_strategy")]
+    pub thinking_summary_strategy: String,
+    #[serde(default = "default_thinking_summary_interval_ms")]
+    pub thinking_summary_interval_ms: u64,
+    #[serde(default = "default_thinking_summary_window_ms")]
+    pub thinking_summary_window_ms: u64,
+    #[serde(default = "default_min_summary_show_ms")]
+    pub min_summary_show_ms: u64,
+    #[serde(default)]
+    pub hide_summary_immediately_on_round_end: bool,
+    #[serde(default = "default_true")]
+    pub keep_summary_bar_after_round_end: bool,
+}
+
+fn default_thinking_summary_strategy() -> String {
+    "realtime".to_owned()
+}
+
+fn default_thinking_summary_interval_ms() -> u64 {
+    3000
+}
+
+fn default_thinking_summary_window_ms() -> u64 {
+    8000
+}
+
+fn default_min_summary_show_ms() -> u64 {
+    300
+}
+
+impl Default for StoredChatProcessSettings {
+    fn default() -> Self {
+        Self {
+            summary_model_config_id: None,
+            summary_model: None,
+            thinking_summary_strategy: default_thinking_summary_strategy(),
+            thinking_summary_interval_ms: default_thinking_summary_interval_ms(),
+            thinking_summary_window_ms: default_thinking_summary_window_ms(),
+            min_summary_show_ms: default_min_summary_show_ms(),
+            hide_summary_immediately_on_round_end: false,
+            keep_summary_bar_after_round_end: true,
+        }
+    }
+}
+
+impl StoredChatProcessSettings {
+    /// 收敛枚举与数值范围（与前端 `normalizeProcessSettings` 同一口径）。
+    #[must_use]
+    pub fn normalized(mut self) -> Self {
+        self.summary_model_config_id = self
+            .summary_model_config_id
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        self.summary_model = self
+            .summary_model
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        if !matches!(
+            self.thinking_summary_strategy.as_str(),
+            "none" | "end_only" | "realtime"
+        ) {
+            self.thinking_summary_strategy = "realtime".to_owned();
+        }
+        self.thinking_summary_interval_ms = self.thinking_summary_interval_ms.clamp(2_000, 60_000);
+        self.thinking_summary_window_ms = self.thinking_summary_window_ms.clamp(1_000, 60_000);
+        self.min_summary_show_ms = self.min_summary_show_ms.min(300);
+        self
+    }
+}
+
 /// 整个配置文件。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StoredConfig {
     /// 格式版本。
     pub version: u32,
@@ -133,6 +299,9 @@ pub struct StoredConfig {
     /// "这个 AI 能做什么"（模型 + 工具）与"它做这些事要不要问我"。
     #[serde(default)]
     pub standing: Vec<StoredStanding>,
+    /// 聊天过程配置（思考摘要策略 / 摘要模型 / 摘要行常驻）。
+    #[serde(default)]
+    pub chat_process_settings: StoredChatProcessSettings,
 }
 
 /// 一条"以后都不用问"。
@@ -207,6 +376,7 @@ impl Default for StoredConfig {
             active_provider: None,
             embedding: StoredEmbeddingConfig::default(),
             standing: Vec::new(),
+            chat_process_settings: StoredChatProcessSettings::default(),
         }
     }
 }
@@ -367,11 +537,17 @@ mod tests {
                 reasoning_dialect: "none".to_owned(),
                 reasoning_effort: "off".to_owned(),
                 custom_headers: Vec::new(),
+                preset_id: None,
+                context_window: Some(65536),
+                max_tokens: None,
+                temperature: Some(0.7),
+                model_settings: BTreeMap::new(),
             }],
             active_model: Some("deepseek-v4.1-flash".to_owned()),
             active_provider: None,
             embedding: StoredEmbeddingConfig::default(),
             standing: Vec::new(),
+            chat_process_settings: StoredChatProcessSettings::default(),
         }
     }
 

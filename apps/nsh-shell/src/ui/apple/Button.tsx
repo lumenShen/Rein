@@ -38,6 +38,7 @@ export interface AppleButtonProps {
   readonly grow?: boolean;
   readonly fullWidth?: boolean;
   readonly sharedBackdrop?: boolean;
+  readonly captureGroup?: string;
   readonly lightGroup?: LightGroup;
   readonly accessibilityLabel?: string;
   readonly accessibilityHint?: string;
@@ -197,6 +198,7 @@ export function AppleButton(props: AppleButtonProps): JSX.Element {
         kind="key"
         emitLight={!disabled()}
         sharedBackdrop={props.sharedBackdrop}
+        captureGroup={props.captureGroup}
         lightGroup={props.lightGroup}
         pressed={props.selected === true}
         tint={colors().tint}

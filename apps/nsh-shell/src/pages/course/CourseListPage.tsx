@@ -4,8 +4,9 @@
 // 删除是**两步**（点一次变「确认删除」，再点才删）：课程是用户手写的处方，
 // 一步点错就没了，没有撤销的地方。
 
-import { Scroll, Text, View, signal } from "nsh";
+import { Text, View, signal } from "nsh";
 import { Icon } from "../../components/Icon";
+import { RubberBandScrollView } from "../../components/RubberBandScrollView.tsx";
 import { focusRing, palette, withAlpha } from "../../theme";
 import { homeBarSlot, realTopInset, sideInsets } from "../../lib/systemBars";
 
@@ -37,6 +38,7 @@ export interface CourseListView {
 export function CourseListPage(props: {
   readonly view: () => CourseListView;
   readonly opacity?: () => number;
+  readonly clipPath?: () => string | undefined;
 }) {
   const c = () => palette();
   const view = () => props.view();
@@ -142,6 +144,7 @@ export function CourseListPage(props: {
         zIndex: 20,
         overflow: "hidden",
         opacity: props.opacity?.() ?? 1,
+        clipPath: props.clipPath?.() ?? "none",
       }}
     >
       <View
@@ -201,7 +204,7 @@ export function CourseListPage(props: {
           </View>
         </View>
 
-        <Scroll class="flex-1" style={{ flex: 1, minHeight: 0 }}>
+        <RubberBandScrollView class="flex-1" style={{ flex: 1, minHeight: 0 }}>
           <View class="flex-col" style={{ gap: 8, padding: 12 }}>
             {view().rows.length === 0 ? (
               <Text style={{ color: c().label2, fontSize: 13 }}>{view().emptyHint}</Text>
@@ -209,7 +212,7 @@ export function CourseListPage(props: {
               view().rows.map((item) => row(item))
             )}
           </View>
-        </Scroll>
+        </RubberBandScrollView>
       </View>
     </View>
   );

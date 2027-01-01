@@ -234,12 +234,54 @@ fn reads_backdrop(layer: &ShaderLayer) -> bool {
         .any(|input| input == ShaderInput::Backdrop)
 }
 
+/// Extracts the optional `:group` scope following `marker` on the same line:
+/// - `// nsh:capture-provider` -> `Some("")` (default shell group)
+/// - `// nsh:capture-provider:exercise-library` -> `Some("exercise-library")`
+/// - marker absent -> `None`
+fn extract_capture_group<'a>(source: &'a str, marker: &str) -> Option<&'a str> {
+    let idx = source.find(marker)?;
+    let rest = &source[idx + marker.len()..];
+    let line = rest.split(['\r', '\n']).next().unwrap_or("");
+    if let Some(after_colon) = line.strip_prefix(':') {
+        Some(after_colon.split_whitespace().next().unwrap_or(""))
+    } else {
+        Some("")
+    }
+}
+
+pub(crate) fn capture_provider_group(layer: &ShaderLayer) -> Option<&str> {
+    reads_backdrop(layer)
+        .then(|| extract_capture_group(layer.shader.source(), CAPTURE_PROVIDER_MARK))
+        .flatten()
+}
+
+pub(crate) fn capture_consumer_group(layer: &ShaderLayer) -> Option<&str> {
+    reads_backdrop(layer)
+        .then(|| extract_capture_group(layer.shader.source(), CAPTURE_CONSUMER_MARK))
+        .flatten()
+}
+
 pub(crate) fn is_capture_provider(layer: &ShaderLayer) -> bool {
-    reads_backdrop(layer) && layer.shader.source().contains(CAPTURE_PROVIDER_MARK)
+    capture_provider_group(layer).is_some()
 }
 
 pub(crate) fn is_capture_consumer(layer: &ShaderLayer) -> bool {
-    reads_backdrop(layer) && layer.shader.source().contains(CAPTURE_CONSUMER_MARK)
+    capture_consumer_group(layer).is_some()
+}
+
+/// Whether Java should capture this shader's backdrop directly at `layer.render_scale`
+/// (skipping full-res 1.0x capture and Rust's CPU 2x2 downsample):
+/// applies to capture providers AND standalone downscaled backdrop-only shaders
+/// (every `GlassSurface` on Android high tier, which samples backdrop by normalized UV).
+pub(crate) fn uses_scaled_backdrop_capture(layer: &ShaderLayer) -> bool {
+    !is_capture_consumer(layer)
+        && reads_backdrop(layer)
+        && layer
+            .shader
+            .inputs()
+            .iter()
+            .all(|input| input == ShaderInput::Backdrop)
+        && layer.render_scale < 0.999
 }
 
 /// [`fast_backdrop_hash`] over a rectangle inside a larger picture.
@@ -361,41 +403,79 @@ impl Shaders {
         if !picture_fits(pixels.len(), w, h, stride) || density <= 0.0 {
             return;
         }
-        let Some(provider_scale) = self
+        let Some((provider_scale, provider_group)) = self
             .views
             .get(&provider)
             .and_then(ShaderView::layer)
-            .map(|layer| (layer.overflow.0 * density).round() as i32)
+            .and_then(|layer| {
+                let group = capture_provider_group(layer)?.to_owned();
+                Some(((layer.overflow.0 * density).round() as i32, group))
+            })
         else {
             return;
         };
-        let Some((provider_x, provider_y, _, _)) = view_rect(nsh_view, provider) else {
-            return;
-        };
-        let origin_x = provider_x - provider_scale;
-        let origin_y = provider_y - provider_scale;
         let consumer_ids: Vec<u32> = self
             .views
             .iter()
             .filter(|entry| {
-                *entry.0 != provider && entry.1.layer().is_some_and(|layer| is_capture_consumer(layer))
+                *entry.0 != provider
+                    && entry
+                        .1
+                        .layer()
+                        .and_then(|layer| capture_consumer_group(layer))
+                        == Some(provider_group.as_str())
             })
             .map(|entry| *entry.0)
             .collect();
         if consumer_ids.is_empty() {
             return;
         }
+        // Fetch provider + every consumer window rect in ONE batched JNI call
+        // instead of 6 JNI calls + int[2] allocation per consumer.
+        let mut rect_ids = Vec::with_capacity(1 + consumer_ids.len());
+        rect_ids.push(provider as i32);
+        rect_ids.extend(consumer_ids.iter().map(|&id| id as i32));
+        let rects = shader_rects(nsh_view, &rect_ids);
+        if rects.len() < 4 {
+            return;
+        }
+        let (provider_x, provider_y, provider_w, provider_h) =
+            (rects[0], rects[1], rects[2], rects[3]);
+        if provider_w <= 0 || provider_h <= 0 {
+            return;
+        }
+        let origin_x = provider_x - provider_scale;
+        let origin_y = provider_y - provider_scale;
+        // `picture` was captured at `cap_scale` of physical px (see `encode.rs`).
+        let cap_scale = self
+            .views
+            .get(&provider)
+            .and_then(ShaderView::layer)
+            .map_or(1.0, |layer| layer.render_scale.clamp(0.05, 1.0));
+        // Use the larger of the exact physical provider bounds and the reconstructed
+        // scaled picture bounds so full-width consumers on non-multiple-of-4 screen
+        // widths are not off-by-1 skipped (`px0..px1` / `py0..py1` still clamp to `w`/`h`).
+        let pic_logical_w = i64::from(provider_w + 2 * provider_scale)
+            .max((w as f32 / cap_scale).round() as i64);
+        let pic_logical_h = i64::from(provider_h + 2 * provider_scale)
+            .max((h as f32 / cap_scale).round() as i64);
         let candidates = consumer_ids.len();
         let mut served = 0usize;
         let mut skipped = 0usize;
         let Some(Some(renderer)) = &self.renderer else {
             return;
         };
-        for id in consumer_ids {
-            let Some((cx, cy, cw, ch)) = view_rect(nsh_view, id) else {
+        for (idx, id) in consumer_ids.into_iter().enumerate() {
+            let off = (idx + 1) * 4;
+            if off + 3 >= rects.len() {
                 skipped += 1;
                 continue;
-            };
+            }
+            let (cx, cy, cw, ch) = (rects[off], rects[off + 1], rects[off + 2], rects[off + 3]);
+            if cw <= 0 || ch <= 0 {
+                skipped += 1;
+                continue;
+            }
             let Some(view) = self.views.get(&id) else {
                 continue;
             };
@@ -412,38 +492,36 @@ impl Shaders {
                 continue;
             }
             let (rx, ry) = (rx as u32, ry as u32);
-            if u64::from(rx) + u64::from(rw) > u64::from(w)
-                || u64::from(ry) + u64::from(rh) > u64::from(h)
+            if i64::from(rx) + i64::from(rw) > pic_logical_w
+                || i64::from(ry) + i64::from(rh) > pic_logical_h
             {
                 skipped += 1;
                 continue;
             }
-            let hash = fast_backdrop_hash_rect(pixels, stride, rx, ry, rw, rh);
+            // Map the logical rect into the (already downscaled) provider picture.
+            let px0 = (((rx as f32) * cap_scale).floor() as i64).clamp(0, w as i64 - 1) as u32;
+            let py0 = (((ry as f32) * cap_scale).floor() as i64).clamp(0, h as i64 - 1) as u32;
+            let px1 = ((((rx + rw) as f32) * cap_scale).round() as i64).clamp(px0 as i64 + 1, w as i64) as u32;
+            let py1 = ((((ry + rh) as f32) * cap_scale).round() as i64).clamp(py0 as i64 + 1, h as i64) as u32;
+            let pw = px1 - px0;
+            let ph = py1 - py0;
+            let hash = fast_backdrop_hash_rect(pixels, stride, px0, py0, pw, ph);
             let told = &mut self.told.entry(id).or_default().1;
             if *told == hash {
                 continue;
             }
             *told = hash;
-            let render_scale = layer.render_scale;
             let Some(view) = self.views.get_mut(&id) else {
                 continue;
             };
-            if rw >= 64 && rh >= 64 && render_scale <= 0.65 {
-                let (dw, dh) =
-                    downsample_2x2_rect(pixels, stride, rx, ry, rw, rh, &mut self.backdrop_scratch);
-                view.set_input(
-                    renderer,
-                    ShaderInput::Backdrop,
-                    Some((&self.backdrop_scratch, dw, dh, dw * 4)),
-                );
-            } else {
-                copy_rect(pixels, stride, rx, ry, rw, rh, &mut self.backdrop_scratch);
-                view.set_input(
-                    renderer,
-                    ShaderInput::Backdrop,
-                    Some((&self.backdrop_scratch, rw, rh, rw * 4)),
-                );
-            }
+            // The provider picture is already rendered at `render_scale` on the GPU;
+            // copy the sub-rect directly without a second CPU 2x2 downsample.
+            copy_rect(pixels, stride, px0, py0, pw, ph, &mut self.backdrop_scratch);
+            view.set_input(
+                renderer,
+                ShaderInput::Backdrop,
+                Some((&self.backdrop_scratch, pw, ph, pw * 4)),
+            );
             served += 1;
         }
         static PROVIDE_FRAMES: std::sync::atomic::AtomicU32 =
@@ -451,7 +529,7 @@ impl Shaders {
         let frame = PROVIDE_FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if frame % 240 == 0 {
             log::warn!(
-                "[glass] provider {provider} pic {w}x{h} consumers={candidates} served={served} skipped={skipped}"
+                "[glass] provider {provider} group={provider_group:?} pic {w}x{h} consumers={candidates} served={served} skipped={skipped}"
             );
         }
     }
@@ -459,6 +537,12 @@ impl Shaders {
     /// Forgets every view (a new app runs), keeping the device. Java drops
     /// the frames they left itself (`NshView.endShaders`).
     pub(crate) fn clear(&mut self) {
+        #[cfg(target_os = "android")]
+        if !self.windows.is_empty()
+            && let Some(Some(renderer)) = &self.renderer
+        {
+            renderer.flush_submissions();
+        }
         self.views.clear();
         self.windows.clear();
         self.told.clear();
@@ -522,7 +606,9 @@ impl Shaders {
                 && w >= 64
                 && h >= 64
                 && picture_fits(pixels.len(), w, h, stride)
-                && view.layer().is_some_and(|l| l.render_scale <= 0.65)
+                && view
+                    .layer()
+                    .is_some_and(|l| l.render_scale <= 0.65 && !uses_scaled_backdrop_capture(l))
             {
                 let (dw, dh) =
                     downsample_2x2_rgba(pixels, w, h, stride, &mut self.backdrop_scratch);
@@ -674,6 +760,12 @@ impl Shaders {
 
     /// View `id` is gone.
     pub(crate) fn delete(&mut self, id: u32) {
+        #[cfg(target_os = "android")]
+        if self.windows.contains_key(&id)
+            && let Some(Some(renderer)) = &self.renderer
+        {
+            renderer.flush_submissions();
+        }
         self.views.remove(&id);
         self.windows.remove(&id);
         self.told.remove(&id);
@@ -691,11 +783,28 @@ impl Shaders {
     pub(crate) fn views_mut(&mut self) -> impl Iterator<Item = (u32, &mut ShaderView)> {
         self.views.iter_mut().map(|(&id, view)| (id, view))
     }
+}
+
+impl Drop for Shaders {
+    fn drop(&mut self) {
+        #[cfg(target_os = "android")]
+        if !self.windows.is_empty()
+            && let Some(Some(renderer)) = &self.renderer
+        {
+            renderer.flush_submissions();
+        }
+    }
+}
+
+impl Shaders {
 
     /// Whether a view has a frame to render or collect.
     pub(crate) fn wants_frame(&self) -> bool {
         matches!(self.renderer, Some(Some(_)))
-            && (!self.navs.is_empty() || self.views.values().any(ShaderView::wants_frame))
+            && (!self.navs.is_empty()
+                || self.views.values().any(|view| {
+                    !view.layer().is_some_and(|l| is_capture_provider(l)) && view.wants_frame()
+                }))
     }
 
     /// One `Choreographer` frame: renders the views that have a frame due,
@@ -717,10 +826,16 @@ impl Shaders {
         self.asked.clear();
         self.asked.extend(
             (self.views.iter())
-                .filter(|(id, view)| !self.navs.contains_key(id) && view.wants_frame())
+                .filter(|(id, view)| {
+                    !self.navs.contains_key(id)
+                        && !view.layer().is_some_and(|l| is_capture_provider(l))
+                        && view.wants_frame()
+                })
                 .map(|(&id, _)| id as i32),
         );
         let hidden = out_of_sight(nsh_view, &self.asked);
+        #[cfg(target_os = "android")]
+        renderer.begin_batch();
         for (&id, view) in &mut self.views {
             if let Some(run) = self.navs.get(&id) {
                 // A page or a dialog: frames while its clock runs, and one
@@ -737,6 +852,11 @@ impl Shaders {
                     deliver(nsh_view, id, view.frame(), true, view.overflow().0);
                 }
                 more = true;
+                continue;
+            }
+            // Transparent capture providers only feed consumers via `provide_backdrop`;
+            // they never render or present a frame of their own.
+            if view.layer().is_some_and(|l| is_capture_provider(l)) {
                 continue;
             }
             // Out of sight (out of the window, hidden, or clipped away by
@@ -772,6 +892,8 @@ impl Shaders {
             }
             more |= view.wants_frame();
         }
+        #[cfg(target_os = "android")]
+        renderer.end_batch();
         for id in ended {
             self.end_nav(id);
         }
@@ -875,65 +997,32 @@ fn out_of_sight(nsh_view: &JObject<'_>, ids: &[i32]) -> Vec<u32> {
     })
 }
 
-/// Window rectangle `(x, y, width, height)` in pixels of node `id`'s view.
-///
-/// Called on the UI thread inside `Native.shaderInput`; reads the framework's
-/// own `View.getLocationInWindow` / `getWidth` / `getHeight` through
-/// `NshView.mounter()` and `Mounter.view(int)` (both signatures checked in
-/// `java::init`). Used to cut a consumer's rectangle out of a capture
-/// provider's backdrop picture.
-fn view_rect(nsh_view: &JObject<'_>, id: u32) -> Option<(i32, i32, i32, i32)> {
+/// Batched window rectangles `[x0, y0, w0, h0, ...]` in pixels for `ids`
+/// (`NshView.shaderRects(int[])`): one JNI call per provider capture.
+fn shader_rects(nsh_view: &JObject<'_>, ids: &[i32]) -> Vec<i32> {
+    if ids.is_empty() {
+        return Vec::new();
+    }
     with_env(|env| {
-        // SAFETY: signatures checked in `java::init`.
-        let mounter = unsafe {
-            env.call_method_unchecked(nsh_view, java().view_mounter, ReturnType::Object, &[])
-        }?
-        .l()?;
-        if mounter.is_null() {
-            return Ok(None);
-        }
-        let view = unsafe {
+        let array = env.new_int_array(ids.len() as i32)?;
+        env.set_int_array_region(&array, 0, ids)?;
+        // SAFETY: matches the signature checked in `java::init`.
+        let packed = unsafe {
             env.call_method_unchecked(
-                &mounter,
-                java().mounter_view,
-                ReturnType::Object,
-                &[JValue::Int(id as i32).as_jni()],
+                nsh_view,
+                java().view_shader_rects,
+                ReturnType::Array,
+                &[JValue::Object(&array).as_jni()],
             )
         }?
         .l()?;
-        if view.is_null() {
-            return Ok(None);
+        let packed = jni::objects::JIntArray::from(packed);
+        let len = env.get_array_length(&packed)? as usize;
+        let mut out = vec![0i32; len];
+        if len > 0 {
+            env.get_int_array_region(&packed, 0, &mut out)?;
         }
-        let location = env.new_int_array(2)?;
-        unsafe {
-            env.call_method_unchecked(
-                &view,
-                java().view_location_in_window,
-                ReturnType::Primitive(Primitive::Void),
-                &[JValue::Object(&location).as_jni()],
-            )?;
-        }
-        let mut xy = [0i32; 2];
-        env.get_int_array_region(&location, 0, &mut xy)?;
-        let width = unsafe {
-            env.call_method_unchecked(
-                &view,
-                java().view_get_width,
-                ReturnType::Primitive(Primitive::Int),
-                &[],
-            )
-        }?
-        .i()?;
-        let height = unsafe {
-            env.call_method_unchecked(
-                &view,
-                java().view_get_height,
-                ReturnType::Primitive(Primitive::Int),
-                &[],
-            )
-        }?
-        .i()?;
-        Ok(Some((xy[0], xy[1], width, height)))
+        Ok(out)
     })
 }
 
@@ -1147,5 +1236,46 @@ mod tests {
         assert_eq!((dw, dh), (2, 2));
         assert_eq!(&dst[0..4], &[100, 200, 50, 255]);
         assert_eq!(&dst[4..8], &[100, 100, 100, 255]);
+    }
+
+    #[test]
+    fn extract_capture_group_parses_default_and_scoped_markers() {
+        assert_eq!(
+            extract_capture_group("// nsh:capture-provider\nfn shade() {}", CAPTURE_PROVIDER_MARK),
+            Some("")
+        );
+        assert_eq!(
+            extract_capture_group(
+                "// nsh:capture-provider:exercise-library\nfn shade() {}",
+                CAPTURE_PROVIDER_MARK,
+            ),
+            Some("exercise-library")
+        );
+        assert_eq!(
+            extract_capture_group(
+                "fn shade() {}\n// nsh:capture-consumer:exercise-library\r\n",
+                CAPTURE_CONSUMER_MARK,
+            ),
+            Some("exercise-library")
+        );
+        assert_eq!(
+            extract_capture_group(
+                "fn shade() {}\n// nsh:capture-consumer\n",
+                CAPTURE_CONSUMER_MARK,
+            ),
+            Some("")
+        );
+        assert_eq!(
+            extract_capture_group("fn shade() {}", CAPTURE_CONSUMER_MARK),
+            None
+        );
+        // Trailing whitespace or comment text after group does not pollute group name.
+        assert_eq!(
+            extract_capture_group(
+                "// nsh:capture-provider:exercise-library   extra\n",
+                CAPTURE_PROVIDER_MARK,
+            ),
+            Some("exercise-library")
+        );
     }
 }

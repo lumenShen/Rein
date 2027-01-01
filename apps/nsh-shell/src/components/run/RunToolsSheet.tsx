@@ -62,9 +62,8 @@ import {
 import { buildGpx, parseGpx, trackSummaryForTools } from "../../lib/gpx";
 import type { RunPoint } from "../../lib/run";
 import { runBridge } from "../../host/run";
-import { focusRing, METRICS, palette } from "../../theme";
-import { DrawerGrabber, createDrawerDrag, sheetSurface } from "../Drawer";
-import { createPresence } from "../../lib/motionRuntime";
+import { focusRing, palette } from "../../theme";
+import { IosSheet } from "../../ui/ios27";
 import {
   AppleButton,
   AppleNoticeBanner,
@@ -258,15 +257,11 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
   };
 
   // ── 语音/音频提醒 ────────────────────────────────────────────────────────
-  const subAlerts = signal({
-    kmSplit: true,
-    pace: true,
-    heartRate: true,
-    autoPause: true,
-    cadence: true,
-  });
+  // 子开关就在 RunToolConfig 里，随其它配置一并由 updateConfig 落盘。
+  const subAlerts = () => config().voiceSubAlerts;
   const toggleSubAlert = (key: SubAlertKey) => {
-    subAlerts.set({ ...subAlerts(), [key]: !subAlerts()[key] });
+    const current = config().voiceSubAlerts;
+    updateConfig({ voiceSubAlerts: { ...current, [key]: !current[key] } });
   };
   const VOICE_TARGET_STORAGE_KEY = "rein.run.voiceTargets.v1";
   const voiceTargets = signal({ pace: "", hr: "", cadence: "" });
@@ -634,120 +629,42 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
     props.onClose();
   };
 
-  const sheetHeight = () => (props.narrow ? "82%" : "86%");
-  // 与动作详情 / 心率抽屉同一套底部 Sheet 规范：抓手 + 下拉关闭 + 内缩 8 + 大圆角。
-  const drag = createDrawerDrag({ onDismiss: closeAll });
-  // 进出场统一走 `sheet` 层：从底部升起 32 pt + 淡入，遮罩跟着淡。
-  const presence = createPresence({ open: () => props.open, kind: "sheet", anchor: "bottom" });
+  const sheetTitle = () => {
+    if (view() === "root") return "跑步设置";
+    if (view() === "metronome") return "节拍器";
+    if (view() === "voice") return "语音音频提醒";
+    if (view() === "interval") return "组间 / 热身循环器";
+    return "轨迹工具";
+  };
 
   return (
-    <View
+    <IosSheet
       testID="run-tools-sheet"
-      style={{
-        position: "absolute",
-        left: 0,
-        right: 0,
-        top: 0,
-        bottom: 0,
-        zIndex: 30,
-        // 收回的那 200 ms 里整棵树还要在（`If` 里面才卸载），所以 display 跟的是
-        // `presence.mounted()` 而不是目标态。
-        display: presence.mounted() ? "flex" : "none",
-      }}
+      open={props.open}
+      narrow={props.narrow}
+      placement="bottom"
+      desktopMaxWidth={460}
+      popupStyle={{ maxHeight: props.narrow ? "82%" : "86%" }}
+      title={sheetTitle()}
+      subtitle={view() === "root" ? "专属配置 · 仅影响跑步页与录音" : "修改即时生效并本地保存"}
+      leadingAction={
+        view() !== "root"
+          ? {
+              label: "返回跑步设置",
+              testID: "run-tools-back",
+              onPress: () => view.set("root"),
+            }
+          : undefined
+      }
+      grabberTestID="run-tools-grabber"
+      closeTestID="run-tools-close"
+      closeLabel="关闭跑步设置"
+      accessibilityLabel="跑步设置"
+      onClose={closeAll}
     >
-      {/* 遮罩：点击关闭；不透明度跟进出场进度一起走 */}
-      <View focusVisibleStyle={focusRing()}
-        role="button"
-        accessibilityLabel="关闭跑步设置"
-        onPress={closeAll}
-        style={{
-          position: "absolute",
-          left: 0,
-          right: 0,
-          top: 0,
-          bottom: 0,
-          backgroundColor: c().sheetScrim,
-          opacity: presence.scrimStyle().opacity,
-        }}
-      />
-      <If when={presence.mounted()}>
-        <View
-          testID="run-tools-panel"
-          class="flex-col"
-          onLayout={drag.onLayout}
-          style={[{
-            position: "absolute",
-            right: props.narrow ? 8 : 16,
-            left: props.narrow ? 8 : undefined,
-            bottom: props.narrow ? 8 : 16,
-            width: props.narrow ? undefined : 460,
-            height: sheetHeight(),
-            // 与其它底部抽屉同一份材质（sheetBg + sheetShadow），不再硬编码阴影。
-            ...sheetSurface(),
-            borderRadius: METRICS.sheetRadius,
-            overflow: "hidden",
-          }, drag.panelStyle(), presence.panelStyle()]}
-        >
-          <DrawerGrabber drag={drag} testID="run-tools-grabber" />
-          {/* Header */}
-          <View
-            class="flex-row items-center"
-            style={{
-              paddingLeft: 16,
-              paddingRight: 12,
-              paddingTop: 14,
-              paddingBottom: 10,
-              gap: 8,
-              borderBottomWidth: 0.5,
-              borderBottomColor: c().separator,
-              flexShrink: 0,
-            }}
-          >
-            <If when={view() !== "root"}>
-              <View hitSlop={6} focusVisibleStyle={focusRing()}
-                role="button"
-                testID="run-tools-back"
-                accessibilityLabel="返回跑步设置"
-                onPress={() => view.set("root")}
-                class="items-center justify-center"
-                style={{ width: 32, height: 32, borderRadius: 16 }}
-                hoverStyle={{ backgroundColor: c().fill3 }}
-              >
-                <Icon name="chevL" size={16} color={c().label1} />
-              </View>
-            </If>
-            <View class="flex-col" style={{ flex: 1, minWidth: 0, gap: 1 }}>
-              <Text style={{ color: c().label1, fontSize: 16, fontWeight: "600" }}>
-                {view() === "root"
-                  ? "跑步设置"
-                  : view() === "metronome"
-                    ? "节拍器"
-                    : view() === "voice"
-                      ? "语音音频提醒"
-                      : view() === "interval"
-                        ? "组间 / 热身循环器"
-                        : "轨迹工具"}
-              </Text>
-              <Text style={{ color: c().label3, fontSize: 10.5 }}>
-                {view() === "root" ? "专属配置 · 仅影响跑步页与录音" : "修改即时生效并本地保存"}
-              </Text>
-            </View>
-            <View hitSlop={6} focusVisibleStyle={focusRing()}
-              role="button"
-              testID="run-tools-close"
-              accessibilityLabel="关闭跑步设置"
-              onPress={closeAll}
-              class="items-center justify-center"
-              style={{ width: 32, height: 32, borderRadius: 16 }}
-              hoverStyle={{ backgroundColor: c().fill3 }}
-            >
-              <Icon name="x" size={16} color={c().label2} />
-            </View>
-          </View>
-
           <Scroll
             scrollbar={false}
-            style={{ flex: 1, minHeight: 0 }}
+            style={{ flexGrow: 1, flexShrink: 1, minHeight: 0 }}
             contentStyle={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 24, gap: 10 }}
           >
             {/* ────────────── 根目录：四个功能入口 ────────────── */}
@@ -1401,8 +1318,6 @@ export function RunToolsSheet(props: RunToolsSheetProps): JSX.Element {
               </View>
             </If>
           </Scroll>
-        </View>
-      </If>
-    </View>
+    </IosSheet>
   );
 }

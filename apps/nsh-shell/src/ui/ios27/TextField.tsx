@@ -147,6 +147,7 @@ export interface Ios27SearchFieldProps {
   readonly variant?: "glass" | "filled";
   readonly height?: number;
   readonly sharedBackdrop?: boolean;
+  readonly captureGroup?: string;
   readonly testID?: string;
   readonly style?: ViewStyle;
 }
@@ -209,6 +210,7 @@ export function IosSearchField(props: Ios27SearchFieldProps): JSX.Element {
       <GlassSurface
         testID={props.testID}
         sharedBackdrop={props.sharedBackdrop}
+        captureGroup={props.captureGroup}
         kind="bar"
         class="flex-row items-center"
         style={{

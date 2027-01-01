@@ -216,31 +216,38 @@ test("GlassSurface：透传 focusVisibleStyle 给底层 View", () => {
 
 /* ───────── 5. 第二轮逐页审查落地（HIG 材质 / 颜色 / 可读性） ───────── */
 
-test("Sheet：背景走 sheetBg、遮罩走 sheetScrim，不再裸写 rgba 或拿内容纸色顶替", () => {
+test("Sheet：所有弹层统一收口到 IosSheet / FloatingSheet，材质走统一 GlassSurface 令牌", () => {
   const theme = read("theme.ts");
   assert.ok(theme.includes("readonly sheetScrim: string"), "Palette 需要 sheetScrim 令牌");
   assert.match(theme, /sheetScrim:\s*"rgba\(0,0,0,0\.28\)"/u, "浅色 sheetScrim 应与旧值一致（0.28）");
-  const files = [
-    "pages/agenda/ItemSheet.tsx",
-    "pages/timetable/TimetableSheets.tsx",
-    "components/ModelPickerSheet.tsx",
-    "components/run/RunToolsSheet.tsx",
-    "pages/session/ExerciseLibraryView.tsx",
-  ];
-  for (const path of files) {
-    const source = read(path);
-    assert.ok(source.includes("sheetScrim"), `${path} 的遮罩应走 c().sheetScrim`);
-    assert.ok(!source.includes('"rgba(0,0,0,0.28)"'), `${path} 不应再硬编码 rgba(0,0,0,0.28)`);
-  }
+  // 旧的 `nsh/base Sheet` 皮肤已清理：日程 / 课表 / 模型选择 / 跑步设置都委托 FloatingSheet → IosSheet。
+  const floating = read("components/FloatingSheet.tsx");
+  assert.ok(floating.includes("IosSheet"), "FloatingSheet 应委托 IosSheet");
+  const sheet = read("ui/ios27/Sheet.tsx");
+  assert.ok(sheet.includes("materials.sheetOverlay"), "IosSheet 的默认遮罩走 iOS 27 sheetOverlay 令牌");
   for (const path of [
-    "pages/agenda/ItemSheet.tsx",
-    "pages/timetable/TimetableSheets.tsx",
+    "pages/agenda/ItemSheet/index.tsx",
+    "pages/timetable/TimetableSheets/detail.tsx",
+    "pages/timetable/TimetableSheets/editor.tsx",
+    "pages/timetable/TimetableSheets/login.tsx",
     "components/ModelPickerSheet.tsx",
   ]) {
     const source = read(path);
-    const popup = source.slice(source.indexOf("popupStyle={{"));
-    assert.ok(popup.slice(0, 200).includes("c().sheetBg"), `${path} 的 Sheet 面板底应走 sheetBg（与自定义抽屉一致）`);
-    assert.ok(!popup.slice(0, 200).includes("c().panelBg"), `${path} 的 Sheet 面板底不应拿内容纸色 panelBg 顶替`);
+    assert.ok(source.includes("FloatingSheet"), `${path} 应委托 FloatingSheet`);
+    assert.ok(!source.includes('from "nsh/base"'), `${path} 不应再直接使用 nsh/base 旧 Sheet`);
+  }
+  const tools = read("components/run/RunToolsSheet.tsx");
+  assert.ok(tools.includes("IosSheet"), "RunToolsSheet 应委托 IosSheet");
+  const library = read("pages/session/ExerciseLibraryView.tsx");
+  assert.ok(library.includes("IosSheet"), "动作库已选抽屉应委托 IosSheet");
+  for (const path of [
+    "pages/agenda/ItemSheet/index.tsx",
+    "components/ModelPickerSheet.tsx",
+    "components/run/RunToolsSheet.tsx",
+    "pages/session/ExerciseLibraryView.tsx",
+  ]) {
+    const source = read(path);
+    assert.ok(!source.includes('"rgba(0,0,0,0.28)"'), `${path} 不应再硬编码 rgba(0,0,0,0.28)`);
   }
 });
 
@@ -378,19 +385,12 @@ test("记忆页：小字不用 label4 当文字色；删除记忆键有标签与
   assert.ok(!aiSource.includes("c().label4"), "ChatPage 小字同样不使用 label4");
 });
 
-test("ModelPickerSheet：窄屏底部 Sheet 有可见把手并让出手势条", () => {
+test("ModelPickerSheet：统一走 FloatingSheet（IosSheet）并让出手势条", () => {
   const source = read("components/ModelPickerSheet.tsx");
-  // 把手样式与共享抽屉可能同源：`sheetGrabberStyle` 内联在页面里，或已上移到
-  // `ui/surfaces.ts` / `components/Drawer.tsx`。断言只要求「存在一份显式样式」。
-  const grabber = readUnion(
-    "components/ModelPickerSheet.tsx",
-    "ui/surfaces.ts",
-    "components/Drawer.tsx",
-  );
-  assert.ok(grabber.includes("function sheetGrabberStyle"), "把手默认无尺寸无颜色，需要显式样式");
-  assert.ok(source.includes("grabberStyle={narrow() ? sheetGrabberStyle() : undefined}"), "窄屏要传 grabberStyle");
-  assert.ok(source.includes("homeBarSlot()"), "滚动区底边距要让出手势条");
-  assert.ok(source.includes("hitSlop={8}"), "32pt 关闭键需要扩大命中区");
+  assert.ok(source.includes("FloatingSheet"), "模型选择器应委托 FloatingSheet");
+  const sheet = read("ui/ios27/Sheet.tsx");
+  assert.ok(sheet.includes("homeBarSlot()"), "IosSheet 底部内缩统一让出手势条，调用方不再重复补");
+  assert.ok(source.includes("hitSlop={8}"), "重试键 / 小键需要扩大命中区");
 });
 
 test("卡片内边距走 METRICS.cardPad / cardPadNarrow，不再各页写死 14 / 12", () => {
@@ -505,12 +505,13 @@ test("窄屏小触控目标补 hitSlop 扩到 ~44pt 命中区", () => {
     ["components/Panels.tsx", "搜索关闭 30→44", /hitSlop=\{7\}/u],
     ["shell/mobile/MobileNavBar.tsx", "关闭搜索升级为 44×44 原生液态玻璃圆键", /width:\s*MOBILE_NAV_KEY/u],
     ["components/TaskFloatWindow.tsx", "返回键 24→44", /hitSlop=\{10\}/u],
+    ["components/ModelPickerSheet.tsx", "模型选择器委托 FloatingSheet（IosSheet）", /FloatingSheet/u],
     ["components/ModelPickerSheet.tsx", "重试键 28→44", /hitSlop=\{8\}/u],
     ["components/run/RunMapLibre.tsx", "跟随 / 全览 24→44", /hitSlop=\{10\}/u],
     ["pages/agenda/MonthView.tsx", "查看当天 24→44", /hitSlop=\{10\}/u],
     ["pages/agenda/PeriodSwitch.tsx", "底栏圆键 36→44", /hitSlop=\{4\}/u],
     ["pages/timetable/TimetableBottomBar.tsx", "底栏圆键 36→44", /hitSlop=\{4\}/u],
-    ["pages/timetable/TimetableSheets.tsx", "Sheet 关闭 28→44", /hitSlop=\{8\}/u],
+    ["ui/ios27/SheetChrome.tsx", "Sheet 关闭 34→44", /hitSlop=\{6\}/u],
     ["pages/session/EditPane.tsx", "齿轮 / 更多 28→44", /hitSlop=\{8\}/u],
     ["pages/RunPage.tsx", "地图关闭 40（独立玻璃圆键）+ hitSlop 2→44", /hitSlop=\{2\}/u],
   ];
@@ -541,7 +542,9 @@ test("窄屏小触控目标补 hitSlop 扩到 ~44pt 命中区", () => {
       )?.length ?? 0),
     0,
   );
-  assert.ok(literalHitSlops >= 100, `非共享控件的显式 hitSlop 覆盖不应流失（实际 ${literalHitSlops}）`);
+  // 共享原语（IosButton / IosToggle 等）内置命中区扩展，旧的自绘 Sheet/Drawer 把手清理后
+  // 显式 hitSlop 数量略有下降；守门关注「没有流失」而非历史峰值。
+  assert.ok(literalHitSlops >= 90, `非共享控件的显式 hitSlop 覆盖不应流失（实际 ${literalHitSlops}）`);
   assert.ok(
     literalHitSlops + applePrimitiveCalls >= 200,
     `全 src 受 44pt 命中区保护的小目标（显式 hitSlop + 共享 Apple 原语）应 >= 200（实际 ${literalHitSlops} + ${applePrimitiveCalls}）`,
@@ -598,27 +601,24 @@ test("AiSettingsPage：错误 / 通知横幅在子视图判断之外，连接器
 
 /* ───────── 10. 第八轮：跑步抽屉 / 专注计划 Sheet / 地图浮键 ───────── */
 
-test("RunToolsSheet：与其它底部抽屉同一套 Sheet 规范（内缩 8 / 圆角 26 / 抓手 + 下拉关闭）", () => {
+test("RunToolsSheet：与其它底部抽屉同一套 Sheet 规范（委托 IosSheet / FloatingSheet）", () => {
   const source = read("components/run/RunToolsSheet.tsx");
-  assert.match(source, /import\s*\{[^}]*\bDrawerGrabber\b[^}]*\bcreateDrawerDrag\b[^}]*\}\s*from\s*"\.\.\/Drawer"/u, "需要引入 DrawerGrabber / createDrawerDrag");
-  assert.ok(source.includes("createDrawerDrag({ onDismiss: closeAll })"), "面板需要下拉关闭");
-  assert.ok(source.includes('<DrawerGrabber drag={drag} testID="run-tools-grabber" />'), "面板顶部要有抓手");
-  assert.ok(source.includes("onLayout={drag.onLayout}") && source.includes("drag.panelStyle()"), "面板需要接入拖动位移");
-  assert.ok(source.includes("right: props.narrow ? 8 : 16"), "窄屏右侧内缩 8，桌面 16");
-  assert.ok(source.includes("left: props.narrow ? 8 : undefined"), "窄屏左侧内缩 8");
-  assert.ok(source.includes("bottom: props.narrow ? 8 : 16"), "底部内缩，不再贴底");
-  assert.ok(source.includes("borderRadius: METRICS.sheetRadius"), "四角统一 26pt 大圆角");
+  assert.ok(source.includes("IosSheet"), "需要委托 IosSheet");
+  assert.ok(source.includes('placement="bottom"'), "宽窄屏都贴底（分栏训练底部抽屉）");
+  assert.ok(source.includes('grabberTestID="run-tools-grabber"'), "要有顶层抓手");
+  assert.ok(source.includes('closeTestID="run-tools-close"'), "关闭键走 IosSheet 统一 44pt 玻璃键");
+  assert.ok(source.includes('closeLabel="关闭跑步设置"'), "关闭键需要有语义标签");
   assert.ok(!source.includes("borderBottomLeftRadius: props.narrow ? 0"), "不应再有贴底的直角分支");
 });
 
-test("FocusPlanSheet：内容可滚动、有最大高度上限，选中态用 accentContrast", () => {
+test("FocusPlanSheet：委托 IosSheet 滚动与 84% 高度上限，选中态用 accentContrast", () => {
   const source = read("components/FocusPlanSheet.tsx");
   assert.match(source, /import\s*\{[^}]*\bScroll\b[^}]*\}\s*from\s*"nsh"/u, "需要引入 Scroll");
-  assert.ok(source.includes("<Scroll scrollbar={false} style={{ flexShrink: 1, minHeight: 0 }}>"), "内容区要包一层 Scroll");
-  assert.ok(source.includes("</Scroll>"), "Scroll 需要闭合");
+  assert.ok(source.includes("IosSheet"), "面板应委托 IosSheet");
+  assert.ok(source.includes("popupStyle={{ maxHeight: \"84%\" }}"), "IosSheet 面板要有 84% 高度上限");
+  assert.ok(source.includes("<Scroll"), "内容区要包一层 Scroll");
   assert.ok(!source.includes("maxHeight: 720"), "写死 720 在矮屏会被顶出视口");
-  assert.ok((source.match(/maxHeight: "84%" as const/gu) ?? []).length === 2, "窄屏与桌面面板都要有 84% 上限");
-  assert.ok(source.includes("overflow: \"hidden\" as const"), "面板裁到圆角内");
+  assert.ok(source.includes('closeLabel="关闭安排专注"'), "关闭键需要有语义标签");
   assert.ok(!source.includes("props.mode === mode() ? c().winBg"), "选中排法文字走 accentContrast 而不是白字");
   assert.ok(!source.includes("canStart() ? c().winBg"), "主按钮文字走 accentContrast");
 });
@@ -677,9 +677,10 @@ test("课程编辑页：悬浮「＋ 添加动作」下方有本页滚动边缘�
 
 /* ───────── 12. 第十轮：地图底图 / 轨迹配色跟随调色板与明暗模式 ───────── */
 
-test("纯文本按钮补足 ~44pt 命中区（计时器 / 专注计划 / 沉浸层 / 课程页）", () => {
-  const timer = read("pages/TimerPage.tsx");
-  assert.ok((timer.match(/paddingTop: 12, paddingBottom: 12/gu) ?? []).length >= 2, "「安排」「专注模式」两个文字入口需要 44pt 命中区");
+test("纯文本按钮补足 ~44pt 命中区（专注计划 / 沉浸层 / 课程页）", () => {
+  // 番茄钟标题栏动作已迁移到标准页面壳的 44pt 玻璃键，页面不再自绘标题与入口。
+  const timerToolbar = read("shell/toolbars/timer.ts");
+  assert.ok(timerToolbar.includes("关闭提示音") && timerToolbar.includes("进入专注模式"), "提示音 / 专注模式入口留在标准标题栏");
   const plan = read("components/FocusPlanSheet.tsx");
   assert.ok(plan.includes("width: 44") && plan.includes("height: 44"), "步进键 28→44");
   assert.ok(plan.includes("paddingTop: 11") && plan.includes("paddingTop: 12"), "排法药丸 / 快捷时长 / 关闭文字需要补高");
@@ -695,14 +696,16 @@ test("卡片圆角与 Sheet 宽度收敛到 METRICS（同一层级不再 14 / 16
   const theme = read("theme.ts");
   assert.ok(theme.includes("cardRadiusNarrow: 16"), "METRICS 需要窄屏卡片圆角 16");
   assert.ok(theme.includes("sheetWidth: 420"), "METRICS 需要桌面 Sheet 宽度 420");
+  // 目录模块形态（ItemSheet / TimetableSheets）读取的是目录内全部源码。
   for (const [path, token] of [
     ["pages/AgendaPage.tsx", "METRICS.cardRadiusNarrow"],
     ["pages/agenda/WeekView.tsx", "METRICS.cardRadiusNarrow"],
     ["pages/agenda/MonthView.tsx", "METRICS.cardRadiusNarrow"],
     ["pages/TimetablePage.tsx", "METRICS.cardRadiusNarrow"],
     ["pages/TimetableSettingsPage.tsx", "METRICS.cardRadiusNarrow"],
-    ["pages/agenda/ItemSheet.tsx", "METRICS.sheetWidth"],
-    ["pages/timetable/TimetableSheets.tsx", "METRICS.sheetWidth"],
+    ["pages/agenda/ItemSheet/index.tsx", "METRICS.sheetWidth"],
+    ["pages/timetable/TimetableSheets/detail.tsx", "METRICS.sheetWidth"],
+    ["pages/timetable/TimetableSheets/editor.tsx", "METRICS.sheetWidth"],
     ["components/FocusPlanSheet.tsx", "METRICS.sheetWidth"],
     ["components/ModelPickerSheet.tsx", "METRICS.sheetWidth"],
   ]) {

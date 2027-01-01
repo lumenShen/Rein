@@ -24,6 +24,7 @@ import {
   shellBackLabel,
 } from "../src/shell/registry.ts";
 import { createPageStack, planShellBack, syncPageStack } from "../src/shell/pageStack.ts";
+import { buildToolbarView } from "../src/toolbar.ts";
 
 /** 一级页（`/名字`）。与 routeTable 的根路径、leftPanes 的注册表对齐。 */
 const ROOT_PAGES = [
@@ -159,6 +160,91 @@ test("每个登记的页面都有一套标题栏 builder（宽屏 + 可选窄屏
       { placeholder: "" },
     );
     assert.equal(typeof draft.title, "string", `${page} 的标题栏没有标题`);
+  }
+});
+
+test("番茄钟走标准页面壳：标题栏可见，动作由注册表提供", () => {
+  const shell = PAGE_SHELLS.timer;
+  assert.equal(shell.chrome.titleBar, true, "番茄钟必须使用标准标题栏");
+  assert.equal(shell.chrome.narrowPaddingTop, undefined, "窄屏内容让出标准悬浮顶栏高度");
+  const input = {
+    page: "timer",
+    pane: "content",
+    narrow: true,
+    navLabel: "番茄钟",
+    dateLabel: "12月14日 周一",
+    agendaView: "day",
+    agendaCompact: false,
+    searchQuery: "",
+    mobileSearchOpen: false,
+    aiHistoryOpen: false,
+    timerStatus: "running",
+    timerModeLabel: "专注",
+    timerSoundOn: true,
+    pluginTitleLabel: "插件",
+    pluginFilter: "all",
+  };
+  const wide = shell.toolbar.wide(input, { placeholder: "" });
+  assert.equal(wide.title, "番茄钟");
+  assert.ok(wide.tools.some((tool) => tool.id === "timer:sound"));
+  assert.ok(wide.tools.some((tool) => tool.id === "timer:immersive"));
+  const narrow = { ...wide, ...(shell.toolbar.narrow?.(input, { placeholder: "" }) ?? {}) };
+  assert.equal(narrow.title, "番茄钟");
+  assert.ok(narrow.lead.some((tool) => tool.id === "timer:sound"));
+  assert.ok(narrow.lead.some((tool) => tool.id === "timer:immersive"));
+  assert.ok(!narrow.tools.some((tool) => tool.id === "timer:start"), "页面主卡保留唯一主 CTA，标题栏不重复开始键");
+});
+
+test("AI 页走标准页面壳：标题栏与动作按舞台层切换", () => {
+  const homeShell = PAGE_SHELLS.ai;
+  const historyShell = PAGE_SHELLS["ai-history"];
+  assert.equal(homeShell.chrome.titleBar, true, "AI 主页必须使用标准标题栏");
+  assert.equal(historyShell.chrome.titleBar, true, "全部历史也必须使用标准标题栏");
+  assert.equal(historyShell.chrome.back, "hierarchy", "全部历史是 AI 的二级页，返回 AI");
+  const base = {
+    pane: "content",
+    narrow: false,
+    navLabel: "AI",
+    dateLabel: "12月14日 周一",
+    agendaView: "day",
+    agendaCompact: false,
+    searchQuery: "",
+    mobileSearchOpen: false,
+    aiHistoryOpen: false,
+    timerStatus: "idle",
+    timerModeLabel: "专注",
+    pluginTitleLabel: "插件",
+    pluginFilter: "all",
+  };
+  const home = homeShell.toolbar.wide({ ...base, page: "ai", ai: { mode: "home" } }, { placeholder: "" });
+  assert.equal(home.title, "AI");
+  assert.ok(home.lead.some((button) => button.id === "aiSettings"));
+  assert.ok(home.tools.some((button) => button.id === "aiHistory"));
+  const chat = homeShell.toolbar.wide(
+    { ...base, page: "ai", ai: { mode: "chat", chatTitle: "写架构文档" } },
+    { placeholder: "" },
+  );
+  assert.equal(chat.title, "写架构文档");
+  assert.ok(chat.lead.some((button) => button.id === "chat-page-back"));
+  assert.ok(chat.tools.some((button) => button.id === "chat-branch-tree-open"));
+  const history = historyShell.toolbar.wide(
+    { ...base, page: "ai-history", navLabel: "全部历史", ai: { mode: "history", hasBoundConversation: true } },
+    { placeholder: "" },
+  );
+  assert.equal(history.title, "全部历史");
+  assert.ok(history.tools.some((button) => button.id === "history-open-bound-chat"));
+  assert.ok(history.tools.some((button) => button.id === "history-new-session"));
+  // 全部历史路由进入单会话时只保留舞台的「返回上一层」，不叠加路由返回胶囊。
+  for (const narrow of [false, true]) {
+    const view = buildToolbarView({
+      ...base,
+      page: "ai-history",
+      narrow,
+      navLabel: "全部历史",
+      ai: { mode: "chat", chatTitle: "写架构文档" },
+    });
+    assert.equal(view.title, "写架构文档");
+    assert.deepEqual(view.lead.map((button) => button.id), ["chat-page-back"]);
   }
 });
 

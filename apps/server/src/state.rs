@@ -192,7 +192,13 @@ impl AppState {
             },
             standing: Mutex::new(rein_agent_core::StandingTable::new()),
             approvals: crate::approval_desk::ApprovalDesk::new(),
-            memory: Mutex::new(crate::memory_store::MemoryStore::load_from_env()),
+            memory: Mutex::new(
+                if server_store == "memory" && std::env::var_os("REIN_CONFIG_DIR").is_none() {
+                    crate::memory_store::MemoryStore::in_memory()
+                } else {
+                    crate::memory_store::MemoryStore::load_from_env()
+                },
+            ),
             memory_embedder: Arc::new(crate::memory_embedder::ServerMemoryEmbedder::from_env()),
             profile: Mutex::new(
                 if server_store == "memory" && std::env::var_os("REIN_CONFIG_DIR").is_none() {

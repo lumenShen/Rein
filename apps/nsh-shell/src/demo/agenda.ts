@@ -8,10 +8,43 @@ import type { DemoItem, DemoState } from "./types";
 import type { AgendaItemView } from "../pages/agenda/types";
 import type { ListRowView, ListSectionView } from "../view";
 import { compareAgendaItems, priorityNeedsMark } from "../lib/agendaPriority";
-import { projectDayItems } from "../agenda/model";
+import { parseDateKey, projectDayItems } from "../agenda/model";
 import { dateKeyForOffset, fmt, todayKey } from "./time";
 import { SOURCE_LABEL } from "../theme";
 import type { AgendaBaseItem, ProjectedAgendaItem } from "../agenda/model";
+
+const DAY_MS = 86_400_000;
+
+function dateOrdinal(dateKey: string): number {
+  const d = parseDateKey(dateKey);
+  return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY_MS);
+}
+
+interface IndexedAgendaItem {
+  readonly idx: number;
+  readonly item: AgendaBaseItem;
+}
+
+interface ProjectedItemIndex {
+  readonly recurring: readonly IndexedAgendaItem[];
+  readonly byDay: ReadonlyMap<number, readonly IndexedAgendaItem[]>;
+}
+
+function buildProjectedIndex(items: readonly AgendaBaseItem[]): ProjectedItemIndex {
+  const recurring: IndexedAgendaItem[] = [];
+  const byDay = new Map<number, IndexedAgendaItem[]>();
+  for (let idx = 0; idx < items.length; idx += 1) {
+    const item = items[idx];
+    if (item.dows !== undefined || item.daily === true || item.workday === true) {
+      recurring.push({ idx, item });
+    } else if (typeof item.day === "number") {
+      const bucket = byDay.get(item.day);
+      if (bucket !== undefined) bucket.push({ idx, item });
+      else byDay.set(item.day, [{ idx, item }]);
+    }
+  }
+  return { recurring, byDay };
+}
 
 /** 一天内的时间分段。左栏按这个分组，时间轴不分组。 */
 const DAY_PERIODS: readonly (readonly [string, number, number])[] = [
@@ -21,28 +54,28 @@ const DAY_PERIODS: readonly (readonly [string, number, number])[] = [
 ];
 
 /**
- * 某一天的投影缓存。
+ * 某一天的投影缓存 + 按 `day` 偏移预建索引。
  *
- * 一次 `demoAgendaProps` 会同时构造前 / 当前 / 后三个周期：日视图每个周期又调
- * `buildStrip`（再投影 7 天），月视图每个周期 42 格——同一批日期被反复投影。
- * 600 条日程时这是上万次 `occursOn` 判断，实测把带数据的首屏建壳拖到近一秒。
- *
- * 失效条件：条目数组引用变化（刷新/新增/删除）、跨天（`todayKey` 变了）。
- * 选中条目、开合面板、切视角都沿用同一个条目数组，缓存继续命中。
- * 上限 260 个日期（约 37 周的周条），满了整表清空——简单、不会无限涨。
+ * 浏览模式日期轴跨度 733 天（前后各一年），上限 800 天可覆盖整条浏览轴不抖动清空；
+ * 非周期条目按 `day` 分桶，滚动翻看任意日期只需检查周期条目 + 当天桶（O(K) 代替 O(N)），
+ * 同时按原始下标合并以保持与全量扫描 100% 相同的顺序与冲突判定。
  */
 const projectedCache = new Map<string, readonly ProjectedAgendaItem[]>();
 let projectedCacheItems: readonly AgendaBaseItem[] | null = null;
 let projectedCacheToday = "";
+let projectedCacheTodayOrd = 0;
+let projectedIndex: ProjectedItemIndex | null = null;
 
 /** 测试或整库切换时清空投影缓存。 */
 export function clearProjectedCache(): void {
   projectedCache.clear();
   projectedCacheItems = null;
   projectedCacheToday = "";
+  projectedCacheTodayOrd = 0;
+  projectedIndex = null;
 }
 
-/** 把当天的条目投影到指定日期（按天缓存）。 */
+/** 把当天的条目投影到指定日期（按天缓存 + 偏移索引）。 */
 function projected(
   items: readonly AgendaBaseItem[],
   dateKey: string,
@@ -52,11 +85,45 @@ function projected(
     projectedCache.clear();
     projectedCacheItems = items;
     projectedCacheToday = today;
+    projectedCacheTodayOrd = dateOrdinal(today);
+    projectedIndex = buildProjectedIndex(items);
   }
   const cached = projectedCache.get(dateKey);
   if (cached !== undefined) return cached;
-  const result = projectDayItems(items, dateKey, today);
-  if (projectedCache.size >= 260) projectedCache.clear();
+  const idx = projectedIndex as ProjectedItemIndex;
+  const dayOffset = dateOrdinal(dateKey) - projectedCacheTodayOrd;
+  const dated = idx.byDay.get(dayOffset);
+  let candidates: readonly AgendaBaseItem[];
+  if (dated === undefined || dated.length === 0) {
+    candidates = idx.recurring.length === 0 ? [] : idx.recurring.map((e) => e.item);
+  } else if (idx.recurring.length === 0) {
+    candidates = dated.map((e) => e.item);
+  } else {
+    // 归并两个已按原始下标递增的列表，保持与原全量扫描完全一致的顺序。
+    const merged: AgendaBaseItem[] = [];
+    let a = 0;
+    let b = 0;
+    while (a < idx.recurring.length && b < dated.length) {
+      if (idx.recurring[a].idx < dated[b].idx) {
+        merged.push(idx.recurring[a].item);
+        a += 1;
+      } else {
+        merged.push(dated[b].item);
+        b += 1;
+      }
+    }
+    while (a < idx.recurring.length) {
+      merged.push(idx.recurring[a].item);
+      a += 1;
+    }
+    while (b < dated.length) {
+      merged.push(dated[b].item);
+      b += 1;
+    }
+    candidates = merged;
+  }
+  const result = candidates.length === 0 ? [] : projectDayItems(candidates, dateKey, today);
+  if (projectedCache.size >= 800) projectedCache.clear();
   projectedCache.set(dateKey, result);
   return result;
 }

@@ -1,24 +1,19 @@
 // 日期字段：一个「点开就是日历」的基础控件，值一律是本地日历的 `YYYY-MM-DD`。
 //
-// 为什么要有这一层：`nsh/base` 已经有完整的 `DatePicker`（触发区 + 月历 + 上/下月 +
-// 可选日期 + 清除），但程序里日期是**手写**的——左右箭头 ±1 天、`+28 天`、纯文本
-// 输入「2027-01-19」。三种写法各自都没校验、都不能跳月，用户要改到下周得点七次。
-//
-// 这一层的职责只有三件：
-//   1. 把 `DateKey`（`YYYY-MM-DD`）与 base 控件的字符串值对上，调用方不必碰 null/数组；
-//   2. 统一外观（工具条里的胶囊、深浅主题、占位符）；
-//   3. 把「哪些日子不能选」作为函数传下去，由 base 的 `disabledMatcher` 逐日询问。
+// 统一委托至 Apple iOS 27 UI Kit：触发键沿用 36pt 玻璃胶囊，弹层使用
+// `IosPopover`（fixed + 规范 gap 贴近触发键）+ `IosInlineCalendar`（40pt 抬头 +
+// 38×38 圆格），不再保留 `nsh/base DatePicker` 的第二套弹层皮肤。
 //
 // 刻意**不做**「取消 / 确定」两步：本程序的日期字段都活在一张有自己「保存」的表单里，
-// 再要一次「确定」只是多一次点击；选完那一天就落地（base 的 popup 自己会收起）。
+// 再要一次「确定」只是多一次点击；选完那一天就落地并收起。
 
-import { Text, View } from "nsh";
-import type { JSX, ViewStyle } from "nsh";
-import { DatePicker } from "nsh/base";
-
+import { Text, View, signal, windowSize } from "nsh";
+import type { JSX, ViewRef, ViewStyle } from "nsh";
 import { Icon } from "../Icon";
 import { focusRing, palette } from "../../theme";
-import { IOS27_METRICS, ios27 } from "../../ui/ios27";
+import { measureMotionRect } from "../../lib/containerMotionRuntime";
+import { resolveMenuAnchor } from "../../lib/menuAnchor";
+import { IOS27_METRICS, IosInlineCalendar, IosPopover, ios27 } from "../../ui/ios27";
 
 export interface DateFieldProps {
   /** 当前日期（本地日历 `YYYY-MM-DD`）；`null` = 没有值，显示占位符。 */
@@ -44,9 +39,14 @@ export function dateKeyLabel(value: string): string {
   return value.replaceAll("-", "/");
 }
 
+const DATE_POPUP_W = 320;
+
 export function DateField(props: DateFieldProps): JSX.Element {
   const c = () => palette();
   const has = () => props.value !== null;
+  const open = signal(false);
+  const anchor = signal<ReturnType<typeof resolveMenuAnchor> | null>(null);
+  let triggerRef: ViewRef | undefined;
 
   const triggerStyle = (): ViewStyle => ({
     flexDirection: "row",
@@ -61,42 +61,104 @@ export function DateField(props: DateFieldProps): JSX.Element {
     ...props.style,
   });
 
+  const openCalendar = () => {
+    if (props.disabled === true) return;
+    if (open()) {
+      open.set(false);
+      return;
+    }
+    const node = triggerRef;
+    if (node === undefined) {
+      open.set(true);
+      return;
+    }
+    void measureMotionRect(node).then((rect) => {
+      if (rect === null) {
+        open.set(true);
+        return;
+      }
+      const win = windowSize();
+      anchor.set(
+        resolveMenuAnchor(rect, {
+          viewportWidth: win.width,
+          viewportHeight: win.height,
+          menuWidth: DATE_POPUP_W,
+          estimatedHeight: 360,
+          align: "start",
+        }),
+      );
+      open.set(true);
+    });
+  };
+
+  const label = () =>
+    props.value === null
+      ? (props.placeholder ?? "选择日期")
+      : (props.format ?? dateKeyLabel)(props.value);
+
   return (
-    <DatePicker
-      value={props.value}
-      // base 的日期就是 `YYYY-MM-DD`：与 `DateKey` 同一个格式，不做换算。
-      onChange={(event) => props.onChange(typeof event.value === "string" ? event.value : null)}
-      accessibilityLabel={props.accessibilityLabel}
-      disabled={props.disabled === true}
-      cleanable={props.cleanable === true}
-      clearButtonAccessibilityLabel="清除日期"
-      // 自己的清除键内容：base 默认画一个「×」，在深色底上太轻；写成字也更好被读到与点到。
-      clearButton={
-        <Text style={{ color: c().label2, fontSize: 12, fontWeight: "500" }}>{"清除"}</Text>
-      }
-      dateFormat="%Y/%m/%d"
-      disabledMatcher={
-        props.disabledMatcher === undefined ? undefined : (date: string) => props.disabledMatcher!(date)
-      }
-      previousAccessibilityLabel="上个月"
-      nextAccessibilityLabel="下个月"
-      trigger={
-        <View focusVisibleStyle={focusRing()} style={triggerStyle()}>
-          <Icon name="calendar" size={13} color={c().label2} />
-          <Text
-            style={{
-              color: has() ? c().label1 : c().label3,
-              fontSize: 15,
-              fontWeight: has() ? "600" : "400",
-              fontVariant: ["tabular-nums"],
-            }}
-          >
-            {props.value === null
-              ? (props.placeholder ?? "选择日期")
-              : (props.format ?? dateKeyLabel)(props.value)}
-          </Text>
+    <View class="flex-row items-center" style={{ gap: 6, minWidth: 0 }}>
+      <View
+        ref={(node: ViewRef | null) => {
+          triggerRef = node ?? undefined;
+        }}
+        role="button"
+        hitSlop={4}
+        disabled={props.disabled === true}
+        accessibilityLabel={props.accessibilityLabel}
+        accessibilityState={{ expanded: open(), disabled: props.disabled === true }}
+        focusVisibleStyle={focusRing()}
+        onPress={openCalendar}
+        style={triggerStyle()}
+      >
+        <Icon name="calendar" size={13} color={c().label2} />
+        <Text
+          style={{
+            color: has() ? c().label1 : c().label3,
+            fontSize: 15,
+            fontWeight: has() ? "600" : "400",
+            fontVariant: ["tabular-nums"],
+          }}
+        >
+          {label()}
+        </Text>
+      </View>
+
+      <If when={props.cleanable === true && has() && props.disabled !== true}>
+        <View
+          role="button"
+          hitSlop={8}
+          accessibilityLabel="清除日期"
+          focusVisibleStyle={focusRing()}
+          onPress={() => props.onChange(null)}
+          class="items-center justify-center"
+          style={{ minHeight: 32, paddingLeft: 4, paddingRight: 4 }}
+          hoverStyle={{ opacity: 0.72 }}
+        >
+          <Text style={{ color: c().label2, fontSize: 12, fontWeight: "500" }}>清除</Text>
         </View>
-      }
-    />
+      </If>
+
+      <IosPopover
+        fixed
+        open={open() && anchor() !== null}
+        arrow="none"
+        width={DATE_POPUP_W}
+        anchorStyle={anchor() ?? undefined}
+        testID="date-field-popup"
+        onClose={() => open.set(false)}
+      >
+        <View class="flex-col" style={{ padding: 12 }}>
+          <IosInlineCalendar
+            value={props.value}
+            disabledMatcher={props.disabledMatcher}
+            onChange={(dateKey) => {
+              props.onChange(dateKey);
+              open.set(false);
+            }}
+          />
+        </View>
+      </IosPopover>
+    </View>
   );
 }

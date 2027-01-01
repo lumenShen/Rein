@@ -30,6 +30,7 @@ export interface Ios27SegmentedControlProps {
   readonly variant?: "surface" | "glass";
   readonly disabled?: boolean;
   readonly sharedBackdrop?: boolean;
+  readonly captureGroup?: string;
   readonly lightGroup?: LightGroup;
   readonly accessibilityLabel?: string;
   readonly testID?: string;
@@ -73,6 +74,7 @@ export function IosSegmentedControl(props: Ios27SegmentedControlProps): JSX.Elem
         }}
         variant={variant()}
         sharedBackdrop={props.sharedBackdrop}
+        captureGroup={props.captureGroup}
         lightGroup={props.lightGroup}
         padding={pad()}
         borderRadius={radius()}

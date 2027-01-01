@@ -1,16 +1,22 @@
 // AI 控制中心的公共类型：分段、通知、服务商表单草稿与页面 props。
 
 import type {
+  ChatProcessSettingsView,
   ConnectorsResponse,
   MemoriesResponse,
+  MemoryEmbeddingConfigInput,
+  MemoryEmbeddingStatusView,
+  MemoryEmbeddingTestResult,
   ProfileResponse,
+  ProviderCustomHeader,
   ProvidersResponse,
   ReflectResponse,
   RemoteProviderModel,
   StandingApprovalsResponse,
 } from "../../host/http";
+import type { ModelSetting } from "../../lib/modelConfig.ts";
 
-export type AiSettingsTab = "providers" | "memory" | "approvals" | "connectors";
+export type AiSettingsTab = "providers" | "selection" | "memory" | "approvals" | "connectors";
 
 export interface AiSettingsNotice {
   readonly ok: boolean;
@@ -27,6 +33,12 @@ export interface ProviderFormDraft {
   readonly apiFormat?: string;
   readonly reasoningDialect?: string;
   readonly reasoningEffort?: string;
+  readonly customHeaders?: readonly ProviderCustomHeader[];
+  readonly presetId?: string | null;
+  readonly contextWindow?: number | null;
+  readonly maxTokens?: number | null;
+  readonly temperature?: number | null;
+  readonly modelSettings?: Readonly<Record<string, ModelSetting>>;
 }
 
 export interface AiSettingsPageProps {
@@ -38,11 +50,15 @@ export interface AiSettingsPageProps {
   readonly providerBusy?: boolean;
   readonly providerNotice?: AiSettingsNotice | null;
   readonly onSelectModel: (modelId: string, providerId?: string) => void;
-  readonly onTestProvider: (providerId: string) => void;
+  readonly onTestProvider: (
+    providerId: string,
+  ) => Promise<{ readonly ok: boolean; readonly message: string } | null> | void;
+  readonly onRevealProviderKey?: (providerId: string) => Promise<string | null>;
   readonly onFetchProviderModels?: (input: {
     id?: string;
     baseUrl?: string;
     apiKey?: string;
+    customHeaders?: readonly ProviderCustomHeader[];
   }) => Promise<RemoteProviderModel[]>;
   readonly onOpenModelPicker?: () => void;
   readonly onSaveProvider: (draft: ProviderFormDraft) => Promise<boolean>;
@@ -61,6 +77,14 @@ export interface AiSettingsPageProps {
   readonly onOpenProviderDetail?: (providerId: string) => void;
   /** 从详情页退回列表页（二级页 → 一级页）。 */
   readonly onExitProviderDetail?: () => void;
+  // 选用模型：思考摘要配置（摘要策略 / 摘要模型 / 摘要行常驻）
+  readonly processSettings?: ChatProcessSettingsView;
+  readonly processSettingsBusy?: boolean;
+  readonly processSettingsError?: string | null;
+  readonly processSettingsNotice?: AiSettingsNotice | null;
+  readonly onSaveProcessSettings?: (
+    settings: Partial<ChatProcessSettingsView>,
+  ) => Promise<boolean>;
   // 记忆与每日 Reflect
   readonly memories?: MemoriesResponse;
   readonly memoriesError?: string | null;
@@ -72,6 +96,19 @@ export interface AiSettingsPageProps {
   readonly reflectResult?: ReflectResponse | null;
   readonly reflectError?: string | null;
   readonly onRunReflect: (force: boolean) => void;
+  // 记忆向量模型（本地 multilingual-e5-small + 远程 /embeddings）
+  readonly memoryEmbedding?: MemoryEmbeddingStatusView;
+  readonly memoryEmbeddingBusy?: boolean;
+  readonly memoryEmbeddingError?: string | null;
+  readonly memoryEmbeddingNotice?: AiSettingsNotice | null;
+  readonly onSaveMemoryEmbedding?: (input: MemoryEmbeddingConfigInput) => Promise<boolean>;
+  readonly onLoadLocalMemoryEmbedding?: () => Promise<boolean>;
+  readonly onImportLocalMemoryEmbedding?: (path: string) => Promise<boolean>;
+  readonly onTestMemoryEmbedding?: (
+    input: MemoryEmbeddingConfigInput,
+  ) => Promise<MemoryEmbeddingTestResult | null>;
+  readonly onRebuildMemoryEmbeddings?: () => Promise<boolean>;
+  readonly onRefreshMemoryEmbedding?: () => void;
   // 自动放行与工具权限
   readonly standing?: StandingApprovalsResponse;
   readonly standingError?: string | null;

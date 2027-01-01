@@ -22,11 +22,13 @@ export const EASE = {
   drawer: [0.32, 0.72, 0, 1] as MotionCurve,
   /** 悬停/颜色变化的标准缓动。 */
   standard: [0.2, 0, 0, 1] as MotionCurve,
+  /** 托举容器 / 容器遮罩专用：平缓地把运动分摊到全程（旧抽屉曲线前 1/3 就基本收完，显得太快结束）。 */
+  glide: [0.42, 0.12, 0.28, 1] as MotionCurve,
   /** 退场同样用强 ease-out：收尾立即变透明，不用先慢后快的曲线卡住最后可见帧。 */
   exit: [0.23, 1, 0.32, 1] as MotionCurve,
 } as const;
 
-/** 时长刻度（ms）：所有 UI 过渡 <= 300ms，只有抽屉拖拽入场允许 360ms。 */
+/** 时长刻度（ms）：常规 UI 过渡 <= 300ms；只有抽屉拖拽入场（360ms）与托举容器整页展开（400ms）例外。 */
 export const DURATION = {
   /** 按压下沉：立即确认「界面听到了」。 */
   pressIn: 110,
@@ -47,9 +49,9 @@ export const DURATION = {
   toastOut: 180,
   /** 级联入场单项时长。 */
   cascadeItem: 240,
-  /** 托举容器（共享容器 / 容器遮罩）展开形变与收回。 */
-  container: 280,
-  containerOut: 200,
+  /** 托举容器（共享容器 / 容器遮罩）展开形变与收回：大面跨页/全屏展开给足 400ms 更平缓。 */
+  container: 400,
+  containerOut: 220,
 } as const;
 
 /** 弹簧令牌（传给 NSH `AnimatedValue.spring` / `revealSpring`）。 */

@@ -35,7 +35,8 @@ pub mod responses;
 pub mod store;
 
 pub use store::{
-    JsonFileStore, SecretStore, StoredConfig, StoredEmbeddingConfig, StoredHeader, StoredProvider,
+    JsonFileStore, SecretStore, StoredChatProcessSettings, StoredConfig, StoredEmbeddingConfig,
+    StoredHeader, StoredModelSetting, StoredProvider,
 };
 
 pub use presets::{
@@ -118,6 +119,8 @@ pub struct OpenAiConfig {
     pub max_tokens: u32,
     /// 推理参数（方言 + 档位）；`None` 表示不发送推理字段。
     pub reasoning: Option<ReasoningParams>,
+    /// 采样温度；`None` 表示不发送 `temperature`（走服务端默认）。
+    pub temperature: Option<f64>,
     /// 超时。
     pub timeout: Duration,
     /// 切的块大小。
@@ -186,6 +189,7 @@ impl OpenAiConfig {
             extra_headers,
             max_tokens,
             reasoning,
+            temperature: None,
             timeout: Duration::from_secs(DEFAULT_TIMEOUT_SECS),
             chunk_chars: DEFAULT_CHUNK_CHARS,
         }))
@@ -295,10 +299,21 @@ impl OpenAiModel {
             ApiFormat::Chat => ("chat/completions", body.clone()),
             ApiFormat::Responses => ("responses", body.clone()),
         };
-        if let (Some(reasoning), Some(map)) = (&self.config.reasoning, body.as_object_mut()) {
-            match self.config.api_format {
-                ApiFormat::Chat => reasoning.apply_to_chat_body(map),
-                ApiFormat::Responses => reasoning.apply_to_responses_body(map),
+        if let Some(map) = body.as_object_mut() {
+            if let (Some(reasoning), ApiFormat::Chat) =
+                (&self.config.reasoning, self.config.api_format)
+            {
+                reasoning.apply_to_chat_body(map);
+            } else if let (Some(reasoning), ApiFormat::Responses) =
+                (&self.config.reasoning, self.config.api_format)
+            {
+                reasoning.apply_to_responses_body(map);
+            }
+            // Chat Completions 的模型级温度覆盖；Responses 部分模型不接受该字段，保持原样。
+            if self.config.api_format == ApiFormat::Chat
+                && let Some(temperature) = self.config.temperature
+            {
+                map.insert("temperature".into(), json!(temperature));
             }
         }
         let url = format!("{}/{}", self.config.base_url, endpoint);
@@ -766,6 +781,7 @@ mod tests {
             extra_headers: vec![],
             max_tokens: 128,
             reasoning: None,
+            temperature: None,
             timeout: Duration::from_millis(50),
             chunk_chars: 4,
         }

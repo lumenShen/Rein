@@ -48,3 +48,33 @@ test("跑步页设置：节拍器/语音/循环器/轨迹工具入口可用", as
   await app.press("id:run-tools-close");
   await app.waitFor("text:设定目标");
 });
+
+test("跑步语音提醒子开关从 Storage 读回", async () => {
+  const app = await open("./run-entry.tsx", {
+    platform: "windows",
+    width: 1280,
+    height: 900,
+    storage: {
+      "rein.run.tools.v1": JSON.stringify({
+        voiceAlerts: true,
+        voiceSubAlerts: { kmSplit: false, pace: false, heartRate: true, autoPause: false, cadence: true },
+      }),
+    },
+  });
+  await app.waitFor("text:设定目标");
+  await app.press("id:run-settings");
+  await app.waitFor("text:跑步设置");
+  await app.press("id:run-tool-voice-open");
+  await app.waitFor("text:提醒目标区间（留空则该项不触发）");
+  await app.wait(250);
+
+  expect(String(app.accessibility("label:每公里播报开关")?.checked)).toBe("false");
+  expect(String(app.accessibility("label:配速提醒开关")?.checked)).toBe("false");
+  expect(String(app.accessibility("label:心率提醒开关")?.checked)).toBe("true");
+  expect(String(app.accessibility("label:自动暂停/恢复开关")?.checked)).toBe("false");
+  expect(String(app.accessibility("label:步频纠偏开关")?.checked)).toBe("true");
+
+  await app.press("label:配速提醒开关");
+  await app.wait(150);
+  expect(String(app.accessibility("label:配速提醒开关")?.checked)).toBe("true");
+});

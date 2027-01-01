@@ -203,6 +203,12 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route("/v1/providers/active", post(routes_providers::set_active_model))
         .route("/v1/providers/test", post(routes_providers::test_provider))
         .route("/v1/providers/models", post(routes_providers::fetch_provider_models))
+        .route("/v1/providers/reveal", post(routes_providers::reveal_provider_key))
+        .route(
+            "/v1/ai/process-settings",
+            get(routes_providers::get_process_settings)
+                .put(routes_providers::save_process_settings),
+        )
         // 插件管理：四态开关、能力授权、配置项、插槽视图、自定义插件安装与 Host API 实时鉴权。
         .route(
             "/v1/plugins",

@@ -19,6 +19,7 @@
 
 import { Text, View } from "nsh";
 import type { ViewStyle } from "nsh";
+import { GlassCaptureStrip } from "../../components/GlassCaptureProvider";
 import { focusRing, palette } from "../../theme";
 import { IosBadge, IosButton } from "../../ui/ios27";
 import { card } from "./surface";
@@ -198,6 +199,8 @@ export function StatusHead(props: StatusHeadProps) {
   );
 }
 
+let nextStepperCaptureId = 0;
+
 function Stepper(props: {
   readonly label: string;
   readonly main: string;
@@ -209,16 +212,24 @@ function Stepper(props: {
 }) {
   const c = () => palette();
   const big = () => props.scale === "control";
+  const captureGroup = `session-stepper-${++nextStepperCaptureId}`;
   const btnStyle = (): ViewStyle =>
     big()
       ? { width: 46, height: 46, borderRadius: 23, paddingLeft: 0, paddingRight: 0 }
       : { width: 32, height: 32, borderRadius: 16, paddingLeft: 0, paddingRight: 0 };
   return (
-    <View class="flex-row items-center" style={{ gap: 10 }}>
+    <View class="flex-row items-center" style={{ gap: 10, position: "relative" }}>
+      <GlassCaptureStrip
+        enabled={props.narrow}
+        captureGroup={captureGroup}
+        style={{ left: 0, right: 0, top: 0, bottom: 0 }}
+      />
       <IosButton
         label="−"
         size={big() ? "large" : "small"}
         variant={props.narrow ? "glass" : "bordered"}
+        sharedBackdrop={props.narrow}
+        captureGroup={captureGroup}
         accessibilityLabel={`${props.label}减 ${props.stepLabel}`}
         onPress={() => props.onStep?.(-1)}
         style={btnStyle()}
@@ -240,6 +251,8 @@ function Stepper(props: {
         label="＋"
         size={big() ? "large" : "small"}
         variant={props.narrow ? "glass" : "bordered"}
+        sharedBackdrop={props.narrow}
+        captureGroup={captureGroup}
         accessibilityLabel={`${props.label}加 ${props.stepLabel}`}
         onPress={() => props.onStep?.(1)}
         style={btnStyle()}

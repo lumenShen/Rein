@@ -6,7 +6,7 @@
 import { Text, View, cleanup, signal } from "nsh";
 import type { JSX, ViewStyle } from "nsh";
 import { createPresence } from "../lib/motionRuntime";
-import { glassBackdrop } from "../lib/glassRuntime";
+import { glass } from "../lib/glassRuntime";
 import { MACOS27_METRICS } from "../ui/macos27/metrics.ts";
 import { macos27 } from "../ui/macos27/theme";
 
@@ -88,9 +88,7 @@ export function Tooltip(props: TooltipProps): JSX.Element {
               paddingTop: MACOS27_METRICS.tooltipPadY,
               paddingBottom: MACOS27_METRICS.tooltipPadY,
               borderRadius: MACOS27_METRICS.tooltipRadius,
-              backgroundColor: m().materials.tooltipBg,
-              backdropFilter: glassBackdrop(18),
-              boxShadow: m().materials.tooltipShadow,
+              ...glass("bar"),
             }}
           >
             <Text

@@ -15,15 +15,23 @@ export interface ProviderModelLike {
   readonly enabled?: boolean;
   readonly reasoning_levels?: readonly string[];
   readonly reasoning_dialect?: string;
+  readonly reasoning_effort?: string | null;
+  readonly reasoning_param_name?: string | null;
   readonly supports_reasoning?: boolean;
   readonly input_types?: readonly string[];
+  readonly context_window?: number | null;
+  readonly max_output_tokens?: number | null;
+  readonly temperature?: number | null;
 }
 
 export interface ProviderConfigLike {
   readonly id: string;
   readonly name: string;
+  readonly base_url?: string;
   readonly enabled?: boolean;
   readonly isDefault?: boolean;
+  readonly has_key?: boolean;
+  readonly is_local?: boolean;
   readonly contextWindow?: number | null;
   readonly models: readonly ProviderModelLike[];
 }
@@ -108,7 +116,15 @@ export function findModelSetting(config: ProviderConfigLike, modelId: string): M
   const supportsReasoning = model ? inferModelHasReasoning(model) : false;
   const dialect = model?.reasoning_dialect ?? (supportsReasoning ? inferReasoningDialect(id) : "none");
   const caps = (model?.capabilities ?? []).map((c) => c.toLowerCase());
-  const inputTypes = model?.input_types ?? (caps.includes("vision") || caps.includes("image") ? ["text", "image"] : ["text"]);
+  const explicitInputTypes = model?.input_types;
+  const inputTypes: readonly string[] =
+    explicitInputTypes !== undefined
+      ? explicitInputTypes.length > 0
+        ? explicitInputTypes
+        : ["text"]
+      : caps.includes("vision") || caps.includes("image")
+        ? ["text", "image"]
+        : ["text"];
   const levels =
     model?.reasoning_levels ??
     (supportsReasoning
@@ -119,9 +135,9 @@ export function findModelSetting(config: ProviderConfigLike, modelId: string): M
   return {
     supportsReasoning,
     reasoningDialect: supportsReasoning ? dialect : "none",
-    reasoningEffort: null,
+    reasoningEffort: supportsReasoning ? (model?.reasoning_effort ?? null) : null,
     enabled: model?.enabled !== false,
-    contextWindow: model?.max_tokens ?? config.contextWindow ?? null,
+    contextWindow: model?.context_window ?? model?.max_tokens ?? config.contextWindow ?? null,
     inputTypes,
     reasoningLevels: levels,
   };
@@ -149,6 +165,15 @@ export function hasVideoSupport(modelId: string, config: ProviderConfigLike): bo
   const model = config.models.find((item) => item.id === modelId);
   if ((model?.input_types ?? []).includes("video")) return true;
   return (model?.capabilities ?? []).some((c) => c.toLowerCase().includes("video"));
+}
+
+export function hasAudioSupport(modelId: string, config: ProviderConfigLike): boolean {
+  const model = config.models.find((item) => item.id === modelId);
+  if ((model?.input_types ?? []).includes("audio")) return true;
+  return (model?.capabilities ?? []).some((c) => {
+    const lower = c.toLowerCase();
+    return lower.includes("audio") || lower.includes("voice");
+  });
 }
 
 export function findEffectiveEffort(
@@ -226,12 +251,6 @@ export function modelSupportsRememberedEffort(
   if (remembered === null) return false;
   const setting = findModelSetting(config, modelId);
   return isReasoningEnabled(setting) && setting.reasoningLevels.includes(remembered);
-}
-
-/** 品牌图标字符/色调：厂商名或模型名首字母，避免伪造不存在的官方 SVG。 */
-export function modelBrandMark(providerName: string, modelId: string | null): string {
-  const text = (modelId ?? providerName).trim();
-  return text.length > 0 ? text.slice(0, 1).toUpperCase() : "M";
 }
 
 /** 估算文本像素宽度（中文按 fontSize、ASCII 按 0.56*fontSize）。 */

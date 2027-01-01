@@ -43,7 +43,12 @@ export function capsule(narrow: boolean): ViewStyle {
   };
 }
 
-/** 浮在内容之上的控制面（顶栏、底部三层浮窗）。抽屉走 `src/components/Drawer.tsx`。 */
+/**
+ * 浮在内容之上的控制面（顶栏、底部三层浮窗）。抽屉走 `src/components/Drawer.tsx`。
+ *
+ * 旧 CSS 浮动面统一到最高频的 `bar` 材质（α .44 / saturate 150% / blur 4px /
+ * frameShadow + 1px 方向性内高光），与玻璃引擎其余面一致。
+ */
 export function floating(): ViewStyle {
-  return { ...glass("key") };
+  return { ...glass("bar") };
 }

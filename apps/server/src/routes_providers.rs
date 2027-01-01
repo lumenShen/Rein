@@ -13,6 +13,7 @@
 //! 所有写操作都走 `ProviderRegistry::upsert / remove / set_active_model`，它们**先落盘
 //! 再重新装载**返回。所以接口返回的永远是"磁盘上真实存在的状态"，不是"我以为写进去的"。
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::Json;
@@ -20,8 +21,9 @@ use axum::extract::{Path as AxumPath, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use rein_model_openai::{
-    JsonFileStore, PROVIDER_PRESETS, Provider, ProviderRegistry, SecretStore, StoredHeader,
-    StoredProvider, allows_keyless_base_url,
+    JsonFileStore, PROVIDER_PRESETS, Provider, ProviderRegistry, SecretStore,
+    StoredChatProcessSettings, StoredHeader, StoredModelSetting, StoredProvider,
+    allows_keyless_base_url,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -64,29 +66,104 @@ fn registry_view(registry: &ProviderRegistry) -> serde_json::Value {
     })
 }
 
+fn model_view(
+    provider: &Provider,
+    model: &rein_model_openai::model_list::ModelSpec,
+) -> serde_json::Value {
+    let mut value = json!({
+        "id": model.id,
+        "display_name": model.display_name,
+        "deployment": model.deployment,
+        "max_tokens": model.max_tokens,
+        "supports_tools": model.supports_tools(),
+        "capabilities": model
+            .capabilities
+            .iter()
+            .map(|capability| capability.as_str())
+            .collect::<Vec<_>>(),
+    });
+    if let Some(setting) = provider.model_setting(&model.id)
+        && let Some(obj) = value.as_object_mut()
+    {
+        obj.insert("enabled".to_owned(), json!(setting.enabled));
+        obj.insert(
+            "supports_reasoning".to_owned(),
+            json!(setting.supports_reasoning),
+        );
+        obj.insert(
+            "reasoning_dialect".to_owned(),
+            json!(setting.reasoning_dialect),
+        );
+        obj.insert(
+            "reasoning_effort".to_owned(),
+            json!(setting.reasoning_effort),
+        );
+        obj.insert(
+            "reasoning_levels".to_owned(),
+            json!(setting.reasoning_levels),
+        );
+        obj.insert(
+            "reasoning_param_name".to_owned(),
+            json!(setting.reasoning_param_name),
+        );
+        obj.insert("input_types".to_owned(), json!(setting.input_types));
+        obj.insert(
+            "context_window".to_owned(),
+            json!(
+                setting
+                    .context_window
+                    .or(model.max_tokens)
+                    .or(provider.context_window)
+            ),
+        );
+        obj.insert(
+            "max_output_tokens".to_owned(),
+            json!(setting.max_output_tokens.or(setting.max_tokens)),
+        );
+        obj.insert(
+            "temperature".to_owned(),
+            json!(setting.temperature.or(provider.temperature)),
+        );
+    }
+    value
+}
+
+fn preset_id_of(provider: &Provider) -> String {
+    if let Some(explicit) = provider.preset_id.as_deref()
+        && !explicit.trim().is_empty()
+    {
+        return explicit.to_owned();
+    }
+    let normalized = provider
+        .base_url
+        .trim()
+        .trim_end_matches('/')
+        .to_lowercase();
+    PROVIDER_PRESETS
+        .iter()
+        .find(|preset| {
+            preset.id != "custom"
+                && preset.base_url.trim_end_matches('/').to_lowercase() == normalized
+        })
+        .map_or_else(|| "custom".to_owned(), |preset| preset.id.to_owned())
+}
+
 fn provider_view(provider: &Provider) -> serde_json::Value {
     let models: Vec<serde_json::Value> = provider
         .models
         .iter()
-        .map(|model| {
-            json!({
-                "id": model.id,
-                "display_name": model.display_name,
-                "deployment": model.deployment,
-                "max_tokens": model.max_tokens,
-                "supports_tools": model.supports_tools(),
-                "capabilities": model
-                    .capabilities
-                    .iter()
-                    .map(|capability| capability.as_str())
-                    .collect::<Vec<_>>(),
-            })
-        })
+        .map(|model| model_view(provider, model))
         .collect();
     let custom_headers: Vec<serde_json::Value> = provider
         .custom_headers
         .iter()
-        .map(|(key, value)| json!({ "key": key, "value": value }))
+        .map(|header| {
+            json!({
+                "key": header.key,
+                "value": header.value,
+                "enabled": header.enabled,
+            })
+        })
         .collect();
     json!({
         "id": provider.id,
@@ -100,6 +177,10 @@ fn provider_view(provider: &Provider) -> serde_json::Value {
         "reasoning_dialect": provider.reasoning_dialect,
         "reasoning_effort": provider.reasoning_effort,
         "custom_headers": custom_headers,
+        "preset_id": preset_id_of(provider),
+        "context_window": provider.context_window.unwrap_or(65536),
+        "max_tokens": provider.max_tokens,
+        "temperature": provider.temperature.unwrap_or(0.7),
         "models": models,
     })
 }
@@ -154,6 +235,21 @@ pub(crate) struct UpsertProviderBody {
     /// 自定义固定请求头。
     #[serde(default)]
     pub custom_headers: Vec<StoredHeader>,
+    /// 供应商预设 id。
+    #[serde(default)]
+    pub preset_id: Option<String>,
+    /// 供应商级默认上下文窗口。
+    #[serde(default)]
+    pub context_window: Option<u32>,
+    /// 供应商级默认最大输出 token。
+    #[serde(default)]
+    pub max_tokens: Option<u32>,
+    /// 供应商级默认采样温度。
+    #[serde(default)]
+    pub temperature: Option<f64>,
+    /// 模型级覆盖设置（缺省不传表示保持原值）。
+    #[serde(default)]
+    pub model_settings: Option<BTreeMap<String, StoredModelSetting>>,
 }
 
 fn default_true() -> bool {
@@ -180,6 +276,13 @@ pub(crate) async fn upsert_provider(
     State(_state): State<Arc<AppState>>,
     Json(body): Json<UpsertProviderBody>,
 ) -> Response {
+    // 未传的新字段保持已保存的值（旧客户端只改 base URL/密钥时不会把模型设置清空）。
+    let existing = store().load().ok().flatten().and_then(|config| {
+        config
+            .providers
+            .into_iter()
+            .find(|item| item.id == body.id.trim().to_ascii_lowercase())
+    });
     let draft = StoredProvider {
         id: body.id,
         name: body.name,
@@ -191,6 +294,24 @@ pub(crate) async fn upsert_provider(
         reasoning_dialect: body.reasoning_dialect,
         reasoning_effort: body.reasoning_effort,
         custom_headers: body.custom_headers,
+        preset_id: body
+            .preset_id
+            .or_else(|| existing.as_ref().and_then(|row| row.preset_id.clone())),
+        context_window: body
+            .context_window
+            .or_else(|| existing.as_ref().and_then(|row| row.context_window)),
+        max_tokens: body
+            .max_tokens
+            .or_else(|| existing.as_ref().and_then(|row| row.max_tokens)),
+        temperature: body
+            .temperature
+            .or_else(|| existing.as_ref().and_then(|row| row.temperature)),
+        model_settings: body.model_settings.unwrap_or_else(|| {
+            existing
+                .as_ref()
+                .map(|row| row.model_settings.clone())
+                .unwrap_or_default()
+        }),
     };
     match ProviderRegistry::upsert(&store(), draft) {
         Ok(registry) => (StatusCode::OK, Json(registry_view(&registry))).into_response(),
@@ -389,6 +510,9 @@ pub(crate) async fn fetch_provider_models(
         headers.push(("x-opencode-session".to_owned(), session));
     }
     for header in body.custom_headers {
+        if !header.enabled {
+            continue;
+        }
         let key = header.key.trim().to_owned();
         if key.is_empty() {
             continue;
@@ -448,6 +572,116 @@ pub(crate) async fn fetch_provider_models(
             })),
         )
             .into_response(),
+    }
+}
+
+/// `POST /v1/providers/reveal` 请求体。
+#[derive(Debug, Deserialize)]
+pub(crate) struct RevealProviderKeyBody {
+    pub id: String,
+}
+
+/// `POST /v1/providers/reveal`：仅在用户显式点击「显示 Key」时返回明文。
+///
+/// 这是明文密钥唯一的出口：不写日志、不进错误信息、不随列表批量返回。
+pub(crate) async fn reveal_provider_key(
+    State(_state): State<Arc<AppState>>,
+    Json(body): Json<RevealProviderKeyBody>,
+) -> Response {
+    let registry = match load_registry() {
+        Ok(registry) => registry,
+        Err(reason) => return bad_request(&reason),
+    };
+    let Some(provider) = registry
+        .providers()
+        .iter()
+        .find(|item| item.id == body.id.trim())
+    else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "not_found", "message": format!("没有标识为 `{}` 的服务商", body.id) })),
+        )
+            .into_response();
+    };
+    let key = provider.api_key.trim();
+    let value = if key.is_empty() { None } else { Some(key) };
+    (StatusCode::OK, Json(json!({ "api_key": value }))).into_response()
+}
+
+/// `GET /v1/ai/process-settings`：读取聊天过程配置（思考摘要策略 / 摘要模型 / 摘要行常驻）。
+pub(crate) async fn get_process_settings(State(_state): State<Arc<AppState>>) -> Response {
+    match ProviderRegistry::load_process_settings(&store()) {
+        Ok(settings) => (StatusCode::OK, Json(settings)).into_response(),
+        Err(reason) => bad_request(&reason),
+    }
+}
+
+/// 区分「字段未传」与「显式传 null」：摘要模型切回「跟随聊天模型」时要能清空旧值。
+fn deserialize_double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+/// `PUT /v1/ai/process-settings` 请求体：未传字段保持原值，显式 `null` 表示清空。
+#[derive(Debug, Deserialize)]
+pub(crate) struct SaveProcessSettingsBody {
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub summary_model_config_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub summary_model: Option<Option<String>>,
+    #[serde(default)]
+    pub thinking_summary_strategy: Option<String>,
+    #[serde(default)]
+    pub thinking_summary_interval_ms: Option<u64>,
+    #[serde(default)]
+    pub thinking_summary_window_ms: Option<u64>,
+    #[serde(default)]
+    pub min_summary_show_ms: Option<u64>,
+    #[serde(default)]
+    pub hide_summary_immediately_on_round_end: Option<bool>,
+    #[serde(default)]
+    pub keep_summary_bar_after_round_end: Option<bool>,
+}
+
+/// `PUT /v1/ai/process-settings`：合并并保存聊天过程配置。
+pub(crate) async fn save_process_settings(
+    State(_state): State<Arc<AppState>>,
+    Json(body): Json<SaveProcessSettingsBody>,
+) -> Response {
+    let existing = match ProviderRegistry::load_process_settings(&store()) {
+        Ok(settings) => settings,
+        Err(reason) => return bad_request(&reason),
+    };
+    let merged = StoredChatProcessSettings {
+        summary_model_config_id: body
+            .summary_model_config_id
+            .unwrap_or(existing.summary_model_config_id),
+        summary_model: body.summary_model.unwrap_or(existing.summary_model),
+        thinking_summary_strategy: body
+            .thinking_summary_strategy
+            .unwrap_or(existing.thinking_summary_strategy),
+        thinking_summary_interval_ms: body
+            .thinking_summary_interval_ms
+            .unwrap_or(existing.thinking_summary_interval_ms),
+        thinking_summary_window_ms: body
+            .thinking_summary_window_ms
+            .unwrap_or(existing.thinking_summary_window_ms),
+        min_summary_show_ms: body
+            .min_summary_show_ms
+            .unwrap_or(existing.min_summary_show_ms),
+        hide_summary_immediately_on_round_end: body
+            .hide_summary_immediately_on_round_end
+            .unwrap_or(existing.hide_summary_immediately_on_round_end),
+        keep_summary_bar_after_round_end: body
+            .keep_summary_bar_after_round_end
+            .unwrap_or(existing.keep_summary_bar_after_round_end),
+    };
+    match ProviderRegistry::save_process_settings(&store(), merged) {
+        Ok(settings) => (StatusCode::OK, Json(settings)).into_response(),
+        Err(reason) => bad_request(&reason),
     }
 }
 

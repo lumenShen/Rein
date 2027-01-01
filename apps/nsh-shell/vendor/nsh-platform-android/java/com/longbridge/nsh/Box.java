@@ -116,7 +116,33 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
     /** Its frame shows instead of the children (or the surface). */
     private boolean replaced;
     /** How far its frames reach beyond the box, px. */
-    private int shaderOverflow;
+    int shaderOverflow;
+    private float shaderCaptureScale = 1f;
+    /** Active boxes capturing downscaled backdrops (notified via {@link Backdrop#changed}). */
+    private static final java.util.ArrayList<Box> backdropWatchers = new java.util.ArrayList<>();
+    private boolean backdropWatched;
+    private boolean backdropDirty = true;
+    private boolean backdropObserved;
+    private final Rect backdropVisible = new Rect();
+    private final Rect backdropRecorded = new Rect();
+    private final int[] backdropAt = new int[2];
+    private final int[] backdropRecordedAt = new int[4];
+
+    static boolean hasBackdropWatchers() {
+        return !backdropWatchers.isEmpty();
+    }
+
+    static void backdropChanged(View window, View outer, View target, boolean bounded, Rect changedRect) {
+        for (int i = 0; i < backdropWatchers.size(); i++) {
+            Box box = backdropWatchers.get(i);
+            if (box.backdropDirty || box.getRootView() != window) continue;
+            if (target != box && Backdrop.within(target, box, outer)) continue;
+            if (!bounded || Rect.intersects(changedRect, box.backdropRecorded)) {
+                box.backdropDirty = true;
+            }
+        }
+    }
+
     /** The children changed since their picture was taken. */
     private boolean stale;
     /** Until when (`uptimeMillis`) a transition started here runs. */
@@ -138,6 +164,10 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
      * roles, which keep reading frames back.
      */
     private android.view.TextureView shaderTexture;
+    /** Whether {@link #shaderTexture} clips itself via native hardware outline (zero path atlas). */
+    private boolean shaderTextureOutlined;
+    private int shaderOutlineW = -1, shaderOutlineH = -1, shaderOutlineM = -1;
+    private float shaderOutlineR = Float.NaN;
     /** The `Surface` of {@link #shaderTexture}'s texture, handed to libnsh. */
     private android.view.Surface shaderSurface;
     private Path shaderPath;
@@ -281,7 +311,9 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
         if (shader && !screen()) {
             shaderSize();
             stale = true;
+            backdropDirty = true;
         }
+        syncShaderTextureOutline();
     }
 
     // --- Shaders -----------------------------------------------------------------
@@ -291,13 +323,17 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
      * beyond the box (`overflow`, points) and the pictures it reads
      * (`inputs`).
      */
-    void setShader(boolean on, int role, float overflow, int inputs) {
+    void setShader(boolean on, int role, float overflow, int inputs, float captureScale) {
         int oldOverflow = shaderOverflow;
+        boolean captureOnly = on && captureScale < 0f;
+        shaderCaptureScale = on ? Math.abs(captureScale) : 1f;
         shader = on;
         shaderRole = on ? role : FILL;
         shaderInputs = on ? inputs : 0;
         shaderOverflow = Math.round(Math.max(0, overflow) * mounter.density);
         stale = true;
+        backdropDirty = true;
+        backdropObserved = false;
         // A screen shader draws over the surface while it is in the window;
         // one not in it yet takes the surface once attached.
         if (on && screen()) {
@@ -305,8 +341,9 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
         } else {
             giveUpScreen();
         }
-        windowShader(on && shaderRole == FILL);
+        windowShader(on && shaderRole == FILL && !captureOnly);
         if (shaderTexture != null && shaderOverflow != oldOverflow) requestLayout();
+        syncShaderTextureOutline();
         if (on) {
             shaderSize();
         } else {
@@ -372,7 +409,47 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
             public void onSurfaceTextureUpdated(android.graphics.SurfaceTexture st) {}
         });
         shaderTexture = t;
+        t.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(View v, android.graphics.Outline outline) {
+                int m = shaderOverflow;
+                int w = Box.this.getWidth(), h = Box.this.getHeight();
+                float r = decor.uniformFittedRadius(w, h);
+                outline.setRoundRect(m, m, m + w, m + h, r);
+            }
+        });
+        shaderTextureOutlined = false;
+        shaderOutlineW = -1;
         addView(t, 0);
+        syncShaderTextureOutline();
+    }
+
+    /**
+     * Keeps {@link #shaderTexture}'s native hardware outline clip in sync with {@link #decor},
+     * avoiding per-frame {@code canvas.clipPath()} software path-atlas rasterization
+     * ({@code DrawAtlasPathOp}) for all uniform-radius glass surfaces.
+     */
+    private void syncShaderTextureOutline() {
+        android.view.TextureView t = shaderTexture;
+        if (t == null) {
+            shaderTextureOutlined = false;
+            return;
+        }
+        boolean canOutline = android.os.Build.VERSION.SDK_INT >= 29 && decor.uniformRadius();
+        int w = getWidth(), h = getHeight(), m = shaderOverflow;
+        float r = canOutline ? decor.uniformFittedRadius(w, h) : Float.NaN;
+        if (canOutline == shaderTextureOutlined
+                && (!canOutline || (w == shaderOutlineW && h == shaderOutlineH && m == shaderOutlineM
+                && r == shaderOutlineR))) {
+            return;
+        }
+        shaderTextureOutlined = canOutline;
+        shaderOutlineW = w;
+        shaderOutlineH = h;
+        shaderOutlineM = m;
+        shaderOutlineR = r;
+        t.setClipToOutline(canOutline);
+        if (canOutline) t.invalidateOutline();
     }
 
     /** libnsh stops presenting into {@link #shaderSurface}, which is released. */
@@ -390,7 +467,15 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
     /** The texture of a fill shader clips to the box's shape, as its read-back frame does. */
     @Override
     protected boolean drawChild(Canvas canvas, View child, long drawingTime) {
+        if (occluderIndex >= 0 && child != shaderTexture) {
+            float cz = child.getZ();
+            if (cz < occluderZ || (cz == occluderZ && indexOfChild(child) < occluderIndex)) {
+                return false;
+            }
+        }
         if (child != shaderTexture) return super.drawChild(canvas, child, drawingTime);
+        syncShaderTextureOutline();
+        if (shaderTextureOutlined) return super.drawChild(canvas, child, drawingTime);
         Rect bounds = shaderBounds();
         bounds.set(0, 0, getWidth(), getHeight());
         canvas.save();
@@ -403,7 +488,7 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
 
     /** Its node is deleted: its shader goes, with its pictures and the surface it drew over. */
     void dropShader() {
-        if (shader) setShader(false, FILL, 0, 0);
+        if (shader) setShader(false, FILL, 0, 0, 1f);
     }
 
     /** Whether a shader draws it, or a transition's picture stands in for its children. */
@@ -473,6 +558,7 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
     /** What its pictures show changed (`SHADER_INPUT`). */
     void picturesChanged() {
         stale = true;
+        backdropDirty = true;
         if (watching) shown().invalidate();
     }
 
@@ -489,7 +575,7 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
         super.onDescendantInvalidated(child, target);
         stale = true;
         // The children it draws stay inside its shape, which clips them.
-        if (culledCorners) invalidateInside();
+        if (culledCorners || occluderCulled) invalidateInside();
         // Each invalidation reaches the outermost box once: the backdrops it may show in record anew.
         if (BACKDROPS && !(getParent() instanceof Box)) Backdrop.changed(this, target);
     }
@@ -563,6 +649,17 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
     /** Starts or stops taking pictures before window frames, as needed. */
     private void watch() {
         boolean want = needsPictures() && isAttachedToWindow();
+        boolean watchBackdrop = want && reads(BACKDROP) && shaderCaptureScale < 1f;
+        if (watchBackdrop != backdropWatched) {
+            backdropWatched = watchBackdrop;
+            if (watchBackdrop) {
+                backdropDirty = true;
+                backdropObserved = false;
+                if (!backdropWatchers.contains(this)) backdropWatchers.add(this);
+            } else {
+                backdropWatchers.remove(this);
+            }
+        }
         if (want == watching) return;
         watching = want;
         if (want) getViewTreeObserver().addOnPreDrawListener(picturing);
@@ -591,6 +688,12 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
             getViewTreeObserver().removeOnPreDrawListener(picturing);
             watching = false;
         }
+        if (backdropWatched) {
+            backdropWatched = false;
+            backdropWatchers.remove(this);
+        }
+        backdropDirty = true;
+        backdropObserved = false;
         // Each holds a HardwareRenderer and an ImageReader: they go now and
         // are made again for the first picture once it is back, which is
         // due then (what it shows may have changed out of the window).
@@ -619,7 +722,36 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
             if (reads(input)) picture(input, false, wants);
             stale = false;
         }
-        if (reads(BACKDROP)) picture(BACKDROP, false, wants);
+        if (reads(BACKDROP)) {
+            if (shaderCaptureScale < 1f && !screen()) {
+                View v = shown();
+                if (!v.isShown() || !v.getGlobalVisibleRect(backdropVisible)) {
+                    backdropDirty = true;
+                } else {
+                    v.getLocationInWindow(backdropAt);
+                    int bw = v.getWidth(), bh = v.getHeight();
+                    boolean sameGeom = backdropRecordedAt[0] == backdropAt[0]
+                            && backdropRecordedAt[1] == backdropAt[1]
+                            && backdropRecordedAt[2] == bw
+                            && backdropRecordedAt[3] == bh;
+                    boolean pending = backdropPictures != null && backdropPictures.hasPending();
+                    if (!backdropObserved || backdropDirty || !sameGeom || pending) {
+                        picture(BACKDROP, false, wants);
+                        backdropRecorded.set(backdropVisible);
+                        int reach = shaderOverflow + 2;
+                        backdropRecorded.inset(-reach, -reach);
+                        backdropRecordedAt[0] = backdropAt[0];
+                        backdropRecordedAt[1] = backdropAt[1];
+                        backdropRecordedAt[2] = bw;
+                        backdropRecordedAt[3] = bh;
+                        backdropObserved = backdropPictures != null && backdropPictures.lastCaptureObserved();
+                        backdropDirty = !backdropObserved;
+                    }
+                }
+            } else {
+                picture(BACKDROP, false, wants);
+            }
+        }
         if (wants[0]) mounter.host.requestFrames();
     }
 
@@ -637,6 +769,16 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
         if (backdrop && backdropPictures == null) backdropPictures = new Pictures();
         if (!backdrop && pictures == null) pictures = new Pictures();
         long handle = mounter.handle();
+        if (backdrop && shaderCaptureScale < 1f) {
+            float scale = Math.min(1f, Math.max(0.05f, shaderCaptureScale));
+            int outW = Math.max(1, Math.round(w * scale)), outH = Math.max(1, Math.round(h * scale));
+            return backdropPictures.takeAsync(v, m, outW, outH, scale, handle, id, input,
+                    () -> mounter.host.requestFrames(),
+                    () -> {
+                        backdropDirty = true;
+                        if (isAttachedToWindow() && needsPictures()) takePictures();
+                    });
+        }
         return (backdrop ? backdropPictures : pictures).take(w, h, canvas -> {
             canvas.translate(m, m);
             if (backdrop) Pictures.drawBehind(canvas, v);
@@ -787,6 +929,7 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
         } else {
             decor.clip(this, clip);
         }
+        syncShaderTextureOutline();
         invalidate();
     }
 
@@ -795,9 +938,51 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
         insideOnly = false;
         // `clipPath` clips everything, its shadows and children included.
         decor.drawClipped(canvas, this, () -> {
-            if (decor.masks.length == 0) super.draw(canvas);
+            if (decor.masks.length == 0 || (decor.backdrop != null && decor.backdrop.handlesMask())) super.draw(canvas);
             else decor.drawMasked(canvas, this, () -> super.draw(canvas));
         });
+    }
+
+    /** Full-bounds opaque overlay occlusion state (skips hidden AppShell/GlLayer draws behind full-screen overlays). */
+    boolean occluderCulled;
+    private int occluderIndex = -1;
+    private float occluderZ;
+
+    /** Invalidates a parent box whose display list skipped occluded siblings when a child's alpha/transform animates. */
+    static void notifyTransformChanged(View v) {
+        if (v != null && v.getParent() instanceof Box) {
+            Box parent = (Box) v.getParent();
+            if (parent.occluderCulled) parent.invalidateInside();
+        }
+    }
+
+    private void resolveFullOccluder() {
+        occluderIndex = -1;
+        occluderZ = 0f;
+        if (Backdrop.recording) return;
+        if (!clip && getParent() != mounter.host) return;
+        int w = getWidth(), h = getHeight();
+        if (w <= 0 || h <= 0) return;
+        int n = getChildCount();
+        if (n < 2) return;
+        int bestIdx = -1;
+        float bestZ = Float.NEGATIVE_INFINITY;
+        for (int i = 0; i < n; i++) {
+            View c = getChildAt(i);
+            if (c == shaderTexture || c.getVisibility() != VISIBLE || c.getAlpha() < 1f) continue;
+            if (!c.getMatrix().isIdentity()) continue;
+            if (c.getLeft() > 0 || c.getTop() > 0 || c.getRight() < w || c.getBottom() < h) continue;
+            if (!Backdrop.opaque(c)) continue;
+            float z = c.getZ();
+            if (bestIdx < 0 || z > bestZ || (z == bestZ && i > bestIdx)) {
+                bestIdx = i;
+                bestZ = z;
+            }
+        }
+        if (bestIdx >= 0) {
+            occluderIndex = bestIdx;
+            occluderZ = bestZ;
+        }
     }
 
     @Override
@@ -805,7 +990,13 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
         // An effect, or a running transition, shows its frame instead (the
         // children still take touches and stay accessible).
         if (!screen() && drawFrame(canvas)) return;
-        drawChildren(canvas);
+        resolveFullOccluder();
+        occluderCulled = occluderIndex >= 0;
+        try {
+            drawChildren(canvas);
+        } finally {
+            occluderIndex = -1;
+        }
     }
 
     /** Draws the children as they are. */

@@ -6,11 +6,10 @@
 
 import { Scroll, Text, View, effect } from "nsh";
 import { Icon } from "../../components/Icon";
-import { DrawerGrabber, createDrawerDrag, sheetSurface } from "../../components/Drawer";
-import { createPresence } from "../../lib/motionRuntime";
 import { EXERCISE_MEDIA_ATTRIBUTION } from "../../data/exerciseMedia";
 import { prefetchExerciseMedia } from "../../lib/exerciseMedia";
 import { focusRing, palette } from "../../theme";
+import { IosSheet } from "../../ui/ios27";
 import { ExerciseMedia } from "./ExerciseMedia";
 import { card } from "./surface";
 
@@ -101,66 +100,29 @@ function Fact(props: { readonly label: string; readonly value: string }) {
 
 export function ExerciseDetailSheet(props: ExerciseDetailViewProps) {
   const c = () => palette();
-  const insetRight = () => (props.insetRight ?? 0) + 8;
-  // 把手能拖：往下拖过 28%（或甩一把）就关掉，不够就弹回去。
-  const drag = createDrawerDrag({ onDismiss: () => props.onClose?.() });
-  // 底部抽屉的进出场：从下缘升起 32 pt + 淡入（与壳里其它 Sheet 同一份节奏）。
-  const presence = createPresence({ open: () => props.open === true, kind: "sheet", anchor: "bottom" });
   return (
-    <If when={presence.mounted()}>
-      <View
-        class="flex-col"
-        accessibilityLabel="动作详情"
-        onLayout={drag.onLayout}
-        style={[
-          sheetSurface(),
-          {
-            position: "absolute",
-            left: 8,
-            // 分栏里让出右边的操控区；竖屏是 8（左右对称）。
-            right: insetRight(),
-            bottom: 8,
-            zIndex: 9,
-            // 桌面窗口再宽，抽屉也不该横着铺满一整屏。
-            maxWidth: 560,
-            maxHeight: "84%",
-            gap: 10,
-            paddingLeft: 16,
-            paddingRight: 16,
-            paddingTop: 0,
-            paddingBottom: 16,
-            borderRadius: 26,
-          },
-          drag.panelStyle(),
-          presence.panelStyle(),
-        ]}
+    <IosSheet
+      open={props.open === true}
+      narrow={props.narrow}
+      placement="bottom"
+      backdrop={false}
+      respectSafeArea={false}
+      insetRight={props.insetRight ?? 0}
+      desktopMaxWidth={560}
+      popupStyle={{ maxHeight: "84%" }}
+      title={props.name}
+      subtitle={props.nameEn}
+      closeTestID="sheet-detail-close"
+      closeLabel="关闭动作详情"
+      accessibilityLabel="动作详情"
+      onClose={() => props.onClose?.()}
+    >
+      {/* 说明很长，横屏只有 ~360pt 高：抽屉的内容自己滚，不指望窗口够高。 */}
+      <Scroll
+        scrollbar={false}
+        style={{ flexGrow: 1, flexShrink: 1, minHeight: 0 }}
+        contentStyle={{ gap: 12, paddingLeft: 16, paddingRight: 16, paddingBottom: 16 }}
       >
-        <DrawerGrabber drag={drag} />
-
-        <View class="flex-row items-start" style={{ gap: 8 }}>
-          <View class="flex-col" style={{ flex: 1, gap: 2 }}>
-            <Text style={{ color: c().label1, fontSize: 17, fontWeight: "600" }}>{props.name}</Text>
-            <Text style={{ color: c().label3, fontSize: 11 }}>{props.nameEn}</Text>
-          </View>
-          <View hitSlop={7} focusVisibleStyle={focusRing()}
-            role="button"
-            testID="sheet-detail-close"
-            accessibilityLabel="关闭动作详情"
-            onPress={() => props.onClose?.()}
-            class="items-center justify-center"
-            style={{ width: 30, height: 30, borderRadius: 8 }}
-            hoverStyle={{ backgroundColor: c().fill4 }}
-          >
-            <Icon name="x" size={15} color={c().label1} />
-          </View>
-        </View>
-
-        {/* 说明很长，横屏只有 ~360pt 高：抽屉的内容自己滚，不指望窗口够高。 */}
-        <Scroll
-          scrollbar={false}
-          style={{ flexShrink: 1, minHeight: 0 }}
-          contentStyle={{ gap: 12 }}
-        >
           {/* 演示动画：文件随应用提供就显示，没有就留位；只要留了位就必须署名。 */}
           <View class="flex-col" style={{ gap: 6 }}>
             <ExerciseMedia
@@ -216,7 +178,6 @@ export function ExerciseDetailSheet(props: ExerciseDetailViewProps) {
             </If>
           </View>
         </Scroll>
-      </View>
-    </If>
+    </IosSheet>
   );
 }

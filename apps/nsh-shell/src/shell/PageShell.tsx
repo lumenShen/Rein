@@ -19,7 +19,7 @@
 // 表达式里（与原实现一致），由壳这一层统一持有。
 
 import { Text, View, effect, signal } from "nsh";
-import type { JSX } from "nsh";
+import type { JSX, ViewStyle } from "nsh";
 import { GlassCaptureProvider } from "../components/GlassCaptureProvider";
 import { GradualBlur } from "../components/GradualBlur";
 import { RubberBandScrollView } from "../components/RubberBandScrollView.tsx";
@@ -112,8 +112,28 @@ export function PageShell(props: PageShellProps) {
     !useFill() &&
     props.toolbar.search?.open !== true;
   const collapseProgress = () => (useLargeTitle() ? largeTitleCollapseProgress(scrollY()) : 1);
-  /** 窄屏内容顶部：沉浸页自己从 12px 起排，其余让出悬浮标题栏整条。 */
+  /** 窄屏内容顶部：缺省让出悬浮标题栏整条，声明 `narrowPaddingTop` 的页面可自行覆盖。 */
   const narrowPaddingTop = () => chrome().narrowPaddingTop ?? METRICS.narrowHeadH;
+  /** 页面壳标准内容区留白：普通页给滚动内容 View，`fillPadding` 页给自管滚动容器。 */
+  const contentPaddingStyle = (): ViewStyle =>
+    props.narrow
+      ? {
+          width: props.availableWidth,
+          boxSizing: "border-box",
+          paddingLeft: METRICS.gutterNarrow,
+          paddingRight: METRICS.gutterNarrow,
+          paddingTop: narrowPaddingTop(),
+          paddingBottom: props.bottomInset,
+        }
+      : {
+          width: props.availableWidth,
+          boxSizing: "border-box",
+          paddingLeft: METRICS.gutter,
+          paddingRight: METRICS.gutter,
+          paddingTop: 16,
+          paddingBottom:
+            props.floatingTaskVisible === true ? METRICS.taskFloatH + 36 : 20,
+        };
 
   return (
     <View class="flex-col" style={{ flexGrow: 1, minWidth: 0, minHeight: 0 }}>
@@ -173,15 +193,23 @@ export function PageShell(props: PageShellProps) {
             flexGrow: 1,
             minWidth: 0,
             minHeight: 0,
+            // 窄屏顶栏是悬浮层：会话面同样从标题栏下方起排，不被顶部渐隐与玻璃键盖住。
+            paddingTop: props.narrow && chrome().titleBar !== false ? narrowPaddingTop() : 0,
             paddingBottom: props.composerInset,
           }}
         >
           {props.children}
         </View>
       ) : useFill() ? (
-        /* 虚拟列表：它需要一只确定的、可滚动的高度，塞进外层 Scroll 就会长成无限高。 */
+        /* 虚拟列表 / 自管滚动主内容区：它们需要一只确定的、可滚动的高度，塞进外层 Scroll 就会长成无限高。 */
         <View class="flex-col" style={{ flexGrow: 1, minWidth: 0, minHeight: 0 }}>
-          {props.children}
+          {chrome().fillPadding === true ? (
+            <View style={[{ flexGrow: 1, minHeight: 0 }, contentPaddingStyle()]}>
+              {props.children}
+            </View>
+          ) : (
+            props.children
+          )}
         </View>
       ) : (
         /* 主页面滚动容器：手指/鼠标拖拽与滚轮越界统一走纯 translateY 橡皮筋（不用 scale 拉伸）。 */
@@ -191,26 +219,7 @@ export function PageShell(props: PageShellProps) {
           onScroll={(event) => {
             if (useLargeTitle()) scrollY.set(Math.max(0, event.offset.y));
           }}
-          contentStyle={
-            props.narrow
-              ? {
-                  width: props.availableWidth,
-                  boxSizing: "border-box",
-                  paddingLeft: METRICS.gutterNarrow,
-                  paddingRight: METRICS.gutterNarrow,
-                  paddingTop: narrowPaddingTop(),
-                  paddingBottom: props.bottomInset,
-                }
-              : {
-                  width: props.availableWidth,
-                  boxSizing: "border-box",
-                  paddingLeft: METRICS.gutter,
-                  paddingRight: METRICS.gutter,
-                  paddingTop: 16,
-                  paddingBottom:
-                    props.floatingTaskVisible === true ? METRICS.taskFloatH + 36 : 20,
-                }
-          }
+          contentStyle={contentPaddingStyle()}
         >
           <If when={useLargeTitle()}>
             <MobileLargeTitle

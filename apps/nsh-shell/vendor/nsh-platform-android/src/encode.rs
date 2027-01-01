@@ -382,6 +382,22 @@ pub(crate) fn encode(batch: MountBatch, web_generation: u64) -> Encoded {
                     }
                     bits
                 }));
+                // Capture providers and standalone downscaled backdrop-only glass shaders
+                // sample backdrop by normalized UV, so Java can render it directly at
+                // `render_scale` instead of full physical size + CPU 2x2 downsample.
+                // Capture providers use a negative sign so `Box.java` skips allocating
+                // an unused `TextureView` / `GlLayer` (they never present any pixels).
+                let capture_scale = l
+                    .filter(|l| crate::shader::uses_scaled_backdrop_capture(l))
+                    .map_or(1.0, |l| {
+                        let s = l.render_scale.clamp(0.05, 1.0);
+                        if crate::shader::is_capture_provider(l) {
+                            -s
+                        } else {
+                            s
+                        }
+                    });
+                e.float(capture_scale);
                 e.animation.push(MountItem::Shader { id, layer });
             }
             MountItem::ShaderTransition { id, duration } => {

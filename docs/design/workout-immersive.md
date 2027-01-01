@@ -68,6 +68,23 @@
 - **「更多」两处落位**：竖屏贴在底部浮窗上方，宽屏挂在操控区里；都限高（`70%` / `80%`）且列表可滚——七项在横屏里一次放不下。
 - **不记重量的动作**：右栏只剩「次数」，左栏把重量卡换成一句「这类动作不记重量」。
 
+## 2.2 计时反馈：情绪底色、逐次闪烁、全屏提示与触感
+
+**计时条情绪底色**（`src/pages/session/StageTimerChip.tsx` + `src/lib/sessionMood.ts`）：悬浮计时条（竖屏底部第一层、宽屏右栏顶部）的底色按当前状态取情绪色，240ms 交叉淡入；色值不透明，文字色由 `readableOn` 推出并守住 4.5:1（`tests/session-cue.test.mjs`）。
+
+| 状态 | 情绪 | 底色 | 文字 |
+|---|---|---|---|
+| `prepare` 准备开做 | 冷静、蓄力 | 蓝 `#1D4ED8` | 白 |
+| `act` 做组中 | 投入、发力 | 珊瑚橙 `#C2410C` | 白 |
+| `due` 到点 | 被提醒 | 琥珀黄 `#F59E0B` | 深墨 |
+| `rest` 组间休息 | 恢复、松弛 | 青绿 `#115E59` | 白 |
+| `done` 训练结束 | 完成 | 墨绿 `#166534` | 白 |
+
+**逐次闪烁**：`sessionMachine.ts` 的 `completedBeats()` / `totalBeats()` 和 `repIndex()` 共用同一节拍公式。计数组按单个动作预估时长 `exercise.repSec`（默认 `DEFAULT_REP_SECONDS = 4` 秒；按动作可覆盖）在「第 n 个」跳字时闪一下，n 次一组共闪 n 下；第 n 下正好是进入 `due` 的那一拍，只闪一次，到点后不再补闪。计时组（如平板支撑）整段算 1 个动作，到点闪 1 下。闪现为计时条上 180ms 白色高光脉冲，不做缩放；挂载 / 恢复时把当前拍数记作基准，不补闪历史。
+
+**全屏提示**（`src/pages/session/SessionCueOverlay.tsx` + `src/lib/sessionCue.ts`）：`rest → prepare` 时（休息归零或 `skipRest`）用做组橙铺满整窗，显示「休息结束 / 下一组 / 下一个动作」+ 动作名 + 第几组 + 处方 + 10 秒后开始，约 1.6 秒自动淡出；`pointerEvents: none` 不挡操作，用户任何操作立刻收起；收起训练 / 再次进入时不重播过期提示。`redoLast` 从休息回到准备不算休息结束，不弹。
+
+**触感**（`hapticForTransition()`，在壳的 `dispatchSession()` 里触发，后台也生效；不经全屏层）：单组完成 `medium`；休息自然结束 `warning`；手动跳过休息 `light`；整场完成 `success`（不再叠 `medium`）；跳过本组、手动结束训练不震。平台不支持时 `playHaptic` 静默降级。
 
 ## 3. 状态机（`src/lib/sessionMachine.ts`）
 

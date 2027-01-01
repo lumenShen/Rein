@@ -223,3 +223,99 @@ test("本机 Responses 协议：扁平 input/工具、max_output_tokens 与 func
   assert.ok(callOut.output.includes("父亲"));
   assert.equal(requests[1].init.headers.authorization, undefined);
 });
+
+test("本机远程 /embeddings 与 DeepSeek 推理参数：配置持久化、测试维度、两阶段 0.45 vs 0.01 解耦", async () => {
+  let clock = BASE;
+  const store = new LocalStore(memoryStorage(), () => clock);
+  let embedCalls = 0;
+  let chatBody = null;
+  const mockFetch = async (url, init = {}) => {
+    const parsed = JSON.parse(String(init.body));
+    if (String(url).endsWith("/embeddings")) {
+      embedCalls += 1;
+      const inputs = Array.isArray(parsed.input) ? parsed.input : [parsed.input];
+      // 模拟 4 维正交向量空间：测试 query 精确落在 0.4495 以下（拦截首轮预注入，但工具检索返回）。
+      const vecFor = (text) => {
+        if (text === "hello") return [1, 0, 0, 0];
+        if (text.includes("过敏")) return [1, 0, 0, 0];
+        if (text.includes("杭州")) return [0, 1, 0, 0];
+        if (text.includes("父亲")) return [0, 0, 1, 0];
+        if (text.includes("橘猫")) return [0, 0, 0, 1];
+        // 对齐 [1,0,0,0] 与 [0,1,0,0] 的混合弱查询：N=4 居中后仍为正但低于 0.45
+        if (text.includes("吃面注意什么")) return [0.55, 0.55, 0.45, 0.45];
+        return [0.9, 0.1, 0, 0];
+      };
+      return new Response(
+        JSON.stringify({
+          data: inputs.map((t, index) => ({ index, embedding: vecFor(String(t)) })),
+        }),
+        { status: 200 },
+      );
+    }
+    chatBody = parsed;
+    return new Response(
+      JSON.stringify({
+        choices: [{ message: { role: "assistant", content: "收到，已启用 DeepSeek 思考。" } }],
+      }),
+      { status: 200 },
+    );
+  };
+  const api = new LocalHostApi(store, () => clock, mockFetch);
+
+  await api.upsertProvider({
+    id: "deepseek",
+    name: "DeepSeek",
+    baseUrl: "https://api.deepseek.com/v1",
+    apiKey: "sk-test-1234567890",
+    modelList: "-all,+deepseek-reasoner<131072:fc:reasoning>",
+    apiFormat: "chat",
+    reasoningDialect: "deepseek",
+    reasoningEffort: "high",
+  });
+
+  // 默认本地状态
+  const initialStatus = await api.getMemoryEmbeddingStatus();
+  assert.equal(initialStatus.source, "local");
+  assert.equal(initialStatus.local_model, "multilingual-e5-small");
+
+  // 测试并保存远程 /embeddings
+  const tested = await api.testMemoryEmbedding({
+    source: "remote",
+    provider_id: "deepseek",
+    model: "bge-m3",
+  });
+  assert.equal(tested.ok, true);
+  assert.equal(tested.dim, 4);
+
+  const savedStatus = await api.saveMemoryEmbeddingConfig({
+    source: "remote",
+    provider_id: "deepseek",
+    model: "bge-m3",
+  });
+  assert.equal(savedStatus.source, "remote");
+  assert.equal(savedStatus.active_backend, "remote_api");
+  assert.equal(savedStatus.model, "bge-m3");
+
+  // 写入 4 条记忆触发居中
+  for (const fact of [
+    "用户对荞麦严重过敏",
+    "用户住在杭州西湖区",
+    "用户的父亲喜欢下棋",
+    "用户养了一只橘猫",
+  ]) {
+    await api.createMemory(fact);
+  }
+  const preinject = await api.searchMemories("吃面注意什么", { mode: "preinject" });
+  const tool = await api.searchMemories("吃面注意什么", { mode: "tool", limit: 5 });
+  assert.equal(preinject.count, 0, "居中分低于 0.45 必须被首轮严门控拦截");
+  assert.ok(tool.count >= 1, "第二阶段宽松 Top-K 必须返回候选记忆供模型甄别");
+  assert.ok(embedCalls >= 2);
+
+  // 验证 DeepSeek 推理参数方言写入 thinking + reasoning_effort
+  const convId = await api.createConversation();
+  const run = await api.createRun(convId, "你好");
+  const done = await waitRunTerminal(api, run.run_id);
+  assert.equal(done.status, "completed");
+  assert.deepEqual(chatBody.thinking, { type: "enabled" });
+  assert.equal(chatBody.reasoning_effort, "high");
+});

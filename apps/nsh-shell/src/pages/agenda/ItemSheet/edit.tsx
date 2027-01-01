@@ -70,7 +70,7 @@ export function EditBody(props: {
       ),
     );
   return (
-    <View class="flex-col" style={{ flex: 1, minHeight: 0 }}>
+    <View class="flex-col" style={{ flexGrow: 1, flexShrink: 1, minHeight: 0 }}>
       {/* 顶栏：取消 / 标题 / 保存。保存键一直在拇指够得到的位置。 */}
       <View class="flex-row items-center" style={{ height: 52, paddingLeft: 8, paddingRight: 8 }}>
         <View
@@ -119,7 +119,7 @@ export function EditBody(props: {
 
       <Scroll
         class="flex-col"
-        style={{ flex: 1, minHeight: 0 }}
+        style={{ flexGrow: 1, flexShrink: 1, minHeight: 0 }}
         contentStyle={{ gap: 12, paddingLeft: 16, paddingRight: 16, paddingBottom: 16 }}
       >
         <View class="flex-col" style={card()}>

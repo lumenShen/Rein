@@ -171,7 +171,6 @@ export interface TimerPageProps {
   /** 「安排专注」预览；`null` / 缺省表示还没拿到计划（不显示假数字）。 */
   readonly plan?: TimerPlanView | null;
   readonly onOpenPlan?: () => void;
-  readonly onImmersive?: () => void;
   /** 桌面端把「安排」放在左二栏，主内容不重复渲染。 */
   readonly planInSidebar?: boolean;
   readonly onCommand: (command: TimerCommand) => void;
@@ -195,11 +194,6 @@ export interface TimerPageProps {
   readonly onRetryPlan?: () => void;
   readonly onStartCountUp?: () => void;
   readonly onOpenAgenda?: () => void;
-  /** 运行/暂停时「收起」到后台（跨页浮窗继续）。 */
-  readonly onCollapse?: () => void;
-  /** 阶段结束提示音（默认开启；关闭只影响本机声音反馈）。 */
-  readonly soundOn?: boolean;
-  readonly onToggleSound?: () => void;
   /** 窄窗口（< 820pt）：切到手机布局。 */
   readonly narrow?: boolean;
 }
@@ -355,40 +349,6 @@ function emptyReasonText(
   };
 }
 
-function statusLabel(props: TimerPageProps, view: TimerViewKey): string {
-  if (view === "focus-running") return "专注中";
-  if (view === "short-running") return "短休息";
-  if (view === "long-running") return "长休息";
-  if (view === "countup-running") return "正计时";
-  if (isPausedView(view)) return "已暂停";
-  if (view === "idle-ready") return "准备开始";
-  if (view === "idle-countup") return "准备正计时";
-  if (view === "idle-offline") return resolveEmptyReason(props) === "loading" ? "读取中" : "离线";
-  if (view === "idle-blocked") return "今日已停止";
-  if (view === "idle-until-past") return "时刻已过";
-  if (view === "idle-insufficient") return "时间不足";
-  return "准备开始";
-}
-
-function subtitleLabel(props: TimerPageProps, view: TimerViewKey): string {
-  const date = dateLabel();
-  if (view === "focus-running") return `${date} · 计时进行中`;
-  if (view === "short-running" || view === "long-running") return `${date} · 休息结束后进入下一颗`;
-  if (view === "countup-running") return `${date} · 正计时进行中，不自动休息`;
-  if (isPausedView(view)) return `${date} · 计时已冻结`;
-  if (view === "idle-countup") return `${date} · 自由专注 · 不限时`;
-  if (view === "idle-ready") return `${date} · 计划已同步`;
-  if (view === "idle-offline") {
-    return resolveEmptyReason(props) === "loading"
-      ? `${date} · 正在读取计划`
-      : `${date} · 离线，计划暂不可用`;
-  }
-  if (view === "idle-blocked") return `${date} · 今日智能已停止`;
-  if (view === "idle-until-past") return `${date} · 截止时刻已过去`;
-  if (view === "idle-insufficient") return `${date} · 可用时间不足`;
-  return date;
-}
-
 interface ContextInfo {
   readonly icon: IconName;
   readonly eyebrow: string;
@@ -499,7 +459,7 @@ function centerEyebrow(props: TimerPageProps, view: TimerViewKey): string {
   if (view === "countup-running") return "正计时";
   if (view === "countup-paused") return "已暂停";
   if (view === "idle-ready") return "准备开始";
-  if (view === "idle-countup") return "自由专注";
+  if (view === "idle-countup") return "准备正计时";
   if (view === "idle-offline") return resolveEmptyReason(props) === "loading" ? "正在读取" : "计划不可用";
   if (view === "idle-blocked") return "今日已停止";
   if (view === "idle-until-past") return "时刻已过";
@@ -750,8 +710,6 @@ export function TimerPage(props: TimerPageProps) {
   const note = () => actionNote(props, view());
   const hint = () => hintText(props, view());
   const config = () => props.configLabel;
-  const active = () => props.status !== "idle";
-  const immersiveEnabled = () => active() && props.onImmersive !== undefined;
   const dialAria = () => {
     const v = view();
     if (v === "idle-ready" || v === "idle-countup") return `番茄钟，${centerEyebrow(props, v)}，${reading()}`;
@@ -782,171 +740,6 @@ export function TimerPage(props: TimerPageProps) {
         gap: narrow() ? 12 : 14,
       }}
     >
-      {/* ── 页头：标题 + 状态胶囊 + 副标题 + 操作 ─────────────────────── */}
-      <View class="flex-col" style={{ gap: 3 }}>
-        <View class="flex-row items-center justify-between" style={{ gap: 8 }}>
-          <View class="flex-row items-center" style={{ gap: 8, flexShrink: 1, minWidth: 0 }}>
-            <Text
-              style={{
-                color: c().label1,
-                fontSize: narrow() ? 24 : 23,
-                fontWeight: "700",
-                letterSpacing: -0.2,
-                flexShrink: 1,
-              }}
-            >
-              番茄钟
-            </Text>
-            <View
-              class="flex-row items-center"
-              style={{
-                gap: 5,
-                height: 24,
-                paddingLeft: 9,
-                paddingRight: 9,
-                borderRadius: 12,
-                backgroundColor: active() ? tone().soft : c().fill2,
-                flexShrink: 0,
-              }}
-            >
-              <View
-                style={{
-                  width: 6,
-                  height: 6,
-                  borderRadius: 3,
-                  backgroundColor: active() ? tone().line : c().label3,
-                }}
-              />
-              <Text
-                style={{
-                  color: active() ? tone().ink : c().label2,
-                  fontSize: 11,
-                  fontWeight: "600",
-                }}
-              >
-                {statusLabel(props, view())}
-              </Text>
-            </View>
-          </View>
-
-          <View class="flex-row items-center" style={{ gap: 6, flexShrink: 0 }}>
-            <If when={props.onToggleSound !== undefined}>
-              <View
-                role="button"
-                accessibilityLabel={props.soundOn === false ? "开启提示音" : "关闭提示音"}
-                accessibilityState={{ selected: props.soundOn !== false }}
-                focusVisibleStyle={focusRing()}
-                onPress={() => props.onToggleSound?.()}
-                hoverStyle={{ opacity: 0.84 }}
-                activeStyle={{ opacity: 0.68 }}
-                class="flex-row items-center justify-center"
-                style={{
-                  height: 44,
-                  width: narrow() ? 44 : undefined,
-                  paddingLeft: narrow() ? 0 : 11,
-                  paddingRight: narrow() ? 0 : 11,
-                  paddingTop: 12, paddingBottom: 12,
-                  gap: 5,
-                  borderRadius: 22,
-                  backgroundColor: props.soundOn === false ? c().fill2 : tone().soft,
-                  opacity: props.soundOn === false ? 0.78 : 1,
-                }}
-              >
-                <Icon
-                  name={props.soundOn === false ? "mute" : "volume"}
-                  size={14}
-                  color={props.soundOn === false ? c().label2 : tone().ink}
-                />
-                <If when={!narrow()}>
-                  <Text
-                    style={{
-                      color: props.soundOn === false ? c().label2 : tone().ink,
-                      fontSize: 12,
-                      fontWeight: "500",
-                    }}
-                  >
-                    提示音
-                  </Text>
-                </If>
-              </View>
-            </If>
-            <If when={active() && props.onCollapse !== undefined}>
-              <View
-                role="button"
-                accessibilityLabel="收起"
-                focusVisibleStyle={focusRing()}
-                onPress={() => props.onCollapse?.()}
-                hoverStyle={{ opacity: 0.86 }}
-                activeStyle={{ opacity: 0.7 }}
-                class="flex-row items-center justify-center"
-                style={{
-                  height: 44,
-                  paddingLeft: narrow() ? 0 : 11,
-                  paddingRight: narrow() ? 0 : 11,
-                  paddingTop: 12, paddingBottom: 12,
-                  width: narrow() ? 44 : undefined,
-                  gap: 5,
-                  borderRadius: 22,
-                  backgroundColor: c().fill3,
-                }}
-              >
-                <Icon name="chevD" size={14} color={c().label1} />
-                <If when={!narrow()}>
-                  <Text style={{ color: c().label1, fontSize: 12, fontWeight: "500" }}>收起</Text>
-                </If>
-              </View>
-            </If>
-            <View
-              role="button"
-              accessibilityLabel="进入专注模式"
-              accessibilityState={{ disabled: !immersiveEnabled() }}
-              focusVisibleStyle={focusRing()}
-              onPress={() => {
-                if (immersiveEnabled()) props.onImmersive?.();
-              }}
-              hoverStyle={immersiveEnabled() ? { opacity: 0.86 } : undefined}
-              activeStyle={immersiveEnabled() ? { opacity: 0.7 } : undefined}
-              class="flex-row items-center justify-center"
-              style={{
-                height: 44,
-                paddingLeft: narrow() ? 0 : 11,
-                paddingRight: narrow() ? 0 : 11,
-                paddingTop: 12, paddingBottom: 12,
-                width: narrow() ? 44 : undefined,
-                gap: 5,
-                borderRadius: 22,
-                backgroundColor: immersiveEnabled() ? tone().soft : c().fill2,
-                opacity: immersiveEnabled() ? 1 : 0.62,
-              }}
-            >
-              <Icon name="grid" size={14} color={immersiveEnabled() ? tone().ink : c().label2} />
-              <If when={!narrow()}>
-                <Text
-                  style={{
-                    color: immersiveEnabled() ? tone().ink : c().label2,
-                    fontSize: 12,
-                    fontWeight: "500",
-                  }}
-                >
-                  专注模式
-                </Text>
-              </If>
-            </View>
-          </View>
-        </View>
-        <Text
-          style={{
-            color: c().label2,
-            fontSize: 11.5,
-            lineHeight: 16,
-            paddingLeft: 1,
-            paddingRight: 1,
-          }}
-        >
-          {subtitleLabel(props, view())}
-        </Text>
-      </View>
-
       {/* ── 完成回流条（结束回流）：整份计划自然完成 / 有颗被提前结束 / 正计时结束 ── */}
       <If when={props.completion !== undefined && props.completion !== null}>
         <View

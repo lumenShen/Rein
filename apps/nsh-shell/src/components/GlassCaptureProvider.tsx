@@ -8,10 +8,14 @@
 import { Shader } from "nsh";
 import type { JSX, ViewStyle } from "nsh";
 
-import { GLASS_CAPTURE_PROVIDER_WGSL } from "../lib/glassShader";
+import { glassCaptureActive } from "../lib/glassCapture";
+import { glassRefracts } from "../lib/glassRuntime";
+import { glassCaptureProviderWgsl } from "../lib/glassShader";
 
 export interface GlassCaptureProviderProps {
-  readonly testID: string;
+  readonly testID?: string;
+  /** 可选采图分组名：仅向同 `captureGroup` 的 `sharedBackdrop` 消费者分发。 */
+  readonly captureGroup?: string;
   readonly style?: ViewStyle;
 }
 
@@ -19,9 +23,32 @@ export function GlassCaptureProvider(props: GlassCaptureProviderProps): JSX.Elem
   return (
     <Shader
       testID={props.testID}
-      source={GLASS_CAPTURE_PROVIDER_WGSL}
+      source={glassCaptureProviderWgsl(props.captureGroup)}
       renderScale={0.25}
       style={{ position: "absolute", pointerEvents: "none", ...props.style }}
     />
+  );
+}
+
+export interface GlassCaptureStripProps extends GlassCaptureProviderProps {
+  /** 条件开关（默认 `true`）；仅当本项与 Android 窄屏高画质同时成立时才挂载 provider。 */
+  readonly enabled?: boolean;
+}
+
+/**
+ * 泛化的局部 / 浮层共享背景采图条：
+ * 任何页面只要在多个 `GlassSurface` 控件之前放一条 `<GlassCaptureStrip captureGroup="..." />`
+ * 并在这些控件上传 `sharedBackdrop captureGroup="..."`，即可在 Android 窄屏高画质下
+ * 合并为一次 `0.25×` 背景采图，非 Android 或中低档下自动零开销不挂载。
+ */
+export function GlassCaptureStrip(props: GlassCaptureStripProps): JSX.Element {
+  return (
+    <If when={props.enabled !== false && glassCaptureActive() && glassRefracts()}>
+      <GlassCaptureProvider
+        testID={props.testID}
+        captureGroup={props.captureGroup}
+        style={props.style}
+      />
+    </If>
   );
 }

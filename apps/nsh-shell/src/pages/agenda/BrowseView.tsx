@@ -7,9 +7,11 @@
 // 右下角的时间跳转器按「周」前后跳：`<` / `>` 是上一周 / 下一周，`今天` 回到今天；
 // 标签写出当前可见那一周的日期范围，跨月时才把第二个月的月份也写出来。
 
-import { List, Text, View, computed, effect, reduceMotion, signal } from "nsh";
-import type { ListRef, ViewToken } from "nsh";
+import { Text, View, computed, effect, reduceMotion, signal } from "nsh";
+import type { ViewToken } from "nsh";
+import { RubberBandList, type RubberBandListHandle } from "../../components/RubberBandList.tsx";
 import { addDays, startOfWeek } from "../../agenda/model";
+import { GlassCaptureStrip } from "../../components/GlassCaptureProvider";
 import { GlassSurface } from "../../components/GlassSurface";
 import { Icon } from "../../components/Icon";
 import { focusRing, METRICS, palette, sourceColor, withAlpha } from "../../theme";
@@ -21,6 +23,9 @@ import type {
   AgendaBrowsePeriod,
   AgendaItemView,
 } from "./types";
+
+/** 窄屏浏览页右下角时间跳转器的独立共享背景采图分组（2 颗玻璃胶囊共用 1 次 0.25× 采图）。 */
+const BROWSE_JUMPER_CAPTURE_GROUP = "agenda-browse-jumper";
 
 export interface BrowseViewProps {
   readonly browse: AgendaBrowsePeriod;
@@ -67,9 +72,9 @@ function BrowseRow(props: {
       role="button"
       accessibilityLabel={`${item().title} ${item().startLabel} 到 ${item().endLabel}`}
       onPress={() => props.onPress(item().id, item().dateKey)}
-      class="flex-row"
+      class="flex-row items-center"
       style={{
-        gap: 8,
+        gap: 6,
         paddingTop: props.narrow ? 7 : 5,
         paddingBottom: props.narrow ? 7 : 5,
         // 行首不再内缩：一天卡片里的日期头、时间、标题都从卡片自己的内边线（10）起排，
@@ -79,37 +84,43 @@ function BrowseRow(props: {
         borderRadius: 8,
         minWidth: 0,
       }}
-      hoverStyle={{ backgroundColor: c().fill3 }}
+      hoverStyle={props.narrow ? undefined : { backgroundColor: c().fill3 }}
     >
       <Text
         style={{
-          width: props.narrow ? 42 : 38,
+          width: props.narrow ? 44 : 40,
           flexShrink: 0,
           color: c().label2,
           fontSize: props.narrow ? 11 : 10,
           fontVariant: ["tabular-nums"],
-          paddingTop: props.narrow ? 2 : 1,
         }}
       >
         {item().allDay ? "全天" : item().startLabel}
       </Text>
-      <View style={{ width: 3, flexShrink: 0, borderRadius: 2, backgroundColor: tint() }} />
-      <View class="flex-row items-center" style={{ gap: 6, minWidth: 0, flexGrow: 1 }}>
-        <Text
-          class="truncate"
-          style={{ color: c().label1, fontSize: props.narrow ? 13.5 : 12.5, minWidth: 0, flexGrow: 1 }}
-        >
-          {item().title}
-        </Text>
-        {item().status === "proposed" ? (
-          <View style={{ paddingLeft: 5, paddingRight: 5, borderRadius: 4, backgroundColor: tint() }}>
-            <Text style={{ color: readableOn(tint()), fontSize: 9, fontWeight: 600 }}>建议</Text>
-          </View>
-        ) : null}
-        <Text style={{ color: c().label2, fontSize: props.narrow ? 10.5 : 10, flexShrink: 0 }}>
-          {item().sourceLabel}
-        </Text>
-      </View>
+      <View
+        style={{
+          width: 3,
+          alignSelf: "stretch",
+          flexShrink: 0,
+          marginRight: 2,
+          borderRadius: 2,
+          backgroundColor: tint(),
+        }}
+      />
+      <Text
+        class="truncate"
+        style={{ color: c().label1, fontSize: props.narrow ? 13.5 : 12.5, minWidth: 0, flexGrow: 1 }}
+      >
+        {item().title}
+      </Text>
+      <If when={item().status === "proposed"}>
+        <View style={{ paddingLeft: 5, paddingRight: 5, borderRadius: 4, backgroundColor: tint() }}>
+          <Text style={{ color: readableOn(tint()), fontSize: 9, fontWeight: 600 }}>建议</Text>
+        </View>
+      </If>
+      <Text style={{ color: c().label2, fontSize: props.narrow ? 10.5 : 10, flexShrink: 0 }}>
+        {item().sourceLabel}
+      </Text>
     </View>
   );
 }
@@ -124,7 +135,7 @@ function DayCard(props: {
 }) {
   const c = () => palette();
   const day = () => props.day();
-  const rows = () => [...day().allDay, ...day().items];
+  const rows = computed(() => [...day().allDay, ...day().items]);
   return (
     <View
       class="flex-col"
@@ -195,23 +206,30 @@ function DayCard(props: {
           paddingBottom: props.narrow ? 7 : 6,
         }}
       >
-        {rows().length === 0 ? (
-          <Text
-            style={{
-              color: c().label3,
-              fontSize: props.narrow ? 12.5 : 12,
-              paddingTop: 6,
-              paddingBottom: 6,
-              paddingLeft: 4,
-            }}
-          >
-            没有安排
-          </Text>
-        ) : (
-          rows().map((item) => (
-            <BrowseRow item={() => item} narrow={props.narrow} onPress={props.onSelectItem} />
-          ))
-        )}
+        {/* 用位置复用 `<Each>` 代替 `.map()`：RubberBandList 回收日期卡时就地复用已有行视图，
+            不再每划过一天就销毁并重建上百个原生 View 与 StaticLayout。 */}
+        <If
+          when={rows().length > 0}
+          else={
+            <Text
+              style={{
+                color: c().label3,
+                fontSize: props.narrow ? 12.5 : 12,
+                paddingTop: 6,
+                paddingBottom: 6,
+                paddingLeft: 4,
+              }}
+            >
+              没有安排
+            </Text>
+          }
+        >
+          <Each of={rows()}>
+            {(item) => (
+              <BrowseRow item={item} narrow={props.narrow} onPress={props.onSelectItem} />
+            )}
+          </Each>
+        </If>
       </View>
     </View>
   );
@@ -256,6 +274,8 @@ function JumperBody(props: {
   readonly onNext: () => void;
   readonly onToday: () => void;
   readonly narrow: boolean;
+  readonly sharedBackdrop?: boolean;
+  readonly captureGroup?: string;
 }) {
   const c = () => palette();
   const height = (): number => (props.narrow ? 40 : 26);
@@ -264,6 +284,8 @@ function JumperBody(props: {
     <View testID="agenda-browse-jumper" class="flex-row items-center" style={{ gap: props.narrow ? 8 : 6 }}>
       <GlassSurface
         kind="bar"
+        sharedBackdrop={props.sharedBackdrop}
+        captureGroup={props.captureGroup}
         class="flex-row items-center"
         role="group"
         accessibilityLabel="按周跳转"
@@ -294,6 +316,8 @@ function JumperBody(props: {
 
       <GlassSurface focusVisibleStyle={focusRing()}
         kind="bar"
+        sharedBackdrop={props.sharedBackdrop}
+        captureGroup={props.captureGroup}
         role="button"
         accessibilityLabel="回到今天"
         onPress={props.onToday}
@@ -352,9 +376,7 @@ export function BrowsePane(props: { readonly source: () => BrowsePaneSource }) {
 
 export function BrowseView(props: BrowseViewProps) {
   const c = () => palette();
-  /** 列表里当前第一条可见行；跳转器按它算「这一周」。 */
-  const topIndex = signal(0);
-  const listRef = signal<ListRef | null>(null);
+  const listRef = signal<RubberBandListHandle | null>(null);
 
   /**
    * 日期轴：只有日期字符串。
@@ -408,6 +430,12 @@ export function BrowseView(props: BrowseViewProps) {
     return found;
   };
 
+  const weekForIndex = (index: number): string => {
+    const list = rows();
+    if (list.length === 0) return startOfWeek(props.browse.dateKey, true);
+    return startOfWeek(list[Math.min(Math.max(index, 0), list.length - 1)], true);
+  };
+
   /**
    * 打开时的置顶行：今天（有搜索词时是第一个结果）。
    *
@@ -421,22 +449,24 @@ export function BrowseView(props: BrowseViewProps) {
       : 0;
     return Math.max(0, index);
   })();
-  topIndex.set(startIndex);
+
+  /**
+   * 仅按「周起点」写信号，不按逐天 `topIndex` 写信号：
+   * 跳转器只展示周范围，滚动跨天但未跨周时不触发任何 JS→原生文本重排与提交。
+   */
+  const activeWeekStart = signal<string>(weekForIndex(startIndex));
+  const syncWeekForIndex = (index: number): void => {
+    const next = weekForIndex(index);
+    if (next !== activeWeekStart()) activeWeekStart.set(next);
+  };
 
   /** 打开时把今天顶到视口顶端：需要的话补跳，最多三次。 */
-  const alignTarget = signal<number | null>(startIndex);
-  const alignTries = signal(0);
-
-  const anchorKey = (): string => {
-    const list = rows();
-    if (list.length === 0) return props.browse.dateKey;
-    return list[Math.min(Math.max(topIndex(), 0), list.length - 1)];
-  };
-  const weekStartKey = (): string => startOfWeek(anchorKey(), true);
+  let alignTarget: number | null = startIndex;
+  let alignTries = 0;
 
   /** `12月13日~19日`：同一月只写一次月份，跨月 / 跨年才把右边写全。 */
   const rangeLabel = (): string => {
-    const startKey = weekStartKey();
+    const startKey = activeWeekStart();
     const endKey = addDays(startKey, 6);
     const left = dayTitle(startKey);
     if (startKey.slice(0, 7) === endKey.slice(0, 7)) {
@@ -449,12 +479,12 @@ export function BrowseView(props: BrowseViewProps) {
   const jumpTo = (dateKey: string): void => {
     if (rows().length === 0) return;
     const index = indexForDate(dateKey);
-    alignTarget.set(null);
-    topIndex.set(index);
+    alignTarget = null;
+    syncWeekForIndex(index);
     // 减弱动态效果：跳转直接落位，不做长距离滚动动画。
     listRef()?.scrollToIndex({ index, viewPosition: 0, animated: !reduceMotion() });
   };
-  const stepWeek = (direction: -1 | 1): void => jumpTo(addDays(weekStartKey(), direction * 7));
+  const stepWeek = (direction: -1 | 1): void => jumpTo(addDays(activeWeekStart(), direction * 7));
 
   /**
    * 搜索词一变就回到结果顶部（清空则回到今天）。
@@ -483,15 +513,15 @@ export function BrowseView(props: BrowseViewProps) {
       if (token.isViewable && token.index < first) first = token.index;
     }
     if (first === Number.POSITIVE_INFINITY) return;
-    if (first !== topIndex()) topIndex.set(first);
+    syncWeekForIndex(first);
 
-    const wanted = alignTarget();
+    const wanted = alignTarget;
     if (wanted === null) return;
-    if (first === wanted || alignTries() >= 3) {
-      alignTarget.set(null);
+    if (first === wanted || alignTries >= 3) {
+      alignTarget = null;
       return;
     }
-    alignTries.set(alignTries() + 1);
+    alignTries += 1;
     // 先让原生列表把这一带的行量出来，再补一次；不做动画，免得来回晃。
     setTimeout(() => {
       listRef()?.scrollToIndex({ index: wanted, viewPosition: 0, animated: false });
@@ -528,7 +558,7 @@ export function BrowseView(props: BrowseViewProps) {
         </View>
       )}
 
-      <List
+      <RubberBandList
         testID="agenda-browse-list"
         style={{ flexGrow: 1, minHeight: 0 }}
         contentStyle={{
@@ -547,7 +577,7 @@ export function BrowseView(props: BrowseViewProps) {
         scrollbar={false}
         viewabilityConfig={{ itemVisibleThreshold: 0.25 }}
         onViewableItemsChange={onViewable}
-        ref={(node: ListRef | null) => listRef.set(node)}
+        scrollRef={(handle) => listRef.set(handle)}
       >
         {(dateKey) => (
           <DayCard
@@ -558,7 +588,21 @@ export function BrowseView(props: BrowseViewProps) {
             onSelectItem={props.onSelectItem}
           />
         )}
-      </List>
+      </RubberBandList>
+
+      {/* Android 窄屏高画质：右下角「周范围 + 今天」2 颗液态玻璃胶囊共用 1 次 0.25× 背景采图。 */}
+      <GlassCaptureStrip
+        testID="agenda-browse-capture-jumper"
+        enabled={props.narrow}
+        captureGroup={BROWSE_JUMPER_CAPTURE_GROUP}
+        style={{
+          left: 0,
+          right: 0,
+          bottom: Math.max(0, inset() - 6),
+          height: 52,
+          zIndex: 6,
+        }}
+      />
 
       {props.narrow ? (
         <View
@@ -577,6 +621,8 @@ export function BrowseView(props: BrowseViewProps) {
             onNext={() => stepWeek(1)}
             onToday={() => jumpTo(props.browse.dateKey)}
             narrow={true}
+            sharedBackdrop={true}
+            captureGroup={BROWSE_JUMPER_CAPTURE_GROUP}
           />
         </View>
       ) : null}

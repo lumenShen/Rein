@@ -1,59 +1,171 @@
-// 模型选择 Sheet（1:1 复刻 AI-Bulter `ModelSelector` 居中悬浮工作表 + 二级堆叠供应商列表）：
-// - 桌面端：居中悬浮液态玻璃卡片（一级 `520px`，二级 `440px`），堆叠时下层自动缩放出暗幕；
-// - 窄屏端：底部圆角悬浮工作表；
-// 1. 供应商区块：全宽圆角胶囊行，点击滑出二级堆叠工作表（选择供应商）；
-// 2. 模型 Grid：多列 SelectableModelGridCard，支持 MarqueeText、能力圆徽章、上下文档位胶囊；
-// 3. 保留 Rein 透明信息：warnings 与 requested_missing 提示；
-// 4. 底部居中 accent 色操作钮：「管理模型配置 >」（未配置时「添加模型配置 >」）。
+// 全局统一的模型选择抽屉（视觉对齐 AI-Bulter `features/chat/model_selector.tsx`）：
+// - 一级 Sheet「选择模型」：供应商入口行 + 2/3 列模型卡网格（限高滚动）+ 思考深度分段 + 底部居中管理入口；
+// - 二级 Sheet「选择供应商」：默认徽章 + 选中 accent 实底 + 拖拽把手与手势条；
+// - 桌面端居中悬浮卡片（一级 520px，二级 440px），窄屏底部工作表；
+// - 同时服务根壳（ProvidersResponse）与输入条选择器（ProviderConfigLike），不保留第二套抽屉样式；
+// - 保留 Rein 透明信息：读取失败横幅 / warnings / requested_missing。
 
-import { Scroll, Text, View, signal } from "nsh";
+import { Scroll, Text, View, effect, signal, windowSize } from "nsh";
+import type { JSX } from "nsh";
 import type { ProvidersResponse } from "../host/http";
+import type { ChatModelSelection } from "../lib/chatDomain.ts";
+import { allowsKeylessBaseUrl } from "../lib/aiModel";
+import type { ProviderConfigLike } from "../lib/modelSelectorModel.ts";
+import { focusRing, METRICS, palette, withAlpha } from "../theme";
 import { FloatingSheet } from "./FloatingSheet";
 import { Icon } from "./Icon";
-import { ModelCardContent } from "./ModelCard";
-import { homeBarSlot } from "../lib/systemBars";
-import { focusRing, METRICS, palette } from "../theme";
-import { sheetGrabberStyle } from "../ui/surfaces";
+import { ProviderBrandIcon } from "./ModelBrandIcon";
 import {
-  activeModelPair,
-  providerCountLabel,
-  providerInitial,
-  providerIsUsable,
-} from "../lib/aiModel";
+  ManageActionButton,
+  ModelGridCard,
+  ReasoningDepthSection,
+} from "./model-selector/ModelSelectorParts";
 
 export interface ModelPickerSheetProps {
   readonly open: boolean;
   readonly narrow: boolean;
-  /** 服务商全量视图；undefined 表示还在读。 */
+  /** 服务商全量视图；与 `providers` 二选一（根壳走这份）。 */
   readonly view?: ProvidersResponse;
-  /** 读取失败的原因（与 `view` 可同时存在：旧的清单仍在，但这次刷新失败了）。 */
+  /** 归一化服务商清单；与 `view` 二选一（输入条选择器走这份）。 */
+  readonly providers?: readonly ProviderConfigLike[];
+  /** 会话级模型选择（含思考强度）；缺省时从 `view.active` 推导。 */
+  readonly selection?: ChatModelSelection;
+  /** 根壳没有会话选择时，单独受控思考强度。 */
+  readonly reasoningEffort?: string | null;
+  /** 正在读取服务商（`view` / `providers` 都还没到）。 */
+  readonly loading?: boolean;
+  /** 读取失败的原因（与旧清单可同时存在：旧清单仍在，但这次刷新失败）。 */
   readonly error?: string | null;
+  readonly warnings?: readonly string[];
+  readonly requestedMissing?: string | null;
   readonly busy?: boolean;
-  readonly onSelectModel: (modelId: string) => void;
-  readonly onManage: () => void;
+  readonly showReasoning?: boolean;
+  readonly showManage?: boolean;
+  /** 模型显示名解析（输入条选择器叠加本机别名缓存）。 */
+  readonly modelLabel?: (provider: ProviderConfigLike, modelId: string) => string;
+  readonly onSelectModel: (modelId: string, providerId: string) => void;
+  readonly onSelectEffort?: (providerId: string, modelId: string, level: string | null) => void;
+  readonly onManage?: () => void;
   readonly onRefresh?: () => void;
+  readonly onLongPressModel?: (provider: ProviderConfigLike, modelId: string) => void;
   readonly onClose: () => void;
+  readonly testID?: string;
+  readonly providerSheetTestID?: string;
 }
 
-export function ModelPickerSheet(props: ModelPickerSheetProps) {
+export function ModelPickerSheet(props: ModelPickerSheetProps): JSX.Element {
   const c = () => palette();
   const narrow = () => props.narrow;
   const view = () => props.view;
-  const providers = () => view()?.providers ?? [];
+  const providers = (): readonly ProviderConfigLike[] => {
+    if (props.providers !== undefined) return props.providers;
+    const current = view();
+    if (!current) return [];
+    const defaultId = current.active?.provider ?? "";
+    return current.providers.map((provider) => ({
+      id: provider.id,
+      name: provider.name,
+      base_url: provider.base_url,
+      enabled: provider.enabled,
+      isDefault: provider.id === defaultId,
+      has_key: provider.has_key,
+      is_local: provider.is_local,
+      models: provider.models,
+    }));
+  };
+  const loading = () =>
+    props.loading === true ||
+    (props.view === undefined &&
+      props.providers === undefined &&
+      (props.error === null || props.error === undefined));
+  const warnings = () => props.warnings ?? view()?.warnings ?? [];
+  const requestedMissing = () =>
+    props.requestedMissing !== undefined
+      ? props.requestedMissing
+      : (view()?.active?.requested_missing ?? null);
+  const activeProviderId = () => props.selection?.config_id ?? view()?.active?.provider ?? "";
+  const activeModelId = () => props.selection?.model ?? view()?.active?.model ?? "";
+  const currentEffort = () =>
+    props.selection !== undefined
+      ? props.selection.reasoning_effort
+      : (props.reasoningEffort ?? null);
+  const showManage = () => props.showManage !== false && props.onManage !== undefined;
+
   const pickedProviderId = signal<string | null>(null);
   const providerSheetOpen = signal(false);
+  const gridWidth = signal(0);
+
+  effect(() => {
+    if (!props.open) {
+      providerSheetOpen.set(false);
+      pickedProviderId.set(null);
+    }
+  });
 
   const shownProvider = () => {
     const list = providers();
     const chosen = list.find((provider) => provider.id === pickedProviderId());
     if (chosen) return chosen;
-    return activeModelPair(view()).provider ?? list[0];
+    const active = list.find((provider) => provider.id === activeProviderId());
+    return active ?? list[0];
   };
-  const activeModelId = () => view()?.active?.model ?? "";
-  const activeProviderId = () => view()?.active?.provider ?? "";
-  const isActive = (providerId: string, modelId: string) =>
-    activeProviderId() === providerId && activeModelId() === modelId;
+  const browsingModelId = () => {
+    const provider = shownProvider();
+    if (!provider) return null;
+    if (activeProviderId() !== provider.id) return null;
+    const modelId = activeModelId();
+    if (modelId.length === 0) return null;
+    return provider.models.some((model) => model.id === modelId) ? modelId : null;
+  };
+  const isDefaultProvider = (provider: ProviderConfigLike) =>
+    provider.isDefault === true ||
+    (provider.isDefault === undefined && activeProviderId() === provider.id);
+  const providerSubtext = (provider: ProviderConfigLike) => {
+    const countText =
+      provider.models.length > 0 ? `${provider.models.length} 个模型` : "尚未添加模型";
+    const missingKey =
+      provider.has_key === false &&
+      provider.is_local !== true &&
+      !allowsKeylessBaseUrl(provider.base_url ?? "");
+    return missingKey ? `${countText} · 未配置密钥` : countText;
+  };
+  const labelFor = (provider: ProviderConfigLike, modelId: string) => {
+    if (props.modelLabel) return props.modelLabel(provider, modelId);
+    const model = provider.models.find((item) => item.id === modelId);
+    return model?.display_name || modelId;
+  };
+  const activeModelLabel = () => {
+    const activeProvider = providers().find((provider) => provider.id === activeProviderId());
+    return activeProvider ? labelFor(activeProvider, activeModelId()) : activeModelId();
+  };
 
+  const columns = () => (narrow() ? 2 : 3);
+  const gridTotalWidth = () => {
+    if (gridWidth() > 0) return gridWidth();
+    const sheetWidth = narrow()
+      ? windowSize().width
+      : Math.min(520, Math.max(300, windowSize().width - 48));
+    return Math.max(160, sheetWidth - 32);
+  };
+  const cardWidth = () =>
+    Math.max(88, Math.floor((gridTotalWidth() - (columns() - 1) * 8) / columns()));
+  const gridMaxHeight = () =>
+    Math.min(268, Math.max(140, Math.round(windowSize().height * 0.36)));
+
+  const chooseModel = (provider: ProviderConfigLike, modelId: string) => {
+    if (props.busy === true) return;
+    props.onSelectModel(modelId, provider.id);
+  };
+  const chooseEffort = (level: string | null) => {
+    const provider = shownProvider();
+    const modelId = browsingModelId();
+    if (!provider || modelId === null) return;
+    props.onSelectEffort?.(provider.id, modelId, level);
+  };
+  const selectProvider = (providerId: string) => {
+    pickedProviderId.set(providerId);
+    providerSheetOpen.set(false);
+  };
   const close = () => {
     providerSheetOpen.set(false);
     pickedProviderId.set(null);
@@ -62,37 +174,30 @@ export function ModelPickerSheet(props: ModelPickerSheetProps) {
   const manage = () => {
     providerSheetOpen.set(false);
     pickedProviderId.set(null);
-    props.onManage();
+    props.onManage?.();
   };
 
   return (
     <>
-      {/* 一级居中悬浮工作表：模型选择器主面板（桌面 max-w 520px） */}
+      {/* 一级工作表：模型选择器主面板（桌面 max-w 520px） */}
       <FloatingSheet
         open={props.open}
         narrow={narrow()}
         title="选择模型"
-        subtitle={
-          props.busy === true
-            ? "正在切换…"
-            : view() === undefined
-              ? "正在读取服务商…"
-              : providerCountLabel(view())
-        }
         desktopMaxWidth={Math.max(METRICS.sheetWidth, 520)}
-        popupStyle={{ backgroundColor: c().sheetBg }}
-        backdropColor={c().sheetScrim}
-        grabberStyle={narrow() ? sheetGrabberStyle() : undefined}
-        testID="model-picker-sheet"
+        testID={props.testID ?? "model-picker-sheet"}
         onClose={close}
       >
-        <Scroll
-          contentStyle={{
+        <View
+          class="flex-col"
+          style={{
             paddingLeft: 16,
             paddingRight: 16,
             paddingTop: 4,
-            paddingBottom: narrow() ? homeBarSlot() + 16 : 16,
+            paddingBottom: 14,
             gap: 16,
+            flexShrink: 1,
+            minHeight: 0,
           }}
         >
           {/* 读取失败横幅 */}
@@ -125,12 +230,38 @@ export function ModelPickerSheet(props: ModelPickerSheetProps) {
                     backgroundColor: c().danger,
                   }}
                 >
-                  <Text style={{ color: c().dangerContrast, fontSize: 11, fontWeight: 600 }}>
+                  <Text style={{ color: c().dangerContrast, fontSize: 11, fontWeight: "600" }}>
                     重试
                   </Text>
                 </View>
               </If>
             </View>
+          </If>
+
+          {/* 透明告警与回退说明（保留 Rein 自证信息） */}
+          <If when={warnings().length > 0}>
+            <View
+              class="flex-col"
+              style={{
+                gap: 3,
+                padding: 10,
+                borderRadius: 11,
+                backgroundColor: c().warningSoft,
+              }}
+            >
+              <Text style={{ color: c().warningText, fontSize: 11.5, fontWeight: "600" }}>
+                {`${warnings().length} 条配置被忽略`}
+              </Text>
+              {warnings().map((warning) => (
+                <Text style={{ color: c().label2, fontSize: 11 }}>{`• ${warning}`}</Text>
+              ))}
+            </View>
+          </If>
+
+          <If when={requestedMissing() !== null && requestedMissing() !== undefined}>
+            <Text style={{ color: c().warningText, fontSize: 11.5 }}>
+              {`你指定的模型 ${requestedMissing() ?? ""} 不存在，当前退回使用 ${activeModelLabel()}`}
+            </Text>
           </If>
 
           <If
@@ -140,42 +271,20 @@ export function ModelPickerSheet(props: ModelPickerSheetProps) {
                 class="flex-col items-center justify-center"
                 style={{ gap: 8, paddingTop: 28, paddingBottom: 20 }}
               >
-                <If when={props.error === null || props.error === undefined}>
-                  <Text style={{ color: c().label1, fontSize: 14.5, fontWeight: 600 }}>
-                    {view() === undefined ? "正在读取服务商…" : "还没有可用的模型配置"}
-                  </Text>
+                <Text style={{ color: c().label1, fontSize: 14.5, fontWeight: "600" }}>
+                  {loading() ? "正在读取服务商…" : "还没有配置模型服务商"}
+                </Text>
+                <If when={!loading()}>
                   <Text style={{ color: c().label3, fontSize: 12.5, textAlign: "center" }}>
-                    {view() === undefined ? "" : "请先添加供应商与 API Key"}
+                    请先添加供应商与 API Key
                   </Text>
-                </If>
-                <If when={view() !== undefined}>
-                  <View
-                    hitSlop={5}
-                    focusVisibleStyle={focusRing()}
-                    role="button"
-                    onPress={manage}
-                    class="items-center justify-center"
-                    style={{
-                      marginTop: 8,
-                      height: 44,
-                      paddingLeft: 24,
-                      paddingRight: 24,
-                      borderRadius: 22,
-                      backgroundColor: c().accent,
-                    }}
-                    activeStyle={{ transform: [{ scale: 0.97 }] }}
-                  >
-                    <Text style={{ color: c().accentContrast, fontSize: 13.5, fontWeight: 600 }}>
-                      去添加服务商
-                    </Text>
-                  </View>
                 </If>
               </View>
             }
           >
             {/* 1. 供应商区块（点击滑出二级堆叠工作表） */}
-            <View class="flex-col" style={{ gap: 6 }}>
-              <Text style={{ color: c().label3, fontSize: 12, fontWeight: 500 }}>供应商</Text>
+            <View class="flex-col" style={{ gap: 6, flexShrink: 0 }}>
+              <Text style={{ color: c().label3, fontSize: 12, fontWeight: "500" }}>供应商</Text>
               <View
                 role="button"
                 focusVisibleStyle={focusRing()}
@@ -190,37 +299,17 @@ export function ModelPickerSheet(props: ModelPickerSheetProps) {
                   paddingBottom: 9,
                   gap: 10,
                   borderRadius: 11,
-                  backgroundColor: c().fill2,
+                  backgroundColor: c().fill3,
                 }}
-                hoverStyle={{ backgroundColor: c().fill3 }}
+                hoverStyle={{ backgroundColor: c().fill4 }}
                 activeStyle={{ transform: [{ scale: 0.99 }] }}
               >
-                <View
-                  class="items-center justify-center"
-                  style={{
-                    width: 24,
-                    height: 24,
-                    borderRadius: 12,
-                    backgroundColor:
-                      shownProvider() && providerIsUsable(shownProvider()!)
-                        ? c().accentSoft
-                        : c().fill3,
-                    flexShrink: 0,
-                  }}
-                >
-                  <Text
-                    style={{
-                      color:
-                        shownProvider() && providerIsUsable(shownProvider()!)
-                          ? c().accentText
-                          : c().label2,
-                      fontSize: 11.5,
-                      fontWeight: 700,
-                    }}
-                  >
-                    {shownProvider() ? providerInitial(shownProvider()!) : "?"}
-                  </Text>
-                </View>
+                <ProviderBrandIcon
+                  name={shownProvider()?.name}
+                  id={shownProvider()?.id}
+                  baseUrl={shownProvider()?.base_url}
+                  size={20}
+                />
                 <Text
                   class="truncate"
                   style={{
@@ -228,55 +317,19 @@ export function ModelPickerSheet(props: ModelPickerSheetProps) {
                     minWidth: 0,
                     color: c().label1,
                     fontSize: 14.5,
-                    fontWeight: 600,
+                    fontWeight: "500",
                   }}
                 >
                   {shownProvider()?.name || shownProvider()?.id || "选择供应商"}
                 </Text>
-                <If when={providers().length > 1}>
-                  <Text style={{ color: c().label3, fontSize: 11.5 }}>
-                    {`${providers().length} 个`}
-                  </Text>
-                </If>
                 <Icon name="chevR" size={16} color={c().label3} />
               </View>
             </View>
 
-            {/* 透明告警与回退说明 */}
-            <If when={(view()?.warnings.length ?? 0) > 0}>
-              <View
-                class="flex-col"
-                style={{
-                  gap: 3,
-                  padding: 10,
-                  borderRadius: 11,
-                  backgroundColor: c().warningSoft,
-                }}
-              >
-                <Text style={{ color: c().warningText, fontSize: 11.5, fontWeight: 600 }}>
-                  {`${view()?.warnings.length ?? 0} 条配置被忽略`}
-                </Text>
-                {(view()?.warnings ?? []).map((warning) => (
-                  <Text style={{ color: c().label2, fontSize: 11 }}>{`• ${warning}`}</Text>
-                ))}
-              </View>
-            </If>
-
-            <If
-              when={
-                view()?.active?.requested_missing !== null &&
-                view()?.active?.requested_missing !== undefined
-              }
-            >
-              <Text style={{ color: c().warningText, fontSize: 11.5 }}>
-                {`你指定的模型 ${view()?.active?.requested_missing ?? ""} 不存在，当前退回使用 ${activeModelPair(view()).model?.display_name || view()?.active?.model || ""}`}
-              </Text>
-            </If>
-
-            {/* 2. 模型 Grid（1:1 AI-Bulter 卡片网格） */}
-            <View class="flex-col" style={{ gap: 6 }}>
+            {/* 2. 模型 Grid（限高滚动，不把思考深度挤出去） */}
+            <View class="flex-col" style={{ gap: 6, minHeight: 0, flexShrink: 1 }}>
               <View class="flex-row items-center justify-between">
-                <Text style={{ color: c().label3, fontSize: 12, fontWeight: 500 }}>模型</Text>
+                <Text style={{ color: c().label3, fontSize: 12, fontWeight: "500" }}>模型</Text>
                 <If when={(shownProvider()?.models.length ?? 0) > 0}>
                   <Text style={{ color: c().label3, fontSize: 11.5 }}>
                     {`${shownProvider()?.models.length ?? 0} 个`}
@@ -290,7 +343,10 @@ export function ModelPickerSheet(props: ModelPickerSheetProps) {
                   <View
                     style={{
                       borderRadius: 11,
-                      padding: 12,
+                      paddingLeft: 12,
+                      paddingRight: 12,
+                      paddingTop: 10,
+                      paddingBottom: 10,
                       backgroundColor: c().fill2,
                     }}
                   >
@@ -300,98 +356,76 @@ export function ModelPickerSheet(props: ModelPickerSheetProps) {
                   </View>
                 }
               >
-                <View class="flex-row flex-wrap" style={{ gap: 8 }}>
-                  {(shownProvider()?.models ?? []).map((model) => {
-                    const active = () => isActive(shownProvider()?.id ?? "", model.id);
-                    return (
-                      <View
-                        role="button"
-                        focusVisibleStyle={focusRing()}
-                        accessibilityState={{ selected: active() }}
-                        disabled={props.busy === true}
-                        onPress={() => props.onSelectModel(model.id)}
-                        class="flex-col"
-                        style={{
-                          width: narrow() ? "48%" : "31%",
-                          flexGrow: 1,
-                          minWidth: 148,
-                          borderRadius: 12,
-                          padding: 10,
-                          backgroundColor: active() ? c().accent : c().fill2,
-                          opacity: props.busy === true ? 0.6 : 1,
-                        }}
-                        hoverStyle={{
-                          backgroundColor: active() ? c().accent : c().fill3,
-                        }}
-                        activeStyle={{ transform: [{ scale: 0.97 }] }}
-                      >
-                        <ModelCardContent
-                          model={model}
-                          isCommitted={active()}
-                          trailing={
-                            <View
-                              class="items-center justify-center"
-                              style={{
-                                width: 17,
-                                height: 17,
-                                borderRadius: 5,
-                                flexShrink: 0,
-                                backgroundColor: active() ? c().onBrand : "transparent",
-                                borderWidth: active() ? 0 : 1,
-                                borderColor: c().separator,
-                              }}
-                            >
-                              <If when={active()}>
-                                <Icon name="check" size={11} color={c().accent} />
-                              </If>
-                            </View>
-                          }
-                        />
-                      </View>
-                    );
-                  })}
-                </View>
+                <Scroll horizontal={false} style={{ maxHeight: gridMaxHeight() }}>
+                  <View
+                    class="flex-row flex-wrap"
+                    style={{ gap: 8, width: "100%" }}
+                    onLayout={(event) => {
+                      const w = event.bounds.size.width;
+                      if (w > 0) gridWidth.set(w);
+                    }}
+                  >
+                    <Each of={shownProvider()?.models ?? []}>
+                      {(model) => {
+                        const provider = shownProvider()!;
+                        const modelId = () => model().id;
+                        const isCommitted = () =>
+                          activeProviderId() === provider.id && activeModelId() === modelId();
+                        const enabled = () =>
+                          model().enabled !== false && provider.enabled !== false;
+                        const longPress = props.onLongPressModel;
+                        return (
+                          <ModelGridCard
+                            provider={provider}
+                            model={model()}
+                            displayName={labelFor(provider, modelId())}
+                            width={cardWidth()}
+                            isCommitted={isCommitted()}
+                            enabled={enabled()}
+                            busy={props.busy === true}
+                            onSelect={() => chooseModel(provider, modelId())}
+                            onLongPress={
+                              longPress
+                                ? () => longPress(provider, modelId())
+                                : undefined
+                            }
+                          />
+                        );
+                      }}
+                    </Each>
+                  </View>
+                </Scroll>
               </If>
             </View>
+
+            {/* 3. 思考深度（分段胶囊） */}
+            <If when={props.showReasoning !== false}>
+              <ReasoningDepthSection
+                provider={shownProvider()}
+                modelId={browsingModelId()}
+                current={currentEffort()}
+                onSelect={chooseEffort}
+              />
+            </If>
           </If>
 
-          {/* 3. 底部居中 accent 色操作按钮 */}
-          <View class="items-center justify-center" style={{ paddingTop: 4 }}>
-            <View
-              role="button"
-              focusVisibleStyle={focusRing()}
+          {/* 4. 底部居中 accent 色操作按钮 */}
+          <If when={showManage()}>
+            <ManageActionButton
+              label="管理模型配置"
               onPress={manage}
-              class="flex-row items-center justify-center"
-              style={{
-                minHeight: 40,
-                paddingLeft: 14,
-                paddingRight: 14,
-                gap: 6,
-                borderRadius: 20,
-              }}
-              hoverStyle={{ backgroundColor: c().accentSoft }}
-              activeStyle={{ transform: [{ scale: 0.96 }] }}
-            >
-              <Icon name="gear" size={15} color={c().accent} />
-              <Text style={{ color: c().accentText, fontSize: 13.5, fontWeight: 600 }}>
-                {providers().length === 0 ? "添加模型配置" : "管理模型配置"}
-              </Text>
-              <Icon name="chevR" size={15} color={c().accent} />
-            </View>
-          </View>
-        </Scroll>
+            />
+          </If>
+        </View>
       </FloatingSheet>
 
-      {/* 二级堆叠居中悬浮工作表：供应商列表（桌面 max-w 440px，自动缩放压暗一级 Sheet） */}
+      {/* 二级堆叠工作表：供应商列表（桌面 max-w 440px，自动缩放压暗一级 Sheet） */}
       <FloatingSheet
         open={props.open && providerSheetOpen()}
         narrow={narrow()}
         title="选择供应商"
         desktopMaxWidth={Math.max(METRICS.sheetWidth, 440)}
-        popupStyle={{ backgroundColor: c().sheetBg }}
-        backdropColor={c().sheetScrim}
-        grabberStyle={narrow() ? sheetGrabberStyle() : undefined}
-        testID="provider-picker-sheet"
+        testID={props.providerSheetTestID ?? "provider-picker-sheet"}
         onClose={() => providerSheetOpen.set(false)}
       >
         <Scroll
@@ -399,156 +433,121 @@ export function ModelPickerSheet(props: ModelPickerSheetProps) {
             paddingLeft: 16,
             paddingRight: 16,
             paddingTop: 4,
-            paddingBottom: 16,
+            paddingBottom: 14,
             gap: 8,
           }}
         >
-          {providers().map((provider) => {
-            const selected = () => shownProvider()?.id === provider.id;
-            const usable = () => providerIsUsable(provider);
-            return (
-              <View
-                role="button"
-                focusVisibleStyle={focusRing()}
-                accessibilityState={{ selected: selected() }}
-                onPress={() => {
-                  pickedProviderId.set(provider.id);
-                  providerSheetOpen.set(false);
-                }}
-                class="flex-row items-center"
-                style={{
-                  minHeight: 52,
-                  paddingLeft: 14,
-                  paddingRight: 14,
-                  paddingTop: 10,
-                  paddingBottom: 10,
-                  gap: 12,
-                  borderRadius: 11,
-                  backgroundColor: selected() ? c().accent : c().fill2,
-                }}
-                hoverStyle={{ backgroundColor: selected() ? c().accent : c().fill3 }}
-                activeStyle={{ transform: [{ scale: 0.98 }] }}
-              >
+          <Each of={providers()}>
+            {(provider) => {
+              const selected = () => shownProvider()?.id === provider().id;
+              return (
                 <View
-                  class="items-center justify-center"
+                  role="button"
+                  focusVisibleStyle={focusRing()}
+                  accessibilityLabel={provider().name || provider().id}
+                  accessibilityState={{ selected: selected() }}
+                  onPress={() => selectProvider(provider().id)}
+                  class="flex-row items-center"
                   style={{
-                    width: 26,
-                    height: 26,
-                    borderRadius: 13,
-                    backgroundColor: selected()
-                      ? c().onBrand
-                      : usable()
-                        ? c().accentSoft
-                        : c().fill3,
-                    flexShrink: 0,
+                    minHeight: 50,
+                    paddingLeft: 14,
+                    paddingRight: 14,
+                    paddingTop: 10,
+                    paddingBottom: 10,
+                    gap: 12,
+                    borderRadius: 11,
+                    backgroundColor: selected() ? c().accent : c().fill3,
+                    boxShadow: selected()
+                      ? `0 2px 10px -3px ${withAlpha(c().accent, 0.55)}`
+                      : undefined,
                   }}
+                  hoverStyle={{
+                    backgroundColor: selected() ? c().accent : c().fill4,
+                  }}
+                  activeStyle={{ transform: [{ scale: 0.98 }] }}
                 >
-                  <Text
-                    style={{
-                      color: selected()
-                        ? c().accent
-                        : usable()
-                          ? c().accentText
-                          : c().label2,
-                      fontSize: 12,
-                      fontWeight: 700,
-                    }}
-                  >
-                    {providerInitial(provider)}
-                  </Text>
-                </View>
+                  <ProviderBrandIcon
+                    name={provider().name}
+                    id={provider().id}
+                    baseUrl={provider().base_url}
+                    size={20}
+                    mono={selected()}
+                  />
 
-                <View class="flex-col" style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                  <View class="flex-row items-center" style={{ gap: 6 }}>
+                  <View class="flex-col" style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                    <View class="flex-row items-center" style={{ gap: 6, minWidth: 0 }}>
+                      <Text
+                        class="truncate"
+                        style={{
+                          color: selected() ? c().accentContrast : c().label1,
+                          fontSize: 14.5,
+                          fontWeight: "500",
+                        }}
+                      >
+                        {provider().name || provider().id}
+                      </Text>
+                      <If when={isDefaultProvider(provider())}>
+                        <View
+                          style={{
+                            paddingLeft: 6,
+                            paddingRight: 6,
+                            paddingTop: 2,
+                            paddingBottom: 2,
+                            borderRadius: 999,
+                            backgroundColor: selected()
+                              ? c().onAccentBadge
+                              : c().accentSoft,
+                            flexShrink: 0,
+                          }}
+                        >
+                          <Text
+                            style={{
+                              color: selected() ? c().accentContrast : c().accentText,
+                              fontSize: 10,
+                              fontWeight: "500",
+                            }}
+                          >
+                            默认
+                          </Text>
+                        </View>
+                      </If>
+                    </View>
                     <Text
                       class="truncate"
                       style={{
-                        color: selected() ? c().accentContrast : c().label1,
-                        fontSize: 14.5,
-                        fontWeight: 600,
+                        color: selected() ? c().onAccentMuted : c().label3,
+                        fontSize: 12,
                       }}
                     >
-                      {provider.name || provider.id}
+                      {providerSubtext(provider())}
                     </Text>
-                    <If when={activeProviderId() === provider.id}>
-                      <View
-                        style={{
-                          paddingLeft: 6,
-                          paddingRight: 6,
-                          paddingTop: 1,
-                          paddingBottom: 1,
-                          borderRadius: 999,
-                          borderWidth: selected() ? 0.5 : 0,
-                          borderColor: selected() ? c().onAccentBadge : undefined,
-                          backgroundColor: selected() ? "transparent" : c().accentSoft,
-                        }}
-                      >
-                        <Text
-                          style={{
-                            color: selected() ? c().accentContrast : c().accentText,
-                            fontSize: 10,
-                            fontWeight: 600,
-                          }}
-                        >
-                          使用中
-                        </Text>
-                      </View>
-                    </If>
                   </View>
-                  <Text
-                    class="truncate"
+
+                  <View
+                    class="items-center justify-center"
                     style={{
-                      color: selected() ? c().onAccentMuted : c().label3,
-                      fontSize: 12,
+                      width: 20,
+                      height: 20,
+                      borderRadius: 10,
+                      backgroundColor: selected() ? c().onAccentBadge : "transparent",
+                      flexShrink: 0,
                     }}
                   >
-                    {provider.models.length > 0
-                      ? `${provider.models.length} 个模型${usable() ? "" : " · 未配置密钥"}`
-                      : "尚未添加模型"}
-                  </Text>
+                    <If when={selected()}>
+                      <Icon name="check" size={12} strokeWidth={3} color={c().accentContrast} />
+                    </If>
+                  </View>
                 </View>
-
-                <View
-                  class="items-center justify-center"
-                  style={{
-                    width: 20,
-                    height: 20,
-                    borderRadius: 10,
-                    backgroundColor: selected() ? c().onBrand : "transparent",
-                  }}
-                >
-                  <If when={selected()}>
-                    <Icon name="check" size={12} color={c().accent} />
-                  </If>
-                </View>
-              </View>
-            );
-          })}
+              );
+            }}
+          </Each>
 
           {/* 底部驻留：管理供应商 > */}
-          <View class="items-center justify-center" style={{ paddingTop: 10 }}>
-            <View
-              role="button"
-              focusVisibleStyle={focusRing()}
-              onPress={manage}
-              class="flex-row items-center justify-center"
-              style={{
-                minHeight: 40,
-                paddingLeft: 14,
-                paddingRight: 14,
-                gap: 6,
-                borderRadius: 20,
-              }}
-              hoverStyle={{ backgroundColor: c().accentSoft }}
-              activeStyle={{ transform: [{ scale: 0.96 }] }}
-            >
-              <Icon name="gear" size={15} color={c().accent} />
-              <Text style={{ color: c().accentText, fontSize: 13.5, fontWeight: 600 }}>
-                管理供应商
-              </Text>
-              <Icon name="chevR" size={15} color={c().accent} />
+          <If when={showManage()}>
+            <View style={{ paddingTop: 6 }}>
+              <ManageActionButton label="管理供应商" onPress={manage} />
             </View>
-          </View>
+          </If>
         </Scroll>
       </FloatingSheet>
     </>

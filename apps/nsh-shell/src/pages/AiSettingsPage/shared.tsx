@@ -2,11 +2,9 @@
 //
 // 通用控件（按钮、输入框、横幅、分组卡片容器）均已统一收口至 `../../ui/controls` 与 `../../ui/surfaces`。
 
-import { Text, View } from "nsh";
 import type { IconName } from "../../icons";
 import type { ProviderView } from "../../host/http";
-import { providerInitial } from "../../lib/aiModel";
-import { palette } from "../../theme";
+import { ProviderBrandIcon } from "../../components/ModelBrandIcon";
 import type { Ios27BadgeTone } from "../../ui/controls";
 
 export function formatDate(ms: number): string {
@@ -60,31 +58,17 @@ export function connectorIcon(raw: string | undefined): IconName {
   return (raw && CONNECTOR_ICON_NAMES.has(raw) ? raw : "plugin") as IconName;
 }
 
+/** 服务商图标统一委托至 `ProviderBrandIcon`（与模型选择抽屉、卡片共用同一份品牌角标）。 */
 export function ProviderAvatar(props: {
   readonly provider: ProviderView;
   readonly size: number;
 }) {
-  const c = () => palette();
   return (
-    <View
-      class="items-center justify-center"
-      style={{
-        width: props.size,
-        height: props.size,
-        borderRadius: props.size / 2,
-        backgroundColor: c().fill3,
-        flexShrink: 0,
-      }}
-    >
-      <Text
-        style={{
-          color: c().label1,
-          fontSize: Math.round(props.size * 0.42),
-          fontWeight: 700,
-        }}
-      >
-        {providerInitial(props.provider)}
-      </Text>
-    </View>
+    <ProviderBrandIcon
+      name={props.provider.name}
+      id={props.provider.id}
+      baseUrl={props.provider.base_url}
+      size={props.size}
+    />
   );
 }

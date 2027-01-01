@@ -228,6 +228,8 @@ test("桌面端：桂电账号密码登录同步后，自动保存课程与考�
   await app.press("id:timetable-empty-login");
   await app.waitFor("教务系统登录");
   expect(app.texts()).toContain("桂林电子科技大学");
+  const desktopUsername = app.layout("id:timetable-login-username");
+  expect(desktopUsername !== null && !desktopUsername.clipped).toBe(true);
 
   await app.type("id:timetable-login-username", "2600009999");
   await app.type("id:timetable-login-password", "DemoPass123.");
@@ -282,6 +284,8 @@ test("桌面端：桂电账号密码登录同步后，自动保存课程与考�
   await app.waitFor("在日程中查看 ↗");
   expect(app.texts()).toContain("王教授");
   expect(app.texts()).toContain("闭卷笔试");
+  const teacherRow = app.layout("text:王教授");
+  expect(teacherRow !== null && !teacherRow.clipped).toBe(true);
 
   // 8. 点击「在日程中查看 ↗」跳到日程页，校验已自动投影的数据可切换进入
   await app.press("在日程中查看 ↗");

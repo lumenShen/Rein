@@ -1,10 +1,11 @@
 // 左一栏：主导航。折叠后只剩图标（品牌文字、导航文字、徽标与账号文案隐藏）。
 // 视图项、徽标与账号文案都由宿主投影后传入。
 
-import { Scroll, Text, View } from "nsh";
+import { Text, View } from "nsh";
 import { titleBar } from "nsh/desktop";
 import { Icon } from "./Icon";
-import { glassBackdrop } from "../lib/glassRuntime";
+import { RubberBandScrollView } from "./RubberBandScrollView.tsx";
+import { glass } from "../lib/glassRuntime";
 import { METRICS, focusRing, palette } from "../theme";
 import { IosSidebarHeader, IosSidebarItem } from "../ui/ios27";
 import type { RailAccountView, RailGroupView } from "../view";
@@ -28,11 +29,8 @@ export function Rail(props: RailProps) {
       accessibilityLabel="主导航"
       style={{
         width: collapsed ? METRICS.railCollapsedW : METRICS.railW,
-        backgroundColor: c().sidebarBg,
-        borderRightWidth: 1,
-        borderRightColor: c().separator,
-        // 左一栏的底色是布局的一部分（三栏关系），只让滤镜跟着档位走。
-        backdropFilter: glassBackdrop(20),
+        // 旧 CSS 玻璃面统一到最高频的 bar 材质（染色 .44 / saturate 150% / blur 4px / frameShadow）。
+        ...glass("bar"),
       }}
     >
       <View
@@ -59,7 +57,7 @@ export function Rail(props: RailProps) {
         </View>
       </View>
 
-      <Scroll class="flex-1">
+      <RubberBandScrollView class="flex-1">
         <View
           class="flex-col"
           style={{
@@ -177,7 +175,7 @@ export function Rail(props: RailProps) {
             )}
           </View>
         </View>
-      </Scroll>
+      </RubberBandScrollView>
     </View>
   );
 }

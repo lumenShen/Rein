@@ -3,9 +3,10 @@
 // 34pt 大标题 + r=26 分组卡片 + 52pt 行 + 0.5px 内缩发丝分隔线）。
 // 行数据、徽标与选中态都由宿主投影后传入。
 
-import { Scroll, Text, View } from "nsh";
+import { Text, View } from "nsh";
 import type { ViewRef } from "nsh";
 import { Icon } from "./Icon";
+import { RubberBandScrollView } from "./RubberBandScrollView.tsx";
 import { METRICS, cardOutline, focusRing, palette, sourceColor } from "../theme";
 import { IOS27_METRICS, IosBadge, IosEmptyState, IosSearchField, ios27 } from "../ui/ios27";
 import { MobileLargeTitle } from "../shell/mobile/MobileNavBar";
@@ -314,9 +315,8 @@ export function ListPane(props: ListPaneProps) {
         </View>
       )}
 
-      <Scroll
+      <RubberBandScrollView
         class="flex-1"
-        scrollEventThrottle={16}
         onScroll={(event) => {
           if (narrow()) props.onScrollY?.(Math.max(0, event.offset.y));
         }}
@@ -430,7 +430,7 @@ export function ListPane(props: ListPaneProps) {
             </Each>
           </If>
         </View>
-      </Scroll>
+      </RubberBandScrollView>
     </View>
   );
 }

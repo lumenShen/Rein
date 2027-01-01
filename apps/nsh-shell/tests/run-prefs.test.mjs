@@ -30,6 +30,7 @@ const {
   RUN_AUTO_PAUSE_STORAGE_KEY,
   RUN_TOOL_CONFIG_DEFAULT,
   RUN_TOOL_CONFIG_STORAGE_KEY,
+  RUN_VOICE_SUB_ALERTS_DEFAULT,
   parseRunAutoPause,
   parseRunToolConfig,
   serializeRunAutoPause,
@@ -63,16 +64,45 @@ test("跑步工具配置：序列化往返与坏值回退", () => {
   assert.equal(RUN_TOOL_CONFIG_DEFAULT.metronome, false);
   assert.equal(RUN_TOOL_CONFIG_DEFAULT.metronomeBpm, 180);
 
+  assert.deepEqual(RUN_TOOL_CONFIG_DEFAULT.voiceSubAlerts, RUN_VOICE_SUB_ALERTS_DEFAULT);
+
   const custom = {
     metronome: true,
     metronomeBpm: 190,
     voiceAlerts: true,
+    voiceSubAlerts: {
+      kmSplit: false,
+      pace: true,
+      heartRate: false,
+      autoPause: true,
+      cadence: false,
+    },
     intervalRunner: true,
     intervalPreset: "tabata",
     trackTools: true,
   };
   assert.deepEqual(parseRunToolConfig(serializeRunToolConfig(custom)), custom);
   assert.equal(parseRunToolConfig(JSON.stringify({ intervalPreset: "warmup-circuit" })).intervalPreset, "warmup-circuit");
+
+  // 旧版配置没有 voiceSubAlerts 字段：五个子开关回退全开，不因升级丢默认行为。
+  const legacy = parseRunToolConfig(JSON.stringify({ metronome: true }));
+  assert.equal(legacy.voiceSubAlerts.kmSplit, true);
+  assert.equal(legacy.voiceSubAlerts.pace, true);
+  assert.equal(legacy.voiceSubAlerts.heartRate, true);
+  assert.equal(legacy.voiceSubAlerts.autoPause, true);
+  assert.equal(legacy.voiceSubAlerts.cadence, true);
+
+  // 非法/缺项逐项回退默认值。
+  const malformedSub = parseRunToolConfig(
+    JSON.stringify({ voiceSubAlerts: { kmSplit: false, pace: "no", autoPause: null } }),
+  );
+  assert.equal(malformedSub.voiceSubAlerts.kmSplit, false);
+  assert.equal(malformedSub.voiceSubAlerts.pace, true);
+  assert.equal(malformedSub.voiceSubAlerts.heartRate, true);
+  assert.equal(malformedSub.voiceSubAlerts.autoPause, true);
+  assert.equal(malformedSub.voiceSubAlerts.cadence, true);
+  const oldSerialize = serializeRunToolConfig({ ...custom, voiceSubAlerts: undefined });
+  assert.deepEqual(JSON.parse(oldSerialize).voiceSubAlerts, RUN_VOICE_SUB_ALERTS_DEFAULT);
 
   assert.deepEqual(parseRunToolConfig(null), RUN_TOOL_CONFIG_DEFAULT);
   assert.deepEqual(parseRunToolConfig("not json"), RUN_TOOL_CONFIG_DEFAULT);

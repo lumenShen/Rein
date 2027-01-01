@@ -1,39 +1,15 @@
-// 抽屉（底部 Sheet）的共用件：材质、拖动条、下拉关闭。
+// 抽屉 / Sheet 的共用件：材质与下拉关闭。
 //
-// ## 为什么统一在这里
-//
-// 程序里有四处「从底部升起来的一层」：动作详情抽屉、心率抽屉、日程/动作详情浮层
-// （`Panels.Inspector`）、番茄钟的「安排专注」（`FocusPlanSheet`）。原来各自写一套
-// `glassBg` + `glassKeyShadow` + `backdropFilter`：
-//
-//   - 底色是 72% 半透明的玻璃，底下的动作名、卡片、GIF 全透上来，抽屉自己的文字
-//     压在一层花底上——读不清，也看不出「这是一层浮在上面的东西」；
-//   - 低档位（手机默认）根本没有背景模糊，72% 半透明底只剩一层更脏的灰
-//     （`docs/performance.md` §13 的 8 ms 就是这么换来的）；
-//   - 顶上那根 36×5 的把手只是个装饰，拖不动。
-//
-// 现在统一成「纯色淡灰 + 层级投影 + 能拖的把手」，见 `sheetSurface()` 与
-// `createDrawerDrag()`。
-//
-// ## 怎么用
-//
-// ```tsx
-// const drag = createDrawerDrag({ onDismiss: () => props.onClose?.() });
-// <View style={[sheetSurface(), { ...面板自己的度量 }, drag.panelStyle()]}
-//       onLayout={drag.onLayout}>
-//   <DrawerGrabber drag={drag} />
-//   ...内容...
-// </View>
-// ```
+// 面板本身已全部收口到 `ui/ios27/Sheet.tsx`（`IosSheet`）与 `FloatingSheet`；
+// 这里只保留它们与 `RunDrawer` 共用的 `sheetSurface()` 材质和 `createDrawerDrag()`
+// 手势（旧的 `DrawerGrabber` 已随原生 `nsh/base Sheet` 一起清理）。
 //
 // 注意：`createDrawerDrag()` 里的信号是在**组件体里**创建的，所以抽屉本身必须
 // 只创建一次（见 `docs/design/workout-immersive.md` §7.1）——放进每秒重跑的
 // getter 里，拖动会在一秒后被打断。
 
-import { PanResponder, View, createAnimatedValue, reduceMotion, signal } from "nsh";
-import type { JSX, TouchProps, ViewStyle } from "nsh";
-import { palette } from "../theme";
-import { IOS27_METRICS } from "../ui/ios27/metrics.ts";
+import { PanResponder, createAnimatedValue, reduceMotion, signal } from "nsh";
+import type { TouchProps, ViewStyle } from "nsh";
 
 /** 抽屉的材质：纯色淡灰底 + 层级投影（**不带** `backdropFilter`）。 */
 export { sheetSurface } from "../ui/surfaces";
@@ -147,46 +123,4 @@ export function createDrawerDrag(options: {
     onLayout: (event) => height.set(event.bounds.size.height),
     dragging: () => dragging(),
   };
-}
-
-/** 把手的高度：36×5 的视觉块外面再套一圈，手指好按（命中区高 28）。 */
-const GRABBER_H = 28;
-
-export interface DrawerGrabberProps {
-  readonly drag: DrawerDrag;
-  /** 顶部留白：抽屉自己已经有 `paddingTop` 时传 0。 */
-  readonly marginTop?: number;
-  readonly testID?: string;
-}
-
-/**
- * 顶部拖动条。
- *
- * 视觉还是那根 36×5 的把手，但**整条 28pt 高的横带都能拖**——5pt 的细条本来
- * 就按不住，那才是「拖动条拖不动」的真正原因。
- */
-export function DrawerGrabber(props: DrawerGrabberProps): JSX.Element {
-  const c = () => palette();
-  const bar: ViewStyle = {
-    width: IOS27_METRICS.sheetGrabberW,
-    height: IOS27_METRICS.sheetGrabberH,
-    borderRadius: IOS27_METRICS.sheetGrabberRadius,
-    backgroundColor: c().sheetGrabber,
-  };
-  return (
-    <View
-      {...props.drag.handlers}
-      testID={props.testID ?? "sheet-grabber"}
-      accessibilityLabel="向下拖动关闭"
-      class="items-center justify-center"
-      style={{
-        width: "100%",
-        height: GRABBER_H,
-        marginTop: props.marginTop ?? 0,
-        flexShrink: 0,
-      }}
-    >
-      <View style={bar} />
-    </View>
-  );
 }

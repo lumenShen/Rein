@@ -42,8 +42,8 @@ test("无共享元素 A→B：托举容器连续从 A 形变到 B、commit 时�
   await app.press("id:under-btn");
   expect(lineOf(app, "STATUS:")).toContain("taps=1");
 
-  // 推进到 90ms：commit 已触发，B 挂载，A 透明度归零；托举容器仍在飞行中，B 的透明度正在渐入。
-  await app.clock.runFor(60);
+  // 推进到 120ms：commit 已触发（104ms），B 挂载，A 透明度归零；托举容器仍在飞行中，B 的透明度正在渐入。
+  await app.clock.runFor(90);
   expect(lineOf(app, "STATUS:")).toContain("commits=B,");
   expect(app.viewStyle("id:source-card")?.opacity).toBe(0);
   expect(lineOf(app, "FRAME:")).toContain("out=0.0000");
@@ -53,7 +53,8 @@ test("无共享元素 A→B：托举容器连续从 A 形变到 B、commit 时�
   const mid = rectFromLine(midLine);
   expect(mid.y > 60 && mid.y < 220).toBe(true);
   expect(mid.height > 80 && mid.height < 420).toBe(true);
-  expect(midLine).toContain("r=2");
+  const midRadius = Number(/r=([\d.]+)/.exec(midLine)?.[1]);
+  expect(midRadius > 14 && midRadius < 28).toBe(true);
   expect(Number(/in=([\d.]+)/.exec(midLine)?.[1])).toBeGreaterThan(0);
   expect(Number(/in=([\d.]+)/.exec(midLine)?.[1])).toBeLessThan(1);
   // 飞行中共享元素框不存在（crossfade 不伪造共享元素内容）
@@ -90,8 +91,8 @@ test("retarget：飞行中途精修目标矩形时当前外框不跳变、透明
   expect(Math.abs(after.width - before.width)).toBeLessThan(0.01);
   expect(Math.abs(afterIn - beforeIn)).toBeLessThan(0.0001);
 
-  await app.clock.runFor(300);
-  // 结束后帧数据停在修正后的 TARGET_RETARGETED（20/28 半径等落终值）
+  await app.clock.runFor(340);
+  // 结束后帧数据停在修正后的 TARGET_RETARGETED（0/120/半径 24）
   expect(rectFromLine(lineOf(app, "FRAME:"))).toEqual({ x: 0, y: 120, width: 390, height: 640 });
   expect(lineOf(app, "FRAME:")).toContain("r=24.00");
   expect(app.shows("id:container-transition")).toBe(false);
@@ -100,9 +101,9 @@ test("retarget：飞行中途精修目标矩形时当前外框不跳变、透明
 test("有共享元素（组件卡 → 整页）：托举底框展开到整页，同时共享头像幽灵飞到目标头像位置", async () => {
   const app = await openFixture();
   await app.press("id:btn-shared");
-  await app.clock.runFor(100);
+  await app.clock.runFor(130);
 
-  // 已 commit 到详情页，托举外框与共享幽灵都还在半路上。
+  // 已 commit 到详情页（page 预设 112ms），托举外框与共享幽灵都还在半路上。
   expect(app.shows("id:detail-page")).toBe(true);
   expect(lineOf(app, "STATUS:")).toContain("commits=D,");
   expect(app.shows("id:container-transition-shell")).toBe(true);
@@ -120,7 +121,7 @@ test("有共享元素（组件卡 → 整页）：托举底框展开到整页，
   expect(sharedMid.width > 44 && sharedMid.width < 80).toBe(true);
 
   // 落位卸载后：整页详情与目标头像在位，托举层与幽灵一起消失，内容透明度已为 1。
-  await app.clock.runFor(300);
+  await app.clock.runFor(320);
   expect(app.shows("id:container-transition")).toBe(false);
   expect(app.shows("id:detail-page")).toBe(true);
   expect(app.shows("id:target-avatar")).toBe(true);
@@ -135,7 +136,7 @@ test("打断与取消：commit 之前打断旧 run 时旧 commit 绝不触发、
 
   await app.press("id:btn-alt"); // 改去 C（新一轮 run 顶掉旧的）
   expect(lineOf(app, "STATUS:")).toContain("first=superseded");
-  await app.clock.runFor(400);
+  await app.clock.runFor(460);
   expect(lineOf(app, "STATUS:")).toContain("commits=C,");
   expect(lineOf(app, "STATUS:")).not.toContain("First");
   expect(lineOf(app, "STATUS:")).toContain("STATUS:finished");
@@ -149,6 +150,42 @@ test("打断与取消：commit 之前打断旧 run 时旧 commit 绝不触发、
   expect(lineOf(app, "STATUS:")).toContain("first=superseded");
   await app.clock.runFor(400);
   expect(lineOf(app, "STATUS:")).not.toContain("First");
+});
+
+test("容器裁切遮罩在 NSH 里真实生效：形状内拦截下层点击，形状外放行，展开后恢复全屏遮挡", async () => {
+  const app = await open("./container-clip-fixture.tsx", {
+    platform: "windows",
+    width: 390,
+    height: 844,
+  });
+  const state = () => app.texts().find((t) => t.startsWith("under=")) ?? "";
+  expect(state()).toBe("under= open=0");
+
+  // 形状内（40,40 在 180×120 内）：铺满全屏的命中层被裁切后仍覆盖这里，下层按钮被挡住。
+  await app.press("id:clip-under-in").then(
+    () => { throw new Error("裁切形状内的下层按钮应被盖层挡住"); },
+    () => undefined,
+  );
+  expect(state()).toBe("under= open=0");
+
+  // 形状外（280,490）：盖层被裁掉，不拦截命中，下层按钮可点。
+  await app.press("id:clip-under-out");
+  expect(state()).toBe("under=out open=0");
+
+  // 形状外（0,800）的展开按钮同样未被盖层挡住。
+  await app.press("id:clip-toggle");
+  expect(state()).toBe("under=out open=1");
+
+  // 展开后裁切为 none：盖层铺满全屏，原本形状外的下层按钮也被挡住。
+  await app.press("id:clip-under-out").then(
+    () => { throw new Error("展开后下层按钮应被全屏盖层挡住"); },
+    () => undefined,
+  );
+  expect(state()).toBe("under=out open=1");
+
+  // 直接点命中层仍可工作（全屏可点）。
+  await app.press("id:clip-mask-hit", { position: { x: 300, y: 500 } });
+  expect(state()).toBe("under=mask open=1");
 });
 
 test("减弱动态效果：不出现移动托举外框与共享幽灵，只播 140ms 原地透明度渐变并立即 commit", async () => {

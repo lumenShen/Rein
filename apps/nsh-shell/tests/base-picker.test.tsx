@@ -70,11 +70,25 @@ test("日期字段：点开日历选中某天，回报 YYYY-MM-DD；清除键给
   // 显示成 2026/05/01，与设计稿一致。
   expect(app.texts()).toContain("2026/05/01");
 
+  const dateTextBefore = app.layout("text:DATE 2026-05-01")!;
+  const trigger = app.layout("label:日程日期")!;
   await app.press("label:日程日期");
   await app.waitFor("label:2026-05-15");
+  await app.waitFor("id:date-field-popup");
+  await app.wait(280);
+  const popup = app.layout("id:date-field-popup")!;
+  // 日历弹层固定定位在触发键旁（规范 gap），不把下面的内容顶下去。
+  expect(app.layout("text:DATE 2026-05-01")!.y).toBe(dateTextBefore.y);
+  const belowGap = popup.y - (trigger.y + trigger.height);
+  const aboveGap = trigger.y - (popup.y + popup.height);
+  const gap = Math.abs(belowGap) < Math.abs(aboveGap) ? belowGap : aboveGap;
+  expect(gap).toBeGreaterThanOrEqual(4);
+  expect(gap).toBeLessThanOrEqual(12);
+
   await app.press("label:2026-05-15");
   await app.wait(300);
   expect(app.texts()).toContain("DATE 2026-05-15");
+  expect(app.layout("id:date-field-popup") === null).toBe(true);
 
   // 清除：值回到 null，占位符顶上来。
   await app.press("清除");

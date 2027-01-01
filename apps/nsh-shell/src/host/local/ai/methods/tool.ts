@@ -14,12 +14,13 @@ import { focusEntityId, focusTitle } from "../../timer.ts";
 import type { ActiveLocalRun, StepRecord } from "../shared.ts";
 import { APPROVAL_TIMEOUT_MS, parseQuickAgenda } from "../shared.ts";
 import { localEnabledTools } from "../../../../lib/connectors.ts";
-import { parseResponsesResult, toResponsesInput, toResponsesTools } from "./toolResponses.ts";
 import {
-  TOOL_DEFAULT_LIMIT,
-  TOOL_MAX_LIMIT,
-  searchTopKMemories,
-} from "../../../../lib/memorySelect.ts";
+  applyChatReasoningParams,
+  parseResponsesResult,
+  toResponsesInput,
+  toResponsesTools,
+} from "./toolResponses.ts";
+import { TOOL_DEFAULT_LIMIT, TOOL_MAX_LIMIT } from "../../../../lib/memorySelect.ts";
 
 export interface ToolMethods {
   callChatCompletion(
@@ -93,13 +94,7 @@ export const toolMethods = {
         body.tools = tools;
         body.tool_choice = "auto";
       }
-      if (
-        provider.reasoning_dialect === "openai" &&
-        provider.reasoning_effort &&
-        provider.reasoning_effort !== "off"
-      ) {
-        body.reasoning_effort = provider.reasoning_effort;
-      }
+      applyChatReasoningParams(body, provider.reasoning_dialect, provider.reasoning_effort);
     }
     const response = await this.fetchFn(url, {
       method: "POST",
@@ -474,7 +469,7 @@ export const toolMethods = {
         ? Math.max(1, Math.min(TOOL_MAX_LIMIT, Math.trunc(rawLimit)))
         : TOOL_DEFAULT_LIMIT;
       const snapshot = await this.store.coreSnapshot();
-      const hits = searchTopKMemories(snapshot.memories, query, limit);
+      const hits = await this.searchMemoriesForTool(snapshot, query, limit);
       return JSON.stringify({
         query,
         count: hits.length,

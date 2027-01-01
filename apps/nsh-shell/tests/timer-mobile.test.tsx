@@ -55,3 +55,20 @@ test("手机上环内的说明用计时状态说话，而不是模式名", async
   expect(texts.some((text) => text.includes("共 4 颗"))).toBe(true);
   expect(texts.some((text) => text.includes("时间不足"))).toBe(false);
 });
+
+test("手机番茄钟使用标准页面壳标题栏，标题不被顶部渐隐挡住", async () => {
+  const app = await openTimerOnPhone();
+  // 标题栏由 PageShell 提供且位于悬浮玻璃层，不再由页面自绘在内容顶部。
+  expect(app.shows("id:shell-toolbar-title")).toBe(true);
+  expect(app.texts().filter((text) => text === "番茄钟").length).toBe(1);
+  const title = app.layout("id:shell-toolbar-title");
+  expect(title === null).toBe(false);
+  // 标题与页面主内容都从顶部渐隐带下方开始（不被 58pt 渐进模糊覆盖）。
+  expect(title!.y >= 0).toBe(true);
+  const start = app.layout("label:开始专注");
+  expect(start === null).toBe(false);
+  expect(start!.y >= 58).toBe(true);
+  // 页面级动作也在标准标题栏里，而不是页面自绘页头。
+  expect(app.shows("label:关闭提示音")).toBe(true);
+  expect(app.shows("label:进入专注模式")).toBe(true);
+});

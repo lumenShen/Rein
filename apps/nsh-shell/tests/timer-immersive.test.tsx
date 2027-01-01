@@ -8,12 +8,13 @@
 
 import { open, expect, test } from "nsh/test";
 
-async function openTimer() {
+async function openTimer(storage?: Record<string, string>) {
   const app = await open("../App.tsx", {
     platform: "android",
     width: 390,
     height: 844,
     network: {},
+    ...(storage === undefined ? {} : { storage }),
   });
   await app.wait(300);
   await app.press("更多");
@@ -23,8 +24,8 @@ async function openTimer() {
   return app;
 }
 
-async function openImmersive() {
-  const app = await openTimer();
+async function openImmersive(storage?: Record<string, string>) {
+  const app = await openTimer(storage);
   await app.press("开始专注");
   await app.wait(300);
   await app.press("进入专注模式");
@@ -65,6 +66,15 @@ test("打开强制模式后状态如实反映", async () => {
   await app.press("开启强制模式");
   await app.wait(250);
   expect(app.texts()).toContain("🔒 强制模式已开");
+});
+
+test("强制模式从 Storage 读回上次保存的开启状态", async () => {
+  const app = await openImmersive({ "rein.focus.forced.v1": "on" });
+  expect(app.texts()).toContain("🔒 强制模式已开");
+
+  await app.press("关闭强制模式");
+  await app.wait(250);
+  expect(app.texts()).toContain("🔒 强制模式已关");
 });
 
 test("完全沉浸去掉控制簇，点击任意处返回专注层", async () => {

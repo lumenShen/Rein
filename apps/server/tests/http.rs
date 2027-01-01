@@ -3268,6 +3268,61 @@ async fn providers_view_reports_config_location() {
     );
 }
 
+/// 模型配置扩展接口：过程配置默认值可读、非法模型级设置在写盘前被拒、Key 显示接口对缺失返回 404。
+#[tokio::test]
+async fn provider_model_settings_and_process_settings_http_contract() {
+    let state = Arc::new(AppState::new());
+    let account = AccountId::new();
+
+    let (status, body) = call_json(
+        state.clone(),
+        "GET",
+        "/v1/ai/process-settings",
+        Some(account),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["thinking_summary_strategy"], "realtime");
+    assert_eq!(body["keep_summary_bar_after_round_end"], true);
+
+    // 非法模型级方言在落盘前就被拒绝（不触碰配置文件）。
+    let (status, body) = call_json(
+        state.clone(),
+        "POST",
+        "/v1/providers",
+        Some(account),
+        json!({
+            "id": "acme-invalid",
+            "name": "Acme",
+            "base_url": "https://example.com/v1",
+            "api_key": "sk-test",
+            "model_list": "-all,+m<8192:fc>",
+            "model_settings": {
+                "m": {
+                    "supports_reasoning": true,
+                    "reasoning_dialect": "martian",
+                    "enabled": true
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(message.contains("推理参数格式"), "{message}");
+
+    let (status, _) = call_json(
+        state.clone(),
+        "POST",
+        "/v1/providers/reveal",
+        Some(account),
+        json!({ "id": "no-such-provider" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
 /// 账号级「以后都不用问」放行：可列出已注册工具，撤销幂等且按账号隔离。
 #[tokio::test]
 async fn standing_approvals_http_lists_tools_and_revokes_idempotently() {
@@ -3302,4 +3357,234 @@ async fn standing_approvals_http_lists_tools_and_revokes_idempotently() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["tool"], "notes.save");
     assert_eq!(body["revoked"], false);
+}
+
+/// 服务商接口暴露完整云端 + 本地预设表，并校验云端无 Key 拉取模型被拒绝。
+#[tokio::test]
+async fn providers_http_exposes_cloud_and_local_presets_and_validates_model_fetch() {
+    let state = Arc::new(AppState::new());
+    let account = AccountId::new();
+
+    let (status, body) = call_json(
+        state.clone(),
+        "GET",
+        "/v1/providers",
+        Some(account),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let presets = body["presets"].as_array().expect("必须返回 presets 列表");
+    let ids: Vec<&str> = presets.iter().filter_map(|p| p["id"].as_str()).collect();
+    for required in [
+        "openai",
+        "deepseek",
+        "moonshot",
+        "zhipu",
+        "dashscope",
+        "siliconflow",
+        "opencode_go",
+        "amr_link",
+        "ollama",
+        "lmstudio",
+        "vllm",
+        "lan_openai",
+    ] {
+        assert!(ids.contains(&required), "缺少预设 {required}：{ids:?}");
+    }
+    let ollama = presets.iter().find(|p| p["id"] == "ollama").unwrap();
+    assert_eq!(ollama["local"], true);
+
+    // 云端地址无 Key 拉取模型必须 400（不泄露任何密钥，明确指出需要 Key）。
+    let (status, body) = call_json(
+        state.clone(),
+        "POST",
+        "/v1/providers/models",
+        Some(account),
+        json!({ "base_url": "https://api.deepseek.com/v1", "api_key": "" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("API Key")
+    );
+}
+
+/// 两阶段选择性记忆系统 HTTP 端到端验证：
+/// - 冷启动（N < 4）首轮预注入直通不卡死；
+/// - 正常库规模（N >= 4）下，荞麦种植科普不误注荞麦过敏；
+/// - 工具检索模式（`tool`）与预注入模式（`preinject`）解耦并按账号隔离；
+/// - `search_memory` 工具注册在 `rein.memory` 只读连接器里、免审批。
+#[tokio::test]
+async fn two_stage_selective_memory_http_and_embedding_endpoints() {
+    let state = Arc::new(AppState::new());
+    let alice = AccountId::new();
+    let bob = AccountId::new();
+
+    // 1. 验证 search_memory 工具与连接器注册。
+    let (status, standing) = call_json(
+        state.clone(),
+        "GET",
+        "/v1/approvals/standing",
+        Some(alice),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let search_tool = standing["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "search_memory")
+        .expect("必须注册 search_memory 工具");
+    assert_eq!(search_tool["risk"], "read_only");
+
+    let (status, connectors) = call_json(
+        state.clone(),
+        "GET",
+        "/v1/ai/connectors",
+        Some(alice),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let mem_conn = connectors["connectors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "rein.memory")
+        .expect("必须包含 rein.memory 连接器");
+    assert_eq!(mem_conn["installed"], true);
+    assert_eq!(mem_conn["enabled"], true);
+
+    // 2. 冷启动 N=1：写入过敏记忆后，首轮预注入必须直通并带保守提醒头。
+    let (status, _) = call_json(
+        state.clone(),
+        "POST",
+        "/v1/memories",
+        Some(alice),
+        json!({ "content": "用户对荞麦严重过敏，吃了荞麦面或荞麦茶会起红疹并呼吸不畅" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let (status, cold) = call_json(
+        state.clone(),
+        "POST",
+        "/v1/memories/search",
+        Some(alice),
+        json!({ "query": "晚饭吃点什么好", "mode": "preinject" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cold}");
+    assert_eq!(cold["count"], 1, "N < 4 冷启动必须直通，不扣 0.82 基线");
+    let block = cold["recall_block"].as_str().expect("必须输出保守提醒模板");
+    assert!(block.contains("【相关长期记忆（自动召回，可能过时）】"));
+    assert!(block.contains("以当前说法为准"));
+
+    // 3. 补足到 N=6，验证荞麦种植科普不误注过敏记忆，且跨账号完全隔离。
+    for fact in [
+        "用户家住在杭州西湖区，平时通勤坐地铁二号线",
+        "用户的父亲是退休教师，周末喜欢去公园下棋",
+        "用户偏好上午十点前处理深度工作，下午开会",
+        "用户养了一只橘猫叫年糕，今年三岁",
+        "用户每天喝咖啡不加糖，偶尔喝美式",
+    ] {
+        let (st, _) = call_json(
+            state.clone(),
+            "POST",
+            "/v1/memories",
+            Some(alice),
+            json!({ "content": fact }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED);
+    }
+
+    let (status, agri) = call_json(
+        state.clone(),
+        "POST",
+        "/v1/memories/search",
+        Some(alice),
+        json!({ "query": "荞麦在我国怎么种，产量一般多少", "mode": "preinject" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{agri}");
+    let agri_results = agri["results"].as_array().unwrap();
+    assert!(
+        agri_results
+            .iter()
+            .all(|r| !r["content"].as_str().unwrap_or_default().contains("过敏")),
+        "荞麦种植科普不得误注荞麦过敏记忆：{agri_results:?}"
+    );
+
+    // 4. 第二阶段宽松工具检索：能命中用户记忆，且 Bob 账号完全看不到 Alice 的记忆。
+    let (status, tool_alice) = call_json(
+        state.clone(),
+        "POST",
+        "/v1/memories/search",
+        Some(alice),
+        json!({ "query": "过敏 荞麦", "mode": "tool", "limit": 5 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{tool_alice}");
+    assert!(
+        tool_alice["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["content"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("荞麦严重过敏")),
+        "宽松工具检索应召回过敏记忆：{tool_alice}"
+    );
+
+    let (status, tool_bob) = call_json(
+        state.clone(),
+        "POST",
+        "/v1/memories/search",
+        Some(bob),
+        json!({ "query": "过敏 荞麦", "mode": "tool", "limit": 5 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{tool_bob}");
+    assert_eq!(tool_bob["count"], 0, "跨账号记忆必须彻底隔离");
+
+    // 5. 记忆向量模型状态与参数校验端点。
+    let (status, emb) = call_json(
+        state.clone(),
+        "GET",
+        "/v1/memories/embedding",
+        Some(alice),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{emb}");
+    assert_eq!(emb["local_model"], "multilingual-e5-small");
+    assert_eq!(emb["local_dim"], 384);
+    assert_eq!(emb["total_memory_count"], 6);
+
+    let (status, bad_emb) = call_json(
+        state.clone(),
+        "PUT",
+        "/v1/memories/embedding",
+        Some(alice),
+        json!({ "source": "remote", "provider_id": "", "model": "" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{bad_emb}");
+
+    let (status, bad_import) = call_json(
+        state.clone(),
+        "POST",
+        "/v1/memories/embedding/import",
+        Some(alice),
+        json!({ "path": "Z:/definitely/does/not/exist/e5.zip" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{bad_import}");
 }

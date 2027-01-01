@@ -7,12 +7,14 @@
 // `src/lib/sessionMachine.ts` 持有。
 
 import { Input } from "nsh/base";
-import { PanResponder, Text, View, createAnimatedValue, effect, signal } from "nsh";
+import { PanResponder, Text, View, createAnimatedValue, effect, signal, windowSize } from "nsh";
 import type { ViewRef } from "nsh";
-import { GlassSurface } from "../../components/GlassSurface";
 import { Icon } from "../../components/Icon";
+import { measureMotionRect } from "../../lib/containerMotionRuntime";
+import { resolveMenuAnchor } from "../../lib/menuAnchor";
 import { focusRing, inputThemeColors, palette } from "../../theme";
 import { AppleButton, appleInputStyle } from "../../ui/controls";
+import { IosMenu } from "../../ui/ios27";
 import { ExerciseMedia } from "./ExerciseMedia";
 import { card } from "./surface";
 
@@ -122,8 +124,17 @@ export function EditPane(props: EditPaneProps) {
   const dragging = signal<number | null>(null);
   /** 拖动时卡片的高度（含间距）：把位移折算成移了几张。 */
   const rowHeight = signal(72);
-  /** 组行右侧三点菜单打开的是哪一组。 */
-  const menuRow = signal<string | null>(null);
+  /** 组行右侧三点菜单打开的是哪一组（exerciseIndex + setIndex + 名称）。 */
+  const menuTarget = signal<{
+    readonly key: string;
+    readonly exerciseIndex: number;
+    readonly setIndex: number;
+    readonly label: string;
+  } | null>(null);
+  /** 触发键换算出的固定定位菜单锚点。 */
+  const menuAnchor = signal<ReturnType<typeof resolveMenuAnchor> | null>(null);
+  /** 组行三点键的节点，用来在打开前量它的窗口矩形。 */
+  const menuTriggers = new Map<string, ViewRef>();
   /**
    * 输入框的草稿：状态机每秒 tick 都会重画，直接把数字回填进输入框会把
    * 「12.」改写成「12」。所以打字期间以草稿为准，草稿与外部值不一致时才丢掉。
@@ -131,6 +142,38 @@ export function EditPane(props: EditPaneProps) {
   const drafts = signal<Readonly<Record<string, string>>>({});
   const dragY = createAnimatedValue(0);
   const cardRefs = new Map<number, ViewRef>();
+
+  const menuWidth = () =>
+    Math.min(narrow() ? 250 : 244, Math.max(180, windowSize().width - 16));
+
+  const closeMenu = () => {
+    menuTarget.set(null);
+  };
+
+  /** 打开某一组的三点菜单：先量触发键，再把菜单固定定位到它旁边。 */
+  const openSetMenu = (exerciseIndex: number, setIndex: number, label: string) => {
+    const key = `${exerciseIndex}:${setIndex}`;
+    if (menuTarget()?.key === key) {
+      closeMenu();
+      return;
+    }
+    const trigger = menuTriggers.get(key);
+    if (trigger === undefined) return;
+    void measureMotionRect(trigger).then((rect) => {
+      if (rect === null) return;
+      const size = windowSize();
+      menuAnchor.set(
+        resolveMenuAnchor(rect, {
+          viewportWidth: size.width,
+          viewportHeight: size.height,
+          menuWidth: menuWidth(),
+          estimatedHeight: 120,
+          align: "end",
+        }),
+      );
+      menuTarget.set({ key, exerciseIndex, setIndex, label });
+    });
+  };
 
   effect(() => {
     const current = drafts();
@@ -207,7 +250,7 @@ export function EditPane(props: EditPaneProps) {
   const lift = (index: number) => {
     const node = cardRefs.get(index);
     expanded.set(null);
-    menuRow.set(null);
+    closeMenu();
     // 先接管再量：手指马上就会动，等量完就抢不过外层的滚动视图了。
     dragging.set(index);
     if (node === undefined) {
@@ -310,7 +353,7 @@ export function EditPane(props: EditPaneProps) {
                 if (dragging() !== null) {
                   return;
                 }
-                menuRow.set(null);
+                closeMenu();
                 expanded.set(
                   expanded() === exercise().index ? null : exercise().index,
                 );
@@ -466,16 +509,19 @@ export function EditPane(props: EditPaneProps) {
                             color={set().state === "done" ? c().success : c().label3}
                           />
                         </View>
-                        <View hitSlop={8} focusVisibleStyle={focusRing()}
+                        <View
+                          ref={(node: ViewRef | null) => {
+                            const key = `${exercise().index}:${set().index}`;
+                            if (node === null) menuTriggers.delete(key);
+                            else menuTriggers.set(key, node);
+                          }}
+                          hitSlop={8}
+                          focusVisibleStyle={focusRing()}
                           role="button"
                           testID={`edit-set-more-${exercise().index}-${set().index}`}
                           accessibilityLabel={`第 ${set().label} 组的更多操作`}
                           onPress={() =>
-                            menuRow.set(
-                              menuRow() === `${exercise().index}:${set().index}`
-                                ? null
-                                : `${exercise().index}:${set().index}`,
-                            )
+                            openSetMenu(exercise().index, set().index, set().label)
                           }
                           class="items-center justify-center"
                           style={{ width: 28, height: 28, borderRadius: 8 }}
@@ -498,49 +544,6 @@ export function EditPane(props: EditPaneProps) {
                           </Text>
                         </If>
                       </View>
-
-                      {/* 三点菜单：标记热身组 / 正式组。 */}
-                      <If when={menuRow() === `${exercise().index}:${set().index}`}>
-                        <GlassSurface
-                          kind="key"
-                          class="flex-col"
-                          style={{
-                            alignSelf: "flex-end",
-                            gap: 2,
-                            padding: 6,
-                            borderRadius: 14,
-                            zIndex: 5,
-                          }}
-                        >
-                          <View hitSlop={4} focusVisibleStyle={focusRing()}
-                            role="button"
-                            testID={`edit-kind-warmup-${exercise().index}-${set().index}`}
-                            accessibilityLabel={`把第 ${set().label} 组标记为热身组`}
-                            onPress={() => {
-                              props.onSetKind?.(exercise().index, set().index, "warmup");
-                              menuRow.set(null);
-                            }}
-                            class="flex-row items-center"
-                            style={{ height: 36, paddingLeft: 12, paddingRight: 12, gap: 8 }}
-                            hoverStyle={{ backgroundColor: c().fill4 }}
-                          >
-                            <Text style={{ color: c().label1, fontSize: 13 }}>标记为热身组</Text>
-                          </View>
-                          <View hitSlop={4} focusVisibleStyle={focusRing()}
-                            role="button"
-                            accessibilityLabel={`把第 ${set().label} 组标记为正式组`}
-                            onPress={() => {
-                              props.onSetKind?.(exercise().index, set().index, "work");
-                              menuRow.set(null);
-                            }}
-                            class="flex-row items-center"
-                            style={{ height: 36, paddingLeft: 12, paddingRight: 12, gap: 8 }}
-                            hoverStyle={{ backgroundColor: c().fill4 }}
-                          >
-                            <Text style={{ color: c().label1, fontSize: 13 }}>标记为正式组</Text>
-                          </View>
-                        </GlassSurface>
-                      </If>
                     </View>
                   )}
                 </Each>
@@ -637,6 +640,58 @@ export function EditPane(props: EditPaneProps) {
           </View>
         )}
       </Each>
+
+      {/* 三点菜单：与 Tab Bar 更多面板共用同一份 iOS 27 `IosMenu`。 */}
+      <IosMenu
+        testID="edit-set-menu"
+        fixed
+        open={menuTarget() !== null && menuAnchor() !== null}
+        density={narrow() ? "phone" : "desktop"}
+        width={menuWidth()}
+        anchorStyle={menuAnchor() ?? undefined}
+        accessibilityLabel="组操作菜单"
+        onClose={closeMenu}
+        sections={[
+          {
+            items: [
+              {
+                id: "warmup",
+                label: "标记为热身组",
+                accessibilityLabel: menuTarget()
+                  ? `把第 ${menuTarget()!.label} 组标记为热身组`
+                  : "标记为热身组",
+                testID: menuTarget()
+                  ? `edit-kind-warmup-${menuTarget()!.exerciseIndex}-${menuTarget()!.setIndex}`
+                  : undefined,
+                onPress: () => {
+                  const target = menuTarget();
+                  closeMenu();
+                  if (target) {
+                    props.onSetKind?.(target.exerciseIndex, target.setIndex, "warmup");
+                  }
+                },
+              },
+              {
+                id: "work",
+                label: "标记为正式组",
+                accessibilityLabel: menuTarget()
+                  ? `把第 ${menuTarget()!.label} 组标记为正式组`
+                  : "标记为正式组",
+                testID: menuTarget()
+                  ? `edit-kind-work-${menuTarget()!.exerciseIndex}-${menuTarget()!.setIndex}`
+                  : undefined,
+                onPress: () => {
+                  const target = menuTarget();
+                  closeMenu();
+                  if (target) {
+                    props.onSetKind?.(target.exerciseIndex, target.setIndex, "work");
+                  }
+                },
+              },
+            ],
+          },
+        ]}
+      />
     </View>
   );
 }

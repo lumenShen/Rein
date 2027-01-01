@@ -27,8 +27,9 @@
 //   - `<Each>` 必须给 `key`。视图模型每次都是新对象，`Each` 认对象身份，没 key 就会
 //     把整行（连同输入框）当成新的重建一遍。
 
-import { Scroll, Text, View, computed } from "nsh";
+import { Text, View, computed } from "nsh";
 import type { ViewStyle } from "nsh";
+import { RubberBandScrollView } from "../../components/RubberBandScrollView.tsx";
 import { focusRing, palette, withAlpha } from "../../theme";
 import { ios27 } from "../../ui/ios27";
 import { homeBarSlot, realTopInset, sideInsets, workoutTopInset } from "../../lib/systemBars";
@@ -70,6 +71,7 @@ function chrome(narrow: boolean): ViewStyle {
 export function CourseEditorPage(props: {
   readonly view: () => CourseEditorView;
   readonly opacity?: () => number;
+  readonly clipPath?: () => string | undefined;
 }) {
   const c = () => palette();
   const view = () => props.view();
@@ -161,7 +163,7 @@ export function CourseEditorPage(props: {
   const editorTree = (
     <View class="flex-col" style={{ flex: 1, minHeight: 0 }}>
       {topBar}
-      <Scroll class="flex-1" style={{ flex: 1, minHeight: 0 }}>
+      <RubberBandScrollView class="flex-1" style={{ flex: 1, minHeight: 0 }}>
         {/* 宽屏上把内容收成一条（和训练浮层同一个阅读宽度）：一行的重量输入框拉满
             1600 像素时，眼睛要在两头来回跳。窄屏则铺满。 */}
         <View
@@ -191,7 +193,7 @@ export function CourseEditorPage(props: {
             initialExpanded={0}
           />
         </View>
-      </Scroll>
+      </RubberBandScrollView>
       {/* 底部滚动边缘：内容从悬浮「＋ 添加动作」下方滚过时有渐隐，不与按钮文字直接叠在一起
           （HIG scroll edge effect）。层级低于按钮（按钮 zIndex 6）。 */}
       <View
@@ -232,6 +234,7 @@ export function CourseEditorPage(props: {
         zIndex: 20,
         overflow: "hidden",
         opacity: props.opacity?.() ?? 1,
+        clipPath: props.clipPath?.() ?? "none",
       }}
     >
       <View

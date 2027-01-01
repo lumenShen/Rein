@@ -174,6 +174,8 @@ export function demoToolbarInput(
   agendaCompact = false,
   managedPlugins?: readonly ManagedPlugin[],
   timetable?: TimetableToolbarSummary,
+  timerSoundOn = true,
+  ai?: ToolbarInput["ai"],
 ): ToolbarInput {
   const managed = managedPlugins?.find((item) => item.id === state.selPlugin);
   const plugin = managed ?? state.plugins.find((item) => item.id === state.selPlugin);
@@ -192,8 +194,10 @@ export function demoToolbarInput(
     searchQuery: state.query,
     mobileSearchOpen: state.mobileSearchOpen,
     aiHistoryOpen: state.aiHistOpen,
+    ai,
     timerStatus: state.timer.status,
     timerModeLabel: MODE_LABEL[state.timer.mode],
+    timerSoundOn,
     pluginTitleLabel: plugin ? `${plugin.name} · v${plugin.version}` : "插件",
     pluginFilter: state.pluginFilter,
     timetableTitle: timetable?.title,

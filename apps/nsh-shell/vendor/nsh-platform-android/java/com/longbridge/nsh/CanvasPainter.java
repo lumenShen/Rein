@@ -59,8 +59,21 @@ final class CanvasPainter {
     private boolean needsLayer;
     /** The drawing sets a shadow (see {@link CanvasBox}). */
     boolean hasShadow;
+    /** Whether the drawing references any animated value slot (color or numeric). */
+    boolean hasSlots;
+    /** Fast fingerprint of {@link #code} and {@link #objects} for static bitmap caching. */
+    int drawingHash;
+
     boolean isEmpty() {
         return code.length == 0;
+    }
+
+    int[] rawCode() {
+        return code;
+    }
+
+    Object[] rawObjects() {
+        return objects;
     }
 
     /** Sets the drawing; returns the URIs of the images it draws. */
@@ -70,14 +83,27 @@ final class CanvasPainter {
         java.util.ArrayList<String> uris = new java.util.ArrayList<>();
         needsLayer = false;
         hasShadow = false;
+        hasSlots = false;
         Reader r = new Reader();
         while (r.i < code.length) {
             int op = code[r.i];
             if (op == 42) uris.add((String) objects[code[r.i + 1]]);
             if (op == 23 || op == 33 && code[r.i + 1] != 0) needsLayer = true;
             if (op == 34 && code[r.i + 1] != 0) hasShadow = true;
+            if ((op == 24 || op == 25) && r.i + 1 < code.length && code[r.i + 1] == 1) hasSlots = true;
             if (!r.skip()) break;
         }
+        int h = 1;
+        for (int w : code) {
+            if ((w & SLOT_MASK) == SLOT_BITS) hasSlots = true;
+            h = h * 31 + w;
+        }
+        if (objects != null) {
+            for (Object o : objects) {
+                h = h * 31 + (o == null ? 0 : o.hashCode());
+            }
+        }
+        drawingHash = h;
         return uris;
     }
 

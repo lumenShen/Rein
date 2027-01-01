@@ -42,6 +42,7 @@ import {
   isValidGlassFilter,
   parseGlassPreferences,
   resolveGlassTier,
+  resolveTintColor,
   serializeGlassPreferences,
   type GlassColors,
   type GlassDivisor,
@@ -53,6 +54,8 @@ import {
 } from "./glass";
 import { glassCaptureActive } from "./glassCapture";
 import {
+  GLASS_REFRACTION_AMOUNT_PT,
+  GLASS_REFRACTION_BAND_PT,
   kimiInner,
   kimiTaps,
   kimiTone,
@@ -282,7 +285,7 @@ export interface GlassOptions {
   readonly radius?: number;
   /** 按下 / 选中：底色换成 `iosSel`，材质不变。 */
   readonly pressed?: boolean;
-  /** 主体色：给光泽定调（来源色 / 强调色）。不传就是中性玻璃。 */
+  /** 主体色：替换中性白 / 深灰基底（来源色 / 强调色），透明度仍由角色 `tintAlpha` 决定。不传就是中性玻璃。 */
   readonly tint?: string | null;
   /** 可选覆盖 AI-Bulter 液态玻璃预设（surface / capsule / card / bar）。 */
   readonly variant?: LiquidGlassVariant;
@@ -297,6 +300,8 @@ export interface GlassOptions {
    * （`docs/performance.md` §17）。着色器与观感不变，只是不再由 Java 单独拍图。
    */
   readonly sharedBackdrop?: boolean;
+  /** 可选共享采图分组名（见 `GlassRefractionInput.captureGroup`）。 */
+  readonly captureGroup?: string;
 }
 
 /**
@@ -390,12 +395,13 @@ export function glassRefraction(
     const blurPass = glassCapability().backdropFilter && !glassCaptureActive();
     const blurPx = glassBlurRadius(preset.blurRadius, divisor);
     const inner = kimiInner(surfaceKind, dark);
+    const baseRgb = resolveTintColor(opts.tint, preset.tintBaseRgb);
     const plan = glassRefractionPlan({
       kind,
       divisor,
       dark,
       mobile,
-      tint: colorWithAlpha(preset.tintBaseRgb, preset.tintAlpha),
+      tint: colorWithAlpha(baseRgb, preset.tintAlpha),
       solid: colors.glassSolid,
       press: colors.glassPress,
       pressAmount: opts.pressed === true ? 1 : 0,
@@ -407,6 +413,7 @@ export function glassRefraction(
       refract,
       taps: blurPass ? 1 : kimiTaps(divisor),
       sharedBackdrop: blurPass ? false : opts.sharedBackdrop === true,
+      captureGroup: opts.captureGroup,
       sat: preset.saturation,
       rimAngle: preset.highlightAngle,
       rimFalloff: preset.highlightFalloff,
@@ -418,8 +425,11 @@ export function glassRefraction(
       blurMax: tone.blurMax,
       blurPass,
       renderScale: blurPass ? 1 : tone.renderScale,
-      refractHeightRatio: preset.refractionHeightRatio,
-      refractAmountRatio: preset.refractionAmountRatio,
+      // 折射边距 / 位移固定为 10.6pt / 16.7pt，不再随组件短边和预设比例变化。
+      refractBand: GLASS_REFRACTION_BAND_PT,
+      refractAmount: GLASS_REFRACTION_AMOUNT_PT,
+      refractHeightRatio: 0,
+      refractAmountRatio: 0,
       depthEffect: preset.depthEffect,
       tintMode: preset.tintMode === "gradient" ? 1 : 0,
       gravitySheen: preset.gravitySheen,

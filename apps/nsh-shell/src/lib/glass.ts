@@ -211,6 +211,19 @@ export function colorWithAlpha(color: string, alpha: number): string {
 }
 
 /**
+ * 把可选的 `tint`（主体色 / 强调色 / 来源色）解析成 rgb 基色。
+ *
+ * `tint` 只决定「换成什么颜色」，透明度仍由各表面角色的 `tintAlpha` 统一控制；
+ * 无法解析时回落到中性白 / 深灰基底，绝不产出非法颜色串。
+ */
+export function resolveTintColor(tint: string | null | undefined, fallback: string): string {
+  if (typeof tint !== "string" || tint.length === 0) return fallback;
+  const parsed = parseColor(tint);
+  if (parsed === null) return fallback;
+  return `rgb(${Math.round(parsed.rgb[0])},${Math.round(parsed.rgb[1])},${Math.round(parsed.rgb[2])})`;
+}
+
+/**
  * 浮动面的外框投影（导出给折射层用）。
  *
  * 高档走 `<Shader>` 折射时，玻璃位图由着色器画，但**阴影仍挂在 `<Shader>` 自己的
@@ -234,6 +247,22 @@ export function frameShadow(input: {
 }
 
 /**
+ * CSS 档（中档 / 无着色器的高档回退）的 1px 方向性内高光，等效着色器 rim：
+ * 整圈 `rim.ring` + 朝右上（-40°）的 `rim.top` 峰值。
+ *
+ * 两层白色叠加后的顶部峰值按 `1 - (1 - ring)(1 - directional) = top` 反推，
+ * 使 CSS 档与折射档的峰值透明度一致（浅 .62 / 深 .34，整圈 .18 / .12）。
+ */
+export function frameRimShadow(dark: boolean): string {
+  const { rim } = kimiTone(dark);
+  const directional = Number((1 - (1 - rim.top) / (1 - rim.ring)).toFixed(3));
+  return [
+    `inset 0 0 0 1px rgba(255,255,255,${rim.ring})`,
+    `inset -1px 1px 0 rgba(255,255,255,${directional})`,
+  ].join(", ");
+}
+
+/**
  * 材质主函数：档位 + 除数 + 明暗 → 可直接展开进 `style` 的一组值。
  *
  * 返回的键永远包含 `backgroundColor` 与 `boxShadow`；`backdropFilter` /
@@ -249,21 +278,26 @@ export function frameShadow(input: {
  * | 其余浮动面（`key` / `bar` / `sheet` / `pill`） | Kimi 浮动玻璃：恒定染色 + 顶部镜面 + 背景滤镜 |
  */
 export function glassSurface(input: GlassMaterialInput): GlassSurface {
-  const flatShadow =
-    input.kind === "key" || input.kind === "sheet" ? input.colors.glassKeyShadow : input.colors.glassShadow;
-  if (input.tier === "opaque") {
-    return {
-      backgroundColor: input.pressed === true ? input.colors.glassPress : input.colors.glassSolid,
-      boxShadow: flatShadow,
-    };
-  }
   // 内容层（`panel`）= 标准材质，不是浮动玻璃（HIG《Materials》，Kimi 也这么分）。
   // 半透明 `glassBg` 底 + 常规投影，足够托住内容又保持可读；不画镜面、不挂逐卡
   // `backdropFilter`（省去的实时模糊面能把滚动页从 ~20 个压到 3–6 个）。
   if (input.kind === "panel") {
     return {
-      backgroundColor: input.pressed === true ? input.colors.glassPress : input.colors.glassBg,
-      boxShadow: flatShadow,
+      backgroundColor:
+        input.pressed === true
+          ? input.colors.glassPress
+          : input.tier === "opaque"
+            ? input.colors.glassSolid
+            : input.colors.glassBg,
+      boxShadow: input.colors.glassShadow,
+    };
+  }
+  // 所有浮动玻璃（含低档不透明底）共用同一套外框发丝边 / 接触影 / 环境影。
+  const outerShadow = frameShadow({ kind: input.kind, dark: input.dark, colors: input.colors });
+  if (input.tier === "opaque") {
+    return {
+      backgroundColor: input.pressed === true ? input.colors.glassPress : input.colors.glassSolid,
+      boxShadow: outerShadow,
     };
   }
   const preset = resolveGlassPreset(input.kind as KimiSurface, input.dark, {
@@ -274,16 +308,17 @@ export function glassSurface(input: GlassMaterialInput): GlassSurface {
     gravitySheen: input.gravitySheen,
   });
   const radius = glassBlurRadius(preset.blurRadius, input.divisor);
+  const baseRgb = resolveTintColor(input.tint, preset.tintBaseRgb);
   const tintBg =
     input.pressed === true
       ? input.colors.glassPress
-      : colorWithAlpha(preset.tintBaseRgb, preset.tintAlpha);
+      : colorWithAlpha(baseRgb, preset.tintAlpha);
   const gradientBg =
     input.pressed !== true && preset.tintMode === "gradient"
-      ? `linear-gradient(180deg, ${colorWithAlpha(preset.tintBaseRgb, preset.tintAlpha)} 0%, ${colorWithAlpha(
-          preset.tintBaseRgb,
+      ? `linear-gradient(180deg, ${colorWithAlpha(baseRgb, preset.tintAlpha)} 0%, ${colorWithAlpha(
+          baseRgb,
           preset.tintAlpha * (input.dark ? 0.35 : 0.6),
-        )} 50%, ${colorWithAlpha(preset.tintBaseRgb, 0)} 100%)`
+        )} 50%, ${colorWithAlpha(baseRgb, 0)} 100%)`
       : undefined;
   const gravitySheen =
     preset.gravitySheen && !input.dark
@@ -293,7 +328,8 @@ export function glassSurface(input: GlassMaterialInput): GlassSurface {
   return {
     backgroundColor: gradientBg !== undefined ? "transparent" : tintBg,
     ...(bgImage !== undefined ? { backgroundImage: bgImage } : {}),
-    boxShadow: frameShadow({ kind: input.kind, dark: input.dark, colors: input.colors }),
+    // 中档 / CSS 回退档补上与折射着色器同源的 1px 方向性内高光。
+    boxShadow: `${outerShadow}, ${frameRimShadow(input.dark)}`,
     backdropFilter: `saturate(${Math.round(preset.saturation * 100)}%) blur(${radius}px)`,
   };
 }

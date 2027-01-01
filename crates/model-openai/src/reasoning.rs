@@ -56,6 +56,8 @@ impl ReasoningDialect {
 pub struct ReasoningParams {
     pub dialect: ReasoningDialect,
     pub effort: String,
+    /// 用户自定义的请求体字段名；`Some` 时跳过内置方言映射，直接把档位写到该字段名下。
+    pub custom_param_name: Option<String>,
 }
 
 impl ReasoningParams {
@@ -70,7 +72,21 @@ impl ReasoningParams {
         if dialect != ReasoningDialect::Deepseek && is_off(&effort) {
             return None;
         }
-        Some(Self { dialect, effort })
+        Some(Self {
+            dialect,
+            effort,
+            custom_param_name: None,
+        })
+    }
+
+    /// 附加自定义请求字段名（空串 / 纯空白视为未配置）。
+    #[must_use]
+    pub fn with_param_name(mut self, name: Option<&str>) -> Self {
+        self.custom_param_name = name
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned);
+        self
     }
 
     /// 档位 id（Responses 协议的 `reasoning.effort` 用）。
@@ -81,6 +97,13 @@ impl ReasoningParams {
 
     /// 写入 Chat Completions 请求体。
     pub fn apply_to_chat_body(&self, body: &mut Map<String, Value>) {
+        // 自定义字段名与内置方言互斥：填了就直接写该字段，不追加任何内置方言字段。
+        if let Some(name) = self.custom_param_name.as_deref() {
+            if !is_off(&self.effort) {
+                body.insert(name.to_owned(), json!(self.effort));
+            }
+            return;
+        }
         match self.dialect {
             ReasoningDialect::None => {}
             ReasoningDialect::Openai => {

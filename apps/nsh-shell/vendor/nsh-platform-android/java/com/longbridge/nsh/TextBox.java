@@ -97,6 +97,133 @@ final class TextBox extends android.view.ViewGroup implements Node {
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
         decor.applyPivot(this);
+        invalidateBackdropCache();
+    }
+
+    @Override
+    public void invalidate() {
+        invalidateBackdropCache();
+        super.invalidate();
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void invalidate(int l, int t, int r, int b) {
+        invalidateBackdropCache();
+        super.invalidate(l, t, r, b);
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void invalidate(android.graphics.Rect dirty) {
+        invalidateBackdropCache();
+        super.invalidate(dirty);
+    }
+
+    @Override
+    public void invalidateDrawable(android.graphics.drawable.Drawable drawable) {
+        invalidateBackdropCache();
+        super.invalidateDrawable(drawable);
+    }
+
+    /**
+     * Per-view cached Skia display list ({@code RenderNode} on API 29+ HW canvas,
+     * {@code Picture} on SW canvas) used only while {@link Backdrop} / {@link Pictures}
+     * samples behind floating blurs and glass. Replaying pre-shaped {@code SkTextBlob}s
+     * avoids running Minikin CJK shaping ({@code StaticLayout.draw}) 4x per frame on the
+     * UI thread for every visible label behind top/bottom glass chrome.
+     */
+    private Object backdropNode;
+    private int backdropHwW, backdropHwH;
+    private boolean backdropHwDirty = true;
+    private android.graphics.Picture backdropPicture;
+    private int backdropSwW, backdropSwH, backdropPicturePad;
+    private boolean backdropSwDirty = true;
+
+    private void invalidateBackdropCache() {
+        backdropHwDirty = true;
+        backdropSwDirty = true;
+    }
+
+    private void releaseBackdropCache() {
+        backdropHwDirty = true;
+        backdropSwDirty = true;
+        if (backdropNode != null && android.os.Build.VERSION.SDK_INT >= 29) {
+            discardBackdropNode();
+        }
+        backdropNode = null;
+        backdropPicture = null;
+    }
+
+    @android.annotation.TargetApi(29)
+    private void discardBackdropNode() {
+        ((android.graphics.RenderNode) backdropNode).discardDisplayList();
+    }
+
+    /** Draws this text box into a {@link Backdrop} / {@link Pictures} canvas using cached display lists. */
+    void drawForBackdrop(Canvas canvas) {
+        int w = getWidth(), h = getHeight();
+        if (w <= 0 || h <= 0 || getChildCount() > 0 || decor.hasOuterShadows()
+                || decor.backdrop != null || getForeground() != null) {
+            draw(canvas);
+            return;
+        }
+        if (canvas.isHardwareAccelerated() && android.os.Build.VERSION.SDK_INT >= 29) {
+            drawForBackdropHw(canvas, w, h);
+            return;
+        }
+        drawForBackdropSw(canvas, w, h);
+    }
+
+    @android.annotation.TargetApi(29)
+    private void drawForBackdropHw(Canvas canvas, int w, int h) {
+        android.graphics.RenderNode node = (android.graphics.RenderNode) backdropNode;
+        if (node == null) {
+            node = new android.graphics.RenderNode("nsh-text-backdrop");
+            node.setClipToBounds(false);
+            backdropNode = node;
+            backdropHwDirty = true;
+        }
+        if (backdropHwDirty || backdropHwW != w || backdropHwH != h || !node.hasDisplayList()) {
+            node.setPosition(0, 0, w, h);
+            android.graphics.RecordingCanvas rc = node.beginRecording(w, h);
+            try {
+                draw(rc);
+            } finally {
+                node.endRecording();
+            }
+            backdropHwW = w;
+            backdropHwH = h;
+            backdropHwDirty = false;
+        }
+        canvas.drawRenderNode(node);
+    }
+
+    private void drawForBackdropSw(Canvas canvas, int w, int h) {
+        if (backdropSwDirty || backdropPicture == null || backdropSwW != w || backdropSwH != h) {
+            int pad = layout != null ? (int) Math.ceil(layout.getPaint().getTextSize()) + 2 : 2;
+            android.graphics.Picture pic = new android.graphics.Picture();
+            Canvas pc = pic.beginRecording(w + 2 * pad, h + 2 * pad);
+            try {
+                pc.translate(pad, pad);
+                draw(pc);
+            } finally {
+                pic.endRecording();
+            }
+            backdropPicture = pic;
+            backdropPicturePad = pad;
+            backdropSwW = w;
+            backdropSwH = h;
+            backdropSwDirty = false;
+        }
+        int pad = backdropPicturePad;
+        if (pad != 0) {
+            canvas.translate(-pad, -pad);
+            canvas.drawPicture(backdropPicture);
+            canvas.translate(pad, pad);
+        } else {
+            canvas.drawPicture(backdropPicture);
+        }
     }
 
     // Selection (`selectable`): a long press selects the word under the
@@ -375,6 +502,7 @@ final class TextBox extends android.view.ViewGroup implements Node {
 
     @Override
     protected void onDetachedFromWindow() {
+        releaseBackdropCache();
         clearSelection();
         if (mounter.selectedArea != null) mounter.selectedArea.textChanged(this);
         super.onDetachedFromWindow();

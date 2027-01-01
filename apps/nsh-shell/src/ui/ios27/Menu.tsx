@@ -1,17 +1,22 @@
-// Apple iOS 27 UI Kit · Menu（1:1 对照 `Menus` 96 个 Symbol）。
-// 液态玻璃浮层菜单：iPhone（250pt 宽、r=32、10pt 内边距、42/60pt 行）与
-// iPad/桌面（238pt 宽、r=32、8pt 内边距、38/54pt 行、键盘快捷键），支持顶排 Control Group
-// 快捷操作组（57/50pt）、分区标题（13/15 Medium）、1px Vibrant 分隔线、选中勾与破坏性项。
+// Apple 跨端菜单（iOS 27 `Menus` / macOS 27 `Menus` 两套规范合一）：
+// - `phone`：iOS 27 iPhone —— 250pt 宽、r=32、10pt 内边距、42/60pt 行、57pt Control Group；
+// - `compact`：iOS 27 iPad —— 238pt 宽、r=32、8pt 内边距、38/54pt 行、50pt Control Group；
+// - `desktop`：macOS 27 —— 244pt 宽、r=12、6pt 内边距、24pt 行、11pt 分隔线、13pt Medium 文字、
+//   `menuBg` 振动材质与 `#0069f9` 悬停高亮。
+// 行与快捷操作实现在 `MenuRow.tsx`；本文件只负责面板布局、定位与分区。
 
-import { Scroll, Text, View } from "nsh";
+import { Scroll, Text, View, effect, signal } from "nsh";
 import type { JSX, ViewStyle } from "nsh";
 import { GlassSurface } from "../../components/GlassSurface";
-import { Icon } from "../../components/Icon";
 import type { IconName } from "../../icons";
+import { glassBackdrop } from "../../lib/glassRuntime";
 import { createPresence } from "../../lib/motionRuntime";
-import { pressStyle } from "../../lib/componentMotionRuntime";
-import { focusRing, palette } from "../../theme";
+import { palette } from "../../theme";
+import { MACOS27_METRICS } from "../macos27/metrics.ts";
+import { macos27 } from "../macos27/theme";
 import { IOS27_METRICS } from "./metrics.ts";
+import { dismissOnBack } from "./modalDismiss";
+import { IosMenuItemRow, IosMenuQuickActionRow } from "./MenuRow";
 import { ios27 } from "./theme";
 
 export interface Ios27MenuQuickAction {
@@ -34,6 +39,7 @@ export interface Ios27MenuItem {
   readonly submenu?: boolean;
   readonly role?: "default" | "destructive";
   readonly disabled?: boolean;
+  readonly testID?: string;
   readonly onPress: () => void;
 }
 
@@ -43,17 +49,27 @@ export interface Ios27MenuSection {
   readonly items: readonly Ios27MenuItem[];
 }
 
+export type Ios27MenuDensity = "phone" | "compact" | "desktop";
+
 export interface Ios27MenuProps {
   readonly open: boolean;
   readonly sections: readonly Ios27MenuSection[];
   readonly quickActions?: readonly Ios27MenuQuickAction[];
-  /** `phone`（250pt / 42pt 行）或 `compact`（iPad/桌面 238pt / 38pt 行）。 */
-  readonly density?: "phone" | "compact";
+  /** `phone`（iOS iPhone）/ `compact`（iOS iPad）/ `desktop`（macOS 27）。 */
+  readonly density?: Ios27MenuDensity;
   readonly anchor?: "top-left" | "top-right" | "bottom-left" | "bottom-right";
   readonly anchorStyle?: ViewStyle;
+  /**
+   * 用 `position: fixed` 挂到根视图坐标系：给嵌在滚动容器 / 消息气泡里的
+   * 触发式菜单用（`anchorStyle` 传窗口坐标），避免被祖先裁切，也不占文档流高度。
+   */
+  readonly fixed?: boolean;
   readonly width?: number;
   readonly maxHeight?: ViewStyle["maxHeight"];
   readonly zIndex?: number;
+  readonly accessibilityLabel?: string;
+  /** 面板底部说明（如锁定原因），不随菜单项滚动。 */
+  readonly footer?: string;
   readonly onClose: () => void;
   readonly testID?: string;
 }
@@ -61,38 +77,94 @@ export interface Ios27MenuProps {
 export function IosMenu(props: Ios27MenuProps): JSX.Element {
   const c = () => palette();
   const k = () => ios27();
-  const isPhone = () => (props.density ?? "phone") === "phone";
+  const m = () => macos27();
+  const density = () => props.density ?? "phone";
+  const isPhone = () => density() === "phone";
+  const isDesktop = () => density() === "desktop";
+  /** 桌面端悬停项：macOS 菜单是整行蓝底白字。 */
+  const hoveredId = signal<string | null>(null);
+
+  dismissOnBack(() => props.open, props.onClose);
   const presence = createPresence({
     open: () => props.open,
     kind: "menu",
     anchor: props.anchor ?? "bottom-right",
   });
 
-  const pad = () => (isPhone() ? IOS27_METRICS.menuPhonePad : IOS27_METRICS.menuPadPad);
-  const rowH = (hasSub: boolean) =>
-    isPhone()
-      ? hasSub
-        ? IOS27_METRICS.menuPhoneSubRowH
-        : IOS27_METRICS.menuPhoneRowH
-      : hasSub
-        ? IOS27_METRICS.menuPadSubRowH
-        : IOS27_METRICS.menuPadRowH;
+  effect(() => {
+    if (!props.open) hoveredId.set(null);
+  });
+
+  const panelWidth = () =>
+    isDesktop()
+      ? 244
+      : isPhone()
+        ? IOS27_METRICS.menuPhoneW
+        : IOS27_METRICS.menuPadW;
+
+  const padding = () =>
+    isDesktop()
+      ? 5
+      : isPhone()
+        ? IOS27_METRICS.menuPhonePad
+        : IOS27_METRICS.menuPadPad;
+
+  const radius = () =>
+    isDesktop() ? MACOS27_METRICS.menuRadius : IOS27_METRICS.menuRadius;
+
+  const listGap = () => (isDesktop() ? 0 : 2);
 
   const hasSelectable = () =>
     props.sections.some((sec) => sec.items.some((it) => it.selected !== undefined));
 
-  const itemColor = (item: Ios27MenuItem): string => {
-    if (item.disabled) return c().label3;
-    if (item.role === "destructive") return c().dangerText;
-    return c().label1;
+  const backdropPosition = () => (props.fixed === true ? "fixed" : "absolute");
+
+  const panelSurfaceStyle = (): ViewStyle => {
+    if (!isDesktop()) return {};
+    return {
+      backgroundColor: m().materials.menuBg,
+      backdropFilter: glassBackdrop(26),
+      borderWidth: 0.5,
+      borderColor: m().materials.menuSeparator,
+      boxShadow: c().composerShadow,
+    };
   };
+
+  const separator = () => (
+    <View
+      style={
+        isDesktop()
+          ? {
+              height: MACOS27_METRICS.menuSeparatorH,
+              marginLeft: 6,
+              marginRight: 6,
+              flexShrink: 0,
+              justifyContent: "center",
+            }
+          : {
+              height: 1,
+              marginLeft: 8,
+              marginRight: 8,
+              marginTop: 6,
+              marginBottom: 6,
+              backgroundColor: k().separators.vibrant,
+              flexShrink: 0,
+            }
+      }
+    >
+      <If when={isDesktop()}>
+        <View style={{ height: 1, backgroundColor: m().materials.menuSeparator }} />
+      </If>
+    </View>
+  );
 
   return (
     <If when={presence.mounted()}>
       <View
+        testID={props.testID ? `${props.testID}-backdrop` : "ios27-menu-backdrop"}
         onPress={props.onClose}
         style={{
-          position: "absolute",
+          position: backdropPosition(),
           left: 0,
           right: 0,
           top: 0,
@@ -103,17 +175,20 @@ export function IosMenu(props: Ios27MenuProps): JSX.Element {
       <GlassSurface
         testID={props.testID ?? "ios27-menu"}
         role="menu"
-        kind="sheet"
+        accessibilityLabel={props.accessibilityLabel ?? "菜单"}
+        kind={isDesktop() ? "bar" : "sheet"}
+        enabled={!isDesktop()}
         lightGroup="modal"
         class="flex-col"
         style={{
-          position: "absolute",
+          position: backdropPosition(),
           zIndex: props.zIndex ?? 58,
-          width: props.width ?? (isPhone() ? IOS27_METRICS.menuPhoneW : IOS27_METRICS.menuPadW),
+          width: props.width ?? panelWidth(),
           maxHeight: props.maxHeight ?? "70%",
-          padding: pad(),
-          borderRadius: IOS27_METRICS.menuRadius,
+          padding: padding(),
+          borderRadius: radius(),
           boxSizing: "border-box",
+          ...panelSurfaceStyle(),
           ...props.anchorStyle,
           ...presence.panelStyle(),
         }}
@@ -121,84 +196,27 @@ export function IosMenu(props: Ios27MenuProps): JSX.Element {
         <If when={(props.quickActions?.length ?? 0) > 0}>
           <View class="flex-row items-center" style={{ gap: 4, flexShrink: 0 }}>
             <Each of={props.quickActions ?? []}>
-              {(act) => {
-                const fg = () =>
-                  act().disabled
-                    ? c().label3
-                    : act().role === "destructive"
-                      ? c().dangerText
-                      : c().label1;
-                return (
-                  <View
-                    role="button"
-                    disabled={act().disabled === true}
-                    accessibilityLabel={act().label}
-                    accessibilityState={{ disabled: act().disabled === true }}
-                    focusVisibleStyle={focusRing()}
-                    onPress={act().disabled === true ? undefined : act().onPress}
-                    class="flex-col items-center justify-center"
-                    style={{
-                      flexGrow: 1,
-                      flexBasis: 0,
-                      height: isPhone()
-                        ? IOS27_METRICS.menuQuickActionPhoneH
-                        : IOS27_METRICS.menuQuickActionPadH,
-                      gap: 4,
-                      borderRadius: 18,
-                      opacity: act().disabled === true ? 0.5 : 1,
-                      ...pressStyle("button").transitionStyle,
-                    }}
-                    hoverStyle={act().disabled ? undefined : { backgroundColor: c().iosSel }}
-                    activeStyle={act().disabled ? undefined : pressStyle("button").activeStyle}
-                  >
-                    <Icon name={act().icon} size={18} color={fg()} />
-                    <Text class="truncate" style={{ color: fg(), fontSize: 12, lineHeight: 14, fontWeight: "500" }}>
-                      {act().label}
-                    </Text>
-                  </View>
-                );
-              }}
+              {(act) => <IosMenuQuickActionRow act={act()} density={density()} />}
             </Each>
           </View>
-          <View
-            style={{
-              height: 1,
-              marginLeft: 8,
-              marginRight: 8,
-              marginTop: 8,
-              marginBottom: 8,
-              backgroundColor: k().separators.vibrant,
-              flexShrink: 0,
-            }}
-          />
+          {separator()}
         </If>
 
         <Scroll>
-          <View class="flex-col" style={{ gap: 2 }}>
+          <View class="flex-col" style={{ gap: listGap() }}>
             <Each of={props.sections}>
               {(section, sIdx) => (
-                <View class="flex-col" style={{ gap: 2 }}>
-                  <If when={sIdx() > 0}>
-                    <View
-                      style={{
-                        height: 1,
-                        marginLeft: 8,
-                        marginRight: 8,
-                        marginTop: 6,
-                        marginBottom: 6,
-                        backgroundColor: k().separators.vibrant,
-                      }}
-                    />
-                  </If>
+                <View class="flex-col" style={{ gap: listGap() }}>
+                  <If when={sIdx() > 0}>{separator()}</If>
                   <If when={(section().title ?? "").length > 0}>
                     <Text
                       style={{
-                        color: c().label2,
+                        color: isDesktop() ? m().labels.primary : c().label2,
                         fontSize: 13,
-                        lineHeight: 15,
-                        fontWeight: "500",
-                        paddingLeft: 12,
-                        paddingRight: 12,
+                        lineHeight: isDesktop() ? 16 : 15,
+                        fontWeight: isDesktop() ? "700" : "500",
+                        paddingLeft: isDesktop() ? 10 : 12,
+                        paddingRight: isDesktop() ? 10 : 12,
                         paddingTop: 4,
                         paddingBottom: 4,
                       }}
@@ -207,86 +225,38 @@ export function IosMenu(props: Ios27MenuProps): JSX.Element {
                     </Text>
                   </If>
                   <Each of={section().items}>
-                    {(item) => {
-                      const fg = () => itemColor(item());
-                      const hasSub = () => (item().subtitle ?? "").length > 0;
-                      return (
-                        <View
-                          role="button"
-                          disabled={item().disabled === true}
-                          accessibilityLabel={item().accessibilityLabel ?? item().label}
-                          accessibilityState={{
-                            selected: item().selected === true,
-                            disabled: item().disabled === true,
-                          }}
-                          focusVisibleStyle={focusRing()}
-                          onPress={item().disabled === true ? undefined : item().onPress}
-                          class="flex-row items-center"
-                          style={{
-                            minHeight: rowH(hasSub()),
-                            gap: 10,
-                            paddingLeft: 12,
-                            paddingRight: 12,
-                            paddingTop: 6,
-                            paddingBottom: 6,
-                            borderRadius: 18,
-                            backgroundColor: item().selected === true ? c().iosSel : "transparent",
-                            ...pressStyle("row").transitionStyle,
-                          }}
-                          hoverStyle={item().disabled ? undefined : { backgroundColor: c().iosSel }}
-                          activeStyle={item().disabled ? undefined : pressStyle("row").activeStyle}
-                        >
-                          <If when={hasSelectable()}>
-                            <View class="items-center justify-center" style={{ width: 14, flexShrink: 0 }}>
-                              {item().selected === true ? (
-                                <Icon name="check" size={14} strokeWidth={2.2} color={fg()} />
-                              ) : null}
-                            </View>
-                          </If>
-
-                          <If when={item().icon !== undefined}>
-                            <View class="items-center justify-center" style={{ width: 22, flexShrink: 0 }}>
-                              <Icon name={item().icon!} size={isPhone() ? 19 : 17} color={fg()} />
-                            </View>
-                          </If>
-
-                          <View class="flex-col" style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                            <Text
-                              class="truncate"
-                              style={{
-                                color: fg(),
-                                fontSize: isPhone() ? 17 : 15,
-                                lineHeight: 20,
-                                fontWeight: "400",
-                              }}
-                            >
-                              {item().label}
-                            </Text>
-                            <If when={hasSub()}>
-                              <Text class="truncate" style={{ color: c().label2, fontSize: 13, lineHeight: 16 }}>
-                                {item().subtitle ?? ""}
-                              </Text>
-                            </If>
-                          </View>
-
-                          <If when={(item().shortcut ?? "").length > 0}>
-                            <Text style={{ color: c().label3, fontSize: 13, fontWeight: "500" }}>
-                              {item().shortcut ?? ""}
-                            </Text>
-                          </If>
-
-                          <If when={item().submenu === true}>
-                            <Icon name="chevR" size={13} strokeWidth={2.2} color={c().label3} />
-                          </If>
-                        </View>
-                      );
-                    }}
+                    {(item) => (
+                      <IosMenuItemRow
+                        item={item()}
+                        density={density()}
+                        hasSelectable={hasSelectable()}
+                        hovered={hoveredId() === item().id}
+                        onHover={(id) => hoveredId.set(id)}
+                      />
+                    )}
                   </Each>
                 </View>
               )}
             </Each>
           </View>
         </Scroll>
+
+        <If when={(props.footer ?? "").length > 0}>
+          <Text
+            style={{
+              color: isDesktop() ? m().labels.secondary : c().label3,
+              fontSize: 11,
+              lineHeight: isDesktop() ? 15 : 15,
+              paddingLeft: isDesktop() ? 10 : 12,
+              paddingRight: isDesktop() ? 10 : 12,
+              paddingTop: isDesktop() ? 4 : 6,
+              paddingBottom: 2,
+              flexShrink: 0,
+            }}
+          >
+            {props.footer ?? ""}
+          </Text>
+        </If>
       </GlassSurface>
     </If>
   );

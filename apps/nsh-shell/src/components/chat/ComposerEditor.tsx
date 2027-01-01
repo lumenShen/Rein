@@ -223,7 +223,7 @@ export function ComposerEditor(props: ComposerEditorProps): JSX.Element {
         testID={props.testID ?? "composer-editor"}
         editor={props.session}
         placeholder={props.placeholder}
-        accessibilityLabel="消息内容"
+        accessibilityLabel="给 AI 发消息"
         plugins={["starter"]}
         styles={styles()}
         autoCorrect={false}

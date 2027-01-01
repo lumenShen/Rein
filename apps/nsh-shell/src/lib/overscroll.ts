@@ -55,6 +55,13 @@ export function velocityMatchedBezier(slope: number): readonly [number, number, 
 
 export type LayerPullStage = "idle" | "pulling" | "armed" | "committed";
 
+/** 跨层手势提交时带给切层动画的细节：阻尼后的视觉位移（px）与外甩速度（px/ms）。 */
+export interface LayerCommitDetail {
+  readonly trigger: "gesture";
+  readonly offset_px: number;
+  readonly velocity_px_ms: number;
+}
+
 export interface LayerPullEvaluation {
   readonly stage: LayerPullStage;
   readonly dampedOffset: number;
@@ -112,8 +119,10 @@ export class SharedWheelCommitLock {
 // ---------------------------------------------------------------------------
 
 export const PAGE_OVERSCROLL = {
-  /** 往外拽的手势判定阈值（pt）：小于它交给原生滚动或点击，不抢手势。 */
+  /** 起拖判定阈值（pt）：小于它交给点击/子控件，不抢手势。 */
   gestureSlopPx: 8,
+  /** 纵向拖拽的横向失败阈值（pt）：横向位移超过它就不激活纵向手势，嵌套横向滚动不受影响。 */
+  gestureFailCrossPx: 12,
   /** 「已在顶部/底部边界」的判定容差（pt）。 */
   edgeEpsilonPx: 1,
   /** `deltaMode === "lines"` 时每 line 折算的原始点数（Windows 1 格滚轮约 3 lines = 48pt）。 */
@@ -122,6 +131,14 @@ export const PAGE_OVERSCROLL = {
   wheelIdleMs: 120,
   /** 松手交给弹簧的初速度上限（pt/s），防止极端快甩把弹簧初速推爆。 */
   maxReleaseVelocity: 2400,
+  /** 松手后的惯性滑行每毫秒保留的速度比例（与 nsh-core / UIKit 默认 0.998 一致）。 */
+  glideDeceleration: 0.998,
+  /** 低于该速度（pt/s）不启动 / 结束惯性滑行。 */
+  minGlideVelocity: 50,
+  /** 惯性初速度上限（pt/s）。 */
+  maxGlideVelocity: 6500,
+  /** 松手前最后一段移动超过该时长（ms）视为「按住停顿后松手」，不再带惯性甩出。 */
+  releaseHoldMs: 50,
 } as const;
 
 export interface ScrollEdgeMetrics {
@@ -154,11 +171,7 @@ export function normalizeWheelDeltaY(deltaY: number, deltaMode: "points" | "line
 
 /**
  * 一次滚轮事件后的视觉 `translateY`（正 = 顶部下拉内容下移，负 = 底部上推内容上移）。
- *
- * 规则：
- * - 只有越过 `[0, maxScroll]` 的那部分增量才进入拉伸（刚好滚到边界的格子不弹）；
- * - 已处于拉伸状态时往反方向滚，先在原始距离上抵消拉伸，归零前不拉扯内容；
- * - 连续越界用 `inverseRubberband` 累加原始距离再阻尼，避免重复阻尼导致位移非线性塌缩。
+ * 保留旧签名：只取视觉位移，不返回预测的原生偏移。
  */
 export function nextWheelOverscroll(
   currentVisual: number,
@@ -166,27 +179,67 @@ export function nextWheelOverscroll(
   scrollOffset: number,
   maxScroll: number,
 ): number {
+  return stepWheelScroll(scrollOffset, currentVisual, wheelDeltaPoints, maxScroll).visualOffset;
+}
+
+export interface WheelScrollStep {
+  /** 原生滚动的预测偏移（始终夹在 `[0, maxScroll]`）。 */
+  readonly scrollOffset: number;
+  /** 叠加的视觉 `translateY`（正 = 顶部下拉，负 = 底部上推）。 */
+  readonly visualOffset: number;
+}
+
+/**
+ * 滚轮 / 触控板一步：同时推进「预测的原生偏移」和越界视觉位移。
+ *
+ * 用本地预测偏移而不是等 `onScroll` 回传，保证快速滚到边界的那一格就能立刻产生超伸，
+ * 不会因为 JS 侧偏移滞后一帧而看起来「卡一下才弹」。
+ */
+export function stepWheelScroll(
+  scrollOffset: number,
+  visualOffset: number,
+  wheelDeltaPoints: number,
+  maxScroll: number,
+): WheelScrollStep {
   const max = Math.max(0, maxScroll);
   const pos = Math.max(0, Math.min(max, scrollOffset));
-  if (!Number.isFinite(wheelDeltaPoints) || wheelDeltaPoints === 0) return currentVisual;
-
-  if (currentVisual > 0 && wheelDeltaPoints > 0) {
-    return rubberband(Math.max(0, inverseRubberband(currentVisual) - wheelDeltaPoints));
+  const visual = Number.isFinite(visualOffset) ? visualOffset : 0;
+  if (!Number.isFinite(wheelDeltaPoints) || wheelDeltaPoints === 0) {
+    return { scrollOffset: pos, visualOffset: visual };
   }
-  if (currentVisual < 0 && wheelDeltaPoints < 0) {
-    return -rubberband(Math.max(0, inverseRubberband(-currentVisual) + wheelDeltaPoints));
+
+  // 已有越界拉伸时反向滚动：先抵消拉伸，原生偏移同步往下/往上走。
+  if (visual > 0 && wheelDeltaPoints > 0) {
+    const raw = Math.max(0, inverseRubberband(visual) - wheelDeltaPoints);
+    return {
+      scrollOffset: Math.max(0, Math.min(max, pos + wheelDeltaPoints)),
+      visualOffset: rubberband(raw),
+    };
+  }
+  if (visual < 0 && wheelDeltaPoints < 0) {
+    const raw = Math.max(0, inverseRubberband(-visual) + wheelDeltaPoints);
+    return {
+      scrollOffset: Math.max(0, Math.min(max, pos + wheelDeltaPoints)),
+      visualOffset: -rubberband(raw),
+    };
   }
 
   const target = pos + wheelDeltaPoints;
   if (target < 0) {
-    const baseRaw = currentVisual > 0 ? inverseRubberband(currentVisual) : 0;
-    return rubberband(baseRaw + (pos - target));
+    const baseRaw = visual > 0 ? inverseRubberband(visual) : 0;
+    return {
+      scrollOffset: 0,
+      visualOffset: rubberband(baseRaw + (pos - target)),
+    };
   }
   if (target > max) {
-    const baseRaw = currentVisual < 0 ? inverseRubberband(-currentVisual) : 0;
-    return -rubberband(baseRaw + (target - max));
+    const baseRaw = visual < 0 ? inverseRubberband(-visual) : 0;
+    return {
+      scrollOffset: max,
+      visualOffset: -rubberband(baseRaw + (target - max)),
+    };
   }
-  return 0;
+  return { scrollOffset: target, visualOffset: 0 };
 }
 
 /** 松手初速度（pt/s）有限化与限幅，供 `AnimatedValue.spring` 使用。 */
@@ -196,4 +249,120 @@ export function clampSpringVelocity(
 ): number {
   if (!Number.isFinite(velocityPtPerSec)) return 0;
   return Math.max(-maxVelocity, Math.min(maxVelocity, velocityPtPerSec));
+}
+
+/** 惯性滑行初速度（pt/s）有限化与限幅。 */
+export function clampGlideVelocity(velocityPtPerSec: number): number {
+  return clampSpringVelocity(velocityPtPerSec, PAGE_OVERSCROLL.maxGlideVelocity);
+}
+
+// ---------------------------------------------------------------------------
+// 任意位置起拖 + 惯性滑行 + 撞边超伸
+// ---------------------------------------------------------------------------
+
+export interface OverscrollDisplay {
+  /** 原生 Scroll 偏移（始终夹在 `[0, maxScroll]`）。 */
+  readonly nativeOffset: number;
+  /** 叠加在内容上的 translateY（正 = 顶部下拉，负 = 底部上推）。 */
+  readonly visualOffset: number;
+  /** 是否处于越界状态（原始位置在 `[0, maxScroll]` 之外）。 */
+  readonly overscrolled: boolean;
+}
+
+/**
+ * 把「原始滚动位置 raw」（拖拽可直接越界）映射成原生偏移 + 视觉位移：
+ * 界内 1:1 滚动；越界部分先过 `rubberband` 阻尼，再以纯 `translateY` 表现。
+ */
+export function displayForRawPosition(rawOffset: number, maxScroll: number): OverscrollDisplay {
+  const max = Math.max(0, maxScroll);
+  if (rawOffset < 0) {
+    return { nativeOffset: 0, visualOffset: rubberband(-rawOffset), overscrolled: true };
+  }
+  if (rawOffset > max) {
+    return { nativeOffset: max, visualOffset: -rubberband(rawOffset - max), overscrolled: true };
+  }
+  return { nativeOffset: rawOffset, visualOffset: 0, overscrolled: false };
+}
+
+/** 从当前（可能正在回弹的）视觉 translateY 反推等效 raw，用于回弹半路再抓起时无缝接管。 */
+export function rawPositionForVisual(
+  visualOffset: number,
+  scrollOffset: number,
+  maxScroll: number,
+): number {
+  const max = Math.max(0, maxScroll);
+  const clamped = Math.max(0, Math.min(max, scrollOffset));
+  if (visualOffset > 0.5) return -inverseRubberband(visualOffset);
+  if (visualOffset < -0.5) return max + inverseRubberband(-visualOffset);
+  return clamped;
+}
+
+export interface GlideStep {
+  /** 推进后的原始位置。 */
+  readonly raw: number;
+  /** 推进后的速度（pt/s，正 = 朝列表末尾）；已停下为 0。 */
+  readonly velocity: number;
+  /** 本轮是否已经结束（自然减速停下，或撞到边界）。 */
+  readonly done: boolean;
+  /** 撞边瞬间的速度（pt/s，正 = 撞底部，负 = 撞顶部）；未撞边为 0。 */
+  readonly edgeVelocity: number;
+}
+
+/**
+ * 一帧惯性滑行：`v(t) = v0 * decel^dt`，位移取积分 `v0 * (decel^dt - 1) / ln(decel)`。
+ *
+ * 界内正常减速；一旦本帧会越过边界，就精确解出撞边时刻的速度并返回 `edgeVelocity`，
+ * 交给调用方用弹簧把「剩余冲量」转成越界超伸再拉回 0（而不是硬停在边界）。
+ */
+export function stepGlide(
+  rawOffset: number,
+  velocity: number,
+  dtMs: number,
+  maxScroll: number,
+  deceleration: number = PAGE_OVERSCROLL.glideDeceleration,
+  minVelocity: number = PAGE_OVERSCROLL.minGlideVelocity,
+): GlideStep {
+  const max = Math.max(0, maxScroll);
+  const v = Number.isFinite(velocity) ? velocity : 0;
+  const raw = Math.max(0, Math.min(max, Number.isFinite(rawOffset) ? rawOffset : 0));
+  if (Math.abs(v) < minVelocity) {
+    return { raw, velocity: 0, done: true, edgeVelocity: 0 };
+  }
+  // 起步时已在界外（例如滑行途中内容缩短）：继续朝外就直接按撞边处理。
+  if ((rawOffset < 0 && v < 0) || (rawOffset > max && v > 0)) {
+    return { raw, velocity: 0, done: true, edgeVelocity: v };
+  }
+  const dt = Math.max(0, Math.min(64, Number.isFinite(dtMs) ? dtMs : 16));
+  if (dt === 0) {
+    return { raw, velocity: v, done: false, edgeVelocity: 0 };
+  }
+  const r = Math.max(0.9, Math.min(0.9999, deceleration));
+  const logR = Math.log(r); // < 0（每毫秒）
+  const k = Math.pow(r, dt);
+  // 速度统一换算成 pt/ms 再与「每毫秒衰减」积分，结果再换回 pt/s 返回。
+  const vMs = v / 1000;
+  const next = raw + (vMs * (k - 1)) / logR;
+  if (next < 0) {
+    const kHit = Math.max(0, Math.min(k, 1 - (raw * logR) / vMs));
+    const vHit = vMs * kHit * 1000;
+    return {
+      raw: 0,
+      velocity: 0,
+      done: true,
+      edgeVelocity: Math.abs(vHit) >= minVelocity ? vHit : 0,
+    };
+  }
+  if (next > max) {
+    const kHit = Math.max(0, Math.min(k, 1 + ((max - raw) * logR) / vMs));
+    const vHit = vMs * kHit * 1000;
+    return {
+      raw: max,
+      velocity: 0,
+      done: true,
+      edgeVelocity: Math.abs(vHit) >= minVelocity ? vHit : 0,
+    };
+  }
+  const nextV = vMs * k * 1000;
+  const done = Math.abs(nextV) < minVelocity;
+  return { raw: next, velocity: done ? 0 : nextV, done, edgeVelocity: 0 };
 }

@@ -14,6 +14,7 @@
 // 边界：不读系统时钟（`now` 由调用方传入），不依赖 NSH 运行时（`StorageLike` 可注入）。
 
 import type {
+  ChatProcessSettingsView,
   MessagePartDto,
   PluginViewDto,
   RunTrackPointDto,
@@ -24,6 +25,7 @@ import { emptyRecord, uuid } from "./model";
 import { defaultTimerDoc, type LocalTimerDoc } from "./timer";
 import type { LocalConnectorOverrides } from "../../lib/connectors";
 import { bootPerf } from "../../lib/bootPerf";
+import { DEFAULT_CHAT_PROCESS_SETTINGS_VIEW, normalizeProcessSettings } from "../../lib/processSettings.ts";
 
 /** 存储键。带 `v1`：结构变化时换键名，旧版本的数据仍然读得出来（导出用）。 */
 export const LOCAL_STORE_KEY = "rein.local.v1";
@@ -102,6 +104,22 @@ export interface LocalNote {
   readonly at: number;
 }
 
+/** 单个模型的覆盖设置（与 Rust `StoredModelSetting` / AI-Bulter `ModelSetting` 同字段，snake_case）。 */
+export interface StoredLocalModelSetting {
+  readonly supports_reasoning?: boolean;
+  readonly reasoning_dialect?: string;
+  readonly reasoning_effort?: string | null;
+  readonly enabled?: boolean;
+  readonly context_window?: number | null;
+  readonly max_output_tokens?: number | null;
+  readonly input_types?: readonly string[];
+  readonly capabilities?: readonly string[];
+  readonly reasoning_levels?: readonly string[];
+  readonly temperature?: number | null;
+  readonly max_tokens?: number | null;
+  readonly reasoning_param_name?: string | null;
+}
+
 export interface StoredLocalProvider {
   readonly id: string;
   readonly name: string;
@@ -113,13 +131,30 @@ export interface StoredLocalProvider {
   readonly api_format?: string;
   readonly reasoning_dialect?: string;
   readonly reasoning_effort?: string;
-  readonly custom_headers?: readonly { readonly key: string; readonly value: string }[];
+  readonly custom_headers?: readonly { readonly key: string; readonly value: string; readonly enabled?: boolean }[];
+  /** 供应商预设 id（如 `openai` / `deepseek` / `custom`）。 */
+  readonly preset_id?: string | null;
+  /** 供应商级默认上下文窗口。 */
+  readonly context_window?: number;
+  /** 供应商级默认最大输出 token。 */
+  readonly max_tokens?: number | null;
+  /** 供应商级默认采样温度。 */
+  readonly temperature?: number;
+  /** 模型级覆盖设置：key 为模型 ID。 */
+  readonly model_settings?: Readonly<Record<string, StoredLocalModelSetting>>;
+}
+
+export interface LocalEmbeddingConfig {
+  readonly source: "local" | "remote";
+  readonly provider_id: string | null;
+  readonly model: string | null;
 }
 
 export interface LocalProvidersDoc {
   readonly providers: readonly StoredLocalProvider[];
   readonly active_model: string | null;
   readonly active_provider?: string | null;
+  readonly embedding?: LocalEmbeddingConfig;
 }
 
 export interface LocalReflectMarker {
@@ -147,6 +182,8 @@ export interface LocalSnapshot {
   readonly standing_approvals: readonly StandingApprovalView[];
   /** 用户画像：每次聊天完整注入的个人资料文本。 */
   readonly profile: string;
+  /** 聊天过程配置（思考摘要策略 / 摘要模型 / 摘要行常驻）。 */
+  readonly chat_process_settings: ChatProcessSettingsView;
   readonly reflect_marker: LocalReflectMarker | null;
   /** `null` = 沿用内置默认插件视图；非空 = 用户在本机改过或装过插件后的持久化状态。 */
   readonly plugins: readonly PluginViewDto[] | null;
@@ -174,6 +211,7 @@ export function emptySnapshot(now: number): LocalSnapshot {
     providers: { providers: [], active_model: null },
     standing_approvals: [],
     profile: "",
+    chat_process_settings: DEFAULT_CHAT_PROCESS_SETTINGS_VIEW,
     reflect_marker: null,
     plugins: null,
     server_key: null,
@@ -266,6 +304,7 @@ export function parseSnapshot(
     : [];
   const reflect_marker = parseReflectMarker(doc.reflect_marker);
   const profile = typeof doc.profile === "string" ? doc.profile : "";
+  const chat_process_settings = normalizeProcessSettings(doc.chat_process_settings);
   const connectors =
     typeof doc.connectors === "object" && doc.connectors !== null && !Array.isArray(doc.connectors)
       ? (doc.connectors as LocalConnectorOverrides)
@@ -307,6 +346,7 @@ export function parseSnapshot(
       providers,
       standing_approvals,
       profile,
+      chat_process_settings,
       reflect_marker,
       plugins,
       server_key: typeof doc.server_key === "string" ? doc.server_key : null,
@@ -338,7 +378,24 @@ function parseProvidersDoc(value: unknown): LocalProvidersDoc {
     typeof obj.active_provider === "string" && obj.active_provider.trim().length > 0
       ? obj.active_provider.trim()
       : null;
-  return { providers, active_model, active_provider };
+  const rawEmb =
+    typeof obj.embedding === "object" && obj.embedding !== null
+      ? (obj.embedding as Record<string, unknown>)
+      : null;
+  const embedding: LocalEmbeddingConfig | undefined = rawEmb
+    ? {
+        source: rawEmb.source === "remote" ? "remote" : "local",
+        provider_id:
+          typeof rawEmb.provider_id === "string" && rawEmb.provider_id.trim().length > 0
+            ? rawEmb.provider_id.trim()
+            : null,
+        model:
+          typeof rawEmb.model === "string" && rawEmb.model.trim().length > 0
+            ? rawEmb.model.trim()
+            : null,
+      }
+    : undefined;
+  return { providers, active_model, active_provider, ...(embedding ? { embedding } : {}) };
 }
 
 function parseReflectMarker(value: unknown): LocalReflectMarker | null {

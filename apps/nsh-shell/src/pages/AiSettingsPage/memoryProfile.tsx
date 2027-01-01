@@ -59,7 +59,7 @@ export function MemoryProfileView(props: MemoryProfileViewProps) {
               用户画像
             </Text>
             <Text style={{ color: c().label2, fontSize: 11 }}>
-              每次聊天都会把这份画像完整加入模型上下文；下面列出的记忆也会全部注入，不按相关度截断。
+              每次聊天都会把这份画像完整加入模型上下文；下方长期记忆采用「对话前选择性预注入 + 对话中 search_memory 按需检索」两阶段召回。
             </Text>
           </View>
         </View>

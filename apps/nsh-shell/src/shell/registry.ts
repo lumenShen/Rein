@@ -38,8 +38,9 @@ export const PAGE_SHELLS: Readonly<Record<string, PageShellDefinition>> = {
     kind: "root",
     title: "主页",
     tabBar: true,
-    // 主页仍是占位内容，但页面本身走路由（壳与其它页完全一致）。
-    chrome: NO_BACK,
+    // 主页是自管滚动的主内容区（内层 ElasticScrollView 承担整页滚动 + 下拉进历史），
+    // 壳不再包一层滚动容器，但保留标准内容区留白（fillPadding）。
+    chrome: { ...NO_BACK, fill: true, fillPadding: true },
     toolbar: homeToolbar,
   },
   agenda: {
@@ -75,9 +76,9 @@ export const PAGE_SHELLS: Readonly<Record<string, PageShellDefinition>> = {
     kind: "root",
     title: "AI",
     tabBar: true,
-    // AI 正一层（主动服务）与负一层（全部历史）共用自绘顶栏的持久舞台，
-    // 壳不再画默认 TitleBar；底部让位常驻输入条。
-    chrome: { titleBar: false, back: "none", bottomInset: "composer" },
+    // AI 正一层（主动服务）与负一层（全部历史）共用持久舞台，但标题栏与动作仍由
+    // 标准页面壳提供；底部让位常驻输入条。
+    chrome: { ...NO_BACK, bottomInset: "composer" },
     toolbar: aiToolbar,
   },
   timer: {
@@ -85,9 +86,9 @@ export const PAGE_SHELLS: Readonly<Record<string, PageShellDefinition>> = {
     kind: "root",
     title: "番茄钟",
     tabBar: true,
-    // 沉浸式整页：不画标题栏，内容区自己从 12px 起排。
+    // 标准页面壳：标题栏与动作都由壳统一提供，内容区从悬浮顶栏下方起排。
     // 窄屏落到计时页而不是预设清单：否则环形读数与「开始专注」全体消失。
-    chrome: { titleBar: false, back: "none", narrowPaddingTop: 12, pane: "narrow-content" },
+    chrome: { ...NO_BACK, pane: "narrow-content" },
     toolbar: timerToolbar,
   },
   timetable: {
@@ -153,8 +154,8 @@ export const PAGE_SHELLS: Readonly<Record<string, PageShellDefinition>> = {
     title: "全部历史",
     backLabel: "AI",
     tabBar: true,
-    chrome: { titleBar: false, back: "none", bottomInset: "composer" },
-    toolbar: subPageToolbar,
+    chrome: { ...SUB_BACK, bottomInset: "composer" },
+    toolbar: aiToolbar,
   },
   "ai-settings": {
     id: "ai-settings",

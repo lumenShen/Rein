@@ -21,8 +21,6 @@ import {
 } from "../../components/HeartRateChart";
 import { HeartRateZoneBar } from "../../components/HeartRateZoneBar";
 import { Icon } from "../../components/Icon";
-import { DrawerGrabber, createDrawerDrag, sheetSurface } from "../../components/Drawer";
-import { createPresence } from "../../lib/motionRuntime";
 import {
   ZONES,
   formatDuration,
@@ -31,7 +29,7 @@ import {
 } from "../../lib/heartRate";
 import type { BleHeartRateState } from "../../host/ble";
 import { focusRing, palette } from "../../theme";
-import { IosActivityIndicator, IosProgressBar } from "../../ui/ios27";
+import { IosActivityIndicator, IosProgressBar, IosSheet } from "../../ui/ios27";
 import { card } from "./surface";
 
 export interface HeartRateViewProps {
@@ -294,11 +292,6 @@ function ZoneDurationRow(props: {
 /** 抽屉：设备与连接入口常驻；读数 / 曲线 / 区间只在真有数据时出现。 */
 export function HeartRateSheet(props: HeartRateViewProps) {
   const c = () => palette();
-  const insetRight = () => (props.insetRight ?? 0) + 8;
-  // 与动作详情抽屉同一套：纯色淡灰 + 投影，把手能拖。
-  const drag = createDrawerDrag({ onDismiss: () => props.onClose?.() });
-  // 底部抽屉的进出场：从下缘升起 32 pt + 淡入。
-  const presence = createPresence({ open: () => props.open === true, kind: "sheet", anchor: "bottom" });
   const bpm = () => props.liveBpm ?? null;
   const summary = () => props.summary ?? null;
   const samples = () => props.samples ?? [];
@@ -316,61 +309,33 @@ export function HeartRateSheet(props: HeartRateViewProps) {
   };
 
   return (
-    <If when={presence.mounted()}>
-      <View
-        class="flex-col"
-        accessibilityLabel="心率详情"
-        onLayout={drag.onLayout}
-        style={[
-          sheetSurface(),
-          {
-            position: "absolute",
-            left: 8,
-            // 分栏里让出右边的操控区；竖屏是 8（左右对称）。
-            right: insetRight(),
-            bottom: 8,
-            zIndex: 9,
-            maxWidth: 560,
-            maxHeight: "84%",
-            gap: 10,
-            paddingLeft: 16,
-            paddingRight: 16,
-            paddingTop: 0,
-            paddingBottom: 16,
-            borderRadius: 26,
-          },
-          drag.panelStyle(),
-          presence.panelStyle(),
-        ]}
+    <IosSheet
+      open={props.open === true}
+      narrow={props.narrow}
+      placement="bottom"
+      backdrop={false}
+      respectSafeArea={false}
+      insetRight={props.insetRight ?? 0}
+      desktopMaxWidth={560}
+      popupStyle={{ maxHeight: "84%" }}
+      title="心率"
+      subtitle={stateLabel(props.state)}
+      headerTrailing={
+        <If when={isBusy(props)}>
+          <Spinner size={12} color={c().accent} testID="heart-spinner" />
+        </If>
+      }
+      closeTestID="sheet-heart-close"
+      closeLabel="关闭心率详情"
+      accessibilityLabel="心率详情"
+      onClose={() => props.onClose?.()}
+    >
+      {/* 横屏只有 ~360pt 高：分区自己滚，别把「设备」挤到看不见的地方。 */}
+      <Scroll
+        scrollbar={false}
+        style={{ flexGrow: 1, flexShrink: 1, minHeight: 0 }}
+        contentStyle={{ gap: 12, paddingLeft: 16, paddingRight: 16, paddingBottom: 16 }}
       >
-        <DrawerGrabber drag={drag} />
-
-        <View class="flex-row items-center" style={{ gap: 8 }}>
-          <Text style={{ color: c().label1, fontSize: 17, fontWeight: "600" }}>心率</Text>
-          <View style={{ flex: 1 }} />
-          <If when={isBusy(props)}>
-            <Spinner size={12} color={c().accent} testID="heart-spinner" />
-          </If>
-          <Text style={{ color: c().label3, fontSize: 11 }}>{stateLabel(props.state)}</Text>
-          <View hitSlop={7} focusVisibleStyle={focusRing()}
-            role="button"
-            testID="sheet-heart-close"
-            accessibilityLabel="关闭心率详情"
-            onPress={() => props.onClose?.()}
-            class="items-center justify-center"
-            style={{ width: 30, height: 30, borderRadius: 8 }}
-            hoverStyle={{ backgroundColor: c().fill4 }}
-          >
-            <Icon name="x" size={15} color={c().label1} />
-          </View>
-        </View>
-
-        {/* 横屏只有 ~360pt 高：分区自己滚，别把「设备」挤到看不见的地方。 */}
-        <Scroll
-          scrollbar={false}
-          style={{ flexShrink: 1, minHeight: 0 }}
-          contentStyle={{ gap: 12 }}
-        >
           {/*
             读数区跟着「有没有数字」走：没连上就整块不出现，
             而不是先摆一个「— 次/分」再挂一句空状态。
@@ -511,7 +476,6 @@ export function HeartRateSheet(props: HeartRateViewProps) {
             </Text>
           </View>
         </Scroll>
-      </View>
-    </If>
+    </IosSheet>
   );
 }

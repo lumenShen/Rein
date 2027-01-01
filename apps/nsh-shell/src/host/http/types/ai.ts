@@ -80,6 +80,17 @@ export interface ProviderModelView {
   max_tokens: number | null;
   supports_tools: boolean;
   capabilities: string[];
+  /* ── AI-Bulter 模型级设置（旧服务端缺省时不返回，由前端按名称推断兜底） ── */
+  enabled?: boolean;
+  supports_reasoning?: boolean;
+  reasoning_dialect?: string;
+  reasoning_effort?: string | null;
+  reasoning_levels?: string[];
+  reasoning_param_name?: string | null;
+  input_types?: string[];
+  context_window?: number | null;
+  max_output_tokens?: number | null;
+  temperature?: number | null;
 }
 
 /** 一个模型服务商。`api_key` 永远是打码后的值。 */
@@ -88,6 +99,8 @@ export interface ProviderModelView {
 export interface ProviderCustomHeader {
   key: string;
   value: string;
+  /** 停用的请求头保留在配置里但不随请求发送；缺省视为启用。 */
+  enabled?: boolean;
 }
 
 export interface ProviderView {
@@ -104,6 +117,14 @@ export interface ProviderView {
   reasoning_dialect?: string;
   reasoning_effort?: string;
   custom_headers?: ProviderCustomHeader[];
+  /** 供应商预设 id（如 `openai` / `deepseek` / `custom`）。 */
+  preset_id?: string | null;
+  /** 供应商级默认上下文窗口（模型未单独设置时继承）。 */
+  context_window?: number;
+  /** 供应商级默认最大输出 token。 */
+  max_tokens?: number | null;
+  /** 供应商级默认采样温度。 */
+  temperature?: number;
   models: ProviderModelView[];
 }
 
@@ -125,6 +146,18 @@ export interface RemoteProviderModel {
   id: string;
   context_window: number | null;
   supports_tools: boolean;
+}
+
+/** 聊天过程配置（思考摘要策略 / 摘要模型 / 摘要行常驻）。字段与 AI-Bulter `ChatProcessSettings` 对齐（snake_case）。 */
+export interface ChatProcessSettingsView {
+  summary_model_config_id: string | null;
+  summary_model: string | null;
+  thinking_summary_strategy: "none" | "end_only" | "realtime";
+  thinking_summary_interval_ms: number;
+  thinking_summary_window_ms: number;
+  min_summary_show_ms: number;
+  hide_summary_immediately_on_round_end: boolean;
+  keep_summary_bar_after_round_end: boolean;
 }
 
 /**
@@ -153,6 +186,65 @@ export interface MemoriesResponse {
   config_path: string;
   /** 解析失败的行数。>0 必须显示：那意味着"有些记忆读不出来了"。 */
   corrupt_lines: number;
+}
+
+/** 一次记忆检索命中（`POST /v1/memories/search`）。 */
+export interface MemorySearchHitView {
+  memory_id: string;
+  content: string;
+  score: number;
+}
+
+export interface MemorySearchResponse {
+  query: string;
+  mode: "tool" | "preinject";
+  count: number;
+  results: MemorySearchHitView[];
+  recall_block: string | null;
+}
+
+/** 记忆词嵌入模型配置草稿（`PUT /v1/memories/embedding`）。 */
+export interface MemoryEmbeddingConfigInput {
+  source: "local" | "remote";
+  provider_id?: string | null;
+  model?: string | null;
+}
+
+/** 记忆向量模型状态快照（`GET /v1/memories/embedding`）。 */
+export interface MemoryEmbeddingStatusView {
+  source: "local" | "remote";
+  active_backend: "local_onnx" | "remote_api" | "local_hash_fallback";
+  state: "not_loaded" | "loading" | "ready" | "failed";
+  model: string;
+  dim: number;
+  cache_dir: string;
+  cache_ready: boolean;
+  phase: "idle" | "downloading" | "loading";
+  files_done: number;
+  files_total: number;
+  downloaded_bytes: number;
+  total_bytes: number;
+  overall_downloaded_bytes: number;
+  overall_total_bytes: number;
+  overall_percent: number;
+  current_file: string | null;
+  error: string | null;
+  provider_id: string | null;
+  provider_name: string | null;
+  local_state: "not_loaded" | "loading" | "ready" | "failed";
+  local_model: string;
+  local_dim: number;
+  local_error: string | null;
+  total_memory_count: number;
+  cached_vectors: number;
+}
+
+/** 记忆词嵌入连通性测试结果（`POST /v1/memories/embedding/test`）。 */
+export interface MemoryEmbeddingTestResult {
+  ok: boolean;
+  message: string;
+  latency_ms: number;
+  dim: number | null;
 }
 /** 一条等待用户点头的步骤。 */
 

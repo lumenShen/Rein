@@ -29,6 +29,7 @@ export function IosToolbarButtonGroup(props: {
   readonly items: readonly Ios27ToolbarGroupItem[];
   readonly size?: 38 | 44 | 48;
   readonly sharedBackdrop?: boolean;
+  readonly captureGroup?: string;
   readonly testID?: string;
   readonly style?: ViewStyle;
 }): JSX.Element {
@@ -39,6 +40,7 @@ export function IosToolbarButtonGroup(props: {
     <GlassSurface
       testID={props.testID}
       sharedBackdrop={props.sharedBackdrop}
+      captureGroup={props.captureGroup}
       kind="bar"
       class="flex-row items-center"
       style={{

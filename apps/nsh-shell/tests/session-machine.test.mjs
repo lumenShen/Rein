@@ -34,6 +34,8 @@ const {
   currentSet,
   defaultSet,
   expectedSetSeconds,
+  completedBeats,
+  totalBeats,
   repIndex,
   stage,
   primaryAction,
@@ -100,6 +102,8 @@ test("悬浮计时三态：准备开做 → 第 n 个第 n 秒 → 请结束休�
     title: "准备开做",
     detail: "10 秒后开始",
     seconds: 10,
+    beatsDone: 0,
+    beatsTotal: 8,
   });
 
   const work = run(started(initial), [{ type: "tick", seconds: 8 }]);
@@ -126,6 +130,64 @@ test("计时组没有「第几个」，按目标秒数走", () => {
   assert.equal(stage(work).kind, "act");
   const due = run(work, [{ type: "tick", seconds: 20 }]);
   assert.equal(stage(due).kind, "due");
+});
+
+test("闪烁节拍：计数组按单个动作时长推进，n 次后停在 n", () => {
+  // 3 次 × 3 秒：第 3、6、9 秒各完成一次；第 9 秒同时进入到点。
+  const state = createSession([
+    exercise({
+      repSec: 3,
+      sets: [defaultSet({ reps: 3, weightKg: 20 }), defaultSet({ reps: 3, weightKg: 20 })],
+    }),
+  ]);
+  assert.equal(totalBeats(state), 3);
+  assert.equal(completedBeats(state), 0);
+
+  let work = started(state);
+  assert.deepEqual(
+    [stage(work).kind, stage(work).beatsDone, stage(work).beatsTotal],
+    ["act", 0, 3],
+  );
+  work = run(work, [{ type: "tick", seconds: 2 }]);
+  assert.equal(stage(work).beatsDone, 0);
+
+  work = run(work, [{ type: "tick", seconds: 1 }]);
+  assert.equal(stage(work).kind, "act");
+  assert.equal(stage(work).beatsDone, 1);
+  assert.equal(repIndex(work), 2);
+
+  work = run(work, [{ type: "tick", seconds: 3 }]);
+  assert.equal(stage(work).beatsDone, 2);
+
+  work = run(work, [{ type: "tick", seconds: 3 }]);
+  assert.equal(stage(work).kind, "due");
+  assert.equal(stage(work).beatsDone, 3);
+
+  // 到点后继续计时：不再增加（不补闪第 4 下）。
+  work = run(work, [{ type: "tick", seconds: 15 }]);
+  assert.equal(stage(work).beatsDone, 3);
+  assert.equal(stage(work).beatsTotal, 3);
+
+  // 完成后进入休息：节拍归零。
+  const rest = run(work, [{ type: "completeSet" }]);
+  assert.equal(stage(rest).kind, "rest");
+  assert.equal(stage(rest).beatsDone, 0);
+});
+
+test("闪烁节拍：计时组整段算一个动作，到点闪一下", () => {
+  const state = createSession([
+    exercise({ sets: [defaultSet({ reps: null, seconds: 30 })] }),
+  ]);
+  assert.equal(totalBeats(state), 1);
+  let work = started(state);
+  work = run(work, [{ type: "tick", seconds: 29 }]);
+  assert.equal(stage(work).kind, "act");
+  assert.equal(stage(work).beatsDone, 0);
+  work = run(work, [{ type: "tick", seconds: 1 }]);
+  assert.equal(stage(work).kind, "due");
+  assert.equal(stage(work).beatsDone, 1);
+  work = run(work, [{ type: "tick", seconds: 10 }]);
+  assert.equal(stage(work).beatsDone, 1);
 });
 
 test("完成本组进入休息，本组用时落进记录", () => {

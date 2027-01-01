@@ -47,28 +47,28 @@ export const CONTAINER_PRESETS: Readonly<Record<ContainerPresetName, ContainerPr
   /** 组件 → 组件 / 组件内展开卡片。 */
   component: {
     durationMs: DURATION.container,
-    commitDelayMs: 64,
-    curve: EASE.drawer,
-    outWindow: [0, 0.34],
-    inWindow: [0.24, 0.84],
+    commitDelayMs: 104,
+    curve: EASE.glide,
+    outWindow: [0, 0.3],
+    inWindow: [0.22, 0.86],
     travelUnderReduce: false,
   },
   /** 列表卡 → 页面 / 跨页共享容器展开。 */
   page: {
     durationMs: DURATION.container,
-    commitDelayMs: 72,
-    curve: EASE.drawer,
+    commitDelayMs: 112,
+    curve: EASE.glide,
     outWindow: [0, 0.3],
-    inWindow: [0.3, 0.88],
+    inWindow: [0.24, 0.88],
     travelUnderReduce: false,
   },
-  /** 返回 / 收回：比展开快，曲线同样前快后慢。 */
+  /** 返回 / 收回：比展开快，曲线同样平缓收回。 */
   exit: {
     durationMs: DURATION.containerOut,
-    commitDelayMs: 44,
-    curve: EASE.out,
-    outWindow: [0, 0.4],
-    inWindow: [0.28, 0.86],
+    commitDelayMs: 48,
+    curve: EASE.glide,
+    outWindow: [0, 0.32],
+    inWindow: [0.24, 0.86],
     travelUnderReduce: false,
   },
 } as const;
@@ -172,7 +172,8 @@ export function mixSurfaceColor(from: string, to: string, t: number, alphaScale 
 
 function rampWindow(p: number, window: readonly [number, number]): number {
   const span = Math.max(1e-4, window[1] - window[0]);
-  return cubicBezierAt(EASE.out, (p - window[0]) / span);
+  // 与几何共用平缓曲线：避免透明度在窗口前 1/4 就冲到 90%（旧 EASE.out 的问题）。
+  return cubicBezierAt(EASE.glide, (p - window[0]) / span);
 }
 
 /** 单帧计算输入：所有字段均为纯数据，便于 Node 单测与手动时钟无头测试。 */

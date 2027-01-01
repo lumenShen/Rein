@@ -12,7 +12,7 @@
 // 外壳玻璃面（工具栏键、底部浮条、AI 输入条、Tab Bar、主屏键、任务浮条）传
 // `sharedBackdrop`；页面内容里的玻璃、弹层/Sheet 的玻璃保持各自普通采图。
 
-import { computed, platform, windowSize } from "nsh";
+import { cleanup, computed, effect, platform, signal, windowSize } from "nsh";
 
 import { NARROW_BREAK } from "../theme";
 
@@ -20,3 +20,55 @@ import { NARROW_BREAK } from "../theme";
 export const glassCaptureActive = computed(
   () => platform.os === "android" && windowSize().width <= NARROW_BREAK,
 );
+
+const overlayCaptureDepth = signal(0);
+
+/**
+ * 外壳（`AppShell` / `PageShell`）的采图 provider 是否生效：
+ * 整屏浮层（如 `ExerciseLibraryView`、`HistPanel`）盖住壳时挂起壳层 provider，
+ * 避免对不可见页面白做逐帧 `Pictures.takeAsync`，浮层卸载后自动恢复。
+ */
+export const shellGlassCaptureActive = computed(
+  () => glassCaptureActive() && overlayCaptureDepth() === 0,
+);
+
+/**
+ * 整屏浮层挂载期间声明自己接管了共享背景采图：返回释放函数，接入 `cleanup(...)`。
+ * 支持多层浮层嵌套（引用计数），全部卸载后自动恢复外壳 provider。
+ */
+export function acquireOverlayGlassCapture(): () => void {
+  overlayCaptureDepth.set(overlayCaptureDepth() + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    overlayCaptureDepth.set(Math.max(0, overlayCaptureDepth() - 1));
+  };
+}
+
+/**
+ * 整屏浮层的声明式接管辅助：
+ * - 不传 `active`：组件挂载期间接管，卸载时自动释放；
+ * - 传 `active`（如 `presence.mounted`）：随显隐状态自动申请 / 释放外壳采图挂起。
+ */
+export function useOverlayGlassCapture(active?: () => boolean): void {
+  if (active === undefined) {
+    cleanup(acquireOverlayGlassCapture());
+    return;
+  }
+  let release: (() => void) | null = null;
+  effect(() => {
+    if (active()) {
+      if (release === null) release = acquireOverlayGlassCapture();
+    } else if (release !== null) {
+      release();
+      release = null;
+    }
+  });
+  cleanup(() => {
+    if (release !== null) {
+      release();
+      release = null;
+    }
+  });
+}

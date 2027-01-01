@@ -7,6 +7,8 @@ import { EXERCISE_LIBRARY } from "../data/exercises";
 import type { LibraryExercise } from "../data/exercises";
 import { equipmentLabel, partLabel, targetLabel } from "../data/exerciseLabels";
 import {
+  LIBRARY_ALL_PART,
+  LIBRARY_ALL_PART_ID,
   LIBRARY_PARTS,
   filterLibrary,
   groupByEquipment,
@@ -17,6 +19,7 @@ import { exerciseGifUrl, exerciseImageUrl } from "../data/exerciseMedia";
 import { LOAD_CHIP_LABELS, basisAlternatives, fmtKg, readLoad } from "../lib/loadBasis";
 import type { LoadBasis } from "../lib/loadBasis";
 import { solvePlates } from "../lib/plates";
+import type { SessionCueView } from "../lib/sessionCue";
 import {
   DEFAULT_REP_SECONDS,
   MAX_SETS_PER_EXERCISE,
@@ -106,6 +109,8 @@ export interface SessionViewInput {
   readonly onPageChange?: (page: "status" | "edit") => void;
   /** 心率视图的内容（开关由 `SessionPage` 注入）。 */
   readonly heartRate?: SessionView["heartRate"];
+  /** 休息结束 / 下一组的全屏提示（壳里按转换事件发 id）。 */
+  readonly cue?: SessionCueView | null;
 }
 
 /** 加一个动作进来时给的默认处方：1 组热身 + 3 组正式。 */
@@ -234,7 +239,10 @@ export function buildLibraryProps(lib: SessionLibraryInput): ExerciseLibraryView
   const running = lib.locked;
   /** 草稿（课程）里的措辞不能说「这一场」：那里根本没有「场」。 */
   const course = lib.context === "course";
-  const part = LIBRARY_PARTS.find((item) => item.id === lib.part) ?? LIBRARY_PARTS[0];
+  const part =
+    lib.part === LIBRARY_ALL_PART_ID
+      ? LIBRARY_ALL_PART
+      : (LIBRARY_PARTS.find((item) => item.id === lib.part) ?? LIBRARY_PARTS[0]);
   const chosen = new Set(lib.chosen.map((item) => item.id));
   // 按加入顺序展示；历史训练或课程中的自建动作也要保留。
   const selected = lib.chosen.map(({ id, name }) => {
@@ -246,7 +254,10 @@ export function buildLibraryProps(lib: SessionLibraryInput): ExerciseLibraryView
     };
   });
   const searching = lib.query.trim().length > 0;
-  const items = filterLibrary({ part: part.id, muscle: lib.muscle, query: lib.query });
+  // 搜索永远跨部位：左栏同步选中「全部」，不让用户误以为结果只来自当前部位。
+  const effectivePart = searching ? LIBRARY_ALL_PART : part;
+  const effectiveMuscle = searching ? null : lib.muscle;
+  const items = filterLibrary({ part: effectivePart.id, muscle: effectiveMuscle, query: lib.query });
   const cards = (entries: readonly LibraryExercise[]): LibraryCardView[] =>
     entries.map((entry) =>
       libraryCard(
@@ -267,22 +278,22 @@ export function buildLibraryProps(lib: SessionLibraryInput): ExerciseLibraryView
   }));
   const countLabel = searching
     ? `搜索「${lib.query.trim()}」· ${items.length} 个动作`
-    : `${part.label}${lib.muscle === null ? "" : ` · ${targetLabel(lib.muscle)}`} · ${items.length} 个动作`;
+    : `${part.label}${effectiveMuscle === null ? "" : ` · ${targetLabel(effectiveMuscle)}`} · ${items.length} 个动作`;
   return {
     title: running ? "添加动作" : "自选动作",
     context: lib.context,
     query: lib.query,
     onQueryChange: lib.onQueryChange,
-    // 左栏是「部位 → 肌群」折叠树：肌群跟着部位一起投出去，视图不再单独拿一份。
-    parts: LIBRARY_PARTS.map((item) => ({
+    // 左栏是「全部 + 部位 → 肌群」折叠树：肌群跟着部位一起投出去，视图不再单独拿一份。
+    parts: [LIBRARY_ALL_PART, ...LIBRARY_PARTS].map((item) => ({
       id: item.id,
       label: item.label,
       count: item.count,
       muscles: item.muscles,
     })),
-    partId: part.id,
+    partId: effectivePart.id,
     onSelectPart: lib.onSelectPart,
-    muscleId: lib.muscle,
+    muscleId: effectiveMuscle,
     onSelectMuscle: lib.onSelectMuscle,
     countLabel,
     selected,
@@ -635,7 +646,8 @@ export function buildSessionProps(input: SessionViewInput): SessionView {
         reps: { label: "次数", main: "—", unit: "次", hint: "" },
       },
       edit: { narrow: input.narrow, title: "", stats: [], mediaReady: false, exercises: [] },
-      stage: { kind: "done", title: "", detail: "", seconds: 0 },
+      stage: { kind: "done", title: "", detail: "", seconds: 0, beatsDone: 0, beatsTotal: 0 },
+      cue: null,
       primaryLabel: "",
       skipLabel: null,
       moreItems: [],
@@ -712,6 +724,7 @@ export function buildSessionProps(input: SessionViewInput): SessionView {
       onMove: (from, to) => input.dispatch({ type: "moveExercise", from, to }),
     },
     stage: stage(machine),
+    cue: input.cue ?? null,
     primaryLabel: next.label,
     skipLabel: skipLabel(machine),
     onPrimary: () => input.dispatch(next.action),

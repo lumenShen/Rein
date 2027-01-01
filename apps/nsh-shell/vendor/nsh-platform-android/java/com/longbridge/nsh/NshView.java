@@ -1472,6 +1472,8 @@ public class NshView extends FrameLayout {
     }
 
     private final android.graphics.Rect sightRect = new android.graphics.Rect();
+    private final int[] shaderRectLoc = new int[2];
+    private int[] shaderRectsBuf = new int[0];
 
     /**
      * Which of the shader views {@code ids} can be seen: shown, and not
@@ -1485,6 +1487,33 @@ public class NshView extends FrameLayout {
             shown[i] = v != null && v.isShown() && v.getGlobalVisibleRect(sightRect);
         }
         return shown;
+    }
+
+    /**
+     * Packed window rectangles {@code [x0, y0, w0, h0, ...]} for node {@code ids}
+     * (zero width/height when missing or detached). Called by libnsh on the UI
+     * thread during {@link Native#shaderInput} to avoid per-consumer JNI calls.
+     */
+    int[] shaderRects(int[] ids) {
+        int needed = ids.length * 4;
+        if (shaderRectsBuf.length != needed) shaderRectsBuf = new int[needed];
+        for (int i = 0; i < ids.length; i++) {
+            int off = i * 4;
+            View v = mounter.view(ids[i]);
+            if (v == null || !v.isAttachedToWindow()) {
+                shaderRectsBuf[off] = 0;
+                shaderRectsBuf[off + 1] = 0;
+                shaderRectsBuf[off + 2] = 0;
+                shaderRectsBuf[off + 3] = 0;
+                continue;
+            }
+            v.getLocationInWindow(shaderRectLoc);
+            shaderRectsBuf[off] = shaderRectLoc[0];
+            shaderRectsBuf[off + 1] = shaderRectLoc[1];
+            shaderRectsBuf[off + 2] = v.getWidth();
+            shaderRectsBuf[off + 3] = v.getHeight();
+        }
+        return shaderRectsBuf;
     }
 
     /** A screen shader's frame where it replaces the surface. */

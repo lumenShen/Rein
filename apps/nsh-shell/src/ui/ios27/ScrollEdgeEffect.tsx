@@ -5,10 +5,10 @@
 
 import { Text, View } from "nsh";
 import type { JSX, ViewStyle } from "nsh";
-import { glassBackdrop } from "../../lib/glassRuntime";
+import { glass } from "../../lib/glassRuntime";
 import { palette, withAlpha } from "../../theme";
 import { IOS27_METRICS } from "./metrics.ts";
-import { ios27, isIos27Dark } from "./theme";
+import { ios27 } from "./theme";
 
 export interface Ios27ScrollEdgeEffectProps {
   readonly edge: "top" | "bottom";
@@ -30,7 +30,6 @@ export function IosScrollEdgeEffect(props: Ios27ScrollEdgeEffectProps): JSX.Elem
     (mode() === "hard" ? IOS27_METRICS.scrollEdgeTopHardH : IOS27_METRICS.scrollEdgeTopSoftH);
 
   const color = () => props.baseColor ?? (isTop() ? c().appBgStart : c().appBgEnd);
-  const dark = () => isIos27Dark();
 
   if (mode() === "hard") {
     return (
@@ -44,11 +43,7 @@ export function IosScrollEdgeEffect(props: Ios27ScrollEdgeEffectProps): JSX.Elem
           bottom: isTop() ? undefined : 0,
           height: h(),
           zIndex: props.zIndex ?? 4,
-          backgroundColor: withAlpha(color(), dark() ? 0.55 : 0.85),
-          backdropFilter: glassBackdrop(18),
-          borderBottomWidth: isTop() ? 0.5 : 0,
-          borderTopWidth: isTop() ? 0 : 0.5,
-          borderColor: dark() ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.05)",
+          ...glass("bar"),
           pointerEvents: "none",
           ...props.style,
         }}

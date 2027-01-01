@@ -209,6 +209,35 @@ function host(state: TestState): Record<string, (request: StubRequest) => StubRe
         corrupt_lines: 0,
       },
     }),
+    [`GET ${BASE}/v1/memories/embedding`]: () => ({
+      body: {
+        source: "local",
+        active_backend: "local_hash_fallback",
+        state: "not_loaded",
+        model: "multilingual-e5-small",
+        dim: 384,
+        cache_dir: "C:/data/models/fastembed",
+        cache_ready: false,
+        phase: "idle",
+        files_done: 0,
+        files_total: 5,
+        downloaded_bytes: 0,
+        total_bytes: 0,
+        overall_downloaded_bytes: 0,
+        overall_total_bytes: 0,
+        overall_percent: 0,
+        current_file: null,
+        error: null,
+        provider_id: null,
+        provider_name: null,
+        local_state: "not_loaded",
+        local_model: "multilingual-e5-small",
+        local_dim: 384,
+        local_error: null,
+        total_memory_count: state.memories.length,
+        cached_vectors: 0,
+      },
+    }),
     [`POST ${BASE}/v1/memories`]: (req) => {
       const parsed = (req.body ? JSON.parse(String(req.body)) : {}) as { content?: string };
       const id = `mem_${state.memories.length + 1}`;
@@ -280,7 +309,7 @@ async function openControlCenter(state: TestState): Promise<App> {
   await app.wait(500);
   await app.press("AI");
   await app.wait(500);
-  // AI 页自绘舞台顶栏：经常驻输入条的模型选择 Sheet 点「管理模型配置」进入控制中心。
+  // 经常驻输入条的模型选择 Sheet 点「管理模型配置」进入控制中心。
   await app.waitFor("id:model-selector-trigger");
   await app.press("id:model-selector-trigger");
   await app.waitFor("管理模型配置");
@@ -317,6 +346,7 @@ test("AI 控制中心支持手动触发每日 Reflect 并刷新记忆列表", as
 
   await app.press("记忆与画像");
   await app.waitFor("每日记忆总结（Reflect）");
+  expect(app.texts()).toContain("记忆向量模型");
   expect(app.texts()).toContain("用户叫李雷");
 
   await app.press("立即总结今天");

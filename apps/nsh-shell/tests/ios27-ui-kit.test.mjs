@@ -256,8 +256,11 @@ test("去重迁移守门：核心外壳与页面组件全部委托至 Apple iOS 
     ["components/UpdateDialog.tsx", "IosAlert"],
     ["components/FloatingSheet.tsx", "IosSheet"],
     ["components/TabBar.tsx", "IosMenu"],
+    ["pages/SessionPage.tsx", "IosMenu"],
+    ["pages/session/EditPane.tsx", "IosMenu"],
+    ["components/chat/MessageActions.tsx", "IosMenu"],
     ["components/AiDock.tsx", "AttachmentSheet"],
-    ["components/chat/AttachmentSheet.tsx", "FloatingSheet"],
+    ["components/chat/AttachmentSheet.tsx", "IosActionSheet"],
     ["components/Toolbar.tsx", "IosSegmentedControl"],
     ["components/Toolbar.tsx", "IosSearchField"],
     ["components/ListPane.tsx", "IosSearchField"],
@@ -277,4 +280,56 @@ test("去重迁移守门：核心外壳与页面组件全部委托至 Apple iOS 
     const src = readSrc(path);
     assert.ok(src.includes(symbol), `${path} 应委托使用 ${symbol}`);
   }
+});
+
+test("去重迁移守门：菜单统一委托 IosMenu / IosActionSheet，不再出现第二套实现", () => {
+  const rawMenus = [];
+  for (const file of listTsxOutsideIos27(SRC)) {
+    const src = readFileSync(file, "utf8");
+    if (/import\s*\{[^}]*\b(?:Menu|MenuItem|MenuSeparator)\b[^}]*\}\s*from\s*["']nsh\/base["']/u.test(src)) {
+      rawMenus.push(`${relative(SRC, file)} (nsh/base Menu)`);
+    }
+    if (src.includes('role="menu"')) {
+      rawMenus.push(`${relative(SRC, file)} (raw role=menu)`);
+    }
+  }
+  assert.deepEqual(
+    rawMenus,
+    [],
+    `仍存在未统一到 IosMenu 的菜单实现：${rawMenus.join(", ")}`,
+  );
+
+  // 触发式菜单必须固定定位（fixed）或绝对定位，且通过锚点几何贴近触发键（规范 gap）。
+  for (const path of [
+    "pages/SessionPage.tsx",
+    "pages/session/EditPane.tsx",
+    "components/chat/MessageActions.tsx",
+  ]) {
+    const src = readSrc(path);
+    assert.ok(src.includes("resolveMenuAnchor"), `${path} 应通过 resolveMenuAnchor 计算触发键旁的锚点`);
+    assert.ok(src.includes("fixed"), `${path} 的 IosMenu 应使用 fixed 脱离文档流`);
+  }
+  const anchor = readSrc("lib/menuAnchor.ts");
+  assert.match(anchor, /MENU_TRIGGER_GAP\s*=\s*\d+/u, "菜单与触发键之间必须有规范 gap");
+});
+
+test("Apple 双规范：IosMenu 同时覆盖 iOS 27 与 macOS 27 规格", () => {
+  const menu = readSrc("ui/ios27/Menu.tsx") + readSrc("ui/ios27/MenuRow.tsx");
+  for (const token of [
+    "IOS27_METRICS",
+    "MACOS27_METRICS",
+    "macos27",
+    "menuRadius",
+    "menuHoverBg",
+    "menuRowRegularH",
+    "phone",
+    "compact",
+    "desktop",
+  ]) {
+    assert.ok(menu.includes(token), `IosMenu 缺少双规范要素：${token}`);
+  }
+  const popover = readSrc("ui/ios27/Popover.tsx");
+  assert.ok(popover.includes("MACOS27_METRICS.popoverRadius"), "IosPopover 应支持 macOS 27 圆角规格");
+  const action = readSrc("ui/ios27/ActionSheet.tsx");
+  assert.ok(action.includes("MACOS27_METRICS.alertRadius"), "IosActionSheet 应支持 macOS 27 桌面面板规格");
 });

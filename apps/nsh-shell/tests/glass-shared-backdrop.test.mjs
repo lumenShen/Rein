@@ -35,6 +35,8 @@ const {
   GLASS_CAPTURE_CONSUMER_MARK,
   GLASS_CAPTURE_PROVIDER_WGSL,
   GLASS_REFRACTION_WGSL,
+  glassCaptureConsumerMark,
+  glassCaptureProviderWgsl,
   glassRefractionPlan,
   refractionFor,
   refractionTaps,
@@ -77,4 +79,31 @@ test("采图提供者读取背景但输出完全透明", () => {
   assert.match(GLASS_CAPTURE_PROVIDER_WGSL, /fn shade\(uv: vec2f\) -> vec4f/u);
   assert.match(GLASS_CAPTURE_PROVIDER_WGSL, /sample_backdrop\(uv\)/u);
   assert.match(GLASS_CAPTURE_PROVIDER_WGSL, /vec4f\(b\.r \* 0\.0, b\.g \* 0\.0, b\.b \* 0\.0, b\.a \* 0\.0\)/u);
+});
+
+test("captureGroup 隔离标记只追加分组后缀，不改变着色器参数与输出", () => {
+  const shellPlan = glassRefractionPlan(baseInput({ sharedBackdrop: true }));
+  const scopedPlan = glassRefractionPlan(
+    baseInput({ sharedBackdrop: true, captureGroup: "exercise-library" }),
+  );
+  const blankGroupPlan = glassRefractionPlan(
+    baseInput({ sharedBackdrop: true, captureGroup: "   " }),
+  );
+
+  assert.equal(glassCaptureConsumerMark(), "// nsh:capture-consumer");
+  assert.equal(glassCaptureConsumerMark("exercise-library"), "// nsh:capture-consumer:exercise-library");
+  assert.equal(blankGroupPlan.source, shellPlan.source);
+  assert.equal(
+    scopedPlan.source,
+    GLASS_REFRACTION_WGSL + "\n// nsh:capture-consumer:exercise-library\n",
+  );
+  assert.deepEqual(scopedPlan.uniforms, shellPlan.uniforms);
+  assert.equal(scopedPlan.renderScale, shellPlan.renderScale);
+
+  const scopedProvider = glassCaptureProviderWgsl("exercise-library");
+  assert.equal(glassCaptureProviderWgsl(), GLASS_CAPTURE_PROVIDER_WGSL);
+  assert.equal(glassCaptureProviderWgsl("  "), GLASS_CAPTURE_PROVIDER_WGSL);
+  assert.match(scopedProvider, /^\/\/ nsh:capture-provider:exercise-library\r?\n/u);
+  assert.match(scopedProvider, /sample_backdrop\(uv\)/u);
+  assert.match(scopedProvider, /vec4f\(b\.r \* 0\.0, b\.g \* 0\.0, b\.b \* 0\.0, b\.a \* 0\.0\)/u);
 });

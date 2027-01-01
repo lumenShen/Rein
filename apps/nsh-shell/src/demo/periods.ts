@@ -189,25 +189,36 @@ export function buildBrowsePeriod(state: DemoState): AgendaBrowsePeriod {
   /** 某一天的投影：只有 `List` 要渲染这一行时才会被调用（调用方按日期缓存）。 */
   const dayOf = (dateKey: string): AgendaBrowseDayView => {
     const list = projected(state.items, dateKey);
+    const allDay: AgendaBrowseDayView["allDay"][number][] = [];
+    const timed: ProjectedAgendaItem[] = [];
+    let done = 0;
+    for (const item of list) {
+      if (item.done >= item.need) done += 1;
+      if (item.allDay) {
+        allDay.push(toAgendaItemView(item, state.selAgenda, state.selAgendaDate));
+      } else {
+        timed.push(item);
+      }
+    }
+    // 浏览模式不排多列重叠，只需按起止时间排序（省掉 layoutOverlaps 区间图分列与对象拷贝）。
+    if (timed.length > 1) {
+      timed.sort((a, b) => a.start - b.start || a.end - b.end);
+    }
     return {
       dateKey,
       caption: weekDayCaption(dateKey),
       today: dateKey === today,
       count: list.length,
-      done: list.filter((item) => item.done >= item.need).length,
-      allDay: list
-        .filter((item) => item.allDay)
-        .map((item) => toAgendaItemView(item, state.selAgenda, state.selAgendaDate)),
-      items: layoutOverlaps(list)
-        .filter((item) => !item.allDay)
-        .map((item) => toAgendaItemView(item, state.selAgenda, state.selAgendaDate)),
+      done,
+      allDay,
+      items: timed.map((item) => toAgendaItemView(item, state.selAgenda, state.selAgendaDate)),
     };
   };
   return {
     scale: "browse",
     dateKey: today,
     title: "浏览",
-    caption: "上滑看历史 · 下滑看未来",
+    caption: "",
     startKey: addDays(today, -BROWSE_PAST_DAYS),
     endKey: addDays(today, BROWSE_FUTURE_DAYS),
     dayOf,

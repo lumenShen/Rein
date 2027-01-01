@@ -3,8 +3,9 @@
 // 顶栏（返回 + 会话标题 + 「分支结构」）由舞台统一绘制；本组件负责活跃分支路径、
 // 共享活跃摘要队列、底部待发送队列、滚动贴底与「查看过程」多轮抽屉。
 
-import { Scroll, View, effect, signal } from "nsh";
-import type { JSX, ScrollEvent, ScrollRef } from "nsh";
+import { View, effect, signal } from "nsh";
+import type { JSX, ScrollEvent } from "nsh";
+import { RubberBandScrollView, type RubberBandScrollHandle } from "../components/RubberBandScrollView.tsx";
 import type { ChatProcessSettings } from "../lib/chatDomain.ts";
 import { DEFAULT_CHAT_PROCESS_SETTINGS } from "../lib/chatDomain.ts";
 import { getChatRuntime } from "../lib/chatRuntime.ts";
@@ -34,7 +35,7 @@ export function AiPage(props: AiPageProps): JSX.Element {
   const openActionsNodeId = signal<string | null>(null);
   const drawer = signal<{ rounds: ProcessRoundArchive[]; activeRoundId: string | null } | null>(null);
   const atEnd = signal(true);
-  let scrollRef: ScrollRef | undefined;
+  let scrollRef: RubberBandScrollHandle | undefined;
   let lastConvId: string | null = null;
   let lastItemCount = 0;
 
@@ -97,9 +98,9 @@ export function AiPage(props: AiPageProps): JSX.Element {
     const nodes = runtime.getNodes(id);
     return (
       <View style={{ position: "relative", flex: 1, minHeight: 0, width: "100%" }}>
-        <Scroll
+        <RubberBandScrollView
           testID="chat-page-scroll"
-          ref={(ref: ScrollRef) => { scrollRef = ref; }}
+          scrollRef={(handle) => { scrollRef = handle ?? undefined; }}
           style={{ flex: 1, minHeight: 0, width: "100%" }}
           contentStyle={{ flexGrow: 1 }}
           onScroll={onScroll}
@@ -147,7 +148,7 @@ export function AiPage(props: AiPageProps): JSX.Element {
               </View>
             </If>
           </View>
-        </Scroll>
+        </RubberBandScrollView>
 
         <If when={!atEnd()}>
           <View

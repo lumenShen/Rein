@@ -16,7 +16,7 @@ import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 registerHooks({
@@ -40,6 +40,8 @@ const {
   GLASS_RADIUS,
   coerceDivisor,
   divisorFromChoiceId,
+  frameRimShadow,
+  frameShadow,
   glassBlurRadius,
   glassFilter,
   glassSurface,
@@ -47,6 +49,7 @@ const {
   glossTone,
   parseGlassPreferences,
   qualityFromChoiceId,
+  resolveTintColor,
   serializeGlassPreferences,
 } = glass;
 const { blendOver, contrastRatio, parseColor, relativeLuminance } = contrast;
@@ -104,13 +107,54 @@ test("画不了背景滤镜时一律退到不透明（哪怕用户选了高档�
   assert.equal(glassTierFor("high", false), "opaque");
 });
 
-test("低档是实色底：没有 backdropFilter，也没有镜面渐变", () => {
+test("低档是实色底：没有 backdropFilter / 镜面渐变，外框改用统一 frameShadow 发丝边", () => {
   const surface = material({ tier: "opaque" });
   assert.equal(surface.backgroundColor, LIGHT_BASE);
   assert.equal(surface.backdropFilter, undefined);
   assert.equal(surface.backgroundImage, undefined);
-  // 投影仍然是玻璃的层级投影：实色底也需要从内容里「浮」起来。
-  assert.equal(surface.boxShadow, COLORS.glassKeyShadow);
+  // 低档不透明底也要和浮动玻璃共用同一套外框发丝边 / 接触影 / 环境影，不再用旧黑色环。
+  for (const kind of ["key", "bar", "sheet", "pill"]) {
+    const light = material({ tier: "opaque", kind });
+    assert.equal(
+      light.boxShadow,
+      frameShadow({ kind, dark: false, colors: COLORS }),
+      `${kind} 低档浅色外框应统一到 frameShadow`,
+    );
+    assert.ok(light.boxShadow.includes("rgba(16,24,40,0.06)"));
+    assert.ok(light.boxShadow.includes("0 1px 4px"));
+    assert.ok(light.boxShadow.includes("0 4px 20px"));
+    assert.ok(!light.boxShadow.includes("inset"), "低档不补内高光");
+    assert.ok(!light.boxShadow.includes("rgba(0,0,0,0.10)"));
+
+    const dark = material({ tier: "opaque", kind, dark: true, colors: DARK_COLORS });
+    assert.equal(dark.backgroundColor, DARK_BASE);
+    assert.equal(dark.boxShadow, "0 0 0 0.5px rgba(255,255,255,0.08)");
+  }
+});
+
+test("旧 CSS 玻璃面统一走最多参数的 glass(\"bar\") 材质，不再各自硬编码 backdrop", () => {
+  const files = [
+    "../src/components/Rail.tsx",
+    "../src/components/Panels.tsx",
+    "../src/components/Tooltip.tsx",
+    "../src/ui/ios27/Popover.tsx",
+    "../src/ui/ios27/ScrollEdgeEffect.tsx",
+    "../src/pages/session/surface.ts",
+  ];
+  for (const file of files) {
+    const source = readFileSync(new URL(file, import.meta.url), "utf8");
+    assert.ok(source.includes('glass("bar")'), `${file} 应统一使用 glass("bar") 材质`);
+  }
+  for (const file of [
+    "../src/components/Rail.tsx",
+    "../src/components/Panels.tsx",
+    "../src/components/Tooltip.tsx",
+    "../src/ui/ios27/Popover.tsx",
+    "../src/ui/ios27/ScrollEdgeEffect.tsx",
+  ]) {
+    const source = readFileSync(new URL(file, import.meta.url), "utf8");
+    assert.ok(!source.includes("glassBackdrop("), `${file} 不应再使用旧 glassBackdrop`);
+  }
 });
 
 test("按下态在三个档位都换成 iosSel 底", () => {
@@ -128,14 +172,16 @@ test("浮动面在「背景模糊」与「液态玻璃」两档是同一套材�
   assert.deepEqual(liquid, blur);
 });
 
-test("浮动面（AI-Bulter capsule / card 预设）：4px/10px 高斯模糊、角色着色透明度、无 CSS inset", () => {
+test("浮动面（AI-Bulter capsule / card 预设）：4px/10px 高斯模糊、角色着色透明度、CSS 档 1px 方向性内高光", () => {
   const bar = material({ tier: "liquid", kind: "bar" });
   assert.equal(bar.backgroundColor, "rgba(255,255,255,0.44)", "bar / pill 走 AI-Bulter capsule 0.44 白底");
   assert.equal(bar.backdropFilter, "saturate(150%) blur(4px)");
   assert.equal(bar.backgroundImage, undefined, "capsule 不叠顶部重力光泽，保持清透");
-  assert.ok(!bar.boxShadow.includes("inset"), "内描边由着色器画，CSS 再叠会多压一条白线");
   assert.ok(bar.boxShadow.includes("0 1px 4px"), "浅色需要接触影");
   assert.ok(bar.boxShadow.includes("0 4px 20px"), "浅色需要环境影");
+  assert.ok(bar.boxShadow.includes(frameRimShadow(false)), "中档 / CSS 回退必须补上与折射 rim 同源的 1px 内高光");
+  assert.ok(bar.boxShadow.includes("inset 0 0 0 1px rgba(255,255,255,0.18)"));
+  assert.ok(bar.boxShadow.includes("inset -1px 1px 0 rgba(255,255,255,0.537)"));
 
   const key = material({ tier: "liquid", kind: "key" });
   assert.equal(key.backgroundColor, "rgba(255,255,255,0.52)", "key 走 AI-Bulter CircleButton 0.52 白底");
@@ -150,7 +196,23 @@ test("浮动面（AI-Bulter capsule / card 预设）：4px/10px 高斯模糊、�
   );
 });
 
-test("深色不投外影，只留半像素发丝边；着色基底 rgb(40,40,40) 按角色透明", () => {
+test("CSS 内高光与折射 rim 同源：浅 .62/.18、深 .34/.12，方向 -40°（右上）", () => {
+  assert.equal(frameRimShadow(false), "inset 0 0 0 1px rgba(255,255,255,0.18), inset -1px 1px 0 rgba(255,255,255,0.537)");
+  assert.equal(frameRimShadow(true), "inset 0 0 0 1px rgba(255,255,255,0.12), inset -1px 1px 0 rgba(255,255,255,0.25)");
+});
+
+test("tint 接入染色：替换中性白 / 深灰基底，透明度仍跟随角色 tintAlpha", () => {
+  const tinted = material({ tier: "blur", kind: "bar", tint: "#0088ff" });
+  assert.equal(tinted.backgroundColor, "rgba(0,136,255,0.44)");
+  const darkTinted = material({ tier: "blur", kind: "bar", dark: true, colors: DARK_COLORS, tint: "rgba(255,59,48,0.5)" });
+  assert.equal(darkTinted.backgroundColor, "rgba(255,59,48,0.44)");
+  const invalid = material({ tier: "blur", kind: "bar", tint: "not-a-color" });
+  assert.equal(invalid.backgroundColor, "rgba(255,255,255,0.44)");
+  assert.equal(resolveTintColor("#ff3b30", "rgb(255,255,255)"), "rgb(255,59,48)");
+  assert.equal(resolveTintColor(null, "rgb(40,40,40)"), "rgb(40,40,40)");
+});
+
+test("深色不投外影，只留半像素发丝边 + CSS 内高光；着色基底 rgb(40,40,40) 按角色透明", () => {
   const expected = {
     key: "rgba(40,40,40,0.52)",
     bar: "rgba(40,40,40,0.44)",
@@ -159,7 +221,13 @@ test("深色不投外影，只留半像素发丝边；着色基底 rgb(40,40,40)
   };
   for (const kind of ["key", "bar", "sheet", "pill"]) {
     const s = material({ tier: "liquid", kind, dark: true, colors: DARK_COLORS });
-    assert.equal(s.boxShadow, "0 0 0 0.5px rgba(255,255,255,0.08)", `${kind} 深色不该有外投影`);
+    assert.equal(
+      s.boxShadow,
+      `${frameShadow({ kind, dark: true, colors: DARK_COLORS })}, ${frameRimShadow(true)}`,
+      `${kind} 深色不该有外投影，只留发丝边 + 内高光`,
+    );
+    assert.ok(s.boxShadow.startsWith("0 0 0 0.5px rgba(255,255,255,0.08)"));
+    assert.ok(s.boxShadow.includes("inset"));
     assert.equal(s.backgroundColor, expected[kind], `${kind} 深色着色应与 AI-Bulter 角色一致`);
   }
 });
@@ -290,6 +358,8 @@ test("设置页的选择项 id 能双向映射", () => {
 /* ───────── AI-Bulter KIMI_GLASS_PRESETS 1:1 对齐 ───────── */
 
 const {
+  GLASS_REFRACTION_AMOUNT_PT,
+  GLASS_REFRACTION_BAND_PT,
   GLASS_ROLE_PRESETS,
   KIMI_GLASS_PRESETS,
   kimiInner,
@@ -297,6 +367,11 @@ const {
   kimiTaps,
   kimiTone,
 } = await import("../src/lib/glassKimi.ts");
+
+test("统一折射参数固定为 10.6pt / 16.7pt（44pt 胶囊的 0.24 / 0.38 取整）", () => {
+  assert.equal(GLASS_REFRACTION_BAND_PT, 10.6);
+  assert.equal(GLASS_REFRACTION_AMOUNT_PT, 16.7);
+});
 
 function pill(overrides = {}) {
   return glassSurface({ tier: "liquid", divisor: 1, kind: "pill", dark: true, colors: DARK_COLORS, ...overrides });
@@ -369,14 +444,15 @@ test("KIMI_GLASS_PRESETS 与 AI-Bulter 四组预设逐字段完全一致", () =>
   assert.equal(GLASS_ROLE_PRESETS.sheet.tintAlpha, 0.78);
 });
 
-test("胶囊深色不投外影，只留 0.5px 8% 白发丝边；浅色补接触影 + 环境影", () => {
-  const darkPill = pill();
-  assert.equal(darkPill.boxShadow, "0 0 0 0.5px rgba(255,255,255,0.08)");
-  assert.ok(!darkPill.boxShadow.includes("inset"));
+test("胶囊深色不投外影，只留 0.5px 8% 白发丝边 + 内高光；浅色补接触影 + 环境影", () => {
+  const darkPill = pill({ divisor: 1 });
+  assert.equal(darkPill.boxShadow, `0 0 0 0.5px rgba(255,255,255,0.08), ${frameRimShadow(true)}`);
+  assert.ok(darkPill.boxShadow.includes("inset"), "深色 CSS 档同样需要 1px 内高光");
 
   const lightPill = pill({ dark: false, colors: COLORS });
   assert.ok(lightPill.boxShadow.includes("0 1px 4px"), lightPill.boxShadow);
   assert.ok(lightPill.boxShadow.includes("0 4px 20px -4px"), lightPill.boxShadow);
+  assert.ok(lightPill.boxShadow.includes(frameRimShadow(false)));
 });
 
 test("胶囊模糊为 4px、卡片为 10px，饱和度 150%，所有除数滤镜串均有效", () => {

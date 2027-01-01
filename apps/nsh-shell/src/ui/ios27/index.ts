@@ -50,11 +50,19 @@ export type { Ios27AlertAction, Ios27AlertInput, Ios27AlertProps } from "./Alert
 export { IosActionSheet } from "./ActionSheet";
 export type { Ios27ActionSheetAction, Ios27ActionSheetProps } from "./ActionSheet";
 export { IosSheet } from "./Sheet";
-export type { Ios27SheetDetent, Ios27SheetProps } from "./Sheet";
+export { SheetFooter } from "./SheetChrome";
+export type { SheetFooterProps } from "./SheetChrome";
+export type {
+  Ios27SheetDetent,
+  Ios27SheetLeadingAction,
+  Ios27SheetPlacement,
+  Ios27SheetProps,
+} from "./Sheet";
 export { IosPopover } from "./Popover";
 export type { Ios27PopoverArrow, Ios27PopoverProps } from "./Popover";
 export { IosMenu } from "./Menu";
 export type {
+  Ios27MenuDensity,
   Ios27MenuItem,
   Ios27MenuProps,
   Ios27MenuQuickAction,

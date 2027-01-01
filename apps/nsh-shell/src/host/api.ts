@@ -73,6 +73,13 @@ export interface HostApi {
   listMemories: Method<"listMemories">;
   createMemory: Method<"createMemory">;
   deleteMemory: Method<"deleteMemory">;
+  searchMemories: Method<"searchMemories">;
+  getMemoryEmbeddingStatus: Method<"getMemoryEmbeddingStatus">;
+  saveMemoryEmbeddingConfig: Method<"saveMemoryEmbeddingConfig">;
+  loadLocalMemoryEmbedding: Method<"loadLocalMemoryEmbedding">;
+  importLocalMemoryEmbedding: Method<"importLocalMemoryEmbedding">;
+  testMemoryEmbedding: Method<"testMemoryEmbedding">;
+  rebuildMemoryEmbeddings: Method<"rebuildMemoryEmbeddings">;
   getProfile: Method<"getProfile">;
   saveProfile: Method<"saveProfile">;
   runReflect: Method<"runReflect">;
@@ -84,6 +91,9 @@ export interface HostApi {
   setActiveModel: Method<"setActiveModel">;
   testProvider: Method<"testProvider">;
   fetchProviderModels: Method<"fetchProviderModels">;
+  revealProviderKey: Method<"revealProviderKey">;
+  getProcessSettings: Method<"getProcessSettings">;
+  saveProcessSettings: Method<"saveProcessSettings">;
   listConnectors: Method<"listConnectors">;
   patchConnector: Method<"patchConnector">;
 

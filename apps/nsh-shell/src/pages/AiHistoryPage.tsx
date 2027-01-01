@@ -1,12 +1,13 @@
 // 全部历史聊天合成页（1:1 复刻 AI-Bulter `features/history/history_page.tsx` 的内容层）。
-// 顶栏与上下楼切层动画由外层持久舞台 `AiProactiveShell` 统一承载；本组件只负责：
+// 顶栏由标准页面壳承载，上下楼切层动画由外层持久舞台 `AiProactiveShell` 统一承载；本组件只负责：
 // - 跨非临时会话合并活跃分支轮次 + 绑定会话实时轮次（`mergeLiveBoundRounds`）；
 // - 虚拟列表（`List`）贴底初始定位、`compact_bottom` 行距、分段标签、顶栏标题回报、向上分页加载更早会话；
 // - 审批 / 编辑 / 删除 / 重新生成 / 分支切换 / 查看过程抽屉（多轮归档）；
 // - 底部常驻待发送队列与「底部继续上拉回到主动服务首页」手势。
 
-import {List, PanResponder, Text, View, cleanup, effect, signal, createAnimatedValue, untracked } from "nsh";
-import type { JSX, ScrollEvent } from "nsh";
+import { Text, View, cleanup, effect, signal, untracked } from "nsh";
+import type { JSX } from "nsh";
+import { RubberBandList } from "../components/RubberBandList.tsx";
 import type { ChatProcessSettings, ToolApprovalDecision } from "../lib/chatDomain.ts";
 import { DEFAULT_CHAT_PROCESS_SETTINGS } from "../lib/chatDomain.ts";
 import {
@@ -21,7 +22,7 @@ import {
 import type { ProcessRoundArchive } from "../lib/aiChatTypes.ts";
 import { getChatRuntime } from "../lib/chatRuntime.ts";
 import { useRuntimeTick } from "../lib/runtimeSignal.ts";
-import { evaluateLayerPull, shouldCommitLayerPull, type LayerPullStage } from "../lib/overscroll.ts";
+import { type LayerPullStage } from "../lib/overscroll.ts";
 import type { LayerCommitDetail } from "../components/ElasticScrollView.tsx";
 import { palette } from "../theme";
 import { HistoryRoundItem } from "../components/chat/RoundMessage.tsx";
@@ -156,49 +157,10 @@ export function AiHistoryPage(props: AiHistoryPageProps): JSX.Element {
     }
   });
 
-  // 底部上拉回 HOME 手势（包装在 List 外层，translateY 阻尼位移）
-  const translateY = createAnimatedValue(0);
-  const atEnd = signal(true);
-  let pullDirection = false;
-  let pullOffset = 0;
-  const pullResponder = PanResponder.create({
-    onStartShouldSetPanResponder: () => false,
-    onMoveShouldSetPanResponder: (_evt, gs) => {
-      if (gs.dy >= -6 || Math.abs(gs.dy) <= Math.abs(gs.dx)) return false;
-      if (!atEnd()) return false;
-      pullDirection = true;
-      return true;
-    },
-    onPanResponderMove: (_evt, gs) => {
-      if (!pullDirection) return;
-      const raw = Math.max(0, -gs.dy);
-      pullOffset = raw;
-      const ev = evaluateLayerPull(raw);
-      translateY.set(-ev.dampedOffset);
-      pullStage.set(ev.stage);
-    },
-    onPanResponderRelease: (_evt, gs) => {
-      const raw = pullOffset;
-      const velocity = Math.max(0, -gs.vy);
-      pullDirection = false;
-      pullOffset = 0;
-      translateY.set(0);
-      pullStage.set("idle");
-      if (shouldCommitLayerPull(raw, velocity)) {
-        props.onPullToHome({ trigger: "gesture", offset_px: raw, velocity_px_ms: velocity });
-      }
-    },
-    onPanResponderTerminate: () => {
-      pullDirection = false;
-      pullOffset = 0;
-      translateY.set(0);
-      pullStage.set("idle");
-    },
-  });
-
-  const handleScroll = (event: ScrollEvent) => {
-    const distanceToEnd = event.contentSize.height - event.size.height - event.offset.y;
-    atEnd.set(distanceToEnd <= 2);
+  // 底部上拉回 HOME 跨层手势：由 RubberBandList 的跨层钩子接管（任意位置起拖 + 惯性撞边超伸）。
+  // 只有 pulling / armed 显示 footer 提示；committed / idle 立即收起。
+  const handlePullStage = (stage: LayerPullStage): void => {
+    pullStage.set(stage === "pulling" || stage === "armed" ? stage : "idle");
   };
 
   const openProcessForItem = (item: HistoryItemDescriptor) => {
@@ -225,7 +187,6 @@ export function AiHistoryPage(props: AiHistoryPageProps): JSX.Element {
         width: "100%",
         maxWidth: 780,
         alignSelf: "center",
-        transform: [{ translateY }],
       }}
     >
       <If
@@ -234,7 +195,7 @@ export function AiHistoryPage(props: AiHistoryPageProps): JSX.Element {
           <If
             when={error() !== null && items().length === 0}
             else={
-              <List
+              <RubberBandList
                 testID="ai-history-list"
                 each={items()}
                 keyExtractor={(item) => item.key}
@@ -246,7 +207,11 @@ export function AiHistoryPage(props: AiHistoryPageProps): JSX.Element {
                   paddingBottom: 28,
                 }}
                 initialScrollAtEnd
-                onScroll={handleScroll}
+                onPullBottomStageChange={handlePullStage}
+                onPullBottomCommit={(detail) => {
+                  pullStage.set("idle");
+                  props.onPullToHome(detail);
+                }}
                 onLoadMoreAtStart={hasOlder() ? loadOlder : undefined}
                 onViewableItemsChange={(info) => {
                   const tokens = [...info.viewableItems].sort(
@@ -319,7 +284,7 @@ export function AiHistoryPage(props: AiHistoryPageProps): JSX.Element {
                     </View>
                   );
                 }}
-              </List>
+              </RubberBandList>
             }
           >
             <AiHistoryErrorState
@@ -335,15 +300,9 @@ export function AiHistoryPage(props: AiHistoryPageProps): JSX.Element {
     </View>
   );
 
-  cleanup(() => {
-    // 页面离开舞台时确保过程抽屉关闭状态不泄漏（抽屉挂在根 Overlay 内）
-  });
-
   return (
     <View class="flex-col" style={{ flex: 1, minHeight: 0, width: "100%", position: "relative" }}>
-      <View {...pullResponder.panHandlers} style={{ flex: 1, minHeight: 0, flexDirection: "column" }}>
-        {body}
-      </View>
+      {body}
       <ProcessDrawer
         open={drawer() !== null}
         narrow={props.narrow}

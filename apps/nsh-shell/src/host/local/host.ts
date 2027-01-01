@@ -475,6 +475,43 @@ export class LocalHostApi implements HostApi {
     }));
   }
 
+  async searchMemories(
+    query: string,
+    options?: { mode?: "tool" | "preinject"; limit?: number },
+  ): Promise<ApiResult<"searchMemories">> {
+    return await this.ai.searchMemories(query, options);
+  }
+
+  async getMemoryEmbeddingStatus(): Promise<ApiResult<"getMemoryEmbeddingStatus">> {
+    return await this.ai.getMemoryEmbeddingStatus();
+  }
+
+  async saveMemoryEmbeddingConfig(
+    input: ApiInput<"saveMemoryEmbeddingConfig">,
+  ): Promise<ApiResult<"saveMemoryEmbeddingConfig">> {
+    return await this.ai.saveMemoryEmbeddingConfig(input);
+  }
+
+  async loadLocalMemoryEmbedding(): Promise<ApiResult<"loadLocalMemoryEmbedding">> {
+    return await this.ai.loadLocalMemoryEmbedding();
+  }
+
+  async importLocalMemoryEmbedding(
+    path: string,
+  ): Promise<ApiResult<"importLocalMemoryEmbedding">> {
+    return await this.ai.importLocalMemoryEmbedding(path);
+  }
+
+  async testMemoryEmbedding(
+    input: ApiInput<"testMemoryEmbedding">,
+  ): Promise<ApiResult<"testMemoryEmbedding">> {
+    return await this.ai.testMemoryEmbedding(input);
+  }
+
+  async rebuildMemoryEmbeddings(): Promise<ApiResult<"rebuildMemoryEmbeddings">> {
+    return await this.ai.rebuildMemoryEmbeddings();
+  }
+
   async getProfile(): Promise<ProfileResponse> {
     const snapshot = await this.store.coreSnapshot();
     return {
@@ -576,6 +613,20 @@ export class LocalHostApi implements HostApi {
 
   async testProvider(id: string): Promise<ApiResult<"testProvider">> {
     return await this.ai.testProvider(id);
+  }
+
+  async revealProviderKey(id: string): Promise<ApiResult<"revealProviderKey">> {
+    return await this.ai.revealProviderKey(id);
+  }
+
+  async getProcessSettings(): Promise<ApiResult<"getProcessSettings">> {
+    return await this.ai.getProcessSettings();
+  }
+
+  async saveProcessSettings(
+    settings: ApiInput<"saveProcessSettings">,
+  ): Promise<ApiResult<"saveProcessSettings">> {
+    return await this.ai.saveProcessSettings(settings);
   }
 
   /* ───────────────────── 设备、账号与数据 ───────────────────── */

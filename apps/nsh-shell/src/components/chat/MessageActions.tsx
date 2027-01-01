@@ -5,14 +5,16 @@
 // - 编辑保存为复制子树新支线（不调 AI），成功后 toast 提示在「分支结构」查看；
 // - 删除确认显示该节点后续子树消息数量。
 
-import { Clipboard, Text, View, signal } from "nsh";
-import type { JSX } from "nsh";
-import { Input, Menu, MenuItem, MenuSeparator } from "nsh/base";
+import { Clipboard, Text, View, effect, signal, windowSize } from "nsh";
+import type { JSX, ViewRef } from "nsh";
+import { Input } from "nsh/base";
 import type { ChatModelSelection, ConversationNode } from "../../lib/chatDomain.ts";
 import { collectSubtreeIds } from "../../lib/branch.ts";
-import { focusRing, palette } from "../../theme";
-import { Icon } from "../Icon";
-import type { IconName } from "../../icons";
+import { measureMotionRect } from "../../lib/containerMotionRuntime";
+import { resolveMenuAnchor } from "../../lib/menuAnchor";
+import { palette } from "../../theme";
+import { IosButton, IosMenu, type Ios27MenuItem, type Ios27MenuSection } from "../../ui/ios27";
+import { AlertDialog } from "../AlertDialog";
 import { FloatingSheet } from "../FloatingSheet";
 
 export interface MessageActionsProps {
@@ -105,82 +107,119 @@ export function MessageActions(props: MessageActionsProps): JSX.Element {
     }
   };
 
-  const itemRow = (
-    icon: IconName,
-    label: string,
-    onSelect: () => void,
-    options?: { disabled?: boolean; destructive?: boolean },
-  ) => {
-    const color = options?.destructive ? c().dangerText : c().label1;
-    return (
-      <MenuItem
-        disabled={options?.disabled === true}
-        destructive={options?.destructive === true}
-        onSelect={onSelect}
-        class="flex-row items-center"
-        style={{
-          minHeight: 36,
-          paddingLeft: 10,
-          paddingRight: 12,
-          borderRadius: 8,
-          gap: 10,
-          opacity: options?.disabled ? 0.4 : 1,
-        }}
-        hoverStyle={{ backgroundColor: c().fill2 }}
-      >
-        <Icon name={icon} size={15} color={options?.destructive ? c().dangerText : c().label2} />
-        <Text style={{ fontSize: 13, color }}>{label}</Text>
-      </MenuItem>
-    );
+  const menuAnchor = signal<ReturnType<typeof resolveMenuAnchor> | null>(null);
+  let triggerRef: ViewRef | undefined;
+  const menuWidth = () =>
+    Math.min(props.narrow === true ? 250 : 244, Math.max(180, windowSize().width - 16));
+
+  const closeMenu = () => props.on_menu_open_change(false);
+
+  // 打开时量一次消息气泡（触发键）的窗口矩形，换算出固定定位菜单锚点。
+  effect(() => {
+    if (!props.is_menu_open) return;
+    menuAnchor.set(null);
+    const target = triggerRef;
+    if (target === undefined) return;
+    void measureMotionRect(target).then((rect) => {
+      if (rect === null || !props.is_menu_open) return;
+      const size = windowSize();
+      menuAnchor.set(
+        resolveMenuAnchor(rect, {
+          viewportWidth: size.width,
+          viewportHeight: size.height,
+          menuWidth: menuWidth(),
+          estimatedHeight: 300,
+          align: node().role === "user" ? "end" : "start",
+        }),
+      );
+    });
+  });
+
+  const menuSections = (): readonly Ios27MenuSection[] => {
+    const primary: Ios27MenuItem[] = [];
+    if (isAssistant() && props.on_view_process) {
+      primary.push({
+        id: "process",
+        label: "查看过程",
+        icon: "layers",
+        onPress: () => {
+          closeMenu();
+          props.on_view_process?.();
+        },
+      });
+    }
+    primary.push({
+      id: "copy",
+      label: "复制",
+      icon: "copy",
+      disabled: !canCopy(),
+      onPress: () => {
+        closeMenu();
+        void handleCopy();
+      },
+    });
+    primary.push({
+      id: "edit",
+      label: "编辑",
+      icon: "edit",
+      disabled: isLocked(),
+      onPress: () => {
+        closeMenu();
+        draft.set(node().content);
+        editOpen.set(true);
+      },
+    });
+    if (isAssistant()) {
+      primary.push({
+        id: "regenerate",
+        label: "重新生成",
+        icon: "refresh",
+        disabled: isLocked(),
+        onPress: () => {
+          closeMenu();
+          void props.on_regenerate?.(node().id, props.model_selection);
+        },
+      });
+    }
+    const danger: Ios27MenuItem[] = [
+      {
+        id: "delete",
+        label: "删除",
+        icon: "trash",
+        role: "destructive",
+        disabled: isLocked(),
+        onPress: () => {
+          closeMenu();
+          deleteOpen.set(true);
+        },
+      },
+    ];
+    return [{ items: primary }, { items: danger }];
   };
 
   return (
     <>
-      <Menu
-        open={props.is_menu_open}
-        onOpenChange={(event) => props.on_menu_open_change(event.open)}
-        placement="bottom"
-        align={node().role === "user" ? "end" : "start"}
-        offset={4}
-        trigger={props.trigger}
-        popupStyle={{
-          minWidth: 184,
-          padding: 6,
-          borderRadius: 14,
-          backgroundColor: c().sheetBg,
-          boxShadow: c().composerShadow,
-          borderWidth: 1,
-          borderColor: c().separator,
+      <View
+        ref={(node: ViewRef | null) => {
+          triggerRef = node ?? undefined;
         }}
+        style={{ width: "100%" }}
       >
-        <View class="flex-col" style={{ gap: 2 }}>
-          {isAssistant() && props.on_view_process
-            ? itemRow("layers", "查看过程", () => props.on_view_process?.())
-            : null}
-          {itemRow("copy", "复制", () => void handleCopy(), { disabled: !canCopy() })}
-          {itemRow("edit", "编辑", () => {
-            draft.set(node().content);
-            editOpen.set(true);
-          }, { disabled: isLocked() })}
-          {isAssistant()
-            ? itemRow("refresh", "重新生成", () => {
-                void props.on_regenerate?.(node().id, props.model_selection);
-              }, { disabled: isLocked() })
-            : null}
-          <MenuSeparator
-            style={{ height: 1, backgroundColor: c().separator, marginTop: 4, marginBottom: 4 }}
-          />
-          {itemRow("trash", "删除", () => deleteOpen.set(true), {
-            disabled: isLocked(),
-            destructive: true,
-          })}
-          <If when={isLocked()}>
-            <Text style={{ fontSize: 11, color: c().label3, paddingLeft: 10, paddingTop: 4, paddingBottom: 4 }}>
-              生成中，编辑、重新生成与删除暂不可用
-            </Text>
-          </If>
-        </View>
-      </Menu>
+        {props.trigger}
+      </View>
+
+      <IosMenu
+        testID="message-actions-menu"
+        fixed
+        open={props.is_menu_open && menuAnchor() !== null}
+        density={props.narrow === true ? "phone" : "desktop"}
+        width={menuWidth()}
+        anchorStyle={menuAnchor() ?? undefined}
+        accessibilityLabel="消息操作菜单"
+        footer={isLocked() ? "生成中，编辑、重新生成与删除暂不可用" : undefined}
+        sections={menuSections()}
+        onClose={closeMenu}
+      />
 
       {/* 编辑弹窗 */}
       <FloatingSheet
@@ -210,74 +249,54 @@ export function MessageActions(props: MessageActionsProps): JSX.Element {
             }}
           />
           <View class="flex-row justify-end" style={{ gap: 8 }}>
-            <View
-              role="button"
+            <IosButton
+              label="取消"
+              accessibilityLabel="取消编辑消息"
+              size="medium"
+              variant="bordered"
               onPress={() => editOpen.set(false)}
-              style={{ height: 36, paddingLeft: 14, paddingRight: 14, borderRadius: 18, backgroundColor: c().fill2, justifyContent: "center" }}
-              focusVisibleStyle={focusRing()}
-            >
-              <Text style={{ fontSize: 13, color: c().label1 }}>取消</Text>
-            </View>
-            <View
-              role="button" focusVisibleStyle={focusRing()}
+            />
+            <IosButton
+              label={saving() ? "保存中…" : "保存为新支线"}
+              accessibilityLabel="保存为新支线"
+              size="medium"
+              variant="borderedProminent"
+              disabled={saving()}
               onPress={() => void handleEdit()}
-              style={{
-                height: 36,
-                paddingLeft: 16,
-                paddingRight: 16,
-                borderRadius: 18,
-                backgroundColor: c().accent,
-                justifyContent: "center",
-                opacity: saving() ? 0.5 : 1,
-              }}
-            >
-              <Text style={{ fontSize: 13, color: c().accentContrast, fontWeight: "500" }}>
-                {saving() ? "保存中…" : "保存为新支线"}
-              </Text>
-            </View>
+            />
           </View>
         </View>
       </FloatingSheet>
 
-      {/* 删除确认弹窗 */}
-      <FloatingSheet
+      {/* 删除确认弹窗：与全仓破坏性确认共用 IosAlert */}
+      <AlertDialog
         open={deleteOpen()}
         narrow={props.narrow === true}
         title="删除这条消息？"
-        subtitle={
+        message={
           descendants() > 0
             ? `将同时删除其后的 ${descendants()} 条分支内容。此操作不会删除后端已归档的原始记录之外的其它会话。`
             : "仅删除这一条消息节点，其它分支不受影响。"
         }
-        desktopMaxWidth={420}
-        showGrabber={false}
-        onClose={() => deleteOpen.set(false)}
-      >
-        <View class="flex-row justify-end" style={{ gap: 8, paddingLeft: 16, paddingRight: 16, paddingBottom: 18 }}>
-          <View
-            role="button" focusVisibleStyle={focusRing()}
-            onPress={() => deleteOpen.set(false)}
-            style={{ height: 36, paddingLeft: 14, paddingRight: 14, borderRadius: 18, backgroundColor: c().fill2, justifyContent: "center" }}
-          >
-            <Text style={{ fontSize: 13, color: c().label1 }}>取消</Text>
-          </View>
-          <View
-            role="button" focusVisibleStyle={focusRing()}
-            onPress={() => void handleDelete()}
-            style={{
-              height: 36,
-              paddingLeft: 16,
-              paddingRight: 16,
-              borderRadius: 18,
-              backgroundColor: c().dangerSoft,
-              justifyContent: "center",
-              opacity: deleting() ? 0.5 : 1,
-            }}
-          >
-            <Text style={{ fontSize: 13, color: c().dangerText, fontWeight: "500" }}>删除</Text>
-          </View>
-        </View>
-      </FloatingSheet>
+        testID="message-delete-dialog"
+        onDismiss={() => deleteOpen.set(false)}
+        actions={[
+          {
+            id: "cancel",
+            label: "取消",
+            tone: "default",
+            disabled: deleting(),
+            onPress: () => deleteOpen.set(false),
+          },
+          {
+            id: "confirm",
+            label: "删除",
+            tone: "danger",
+            disabled: deleting(),
+            onPress: () => void handleDelete(),
+          },
+        ]}
+      />
     </>
   );
 }

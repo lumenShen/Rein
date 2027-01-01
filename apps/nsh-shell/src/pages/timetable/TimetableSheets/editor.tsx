@@ -1,8 +1,6 @@
 // 手动新增课程 / 考试表单：周次、节次、地点、教师、考试时间。
 
 import { Scroll, Text, View, effect, signal } from "nsh";
-import { Sheet } from "nsh/base";
-import { Icon } from "../../../components/Icon";
 import {
   DEFAULT_GUET_PERIODS,
   parseWeeksSpec,
@@ -11,10 +9,10 @@ import {
   type ManualExamDraft,
   ymdOfDate,
 } from "../../../lib/timetable";
-import { homeBarSlot } from "../../../lib/systemBars";
-import { focusRing, METRICS, palette } from "../../../theme";
+import { METRICS } from "../../../theme";
 import { AppleButton, AppleNoticeBanner, IosSegmentedControl } from "../../../ui/controls";
-import { sheetGrabberStyle } from "../../../ui/surfaces";
+import { SheetFooter } from "../../../ui/ios27";
+import { FloatingSheet } from "../../../components/FloatingSheet";
 import { CourseFieldsView } from "./editorCourse";
 import { ExamFieldsView } from "./editorExam";
 
@@ -33,7 +31,6 @@ const EDITOR_MODE_TABS = [
 ] as const;
 
 export function TimetableEditorSheet(props: TimetableEditorSheetProps) {
-  const c = () => palette();
   const mode = signal<"course" | "exam">("course");
   const formErr = signal<string | null>(null);
 
@@ -121,121 +118,17 @@ export function TimetableEditorSheet(props: TimetableEditorSheetProps) {
   };
 
   return (
-    <Sheet
+    <FloatingSheet
       open={props.open()}
-      side={props.narrow() ? "bottom" : "right"}
-      detents={props.narrow() ? ["large"] : undefined}
-      closeOnSwipe={props.narrow()}
-      grabber={props.narrow()}
-      grabberStyle={props.narrow() ? sheetGrabberStyle() : undefined}
+      narrow={props.narrow()}
+      detent={props.narrow() ? "large" : undefined}
+      fill={props.narrow()}
+      desktopMaxWidth={METRICS.sheetWidth}
+      title={mode() === "course" ? "添加课程" : "添加考试"}
       accessibilityLabel={mode() === "course" ? "添加课程" : "添加考试"}
-      onOpenChange={({ open }) => {
-        if (!open) props.onClose();
-      }}
-      popupStyle={{
-        backgroundColor: c().sheetBg,
-        ...(props.narrow()
-          ? {
-              borderTopLeftRadius: METRICS.sheetRadius,
-              borderTopRightRadius: METRICS.sheetRadius,
-            }
-          : { width: METRICS.sheetWidth }),
-      }}
-      backdropStyle={{ backgroundColor: c().sheetScrim }}
-    >
-      <View
-        class="flex-col"
-        style={{
-          flex: 1,
-          minHeight: 0,
-          paddingTop: props.narrow() ? 0 : 52,
-        }}
-      >
-        <View
-          class="flex-row items-center justify-between"
-          style={{
-            paddingLeft: 18,
-            paddingRight: 16,
-            paddingTop: props.narrow() ? 8 : 16,
-            paddingBottom: 12,
-            borderBottomWidth: 0.5,
-            borderBottomColor: c().separator,
-            flexShrink: 0,
-          }}
-        >
-          <Text style={{ color: c().label1, fontSize: 16, fontWeight: 600 }}>
-            {mode() === "course" ? "添加课程" : "添加考试"}
-          </Text>
-          <View
-            hitSlop={8}
-            focusVisibleStyle={focusRing()}
-            role="button"
-            accessibilityLabel="关闭添加表单"
-            onPress={props.onClose}
-            class="items-center justify-center"
-            style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: c().fill3 }}
-          >
-            <Icon name="x" size={14} color={c().label2} />
-          </View>
-        </View>
-
-        <Scroll class="flex-1" style={{ flex: 1, minHeight: 0 }}>
-          <View class="flex-col" style={{ padding: 16, gap: 12 }}>
-            <IosSegmentedControl
-              items={EDITOR_MODE_TABS}
-              activeId={mode()}
-              size="small"
-              variant="surface"
-              accessibilityLabel="添加类型"
-              onChange={(id) => mode.set(id as "course" | "exam")}
-            />
-
-            <If when={formErr()}>
-              {(err) => (
-                <AppleNoticeBanner tone="danger" text={err()} narrow={props.narrow()} />
-              )}
-            </If>
-
-            <If when={mode() === "course"}>
-              <CourseFieldsView
-                narrow={props.narrow}
-                cName={cName}
-                cTeacher={cTeacher}
-                cRoom={cRoom}
-                cWeekday={cWeekday}
-                cStartUnit={cStartUnit}
-                cEndUnit={cEndUnit}
-                cWeeks={cWeeks}
-              />
-            </If>
-
-            <If when={mode() === "exam"}>
-              <ExamFieldsView
-                narrow={props.narrow}
-                eName={eName}
-                eKind={eKind}
-                eDate={eDate}
-                eStart={eStart}
-                eEnd={eEnd}
-                eRoom={eRoom}
-                eSeat={eSeat}
-              />
-            </If>
-          </View>
-        </Scroll>
-
-        <View
-          style={{
-            paddingLeft: 16,
-            paddingRight: 16,
-            paddingTop: 10,
-            paddingBottom: props.narrow() ? homeBarSlot() + 12 : 16,
-            borderTopWidth: 0.5,
-            borderTopColor: c().separator,
-            backgroundColor: c().panelBg,
-            flexShrink: 0,
-          }}
-        >
+      onClose={props.onClose}
+      footer={
+        <SheetFooter narrow={props.narrow()}>
           <AppleButton
             label={mode() === "course" ? "保存课程并同步日程" : "保存考试并同步日程"}
             accessibilityLabel={mode() === "course" ? "保存课程" : "保存考试"}
@@ -244,10 +137,54 @@ export function TimetableEditorSheet(props: TimetableEditorSheetProps) {
             size="large"
             fullWidth
             onPress={handleSave}
-            style={{ height: 40, borderRadius: 10 }}
           />
+        </SheetFooter>
+      }
+    >
+      <Scroll style={{ flexGrow: 1, flexShrink: 1, minHeight: 0 }}>
+        <View class="flex-col" style={{ padding: 16, gap: 12 }}>
+          <IosSegmentedControl
+            items={EDITOR_MODE_TABS}
+            activeId={mode()}
+            size="small"
+            variant="surface"
+            accessibilityLabel="添加类型"
+            onChange={(id) => mode.set(id as "course" | "exam")}
+          />
+
+          <If when={formErr()}>
+            {(err) => (
+              <AppleNoticeBanner tone="danger" text={err()} narrow={props.narrow()} />
+            )}
+          </If>
+
+          <If when={mode() === "course"}>
+            <CourseFieldsView
+              narrow={props.narrow}
+              cName={cName}
+              cTeacher={cTeacher}
+              cRoom={cRoom}
+              cWeekday={cWeekday}
+              cStartUnit={cStartUnit}
+              cEndUnit={cEndUnit}
+              cWeeks={cWeeks}
+            />
+          </If>
+
+          <If when={mode() === "exam"}>
+            <ExamFieldsView
+              narrow={props.narrow}
+              eName={eName}
+              eKind={eKind}
+              eDate={eDate}
+              eStart={eStart}
+              eEnd={eEnd}
+              eRoom={eRoom}
+              eSeat={eSeat}
+            />
+          </If>
         </View>
-      </View>
-    </Sheet>
+      </Scroll>
+    </FloatingSheet>
   );
 }

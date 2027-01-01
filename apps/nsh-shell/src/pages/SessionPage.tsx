@@ -49,24 +49,29 @@ import {
   signal,
   windowSize,
 } from "nsh";
-import type { ScrollRef, ViewStyle } from "nsh";
+import type { ScrollRef, ViewRef, ViewStyle } from "nsh";
 import { Icon } from "../components/Icon";
-import { createPresence } from "../lib/motionRuntime";
+import { measureMotionRect } from "../lib/containerMotionRuntime";
+import { resolveMenuAnchor } from "../lib/menuAnchor";
 import { focusRing, palette } from "../theme";
-import { ios27 } from "../ui/ios27";
+import { IosMenu, ios27 } from "../ui/ios27";
 import { homeBarSlot, realTopInset, sideInsets, workoutTopInset } from "../lib/systemBars";
 import { ensureExerciseInstructions } from "../lib/exerciseInstructions";
 import { EditPane } from "./session/EditPane";
+import { RubberBandScrollView } from "../components/RubberBandScrollView.tsx";
 import { ExerciseLibraryView } from "./session/ExerciseLibraryView";
 import type { ExerciseLibraryViewProps } from "./session/ExerciseLibraryView";
 import { ExerciseDetailSheet } from "./session/ExerciseDetailView";
 import { HeartRateSheet } from "./session/HeartRateView";
+import { SessionCueOverlay } from "./session/SessionCueOverlay";
+import { StageTimerChip, STAGE_CHIP_HEIGHT } from "./session/StageTimerChip";
 import { StatusControlPane, StatusInfoPane, StatusPane } from "./session/StatusPane";
 import { capsule, floating } from "./session/surface";
 import type { EditPaneProps } from "./session/EditPane";
 import type { ExerciseDetailViewProps } from "./session/ExerciseDetailView";
 import type { HeartRateViewProps } from "./session/HeartRateView";
 import type { StatusPaneProps } from "./session/StatusPane";
+import type { SessionCueView } from "../lib/sessionCue";
 import type { StageView } from "../lib/sessionMachine";
 
 /** 放大到全屏的起点：被点的那张课程卡片的矩形（窗口坐标）。 */
@@ -101,6 +106,8 @@ export interface SessionView {
   readonly edit: EditPaneProps;
   /** 倒数第三层：当前组的计时 */
   readonly stage: StageView;
+  /** 休息结束 / 进入下一组时的全屏提示；null = 不显示 */
+  readonly cue: SessionCueView | null;
   /** 倒数第二层：语义上的「下一步」 */
   readonly primaryLabel: string;
   readonly skipLabel: string | null;
@@ -131,16 +138,17 @@ export interface SessionPageProps {
   readonly view: () => SessionView;
   /** 托举容器过渡期间由壳注入的入场不透明度（0..1）；平时不传或为 1。 */
   readonly opacity?: () => number;
+  /** 托举容器过渡期间由壳注入的裁切遮罩（`inset(... round ...)`）；平时不传或为 `"none"`。 */
+  readonly clipPath?: () => string | undefined;
 }
 
 const DOCK_PADDING = 12;
 const DOCK_GAP = 10;
-const STAGE_CHIP_H = 40;
 const ACTION_ROW_H = 54;
 const SEGMENT_H = 44;
 const TOP_BAR_H = 52;
 /** 底部三层浮窗的总高度。 */
-const DOCK_HEIGHT = DOCK_PADDING * 2 + STAGE_CHIP_H + ACTION_ROW_H + SEGMENT_H + DOCK_GAP * 2;
+const DOCK_HEIGHT = DOCK_PADDING * 2 + STAGE_CHIP_HEIGHT + ACTION_ROW_H + SEGMENT_H + DOCK_GAP * 2;
 /** 主内容要留出的底部空间：否则最后一张卡片会被浮窗压住。 */
 const DOCK_RESERVE = DOCK_HEIGHT + 14;
 
@@ -185,8 +193,9 @@ export function SessionPage(props: SessionPageProps) {
   const progress = createAnimatedValue(origin() === null || reduced ? 1 : 0);
   const closing = signal(false);
   const moreOpen = signal(false);
-  // 「更多操作」菜单：从底部升起（`menu` 层），与 Tab Bar 的更多面板同一份节奏。
-  const morePresence = createPresence({ open: () => moreOpen(), kind: "menu", anchor: "bottom" });
+  /** 「更多操作」菜单的固定定位锚点（由被点的更多键矩形换算）。 */
+  const moreAnchor = signal<ReturnType<typeof resolveMenuAnchor> | null>(null);
+  let moreTriggerRef: ViewRef | undefined;
   /** 打开的抽屉：心率 / 动作详情 / 无。 */
   const sheet = signal<"heart" | "detail" | null>(null);
   /** 详情抽屉看的是哪个动作；null = 当前动作。 */
@@ -324,54 +333,52 @@ export function SessionPage(props: SessionPageProps) {
     </View>
   );
 
-  /**
-   * 当前组计时：准备开做 → 第 n 个第 n 秒 → 请结束休息 → 休息。
-   *
-   * `compact` 是分栏里那一版：矮 4pt、字小一号，正好卡在操控区顶上。
-   */
-  const stageChip = (compact: boolean) => (
-    <View
-      class="flex-row items-center justify-center"
-      accessibilityLabel={`${view().stage.title}，${view().stage.detail}`}
-      style={[
-        floating(),
-        {
-          alignSelf: "center",
-          height: compact ? 36 : STAGE_CHIP_H,
-          paddingLeft: compact ? 14 : 16,
-          paddingRight: compact ? 14 : 16,
-          borderRadius: compact ? 18 : 20,
-          gap: 10,
-        },
-      ]}
-    >
-      <Text
-        style={{
-          color: view().stage.kind === "due" ? c().warningText : c().label1,
-          fontSize: compact ? 13 : 14,
-          fontWeight: "600",
-          fontVariant: ["tabular-nums"],
-        }}
-      >
-        {view().stage.title}
-      </Text>
-      <If when={view().stage.detail.length > 0}>
-        <View style={{ width: 1, height: 12, backgroundColor: c().separator }} />
-        <Text style={{ color: c().label2, fontSize: compact ? 11 : 12, fontVariant: ["tabular-nums"] }}>
-          {view().stage.detail}
-        </Text>
-      </If>
-    </View>
-  );
+  /** 菜单宽度：窄屏按 iOS 27 phone 250pt，宽屏按 macOS 27 244pt；再按窗口收边。 */
+  const moreMenuWidth = () =>
+    Math.min(narrow() ? 250 : 244, Math.max(180, size().width - 16));
+
+  /** 更多键：先量按键矩形，再把固定定位菜单贴到它上方（规范 gap，不占文档流）。 */
+  const toggleMoreMenu = () => {
+    if (moreOpen()) {
+      moreOpen.set(false);
+      return;
+    }
+    const trigger = moreTriggerRef;
+    if (trigger === undefined) {
+      moreOpen.set(true);
+      return;
+    }
+    void measureMotionRect(trigger).then((rect) => {
+      if (rect === null) {
+        moreOpen.set(true);
+        return;
+      }
+      const win = windowSize();
+      moreAnchor.set(
+        resolveMenuAnchor(rect, {
+          viewportWidth: win.width,
+          viewportHeight: win.height,
+          menuWidth: moreMenuWidth(),
+          estimatedHeight: Math.max(140, view().moreItems.length * (narrow() ? 42 : 24) + 24),
+          align: "start",
+        }),
+      );
+      moreOpen.set(true);
+    });
+  };
 
   /** 更多 · 跳过 · 下一步：竖屏浮在底部，宽屏压在操控区最下面。 */
   const actionRow = () => (
     <View class="flex-row items-center" style={{ gap: 10 }}>
-      <View focusVisibleStyle={focusRing()}
+      <View
+        ref={(node: ViewRef | null) => {
+          moreTriggerRef = node ?? undefined;
+        }}
+        focusVisibleStyle={focusRing()}
         role="button"
         testID="dock-more"
         accessibilityLabel="更多操作"
-        onPress={() => moreOpen.set(!moreOpen())}
+        onPress={toggleMoreMenu}
         class="items-center justify-center"
         style={[floating(), { width: 54, height: 54, borderRadius: 27 }]}
       >
@@ -689,6 +696,10 @@ export function SessionPage(props: SessionPageProps) {
     />
   );
 
+  // 休息结束 / 下一组的全屏提示：全窗口铺底、盖过抽屉与动作库，放在安全区盒子之外
+  // 才能连状态栏 / 手势条一起染上情绪色。元素只创建一次，cue id 变化时自己重播。
+  const cueOverlay = <SessionCueOverlay cue={() => view().cue} />;
+
   // 主内容（单栏）：只创建一次。编辑页逐个属性传 getter，值会跟着状态机走，组件体不会重跑。
   const runTree = (
     <If when={mode() !== "pick"}>
@@ -710,13 +721,13 @@ export function SessionPage(props: SessionPageProps) {
           }
         }}
       >
-        <Scroll
+        <RubberBandScrollView
           style={{ width: size().width }}
           contentStyle={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: DOCK_RESERVE }}
         >
           {statusPane()}
-        </Scroll>
-        <Scroll
+        </RubberBandScrollView>
+        <RubberBandScrollView
           style={{ width: size().width }}
           contentStyle={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: DOCK_RESERVE }}
         >
@@ -737,7 +748,7 @@ export function SessionPage(props: SessionPageProps) {
             onMove={edit().onMove}
             onOpenDetail={edit().onOpenDetail}
           />
-        </Scroll>
+        </RubberBandScrollView>
       </Scroll>
     </If>
   );
@@ -823,23 +834,23 @@ export function SessionPage(props: SessionPageProps) {
               class="flex-col"
               style={{ flex: 1, minHeight: 0, display: view().page === "status" ? "flex" : "none" }}
             >
-              <Scroll
+              <RubberBandScrollView
                 class="flex-1"
                 contentStyle={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 16 }}
               >
                 <View style={{ width: "100%", maxWidth: SPLIT_MAX_CONTENT_W, alignSelf: "center" }}>{statusInfo()}</View>
-              </Scroll>
+              </RubberBandScrollView>
             </View>
             <View
               class="flex-col"
               style={{ flex: 1, minHeight: 0, display: view().page === "edit" ? "flex" : "none" }}
             >
-              <Scroll
+              <RubberBandScrollView
                 class="flex-1"
                 contentStyle={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 84 }}
               >
                 <View style={{ width: "100%", maxWidth: SPLIT_MAX_CONTENT_W, alignSelf: "center" }}>{editTree}</View>
-              </Scroll>
+              </RubberBandScrollView>
             </View>
           </View>
 
@@ -862,17 +873,16 @@ export function SessionPage(props: SessionPageProps) {
             backgroundColor: c().fill2,
           }}
         >
-          {stageChip(true)}
-          <Scroll
+          <StageTimerChip compact={true} stage={() => view().stage} />
+          <RubberBandScrollView
             class="flex-1"
             scrollbar={false}
             style={{ minHeight: 0 }}
             contentStyle={{ flexGrow: 1, justifyContent: "center", gap: 10, paddingTop: 2, paddingBottom: 2 }}
           >
             {statusControls()}
-          </Scroll>
+          </RubberBandScrollView>
           {actionRow()}
-          {moreSheet("control")}
         </View>
       </View>
     );
@@ -893,89 +903,42 @@ export function SessionPage(props: SessionPageProps) {
         pointerEvents: "box-none",
       }}
     >
-      {stageChip(false)}
+      <StageTimerChip compact={false} stage={() => view().stage} />
       {actionRow()}
       {pageSegment()}
     </View>
   );
 
   /**
-   * 更多：按阶段禁用。
-   *
-   * 竖屏贴在底部浮窗上方（`dock`），宽屏挂在操控区里（`control`）——两处都要限高，
-   * 否则横屏那 360pt 高放不下七项。列表本身可以滚。
+   * 更多：按阶段禁用。统一委托至 Apple 跨端菜单 `IosMenu`（与 Tab Bar 收纳面板同一份实现）：
+   * 窄屏走 iOS 27 phone 规范，宽屏走 macOS 27 桌面菜单规范；
+   * 用 `position: fixed` 贴在「更多」键上方 6pt（规范 gap），不占文档流、不撑高容器。
    */
-  const moreSheet = (placement: "dock" | "control") => (
-    <If when={morePresence.mounted()}>
-      <View
-        class="flex-col"
-        accessibilityLabel="更多操作"
-        style={[
-          floating(),
-          placement === "dock"
-            ? {
-                position: "absolute",
-                left: DOCK_PADDING,
-                right: DOCK_PADDING,
-                bottom: DOCK_HEIGHT + 8,
-                zIndex: 6,
-                padding: 6,
-                borderRadius: 20,
-                maxHeight: "70%",
-              }
-            : {
-                position: "absolute",
-                left: SPLIT_PAD,
-                right: SPLIT_PAD,
-                bottom: ACTION_ROW_H + SPLIT_PAD + 6,
-                zIndex: 6,
-                padding: 6,
-                borderRadius: 20,
-                maxHeight: "80%",
-              },
-          morePresence.panelStyle(),
-        ]}
-      >
-        <Scroll
-          scrollbar={false}
-          style={{ flexShrink: 1, minHeight: 0 }}
-          contentStyle={{ gap: 2 }}
-        >
-          <Each of={view().moreItems}>
-            {(item) => (
-              <View focusVisibleStyle={focusRing()}
-                role="button"
-                accessibilityLabel={item().label}
-                disabled={item().disabled === true}
-                onPress={() => {
-                  moreOpen.set(false);
-                  view().onMore?.(item().id);
-                }}
-                class="flex-row items-center"
-                style={{
-                  height: 44,
-                  paddingLeft: 14,
-                  paddingRight: 14,
-                  borderRadius: 14,
-                  opacity: item().disabled === true ? 0.4 : 1,
-                }}
-                hoverStyle={{ backgroundColor: c().fill4 }}
-              >
-                <Text
-                  style={{
-                    color: item().danger === true ? c().dangerText : c().label1,
-                    fontSize: 14,
-                    fontWeight: "500",
-                  }}
-                >
-                  {item().label}
-                </Text>
-              </View>
-            )}
-          </Each>
-        </Scroll>
-      </View>
-    </If>
+  const moreMenu = (
+    <IosMenu
+      testID="session-more-menu"
+      fixed
+      open={moreOpen() && moreAnchor() !== null}
+      density={narrow() ? "phone" : "desktop"}
+      accessibilityLabel="更多操作"
+      width={moreMenuWidth()}
+      anchorStyle={moreAnchor() ?? undefined}
+      onClose={() => moreOpen.set(false)}
+      sections={[
+        {
+          items: view().moreItems.map((item) => ({
+            id: item.id,
+            label: item.label,
+            role: item.danger === true ? ("destructive" as const) : ("default" as const),
+            disabled: item.disabled === true,
+            onPress: () => {
+              moreOpen.set(false);
+              view().onMore?.(item.id);
+            },
+          })),
+        },
+      ]}
+    />
   );
 
   return (
@@ -996,6 +959,7 @@ export function SessionPage(props: SessionPageProps) {
           zIndex: 20,
           overflow: "hidden",
           opacity: props.opacity?.() ?? 1,
+          clipPath: props.clipPath?.() ?? "none",
         },
         zoomStyle(),
       ]}
@@ -1023,7 +987,6 @@ export function SessionPage(props: SessionPageProps) {
         {stacked() && running() ? topBar() : null}
         {stacked() && running() ? runTree : null}
         {stacked() && running() ? dock() : null}
-        {stacked() && running() ? moreSheet("dock") : null}
         {stacked() && running() ? addButton : null}
         {/* 左右分栏：横屏 / 平板 / 桌面 */}
         {splitTreeIf}
@@ -1031,6 +994,8 @@ export function SessionPage(props: SessionPageProps) {
         {heartSheetTree}
         {detailSheetTree}
       </View>
+      {moreMenu}
+      {cueOverlay}
     </View>
   );
 }

@@ -1,20 +1,12 @@
-// AI 控制中心：模型与服务商、记忆与每日总结（Reflect）、工具自动放行管理。
-//
-// 本页面遵循 docs/design/model-provider-onboarding.md 的三条准则：
-// - 准则 A（自证）：每个配置项都展示服务端实际读到的值（打码密钥、规范化地址、配置文件路径）；
-// - 准则 B（说人话）：校验与连通性错误原文直出，不吞掉上游消息；
-// - 准则 C（透明）：被忽略的配置警告、退回默认模型、损坏记忆行数全部显式呈现。
-//
-// 原来是一个 2244 行的单文件，按四个分段拆成独立模块，本文件只做编排：
-// 顶部标题、分段切换、按选中分段渲染。
-// 类型在 `./types`，分段与预设常量在 `./constants`，共用小件在 `./shared`。
-
+// AI 控制中心：模型配置（管理服务商 / 新增来源 / 选用模型）、记忆与每日总结（Reflect）、
+// 自动放行管理与连接器。分段与共用小件分别在 constants / shared 中维护。
 
 import { View } from "nsh";
 import { IosSegmentedControl } from "../../ui/ios27";
 import type { AiSettingsPageProps } from "./types";
 import { TABS } from "./constants";
 import { ProvidersTab } from "./providers";
+import { SelectionTab } from "./modelSelection";
 import { MemoryTab } from "./memory";
 import { ApprovalsTab } from "./approvals";
 import { ConnectorsTab } from "./connectors";
@@ -36,11 +28,6 @@ export function AiSettingsPage(props: AiSettingsPageProps) {
         gap: 14,
       }}
     >
-      {/*
-        标题与返回键都交给页面壳的标题栏：这一页在注册表里是「二级页 + hierarchy」，
-        宽屏标题栏左侧就是「返回 AI」，窄屏是返回胶囊——页面不再自绘一份。
-        内容区这里只留分区切换（统一委托至 Apple iOS 27 `IosSegmentedControl`）。
-      */}
       <View class="flex-row items-center justify-between" style={{ gap: 10, flexWrap: "wrap" }}>
         <IosSegmentedControl
           items={TABS}
@@ -49,7 +36,7 @@ export function AiSettingsPage(props: AiSettingsPageProps) {
           variant="surface"
           size={narrow() ? "compact" : "small"}
           accessibilityLabel="AI 控制中心分区"
-          style={{ width: "100%", maxWidth: 420 }}
+          style={{ width: "100%", maxWidth: 520 }}
         />
       </View>
 
@@ -61,7 +48,7 @@ export function AiSettingsPage(props: AiSettingsPageProps) {
           notice={props.providerNotice}
           onSelectModel={props.onSelectModel}
           onTestProvider={props.onTestProvider}
-          onOpenModelPicker={props.onOpenModelPicker}
+          onRevealProviderKey={props.onRevealProviderKey}
           onFetchProviderModels={props.onFetchProviderModels}
           onSaveProvider={props.onSaveProvider}
           onDeleteProvider={props.onDeleteProvider}
@@ -69,7 +56,36 @@ export function AiSettingsPage(props: AiSettingsPageProps) {
           initialProviderId={props.initialProviderId}
           onOpenProviderDetail={props.onOpenProviderDetail}
           onExitDetail={props.onExitProviderDetail}
+          onOpenModelPicker={props.onOpenModelPicker}
+          embeddingStatus={props.memoryEmbedding}
+          embeddingBusy={props.memoryEmbeddingBusy === true}
+          onSaveMemoryEmbedding={props.onSaveMemoryEmbedding}
+          onLoadLocalMemoryEmbedding={props.onLoadLocalMemoryEmbedding}
+          onImportLocalMemoryEmbedding={props.onImportLocalMemoryEmbedding}
+          onRefreshMemoryEmbedding={props.onRefreshMemoryEmbedding}
           narrow={narrow()}
+        />
+      </If>
+
+      <If when={props.activeTab === "selection"}>
+        <SelectionTab
+          narrow={narrow()}
+          view={props.providers}
+          processSettings={props.processSettings}
+          processSettingsBusy={props.processSettingsBusy === true}
+          processSettingsError={props.processSettingsError}
+          processSettingsNotice={props.processSettingsNotice}
+          onSaveProcessSettings={props.onSaveProcessSettings}
+          embeddingStatus={props.memoryEmbedding}
+          embeddingBusy={props.memoryEmbeddingBusy === true}
+          embeddingError={props.memoryEmbeddingError}
+          embeddingNotice={props.memoryEmbeddingNotice}
+          onSaveEmbedding={props.onSaveMemoryEmbedding}
+          onLoadLocalEmbedding={props.onLoadLocalMemoryEmbedding}
+          onImportLocalEmbedding={props.onImportLocalMemoryEmbedding}
+          onTestEmbedding={props.onTestMemoryEmbedding}
+          onRebuildEmbeddings={props.onRebuildMemoryEmbeddings}
+          onRefreshEmbedding={props.onRefreshMemoryEmbedding}
         />
       </If>
 
@@ -90,6 +106,17 @@ export function AiSettingsPage(props: AiSettingsPageProps) {
           profileBusy={props.profileBusy === true}
           profileNotice={props.profileNotice}
           onSaveProfile={props.onSaveProfile}
+          providers={props.providers?.providers}
+          embeddingStatus={props.memoryEmbedding}
+          embeddingBusy={props.memoryEmbeddingBusy === true}
+          embeddingError={props.memoryEmbeddingError}
+          embeddingNotice={props.memoryEmbeddingNotice}
+          onSaveEmbedding={props.onSaveMemoryEmbedding}
+          onLoadLocalEmbedding={props.onLoadLocalMemoryEmbedding}
+          onImportLocalEmbedding={props.onImportLocalMemoryEmbedding}
+          onTestEmbedding={props.onTestMemoryEmbedding}
+          onRebuildEmbeddings={props.onRebuildMemoryEmbeddings}
+          onRefreshEmbedding={props.onRefreshMemoryEmbedding}
           narrow={narrow()}
         />
       </If>

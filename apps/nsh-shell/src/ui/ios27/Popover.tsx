@@ -4,10 +4,13 @@
 
 import { Canvas, View } from "nsh";
 import type { CanvasRenderingContext2D, JSX, ViewStyle } from "nsh";
-import { glassBackdrop } from "../../lib/glassRuntime";
+import { glass } from "../../lib/glassRuntime";
 import { createPresence } from "../../lib/motionRuntime";
+import { palette } from "../../theme";
+import { MACOS27_METRICS } from "../macos27/metrics.ts";
+import { macos27 } from "../macos27/theme";
 import { IOS27_METRICS } from "./metrics.ts";
-import { ios27, isIos27Dark } from "./theme";
+import { dismissOnBack } from "./modalDismiss";
 
 export type Ios27PopoverArrow =
   | "top-leading"
@@ -30,6 +33,10 @@ export interface Ios27PopoverProps {
   readonly onClose: () => void;
   /** 定位容器覆盖样式（如 `{ right: 16, top: 56 }`）。 */
   readonly anchorStyle?: ViewStyle;
+  /** `ios`（默认，iOS 27 13pt 圆角）或 `macos`（macOS 27 20pt 圆角 / popoverBg 材质）。 */
+  readonly density?: "ios" | "macos";
+  /** `position: fixed` 挂到根视图坐标系（触发式浮层不占文档流、不被祖先裁切）。 */
+  readonly fixed?: boolean;
   readonly width?: number;
   readonly maxHeight?: number;
   readonly zIndex?: number;
@@ -66,7 +73,9 @@ function drawCartouche(
 }
 
 export function IosPopover(props: Ios27PopoverProps): JSX.Element {
-  const k = () => ios27();
+  const c = () => palette();
+  const m = () => macos27();
+  const isMac = () => props.density === "macos";
   const arrow = () => props.arrow ?? "top-middle";
   const side = (): "top" | "bottom" | "leading" | "trailing" | "none" => {
     const a = arrow();
@@ -77,13 +86,25 @@ export function IosPopover(props: Ios27PopoverProps): JSX.Element {
     return "trailing";
   };
 
+  dismissOnBack(() => props.open, props.onClose);
   const presence = createPresence({
     open: () => props.open,
     kind: "menu",
     anchor: side() === "bottom" ? "bottom" : "top",
   });
 
-  const surfaceBg = () => (isIos27Dark() ? k().materials.regular : k().materials.thick);
+  const arrowW = () => (isMac() ? MACOS27_METRICS.popoverArrowW : IOS27_METRICS.popoverArrowW);
+  const arrowH = () => (isMac() ? MACOS27_METRICS.popoverArrowH : IOS27_METRICS.popoverArrowH);
+  const radius = () => (isMac() ? MACOS27_METRICS.popoverRadius : IOS27_METRICS.popoverRadius);
+  const surfaceBg = () => (isMac() ? m().materials.popoverBg : glass("bar").backgroundColor);
+  const surfaceStyle = (): ViewStyle =>
+    isMac()
+      ? {
+          ...glass("bar"),
+          backgroundColor: m().materials.popoverBg,
+          boxShadow: c().composerShadow,
+        }
+      : { ...glass("bar") };
 
   const arrowAlign = (): "flex-start" | "center" | "flex-end" => {
     const a = arrow();
@@ -104,16 +125,8 @@ export function IosPopover(props: Ios27PopoverProps): JSX.Element {
       <Canvas
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
-        style={{ width: IOS27_METRICS.popoverArrowW, height: IOS27_METRICS.popoverArrowH }}
-        draw={(ctx) =>
-          drawCartouche(
-            ctx,
-            IOS27_METRICS.popoverArrowW,
-            IOS27_METRICS.popoverArrowH,
-            dir,
-            surfaceBg(),
-          )
-        }
+        style={{ width: arrowW(), height: arrowH() }}
+        draw={(ctx) => drawCartouche(ctx, arrowW(), arrowH(), dir, surfaceBg())}
       />
     </View>
   );
@@ -130,28 +143,22 @@ export function IosPopover(props: Ios27PopoverProps): JSX.Element {
       <Canvas
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
-        style={{ width: IOS27_METRICS.popoverArrowH, height: IOS27_METRICS.popoverArrowW }}
-        draw={(ctx) =>
-          drawCartouche(
-            ctx,
-            IOS27_METRICS.popoverArrowH,
-            IOS27_METRICS.popoverArrowW,
-            dir,
-            surfaceBg(),
-          )
-        }
+        style={{ width: arrowH(), height: arrowW() }}
+        draw={(ctx) => drawCartouche(ctx, arrowH(), arrowW(), dir, surfaceBg())}
       />
     </View>
   );
 
   const isHorizontalLayout = () => side() === "leading" || side() === "trailing";
+  const positionMode = () => (props.fixed === true ? "fixed" : "absolute");
 
   return (
     <If when={presence.mounted()}>
       <View
+        testID={props.testID ? `${props.testID}-backdrop` : "ios27-popover-backdrop"}
         onPress={props.onClose}
         style={{
-          position: "absolute",
+          position: positionMode(),
           left: 0,
           right: 0,
           top: 0,
@@ -164,7 +171,7 @@ export function IosPopover(props: Ios27PopoverProps): JSX.Element {
         role="dialog"
         class={isHorizontalLayout() ? "flex-row items-stretch" : "flex-col"}
         style={{
-          position: "absolute",
+          position: positionMode(),
           zIndex: props.zIndex ?? 54,
           ...props.anchorStyle,
           ...presence.panelStyle(),
@@ -177,10 +184,8 @@ export function IosPopover(props: Ios27PopoverProps): JSX.Element {
           style={{
             width: props.width ?? 280,
             maxHeight: props.maxHeight,
-            borderRadius: IOS27_METRICS.popoverRadius,
-            backgroundColor: surfaceBg(),
-            backdropFilter: glassBackdrop(24),
-            boxShadow: k().materials.popoverShadow,
+            borderRadius: radius(),
+            ...surfaceStyle(),
             overflow: "hidden",
           }}
         >

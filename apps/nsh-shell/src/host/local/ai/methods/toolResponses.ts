@@ -1,4 +1,53 @@
-// Responses API 请求/响应转换纯函数（从 tool.ts 拆出）。
+// Responses API 请求/响应转换与各厂商推理参数写入纯函数（从 tool.ts 拆出）。
+
+const OFF_REASONING_LEVELS = new Set(["", "off", "none"]);
+
+function reasoningBudgetFor(effort: string): number {
+  switch (effort) {
+    case "minimal":
+      return 1024;
+    case "low":
+      return 2048;
+    case "medium":
+      return 8192;
+    case "high":
+      return 16384;
+    default:
+      return 32768;
+  }
+}
+
+/**
+ * 与 Rust `crates/model-openai/src/reasoning.rs` 逐方言对齐：
+ * 仅在方言与档位有效时写入厂商字段，防止非推理模型报 400。
+ */
+export function applyChatReasoningParams(
+  body: Record<string, unknown>,
+  rawDialect: string | undefined,
+  rawEffort: string | undefined,
+): void {
+  const dialect = (rawDialect ?? "none").trim().toLowerCase();
+  const effort = (rawEffort ?? "off").trim().toLowerCase();
+  if (dialect === "" || dialect === "none") return;
+  const isOff = OFF_REASONING_LEVELS.has(effort);
+  if (dialect !== "deepseek" && isOff) return;
+  if (dialect === "openai") {
+    body.reasoning_effort = effort;
+  } else if (dialect === "deepseek") {
+    body.thinking = { type: "enabled" };
+    if (!isOff) body.reasoning_effort = effort;
+  } else if (dialect === "anthropic") {
+    const budget = reasoningBudgetFor(effort);
+    const maxTokens = typeof body.max_tokens === "number" ? body.max_tokens : null;
+    if (maxTokens !== null && maxTokens <= 1024) return;
+    body.thinking = {
+      type: "enabled",
+      budget_tokens: maxTokens !== null ? Math.min(budget, maxTokens - 1) : budget,
+    };
+  } else if (dialect === "gemini") {
+    body.thinkingConfig = { thinkingBudget: reasoningBudgetFor(effort) };
+  }
+}
 
 /** 把内部 Chat 消息转录转换为 Responses API 的扁平 `input` 数组。 */
 export function toResponsesInput(messages: readonly Record<string, unknown>[]): Record<string, unknown>[] {

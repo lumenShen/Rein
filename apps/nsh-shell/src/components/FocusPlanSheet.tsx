@@ -18,7 +18,6 @@
 import { Scroll, Text, View } from "nsh";
 import type { ViewStyle } from "nsh";
 
-import { createPresence } from "../lib/motionRuntime";
 import type { TimerPlanRound, TimerPlanView, TimerStatus } from "../pages/TimerPage";
 import { TimeWheel } from "./picker";
 import type { UntilValue } from "./picker";
@@ -27,13 +26,11 @@ import { GlassSurface } from "./GlassSurface";
 import { RhythmRail } from "./RhythmRail";
 import type { RhythmExecution } from "./RhythmRail";
 import { METRICS, focusRing, palette, timerTone } from "../theme";
+import { IosButton, IosSheet, SheetFooter } from "../ui/ios27";
 import { pad2 } from "../ui/format";
 
 /** 四种排法。`count_up` 不是「排」，是「不排，一直记」。 */
 export type FocusPlanMode = "smart" | "until" | "count" | "count_up";
-
-/** 窄屏抽屉的圆角（与详情浮层一致）。 */
-const METRICS_SHEET = METRICS.sheetRadius;
 
 /** 专注时长的可调范围（旧版同为 5..120，步进 5）。 */
 export const FOCUS_MIN_RANGE = { min: 5, max: 120, step: 5 } as const;
@@ -240,50 +237,16 @@ export function FocusPlanSheet(props: FocusPlanSheetProps) {
     return "排不出一颗完整番茄";
   };
 
-  const presence = createPresence({
-    open: () => props.open && !isColumn(),
-    kind: "sheet",
-    anchor: "bottom",
+  const columnPanelStyle = () => ({
+    width: METRICS.planPaneW,
+    flexShrink: 0,
+    boxSizing: "border-box" as const,
+    paddingLeft: 16,
+    paddingRight: 16,
+    paddingTop: 14,
+    paddingBottom: 14,
+    backgroundColor: c().winBg,
   });
-
-  const panelStyle = () => {
-    if (isColumn()) {
-      return {
-        width: METRICS.planPaneW,
-        flexShrink: 0,
-        boxSizing: "border-box" as const,
-        paddingLeft: 16,
-        paddingRight: 16,
-        paddingTop: 14,
-        paddingBottom: 14,
-        backgroundColor: c().winBg,
-      };
-    }
-    if (narrow()) {
-      return {
-        position: "absolute" as const,
-        left: 8,
-        right: 8,
-        bottom: 8,
-        zIndex: 6,
-        maxHeight: "84%" as const,
-        overflow: "hidden" as const,
-        borderRadius: METRICS_SHEET,
-      };
-    }
-    return {
-      position: "absolute" as const,
-      right: 16,
-      bottom: 16,
-      zIndex: 6,
-      width: METRICS.sheetWidth,
-      maxHeight: "84%" as const,
-      overflow: "hidden" as const,
-      borderRadius: 18,
-      backgroundColor: c().winBg,
-      boxShadow: c().inspectorShadow,
-    };
-  };
 
   const cardStyle = () => ({
     marginTop: 10,
@@ -293,9 +256,6 @@ export function FocusPlanSheet(props: FocusPlanSheetProps) {
     borderWidth: 0.5,
     borderColor: c().separator,
   });
-
-  const sheetTopPad = () => (isColumn() ? 0 : 8);
-  const sheetSidePad = () => (isColumn() ? 0 : 18);
 
   /* ── 预览小轨：按时长 grow，专注/休息都能一眼看出比例 ───────────────── */
   const previewSegments = (): readonly {
@@ -468,14 +428,7 @@ export function FocusPlanSheet(props: FocusPlanSheetProps) {
 
   /* ── 抽屉底栏 + 列底栏 ───────────────────────────────────────────────── */
   const Footer = () => (
-    <View
-      style={{
-        paddingTop: 10,
-        borderTopWidth: 0.5,
-        borderTopColor: c().separator,
-        gap: 8,
-      }}
-    >
+    <View style={{ gap: 8 }}>
       <View class="flex-row items-end justify-between" style={{ gap: 10 }}>
         <View class="flex-col" style={{ flexShrink: 1, minWidth: 0 }}>
           <Text style={{ color: c().label1, fontSize: 14.5, fontWeight: "700" }}>
@@ -501,36 +454,16 @@ export function FocusPlanSheet(props: FocusPlanSheetProps) {
       </View>
 
       <If when={!isColumn()}>
-        <View
-          role="button"
+        <IosButton
+          label={props.busy ? "正在排…" : isCountUp() ? "开始正计时" : "开始专注"}
           accessibilityLabel={isCountUp() ? "开始正计时" : "按这份计划开始"}
-          accessibilityState={{ disabled: !canStart() }}
-          focusVisibleStyle={focusRing()}
+          icon={canStart() ? "play" : undefined}
+          variant="borderedProminent"
+          size="large"
+          fullWidth
           disabled={!canStart()}
-          onPress={canStart() ? (isCountUp() ? props.onStartCountUp : props.onStart) : undefined}
-          hoverStyle={canStart() ? { opacity: 0.88 } : undefined}
-          activeStyle={canStart() ? { opacity: 0.74 } : undefined}
-          class="flex-row items-center justify-center"
-          style={{
-            height: 48,
-            borderRadius: 24,
-            backgroundColor: canStart() ? focusTone().solid : c().fill4,
-            gap: 6,
-          }}
-        >
-          <If when={canStart()}>
-            <Icon name="play" size={14} color={focusTone().onSolid} strokeWidth={2} />
-          </If>
-          <Text
-            style={{
-              color: canStart() ? focusTone().onSolid : c().label2,
-              fontSize: 14.5,
-              fontWeight: "700",
-            }}
-          >
-            {props.busy ? "正在排…" : isCountUp() ? "开始正计时" : "开始专注"}
-          </Text>
-        </View>
+          onPress={isCountUp() ? props.onStartCountUp : props.onStart}
+        />
       </If>
 
       <If when={isColumn()}>
@@ -879,130 +812,135 @@ export function FocusPlanSheet(props: FocusPlanSheetProps) {
       </View>
 
       <If when={isColumn()}>
-        <View style={{ marginTop: 12 }}>
+        <View
+          style={{
+            marginTop: 12,
+            paddingTop: 10,
+            borderTopWidth: 0.5,
+            borderTopColor: c().separator,
+          }}
+        >
           <Footer />
         </View>
       </If>
     </View>
   );
 
-  return (
-    <If when={presence.mounted() || isColumn()}>
-      <GlassSurface
-        kind="sheet"
-        enabled={!isColumn() && narrow()}
-        class="flex-col"
-        accessibilityLabel="安排专注"
-        style={{ ...panelStyle() }}
+  const header = () => (
+    <View class="flex-row items-center justify-between" style={{ gap: 10 }}>
+      <View class="flex-col" style={{ flexShrink: 1, minWidth: 0 }}>
+        <Text style={{ color: c().label1, fontSize: 18, fontWeight: "700", lineHeight: 24 }}>
+          安排专注
+        </Text>
+        <Text style={{ color: c().label2, fontSize: 11, lineHeight: 16 }}>
+          {running()
+            ? "只读执行摘要"
+            : "先定节奏，再开始。改动会实时更新计划预览。"}
+        </Text>
+      </View>
+    </View>
+  );
+
+  const lockedBody = () => (
+    <View
+      style={{
+        paddingLeft: 18,
+        paddingRight: 18,
+        paddingTop: 12,
+        paddingBottom: 14,
+        flexShrink: 1,
+        minHeight: 0,
+      }}
+    >
+      <LockedPanel />
+    </View>
+  );
+
+  const editorBody = () => (
+    <Scroll scrollbar={false} style={{ flexGrow: 1, flexShrink: 1, minHeight: 0 }}>
+      <View
+        style={{
+          paddingLeft: 18,
+          paddingRight: 18,
+          paddingTop: 12,
+          paddingBottom: 12,
+        }}
       >
+        <Editor />
+      </View>
+    </Scroll>
+  );
+
+  const sheetFooter = () => (
+    <SheetFooter gap={8} paddingX={18} paddingTop={10} paddingBottom={14}>
+      <Footer />
+    </SheetFooter>
+  );
+
+  const columnTree = (
+    <GlassSurface
+      kind="sheet"
+      enabled={false}
+      class="flex-col"
+      accessibilityLabel="安排专注"
+      style={{ ...columnPanelStyle() }}
+    >
+      <View class="flex-col" style={{ paddingTop: 0, gap: 3 }}>
+        {header()}
+      </View>
+      <If when={running()}>
         <View
-          class="flex-col"
           style={{
-            paddingLeft: sheetSidePad(),
-            paddingRight: sheetSidePad(),
-            paddingTop: sheetTopPad(),
-            gap: isColumn() ? 3 : 2,
+            paddingLeft: 0,
+            paddingRight: 0,
+            paddingTop: 12,
+            paddingBottom: 0,
+            flexShrink: 1,
+            minHeight: 0,
           }}
         >
-          <If when={!isColumn()}>
-            <View class="items-center" style={{ height: 14, justifyContent: "center" }}>
-              <View
-                style={{
-                  width: 36,
-                  height: 4,
-                  borderRadius: 2,
-                  backgroundColor: c().fill4,
-                }}
-              />
-            </View>
-          </If>
-          <View class="flex-row items-center justify-between" style={{ gap: 10 }}>
-            <View class="flex-col" style={{ flexShrink: 1, minWidth: 0 }}>
-              <Text style={{ color: c().label1, fontSize: 18, fontWeight: "700", lineHeight: 24 }}>
-                安排专注
-              </Text>
-              <Text style={{ color: c().label2, fontSize: 11, lineHeight: 16 }}>
-                {running()
-                  ? "只读执行摘要"
-                  : isColumn()
-                    ? "先定节奏，再开始。改动会实时更新计划预览。"
-                    : "改动会实时更新计划预览。"}
-              </Text>
-            </View>
-            <If when={!isColumn()}>
-              <View
-                role="button"
-                accessibilityLabel="关闭安排专注"
-                focusVisibleStyle={focusRing()}
-                hitSlop={8}
-                onPress={() => presence.dismiss(() => props.onClose())}
-                hoverStyle={{ opacity: 0.84 }}
-                activeStyle={{ opacity: 0.68 }}
-                class="items-center justify-center"
-                style={{
-                  width: 44,
-                  height: 44,
-                  borderRadius: 22,
-                  paddingTop: 12,
-                  paddingBottom: 12,
-                  backgroundColor: c().fill3,
-                  flexShrink: 0,
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <Icon name="x" size={15} color={c().label1} />
-              </View>
-            </If>
-          </View>
+          <LockedPanel />
         </View>
-
-        <If when={running()}>
-          <View
-            style={{
-              paddingLeft: sheetSidePad(),
-              paddingRight: sheetSidePad(),
-              paddingTop: 12,
-              paddingBottom: isColumn() ? 0 : 14,
-              flexShrink: 1,
-              minHeight: 0,
-            }}
-          >
-            <LockedPanel />
+      </If>
+      <If when={!running()}>
+        <Scroll scrollbar={false} style={{ flexShrink: 1, minHeight: 0 }}>
+          <View style={{ paddingLeft: 0, paddingRight: 0, paddingTop: 12, paddingBottom: 4 }}>
+            <Editor />
           </View>
-        </If>
-
-        <If when={!running()}>
-          <Scroll scrollbar={false} style={{ flexShrink: 1, minHeight: 0 }}>
-            <View
-              style={{
-                paddingLeft: sheetSidePad(),
-                paddingRight: sheetSidePad(),
-                paddingTop: 12,
-                paddingBottom: isColumn() ? 4 : 12,
-              }}
-            >
-              <Editor />
-            </View>
-          </Scroll>
-
-          <If when={!isColumn()}>
-            <View
-              style={{
-                paddingLeft: 18,
-                paddingRight: 18,
-                paddingTop: 10,
-                paddingBottom: 14,
-                borderTopWidth: 0.5,
-                borderTopColor: c().separator,
-                backgroundColor: c().panelBg,
-              }}
-            >
-              <Footer />
-            </View>
-          </If>
-        </If>
-      </GlassSurface>
-    </If>
+        </Scroll>
+        <View
+          style={{
+            marginTop: 12,
+            paddingTop: 10,
+            borderTopWidth: 0.5,
+            borderTopColor: c().separator,
+          }}
+        >
+          <Footer />
+        </View>
+      </If>
+    </GlassSurface>
   );
+
+  const sheetTree = (
+    <IosSheet
+      open={props.open && !isColumn()}
+      narrow={narrow()}
+      placement="bottom"
+      desktopMaxWidth={METRICS.sheetWidth}
+      popupStyle={{ maxHeight: "84%" }}
+      title="安排专注"
+      subtitle={running() ? "只读执行摘要" : "改动会实时更新计划预览。"}
+      closeLabel="关闭安排专注"
+      accessibilityLabel="安排专注"
+      onClose={props.onClose}
+      footer={!running() ? sheetFooter() : undefined}
+    >
+      <If when={running()} else={editorBody()}>
+        {lockedBody()}
+      </If>
+    </IosSheet>
+  );
+
+  return <If when={isColumn()} else={sheetTree}>{columnTree}</If>;
 }

@@ -29,6 +29,10 @@ const shader = await import("../src/lib/glassShader.ts");
 
 const { GLASS_RADIUS, glassFilter, isValidGlassFilter, resolveGlassTier } = glass;
 const {
+  GLASS_LARGE_AMOUNT_RATIO,
+  GLASS_LARGE_DEPTH_SCALE,
+  GLASS_LARGE_MIN_DIM_END,
+  GLASS_LARGE_MIN_DIM_START,
   GLASS_REFRACTION_WGSL,
   glassRefractionPlan,
   refractionFor,
@@ -203,9 +207,40 @@ test("通用表面不传比例参数时，保留通用路径兼容默认值", ()
   assert.equal(plan.uniforms.sat, 0, "0 = 用 mix(1.45,1.25,dark)");
   assert.equal(plan.uniforms.inner, "rgba(0,0,0,0)");
   assert.equal(plan.uniforms.refractBand, 0, "0 = 沿用 refracted*2 的老口径");
+  assert.equal(plan.uniforms.refractAmount, 0);
   assert.equal(plan.uniforms.refractHeightRatio, 0);
   assert.equal(plan.uniforms.refractAmountRatio, 0);
   assert.equal(plan.uniforms.gravitySheen, 0);
+});
+
+test("固定折射参数（10.6pt 带宽 / 16.7pt 位移）优先于短边比例参数", () => {
+  const plan = glassRefractionPlan(
+    baseInput({
+      kind: "sheet",
+      refractBand: 10.6,
+      refractAmount: 16.7,
+      refractHeightRatio: 0.24,
+      refractAmountRatio: 0.38,
+    }),
+  );
+  assert.equal(plan.uniforms.refractBand, 10.6);
+  assert.equal(plan.uniforms.refractAmount, 16.7);
+  assert.ok(
+    GLASS_REFRACTION_WGSL.includes("uniforms.refractBand > 0.0 && uniforms.refractAmount > 0.0"),
+    "WGSL 必须让固定点值分支优先于比例分支",
+  );
+  assert.ok(GLASS_REFRACTION_WGSL.includes("band_px = uniforms.refractBand"));
+  assert.ok(GLASS_REFRACTION_WGSL.includes("amount_px = uniforms.refractAmount"));
+});
+
+test("大容器衰减（方案 A）：短边 >62pt 平滑把位移压到 band*0.2，depthEffect 降到 25%", () => {
+  assert.equal(GLASS_LARGE_MIN_DIM_START, 62);
+  assert.equal(GLASS_LARGE_MIN_DIM_END, 140);
+  assert.equal(GLASS_LARGE_AMOUNT_RATIO, 0.2);
+  assert.equal(GLASS_LARGE_DEPTH_SCALE, 0.25);
+  assert.ok(GLASS_REFRACTION_WGSL.includes("smoothstep(62.0, 140.0, min_dim)"));
+  assert.ok(GLASS_REFRACTION_WGSL.includes("band_px * 0.200"));
+  assert.ok(GLASS_REFRACTION_WGSL.includes("uniforms.depthEffect * 0.250"));
 });
 
 test("真高斯路径：blurPass=1 时只留 1 次采样，且不再走自撒盘", () => {

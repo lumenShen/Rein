@@ -42,8 +42,12 @@ export interface ToolbarInput {
   readonly searchQuery: string;
   readonly mobileSearchOpen: boolean;
   readonly aiHistoryOpen: boolean;
+  /** AI 持久舞台的当前层与标题（主页面 / 全部历史 / 单会话）。 */
+  readonly ai?: AiToolbarInput;
   readonly timerStatus: "idle" | "running" | "paused";
   readonly timerModeLabel: string;
+  /** 番茄钟阶段结束提示音是否开启（标题栏的提示音开关）。 */
+  readonly timerSoundOn?: boolean;
   readonly pluginTitleLabel: string;
   readonly pluginFilter: "all" | "active" | "inactive";
   readonly timetableTitle?: string;
@@ -51,6 +55,15 @@ export interface ToolbarInput {
   readonly timetableExamCount?: number;
   readonly timetableConnected?: boolean;
   readonly timetableSyncing?: boolean;
+}
+
+/** AI 持久舞台给标准标题栏的视图状态。 */
+export interface AiToolbarInput {
+  readonly mode: "home" | "history" | "chat";
+  /** 单会话模式的会话标题（缺省「对话」）。 */
+  readonly chatTitle?: string;
+  /** 历史层是否绑定了可打开的当前会话。 */
+  readonly hasBoundConversation?: boolean;
 }
 
 /* ── 标题按钮区的输出 ── */
@@ -104,7 +117,7 @@ export type ShellPageKind = "root" | "sub";
 
 /** 页面壳的布局开关。以前这些是 `src/app.tsx` 里按页面名写的字面量。 */
 export interface PageShellChrome {
-  /** 是否绘制标题栏。番茄钟沉浸页不画（整页自己排版）。 */
+  /** 是否绘制标题栏（缺省所有页面都走标准标题栏）。 */
   readonly titleBar: boolean;
   /**
    * 返回键的语义（窄屏详情屏左上角那颗胶囊，文案取父页标题）：
@@ -116,15 +129,20 @@ export interface PageShellChrome {
   /** 窄屏详情屏左侧额外一颗搜索圆键（二级清单页自己过滤 query，见 shell-ui-spec §3）。 */
   readonly narrowSearchKey?: boolean;
   /**
-   * 内容区自己排版，壳不再包一层 `Scroll`（虚拟列表需要确定高度）。
+   * 内容区自己排版，壳不再包一层滚动容器（虚拟列表 / 自管滚动的主内容区需要确定高度）。
    */
   readonly fill?: boolean;
+  /**
+   * 配合 `fill`：内容区自己管滚动，但仍沿用页面壳的标准内容区留白（宽度、左右 gutter、
+   * 顶部让出大标题/悬浮顶栏、底部按浮层栈让位），用于替换壳的滚动容器又不想重算边距的页面。
+   */
+  readonly fillPadding?: boolean;
   /**
    * 底部让位口径：`stack` = 按 Tab Bar / 输入区 / 浮层栈让位；
    * `composer` = AI 会话页（键盘打开时还要让出输入条本身）。
    */
   readonly bottomInset?: "stack" | "composer";
-  /** 窄屏内容区顶部内边距覆盖（番茄钟 12，缺省让出悬浮标题栏整条）。 */
+  /** 窄屏内容区顶部内边距覆盖（缺省让出悬浮标题栏整条）。 */
   readonly narrowPaddingTop?: number;
   /** 窄屏一级滚动页启用 iOS 27 大标题（34pt Bold），随滚动平滑收敛到 54pt 行内顶栏。 */
   readonly largeTitle?: boolean;

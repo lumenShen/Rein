@@ -163,7 +163,6 @@ export function SheetButton(props: {
       disabled={props.disabled === true}
       grow={props.grow === true}
       onPress={props.onPress}
-      style={{ height: 46, borderRadius: 23 }}
     />
   );
 }

@@ -4,6 +4,7 @@ import type { JSX } from "nsh";
 import type { ConversationNode } from "../../lib/chatDomain.ts";
 import { buildActivePath, flattenTree } from "../../lib/conversationTree.ts";
 import { palette, withAlpha } from "../../theme";
+import { AppleButton } from "../../ui/controls";
 import { FloatingSheet } from "../FloatingSheet";
 import { focusRing } from "../../theme";
 
@@ -157,21 +158,13 @@ export function BranchTreeDialog(props: BranchTreeDialogProps): JSX.Element {
         </Scroll>
 
         <View class="flex-row justify-end" style={{ paddingTop: 4 }}>
-          <View
-            role="button" focusVisibleStyle={focusRing()}
+          <AppleButton
+            narrow={props.narrow === true}
+            label="关闭"
+            tone="default"
+            size="regular"
             onPress={props.onClose}
-            style={{
-              height: 34,
-              paddingLeft: 14,
-              paddingRight: 14,
-              borderRadius: 17,
-              backgroundColor: c().fill2,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <Text style={{ fontSize: 13, color: c().label1 }}>关闭</Text>
-          </View>
+          />
         </View>
       </View>
     </FloatingSheet>

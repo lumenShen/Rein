@@ -8,7 +8,6 @@
 import type { ViewStyle } from "nsh";
 import { glass } from "../lib/glassRuntime";
 import { cardOutline, METRICS, palette } from "../theme";
-import { IOS27_METRICS } from "./ios27/metrics.ts";
 import { MACOS27_METRICS } from "./macos27/metrics.ts";
 
 /**
@@ -95,24 +94,4 @@ export function groupedSurfaceStyle(narrow: boolean): ViewStyle {
         backgroundColor: c.fill1,
         boxShadow: `0 0 0 0.5px ${c.separator}`,
       };
-}
-
-/**
- * 底部 Sheet 顶部把手。
- *
- * `nsh/base` 的 `Sheet.grabber` 默认无尺寸无颜色，必须由应用显式给样式；
- * `nsh` 自绘抽屉的 `DrawerGrabber` 用的是同一组度量。此前
- * `components/ModelPickerSheet` 与 `pages/timetable/TimetableSheets` 各抄了一份。
- */
-export function sheetGrabberStyle(): ViewStyle {
-  const c = palette();
-  return {
-    width: IOS27_METRICS.sheetGrabberW,
-    height: IOS27_METRICS.sheetGrabberH,
-    borderRadius: IOS27_METRICS.sheetGrabberRadius,
-    backgroundColor: c.sheetGrabber,
-    alignSelf: "center",
-    marginTop: 8,
-    marginBottom: 4,
-  };
 }

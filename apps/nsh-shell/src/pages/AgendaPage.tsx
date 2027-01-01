@@ -543,11 +543,13 @@ function DayView(props: {
     <View class="flex-col" style={{ gap: props.narrow ? 10 : 12 }}>
       {props.narrow ? <DayWeekStrip days={props.day.strip} onOpenDay={props.onOpenDay} /> : null}
 
-      <View class="flex-row flex-wrap" style={{ gap: props.narrow ? 8 : 6 }}>
-        {props.day.chips.map((chip) => (
-          <AgendaChip chip={() => chip} narrow={() => props.narrow} />
-        ))}
-      </View>
+      {props.narrow ? null : (
+        <View class="flex-row flex-wrap" style={{ gap: 6 }}>
+          {props.day.chips.map((chip) => (
+            <AgendaChip chip={() => chip} narrow={() => false} />
+          ))}
+        </View>
+      )}
 
       <AllDayRow items={props.day.allDay} narrow={props.narrow} onSelectItem={props.onSelectItem} />
 
@@ -577,7 +579,9 @@ function DayView(props: {
 /** 每个周期的标题与说明：窄屏翻页时邻页也有可读的标题。 */
 function PeriodHead(props: { readonly period: AgendaPeriod; readonly narrow: boolean }) {
   const c = () => palette();
-  if (props.narrow && props.period.scale !== "day") {
+  if (props.narrow) {
+    /* 窄屏日视图顶部已有日期标题与周条，不再重复「今日日程 / 本地时区 · N 项」。 */
+    if (props.period.scale === "day" || props.period.scale === "browse") return null;
     /* 工具栏已经给出周期标题；窄屏只保留统计行，避免两行大标题重复。 */
     return <Text style={{ color: c().label2, fontSize: 11 }}>{props.period.caption}</Text>;
   }
@@ -742,11 +746,28 @@ export function AgendaPage(props: AgendaPageProps) {
         </View>
       ) : null}
 
-      {narrow() && pagerScale() ? (
-        <AgendaPager periods={props.periods} onStep={props.onStep} render={body} />
-      ) : (
-        body(props.periods.current)
-      )}
+      <If when={narrow() && props.view === "browse"}>
+        <View class="flex-col" style={{ gap: 10, flexGrow: 1, minHeight: 0 }}>
+          <PeriodHead period={props.browse} narrow={true} />
+          <BrowseView
+            browse={props.browse}
+            narrow={true}
+            query={props.browseQuery}
+            selectedDateKey={props.selectedDateKey}
+            bottomInset={props.browseBottomInset}
+            onOpenDay={props.onOpenDay}
+            onSelectItem={props.onSelectItem}
+          />
+        </View>
+      </If>
+
+      <If when={!(narrow() && props.view === "browse")}>
+        {narrow() && pagerScale() ? (
+          <AgendaPager periods={props.periods} onStep={props.onStep} render={body} />
+        ) : (
+          body(props.periods.current)
+        )}
+      </If>
 
       {props.footnote && !(narrow() && props.view === "browse") ? (
         <Text style={{ color: c().label2, fontSize: 11 }}>{props.footnote}</Text>

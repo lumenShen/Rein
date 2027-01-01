@@ -33,7 +33,10 @@ function weekRangeLabel(date: Date): string {
   if (start.getMonth() === end.getMonth() && start.getFullYear() === end.getFullYear()) {
     return `${left}~${end.getDate()}日`;
   }
-  return `${left}~${end.getMonth() + 1}月${end.getDate()}日`;
+  const right = `${end.getMonth() + 1}月${end.getDate()}日`;
+  return start.getFullYear() === end.getFullYear()
+    ? `${left}~${right}`
+    : `${left}~${end.getFullYear()}年${right}`;
 }
 
 function dateKey(date: Date): string {

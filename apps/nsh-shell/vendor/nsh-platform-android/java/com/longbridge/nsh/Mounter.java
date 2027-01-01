@@ -765,7 +765,8 @@ final class Mounter {
                     int role = b.getInt();
                     float overflow = b.getFloat();
                     int inputs = b.getInt();
-                    if (v instanceof Box) ((Box) v).setShader(on, role, overflow, inputs);
+                    float captureScale = b.getFloat();
+                    if (v instanceof Box) ((Box) v).setShader(on, role, overflow, inputs, captureScale);
                     break;
                 }
                 case SHADER_TRANSITION: {
@@ -1125,6 +1126,7 @@ final class Mounter {
             } else {
                 v.setAlpha(alpha * f);
             }
+            Box.notifyTransformChanged(v);
         });
         a.addListener(new AnimatorListenerAdapter() {
             private boolean cancelled;
@@ -1179,6 +1181,7 @@ final class Mounter {
                 } else {
                     v.setAlpha(look.alpha(alpha) * f);
                 }
+                Box.notifyTransformChanged(v);
             });
             start(a, t);
         }
@@ -1790,6 +1793,7 @@ final class Mounter {
         v.setRotationX(look.rotationX(d.rotateX));
         v.setRotationY(back * look.rotationY(d.rotateY));
         setPerspective(v, look.perspective(d.perspective));
+        Box.notifyTransformChanged(v);
         // A sticky cell's translation is where its scroll view pins it: pin it
         // again over the style's. The first batch sets a cell's style after
         // its sticky range, and a later style change (a header that changes
@@ -2269,12 +2273,16 @@ final class Mounter {
         } finally {
             animating = null;
         }
+        Box.notifyTransformChanged(v);
     }
 
     /** Sets animated property `prop` of view `id`. */
     private void animated(View v, int id, int prop, float value) {
         switch (prop) {
-            case 0: v.setAlpha(Math.max(0, Math.min(1, value))); break;
+            case 0:
+                v.setAlpha(Math.max(0, Math.min(1, value)));
+                Box.notifyTransformChanged(v);
+                break;
             case 1:
             case 2:
             case 3:

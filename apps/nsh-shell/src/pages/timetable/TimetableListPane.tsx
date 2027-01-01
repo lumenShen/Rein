@@ -4,8 +4,9 @@
 // 3. 近期考试倒计时（随时一眼看到下一场考试还有几天）；
 // 4. 今日课程快览。
 
-import { Scroll, Text, View } from "nsh";
+import { Text, View } from "nsh";
 import { Icon } from "../../components/Icon";
+import { RubberBandScrollView } from "../../components/RubberBandScrollView.tsx";
 import {
   buildWeekColumns,
   examCountdown,
@@ -150,7 +151,7 @@ export function TimetableListPane(props: TimetableListPaneProps) {
         </View>
       </View>
 
-      <Scroll class="flex-1" style={{ flex: 1, minHeight: 0 }}>
+      <RubberBandScrollView class="flex-1" style={{ flex: 1, minHeight: 0 }}>
         <View class="flex-col" style={{ padding: 12, gap: 14 }}>
           {/* 1. 教务账号连接块 */}
           <View
@@ -492,7 +493,7 @@ export function TimetableListPane(props: TimetableListPaneProps) {
             )}
           </View>
         </View>
-      </Scroll>
+      </RubberBandScrollView>
     </View>
   );
 }

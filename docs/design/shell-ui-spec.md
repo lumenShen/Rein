@@ -228,7 +228,7 @@
 |---|---|---|
 | 日程 | 前一天 / 今天 / 后一天 | 时间尺度分段（日；周、月未实现）+ 搜索日程 + 新建日程 |
 | AI | **设置** | **历史记录搜索** |
-| 番茄钟 | — | 同步胶囊 + 开始/暂停/继续 + 跳过 + 重置 |
+| 番茄钟 | — | 同步胶囊 + 提示音 + 专注模式/收起 + 跳过 + 重置（主 CTA 仍在页面主卡） |
 | 插件 | 筛选分段（全部 / 活跃 / 未激活） | 搜索插件 + 安装插件 |
 | 设置 | — | 搜索设置 |
 
@@ -268,7 +268,7 @@
 
 | 控件 | 实现 | 由谁决定 |
 |---|---|---|
-| 标题栏 | `src/shell/TitleBar.tsx`（排版委托 `components/Toolbar.tsx`） | `chrome.titleBar`（番茄钟沉浸页不画） |
+| 标题栏 | `src/shell/TitleBar.tsx`（排版委托 `components/Toolbar.tsx`） | `chrome.titleBar`（当前所有页面统一走标准标题栏） |
 | 标题按钮区 | `src/shell/toolbars/*.ts` + `src/toolbar.ts`（管线） | 每页一条 builder，登记在 `registry.ts` |
 | 主内容区 | `src/shell/PageShell.tsx`（`scroll` / `fill` / `composer`） | `chrome.fill` / `chrome.bottomInset` / `chrome.narrowPaddingTop` |
 | 底部导航页签 | `components/TabBar.tsx` | `activeId = activeTabFor(page)`（二级页高亮父页） |

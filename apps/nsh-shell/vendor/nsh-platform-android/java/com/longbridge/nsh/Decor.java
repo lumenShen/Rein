@@ -147,10 +147,16 @@ final class Decor extends Drawable {
     static View drawnWithoutNode;
 
     private Path outlineShape;
+    private Rect outlineBounds;
 
     private Path outlineShape() {
         if (outlineShape == null) outlineShape = new Path();
         return outlineShape;
+    }
+
+    private Rect outlineBounds() {
+        if (outlineBounds == null) outlineBounds = new Rect();
+        return outlineBounds;
     }
 
     /**
@@ -170,8 +176,13 @@ final class Decor extends Drawable {
         int save = canvas.save();
         if (clipPath != null) canvas.clipPath(clipShape(v.getWidth(), v.getHeight()));
         if (outline) {
-            if (rounded()) canvas.clipPath(shape(new Rect(0, 0, v.getWidth(), v.getHeight()), 0, outlineShape()));
-            else canvas.clipRect(0, 0, v.getWidth(), v.getHeight());
+            if (rounded()) {
+                Rect ob = outlineBounds();
+                ob.set(0, 0, v.getWidth(), v.getHeight());
+                canvas.clipPath(shape(ob, 0, outlineShape()));
+            } else {
+                canvas.clipRect(0, 0, v.getWidth(), v.getHeight());
+            }
         }
         draw.run();
         canvas.restoreToCount(save);
@@ -258,6 +269,14 @@ final class Decor extends Drawable {
     /** One circular radius: the outline is a plain round rect. */
     boolean uniformRadius() {
         return !continuous && radii[0] == radii[1] && radii[1] == radii[2] && radii[2] == radii[3];
+    }
+
+    /** Fitted uniform circular radius for a box of {@code w} × {@code h} px (zero allocation). */
+    float uniformFittedRadius(int w, int h) {
+        float r = radii[0];
+        if (r <= 0f || w <= 0 || h <= 0) return 0f;
+        float max = Math.min(w, h) * 0.5f;
+        return r > max ? max : r;
     }
 
     boolean rounded() {
@@ -625,8 +644,16 @@ final class Decor extends Drawable {
             Paint p = paint();
             p.setStyle(Paint.Style.FILL);
             p.setColor(fill);
-            if (rounded()) canvas.drawPath(shape(b, 0, path()), p);
-            else canvas.drawRect(b, p);
+            if (rounded()) {
+                if (uniformRadius()) {
+                    float r = fit(b)[0];
+                    canvas.drawRoundRect(b.left, b.top, b.right, b.bottom, r, r, p);
+                } else {
+                    canvas.drawPath(shape(b, 0, path()), p);
+                }
+            } else {
+                canvas.drawRect(b, p);
+            }
         }
         drawGradients(canvas, b);
         drawInsetShadows(canvas, b);
@@ -658,15 +685,171 @@ final class Decor extends Drawable {
      * small bitmaps instead ({@link #drawCachedShadow}).
      */
     private static boolean cachedShadows(Canvas canvas) {
-        return canvas.isHardwareAccelerated();
+        return Build.VERSION.SDK_INT >= 28;
+    }
+
+    /**
+     * Fast analytical path for zero-blur uniform-radius box shadows:
+     * <ul>
+     *   <li>Ring shadows ({@code dx == 0 && dy == 0 && spread > 0}, e.g. hairline
+     *       {@code 0 0 0 0.5px} or {@code inset 0 0 0 0.5px} borders) draw a single
+     *       {@code drawDoubleRoundRect}.</li>
+     *   <li>Single-axis sharp inset accent bars ({@code inset && spread == 0 && (dx != 0 ^ dy != 0)},
+     *       e.g. {@code inset 3px 0 0 <color>}) draw a single scissor-clipped
+     *       {@code drawDoubleRoundRect} (or plain {@code drawRect} when unrounded),
+     *       eliminating 8 {@link BitmapShader} slice ops per card.</li>
+     *   <li>Single-axis unrounded outer hairline bars ({@code !inset && !rounded() && spread == 0})
+     *       draw a single {@code drawRect}.</li>
+     * </ul>
+     */
+    private boolean drawSharpRingShadow(Canvas canvas, Rect b, int n, boolean inset) {
+        if (Build.VERSION.SDK_INT < 29 || !uniformRadius()) return false;
+        int i = n * 5;
+        float dx = boxShadows[i], dy = boxShadows[i + 1], blur = boxShadows[i + 2], spread = boxShadows[i + 3];
+        if (blur > 0f) return false;
+        Rect base = inset ? padding(b) : b;
+        int bw = base.width(), bh = base.height();
+        if (bw <= 0 || bh <= 0) return true;
+        float r = fit(base)[0];
+
+        if (dx == 0f && dy == 0f && spread > 0f) {
+            RectF outer = rect();
+            RectF inner = borderInner();
+            float outerR, innerR;
+            if (inset) {
+                outer.set(base);
+                outerR = r;
+                if (2f * spread >= bw || 2f * spread >= bh) {
+                    Paint p = paint();
+                    p.setStyle(Paint.Style.FILL);
+                    p.setColor(boxShadowColors[n]);
+                    if (outerR > 0f) canvas.drawRoundRect(outer, outerR, outerR, p);
+                    else canvas.drawRect(outer, p);
+                    return true;
+                }
+                inner.set(base.left + spread, base.top + spread, base.right - spread, base.bottom - spread);
+                innerR = Math.max(0f, r - spread);
+            } else {
+                outer.set(base.left - spread, base.top - spread, base.right + spread, base.bottom + spread);
+                outerR = r > 0f ? r + spread : 0f;
+                inner.set(base);
+                innerR = r;
+            }
+            Paint p = paint();
+            p.setColor(boxShadowColors[n]);
+            // 几何上 outer - inner 是一条宽 `spread` 的圆角环：中心线取内外矩形的中线（半径取中值），
+            // Skia 居中描边覆盖范围与 drawDoubleRoundRect 完全重合，但只发一次圆角描边 draw。
+            // inset 环在 spread > 圆角半径时内圆角被夹到 0，内外不再是等距环，回退旧画法。
+            if (!inset || spread <= outerR) {
+                final float half = spread * 0.5f;
+                final float midR = Math.max(0f, (outerR + innerR) * 0.5f);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(spread);
+                canvas.drawRoundRect(
+                        outer.left + half, outer.top + half, outer.right - half, outer.bottom - half,
+                        midR, midR, p);
+                return true;
+            }
+            p.setStyle(Paint.Style.FILL);
+            canvas.drawDoubleRoundRect(outer, outerR, outerR, inner, innerR, innerR, p);
+            return true;
+        }
+
+        boolean singleAxis = (dx != 0f) ^ (dy != 0f);
+        if (!singleAxis || spread != 0f) return false;
+
+        if (inset) {
+            Paint p = paint();
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(boxShadowColors[n]);
+            if (Math.abs(dx) >= bw || Math.abs(dy) >= bh) {
+                if (r > 0f) canvas.drawRoundRect(base.left, base.top, base.right, base.bottom, r, r, p);
+                else canvas.drawRect(base, p);
+                return true;
+            }
+            if (r <= 0f) {
+                if (dx > 0f) canvas.drawRect(base.left, base.top, base.left + dx, base.bottom, p);
+                else if (dx < 0f) canvas.drawRect(base.right + dx, base.top, base.right, base.bottom, p);
+                else if (dy > 0f) canvas.drawRect(base.left, base.top, base.right, base.top + dy, p);
+                else canvas.drawRect(base.left, base.bottom + dy, base.right, base.bottom, p);
+                return true;
+            }
+            // Clamp the opposite edge of the inner hole to `base` and scissor-clip to the
+            // active edge band [edge, edge + |delta| + r], where inner is strictly inside
+            // outer everywhere (zero shared-corner anti-aliasing fringe).
+            RectF outer = rect();
+            RectF inner = borderInner();
+            outer.set(base);
+            if (dx > 0f) {
+                if (bw - dx < 2f * r) return false;
+                inner.set(base.left + dx, base.top, base.right, base.bottom);
+                canvas.save();
+                canvas.clipRect(base.left, base.top, Math.min(base.right, base.left + dx + r), base.bottom);
+                canvas.drawDoubleRoundRect(outer, r, r, inner, r, r, p);
+                canvas.restore();
+                return true;
+            }
+            if (dx < 0f) {
+                float ax = -dx;
+                if (bw - ax < 2f * r) return false;
+                inner.set(base.left, base.top, base.right - ax, base.bottom);
+                canvas.save();
+                canvas.clipRect(Math.max(base.left, base.right - ax - r), base.top, base.right, base.bottom);
+                canvas.drawDoubleRoundRect(outer, r, r, inner, r, r, p);
+                canvas.restore();
+                return true;
+            }
+            if (dy > 0f) {
+                if (bh - dy < 2f * r) return false;
+                inner.set(base.left, base.top + dy, base.right, base.bottom);
+                canvas.save();
+                canvas.clipRect(base.left, base.top, base.right, Math.min(base.bottom, base.top + dy + r));
+                canvas.drawDoubleRoundRect(outer, r, r, inner, r, r, p);
+                canvas.restore();
+                return true;
+            }
+            float ay = -dy;
+            if (bh - ay < 2f * r) return false;
+            inner.set(base.left, base.top, base.right, base.bottom - ay);
+            canvas.save();
+            canvas.clipRect(base.left, Math.max(base.top, base.bottom - ay - r), base.right, base.bottom);
+            canvas.drawDoubleRoundRect(outer, r, r, inner, r, r, p);
+            canvas.restore();
+            return true;
+        }
+
+        // Unrounded sharp outer single-axis offset bar (e.g. `0 0.5px 0 <separator>`).
+        if (r <= 0f) {
+            Paint p = paint();
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(boxShadowColors[n]);
+            if (dx > 0f) canvas.drawRect(base.right, base.top, base.right + dx, base.bottom, p);
+            else if (dx < 0f) canvas.drawRect(base.left + dx, base.top, base.left, base.bottom, p);
+            else if (dy > 0f) canvas.drawRect(base.left, base.bottom, base.right, base.bottom + dy, p);
+            else canvas.drawRect(base.left, base.top + dy, base.right, base.top, p);
+            return true;
+        }
+        return false;
+    }
+
+    /** Cached shadow bitmap paired with an immutable identity-matrix BitmapShader. */
+    private static final class ShadowEntry {
+        final Bitmap bitmap;
+        final android.graphics.BitmapShader shader;
+
+        ShadowEntry(Bitmap bitmap) {
+            this.bitmap = bitmap;
+            this.shader = new android.graphics.BitmapShader(bitmap,
+                    android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP);
+        }
     }
 
     /** Shadow bitmaps, shared by boxes that look the same. */
-    private static final android.util.LruCache<String, Bitmap> SHADOWS =
-            new android.util.LruCache<String, Bitmap>(8 << 20) {
+    private static final android.util.LruCache<String, ShadowEntry> SHADOWS =
+            new android.util.LruCache<String, ShadowEntry>(8 << 20) {
                 @Override
-                protected int sizeOf(String key, Bitmap value) {
-                    return value.getByteCount();
+                protected int sizeOf(String key, ShadowEntry value) {
+                    return value.bitmap.getByteCount();
                 }
             };
 
@@ -711,7 +894,8 @@ final class Decor extends Drawable {
         for (float v : boxShadows) key.append(',').append(v);
         for (int c : boxShadowColors) key.append(',').append(c);
         String id = key.toString();
-        Bitmap bitmap = SHADOWS.get(id);
+        ShadowEntry entry = SHADOWS.get(id);
+        Bitmap bitmap = entry != null ? entry.bitmap : null;
         if (bitmap == null) {
             bitmap = Bitmap.createBitmap(sw + 2 * m, sh + 2 * m, Bitmap.Config.ARGB_8888);
             Canvas software = new Canvas(bitmap);
@@ -719,7 +903,7 @@ final class Decor extends Drawable {
             Rect small = new Rect(0, 0, sw, sh);
             if (inset) drawInsetShadows(software, small);
             else drawOuterShadows(software, small);
-            SHADOWS.put(id, bitmap);
+            SHADOWS.put(id, new ShadowEntry(bitmap));
         }
 
         int[] xs = wide
@@ -745,6 +929,18 @@ final class Decor extends Drawable {
         }
     }
 
+    /** Whether layer {@code n} can be rendered via {@link #drawSharpRingShadow}. */
+    private boolean isSharpRingShadow(int n, boolean inset) {
+        if (Build.VERSION.SDK_INT < 29 || !uniformRadius()) return false;
+        int i = n * 5;
+        float dx = boxShadows[i], dy = boxShadows[i + 1], blur = boxShadows[i + 2], spread = boxShadows[i + 3];
+        if (blur > 0f) return false;
+        if (dx == 0f && dy == 0f && spread > 0f) return true;
+        boolean singleAxis = (dx != 0f) ^ (dy != 0f);
+        if (!singleAxis || spread != 0f) return false;
+        return inset || !rounded();
+    }
+
     /** Outer box shadows: only outside the box, as CSS draws them. */
     private void drawOuterShadows(Canvas canvas, Rect b) {
         if (!hasOuterShadows()) return;
@@ -752,15 +948,7 @@ final class Decor extends Drawable {
             drawShadowSlices(canvas, b, false);
             return;
         }
-        // Bottom layer first.
-        for (int n = boxShadowColors.length - 1; n >= 0; n--) {
-            if (boxShadows[n * 5 + 4] != 0 || Color.alpha(boxShadowColors[n]) == 0) continue;
-            if (cachedShadows(canvas) && drawCachedShadow(canvas, b, n)) continue;
-            canvas.save();
-            if (android.os.Build.VERSION.SDK_INT >= 26) canvas.clipOutPath(shape(b, 0, path()));
-            castShadow(canvas, b, n);
-            canvas.restore();
-        }
+        drawLayeredShadows(canvas, b, false);
     }
 
     /** Inset box shadows: inside the padding box, above the background. */
@@ -772,13 +960,62 @@ final class Decor extends Drawable {
             drawShadowSlices(canvas, b, true);
             return;
         }
-        for (int n = boxShadowColors.length - 1; n >= 0; n--) {
-            if (boxShadows[n * 5 + 4] == 0 || Color.alpha(boxShadowColors[n]) == 0) continue;
-            if (cachedShadows(canvas) && drawCachedShadow(canvas, b, n)) continue;
+        drawLayeredShadows(canvas, b, true);
+    }
+
+    /**
+     * Draws outer or inset shadow layers bottom-to-top, batching contiguous cached
+     * blurred layers (e.g. ambient + contact glass shadows) into a single cached
+     * shadow bitmap when compact so every glass surface emits 1–2 GPU ops instead
+     * of 16–32 separate {@code FillRectOp}s.
+     */
+    private void drawLayeredShadows(Canvas canvas, Rect b, boolean inset) {
+        boolean useCache = cachedShadows(canvas);
+        int n = boxShadowColors.length - 1;
+        while (n >= 0) {
+            if ((boxShadows[n * 5 + 4] != 0) != inset || Color.alpha(boxShadowColors[n]) == 0) {
+                n--;
+                continue;
+            }
+            if (drawSharpRingShadow(canvas, b, n, inset)) {
+                n--;
+                continue;
+            }
+            if (useCache) {
+                // Collect contiguous cached blurred layers (same inset polarity, non-sharp-ring).
+                int runEnd = n;
+                int runCount = 1;
+                if (boxShadows[n * 5 + 2] > 0f) {
+                    int k = n - 1;
+                    while (k >= 0) {
+                        if ((boxShadows[k * 5 + 4] != 0) != inset || Color.alpha(boxShadowColors[k]) == 0) {
+                            k--;
+                            continue;
+                        }
+                        if (boxShadows[k * 5 + 2] <= 0f || isSharpRingShadow(k, inset)) break;
+                        runEnd = k;
+                        runCount++;
+                        k--;
+                    }
+                }
+                if (runCount > 1 && drawCachedShadowRange(canvas, b, n, runEnd, inset, true)) {
+                    n = runEnd - 1;
+                    continue;
+                }
+                if (drawCachedShadowRange(canvas, b, n, n, inset, false)) {
+                    n--;
+                    continue;
+                }
+            }
             canvas.save();
-            canvas.clipPath(shape(padding(b), 0, path()));
+            if (inset) {
+                canvas.clipPath(shape(padding(b), 0, path()));
+            } else if (android.os.Build.VERSION.SDK_INT >= 26) {
+                canvas.clipOutPath(shape(b, 0, path()));
+            }
             castShadow(canvas, b, n);
             canvas.restore();
+            n--;
         }
     }
 
@@ -850,12 +1087,27 @@ final class Decor extends Drawable {
      * hidden for an outer shadow, and for an inset one more than twice the
      * blur from where it casts (`reach`), where it holds nothing.
      */
-    private boolean drawCachedShadow(Canvas canvas, Rect b, int n) {
-        int i = n * 5;
-        boolean inset = boxShadows[i + 4] != 0;
-        float blur = boxShadows[i + 2];
-        float reach = Math.abs(boxShadows[i]) + Math.abs(boxShadows[i + 1]) + Math.abs(boxShadows[i + 3]) + blur * 2 + 4;
-        int u = Math.max(1, (int) (blur / 4));
+    /**
+     * Draws contiguous shadow layers {@code startN} down to {@code endN} (same {@code inset}
+     * polarity) from shared cached bitmaps using a single batched {@code drawVertices} call for
+     * all slice quads and batched {@code drawBitmap} calls for corner curves — reducing 16–32
+     * unbatchable {@code BitmapShader} {@code FillRectOp}s per glass surface to 1–2 GPU ops
+     * with identical visual output.
+     */
+    private boolean drawCachedShadowRange(Canvas canvas, Rect b, int startN, int endN,
+            boolean inset, boolean combined) {
+        float reach = 0f;
+        float minBlur = Float.MAX_VALUE;
+        for (int n = startN; n >= endN; n--) {
+            int i = n * 5;
+            if ((boxShadows[i + 4] != 0) != inset || Color.alpha(boxShadowColors[n]) == 0) continue;
+            float blur = boxShadows[i + 2];
+            float rch = Math.abs(boxShadows[i]) + Math.abs(boxShadows[i + 1]) + Math.abs(boxShadows[i + 3]) + blur * 2 + 4;
+            if (rch > reach) reach = rch;
+            if (blur < minBlur) minBlur = blur;
+        }
+        if (minBlur == Float.MAX_VALUE) return true;
+        int u = Math.max(1, (int) (minBlur / 4));
         // A layer drawn at full size is drawn clipped: its slices then need no cutting.
         boolean clipped = u == 1;
         int m = units(reach, u);
@@ -868,47 +1120,51 @@ final class Decor extends Drawable {
         int bottom = units((Math.max(r[3], r[2]) + m) * k + borderWidths[2], u);
         int w = b.width(), h = b.height();
         boolean wide = w > left + right + 2 * u, tall = h > top + bottom + 2 * u;
-        // An axis too short to have a band is drawn at its size, the bitmap
-        // rounded up to whole pixels past its far end (hidden, or past the
-        // shadow's reach).
         int sw = wide ? left + right + 2 * u : w, sh = tall ? top + bottom + 2 * u : h;
         if (sw <= 0 || sh <= 0) return false;
         Rect small = new Rect(0, 0, sw, sh);
-        // The edge the clip follows, and how far its corners' curves reach along each side: within
-        // that side's slice, so a corner's square shows that corner alone.
         Rect e = inset ? padding(b) : b, es = inset ? padding(small) : small;
         float[] er = fit(e);
         int cl = curve(Math.max(er[0], er[3]), k), cr = curve(Math.max(er[1], er[2]), k);
         int ct = curve(Math.max(er[0], er[1]), k), cb = curve(Math.max(er[3], er[2]), k);
         boolean squares = !clipped && cl + cr > 0 && ct + cb > 0;
         int bw = units(sw + 2 * m, u) / u, bh = units(sh + 2 * m, u) / u;
-        // A shadow far larger than its box (a spread of the screen's size) is drawn as before.
         long bytes = 4L * bw * bh + (squares ? 4L * (cl + cr) * (ct + cb) : 0);
         if (bytes > SHADOWS.maxSize() / 4) return false;
+        if (combined && (bw > 512 || bh > 512 || bytes > (1 << 20))) return false;
 
-        StringBuilder key = new StringBuilder("l");
-        key.append(sw).append(',').append(sh).append(',').append(continuous);
+        StringBuilder key = new StringBuilder(combined ? "m" : "l");
+        key.append(sw).append(',').append(sh).append(',').append(continuous).append(',').append(inset ? 1 : 0);
         for (float v : radii) key.append(',').append(v);
-        for (float v : borderWidths) key.append(',').append(v);
-        for (int j = i; j < i + 5; j++) key.append(',').append(boxShadows[j]);
-        key.append(',').append(boxShadowColors[n]);
+        if (inset) for (float v : borderWidths) key.append(',').append(v);
+        for (int n = startN; n >= endN; n--) {
+            int i = n * 5;
+            if ((boxShadows[i + 4] != 0) != inset || Color.alpha(boxShadowColors[n]) == 0) continue;
+            for (int j = i; j < i + 5; j++) key.append(',').append(boxShadows[j]);
+            key.append(',').append(boxShadowColors[n]);
+        }
         String id = key.toString();
-        Bitmap slices = SHADOWS.get(id);
-        if (slices == null) {
-            slices = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
-            Canvas software = new Canvas(slices);
+        ShadowEntry slicesEntry = SHADOWS.get(id);
+        if (slicesEntry == null) {
+            Bitmap slicesBmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+            Canvas software = new Canvas(slicesBmp);
             software.scale(1f / u, 1f / u);
             software.translate(m, m);
             if (clipped && inset) software.clipPath(shape(es, 0, path()));
             else if (clipped) software.clipOutPath(shape(es, 0, path()));
-            castShadow(software, small, n);
-            SHADOWS.put(id, slices);
+            for (int n = startN; n >= endN; n--) {
+                if ((boxShadows[n * 5 + 4] != 0) != inset || Color.alpha(boxShadowColors[n]) == 0) continue;
+                castShadow(software, small, n);
+            }
+            slicesEntry = new ShadowEntry(slicesBmp);
+            SHADOWS.put(id, slicesEntry);
         }
-        // The four corners' squares side by side, as the box's caller draws them.
-        Bitmap curves = squares ? SHADOWS.get(id + "c") : null;
-        if (squares && curves == null) {
-            curves = Bitmap.createBitmap(cl + cr, ct + cb, Bitmap.Config.ARGB_8888);
-            Canvas software = new Canvas(curves);
+        Bitmap slices = slicesEntry.bitmap;
+
+        ShadowEntry curvesEntry = squares ? SHADOWS.get(id + "c") : null;
+        if (squares && curvesEntry == null) {
+            Bitmap curvesBmp = Bitmap.createBitmap(cl + cr, ct + cb, Bitmap.Config.ARGB_8888);
+            Canvas software = new Canvas(curvesBmp);
             for (int q = 0; q < 4; q++) {
                 int x = q % 2 == 0 ? 0 : cl, y = q / 2 == 0 ? 0 : ct;
                 software.save();
@@ -916,10 +1172,14 @@ final class Decor extends Drawable {
                 software.translate(x - (q % 2 == 0 ? es.left : es.right - cr), y - (q / 2 == 0 ? es.top : es.bottom - cb));
                 if (inset) software.clipPath(shape(es, 0, path()));
                 else software.clipOutPath(shape(es, 0, path()));
-                castShadow(software, small, n);
+                for (int n = startN; n >= endN; n--) {
+                    if ((boxShadows[n * 5 + 4] != 0) != inset || Color.alpha(boxShadowColors[n]) == 0) continue;
+                    castShadow(software, small, n);
+                }
                 software.restore();
             }
-            SHADOWS.put(id + "c", curves);
+            curvesEntry = new ShadowEntry(curvesBmp);
+            SHADOWS.put(id + "c", curvesEntry);
         }
 
         // The slices along each axis: where they start on the canvas and in the bitmap.
@@ -941,20 +1201,19 @@ final class Decor extends Drawable {
         if (shadowPaint == null) {
             shadowPaint = new Paint();
             shadowPaint.setFilterBitmap(true);
+            shadowPaint.setColor(0xff000000);
         }
-        android.graphics.BitmapShader sliced = new android.graphics.BitmapShader(slices,
-                android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP);
-        android.graphics.BitmapShader curved = curves == null ? null : new android.graphics.BitmapShader(curves,
-                android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP);
-        android.graphics.Matrix matrix = new android.graphics.Matrix();
+
+        // Batch all kind==1 (slices) quads into ONE drawVertices call and collect kind==2 (curves)
+        // quads for a single batched drawBitmap pass so Skia emits 1-2 ops instead of 16-32.
+        int vLen = 0;
+        int cLen = 0;
         for (int y = 0; y + 1 < cy.length; y++) {
             float my = (cy[y] + cy[y + 1]) / 2f;
             boolean outY = my < e.top || my > e.bottom, nearY = my < e.top + ct || my > e.bottom - cb;
             int sy = slice(dys, my), qy = my < e.top + ct ? 0 : 1;
-            // Pieces of a row drawn from the same slice or square are drawn as one.
             int from = 0, kind = 0, at = -1;
             for (int x = 0; x < cx.length; x++) {
-                // 0: not drawn, 1: from the slices, 2: from the corners' squares.
                 int nextKind = 0, nextAt = -1;
                 if (x + 1 < cx.length) {
                     float mx = (cx[x] + cx[x + 1]) / 2f;
@@ -966,21 +1225,76 @@ final class Decor extends Drawable {
                 }
                 if (nextKind == kind && nextAt == at) continue;
                 if (kind == 1) {
-                    float scaleX = (float) (dxs[at + 1] - dxs[at]) / (xs[at + 1] - xs[at]);
-                    float scaleY = (float) (dys[sy + 1] - dys[sy]) / (ys[sy + 1] - ys[sy]);
-                    matrix.setScale(scaleX, scaleY);
-                    matrix.postTranslate(dxs[at] - xs[at] * scaleX, dys[sy] - ys[sy] * scaleY);
-                    drawPiece(canvas, sliced, matrix, cx[from], cy[y], cx[x], cy[y + 1]);
-                } else if (kind == 2) {
-                    matrix.setTranslate(at == 0 ? e.left : e.right - cr - cl, qy == 0 ? e.top : e.bottom - cb - ct);
-                    drawPiece(canvas, curved, matrix, cx[from], cy[y], cx[x], cy[y + 1]);
+                    int l = cx[from], t = cy[y], rr = cx[x], bb = cy[y + 1];
+                    if (rr > l && bb > t) {
+                        float scaleX = (float) (dxs[at + 1] - dxs[at]) / (xs[at + 1] - xs[at]);
+                        float scaleY = (float) (dys[sy + 1] - dys[sy]) / (ys[sy + 1] - ys[sy]);
+                        float u0 = xs[at] + (l - dxs[at]) / scaleX;
+                        float u1 = xs[at] + (rr - dxs[at]) / scaleX;
+                        float v0 = ys[sy] + (t - dys[sy]) / scaleY;
+                        float v1 = ys[sy] + (bb - dys[sy]) / scaleY;
+                        if (shadowVerts.length < vLen + 12) {
+                            int cap = Math.max(shadowVerts.length * 2, vLen + 24);
+                            shadowVerts = java.util.Arrays.copyOf(shadowVerts, cap);
+                            shadowTexs = java.util.Arrays.copyOf(shadowTexs, cap);
+                        }
+                        // Two triangles: (l,t)-(rr,t)-(rr,bb) and (l,t)-(rr,bb)-(l,bb)
+                        shadowVerts[vLen] = l;      shadowVerts[vLen + 1] = t;
+                        shadowVerts[vLen + 2] = rr; shadowVerts[vLen + 3] = t;
+                        shadowVerts[vLen + 4] = rr; shadowVerts[vLen + 5] = bb;
+                        shadowVerts[vLen + 6] = l;  shadowVerts[vLen + 7] = t;
+                        shadowVerts[vLen + 8] = rr; shadowVerts[vLen + 9] = bb;
+                        shadowVerts[vLen + 10] = l; shadowVerts[vLen + 11] = bb;
+                        shadowTexs[vLen] = u0;      shadowTexs[vLen + 1] = v0;
+                        shadowTexs[vLen + 2] = u1;  shadowTexs[vLen + 3] = v0;
+                        shadowTexs[vLen + 4] = u1;  shadowTexs[vLen + 5] = v1;
+                        shadowTexs[vLen + 6] = u0;  shadowTexs[vLen + 7] = v0;
+                        shadowTexs[vLen + 8] = u1;  shadowTexs[vLen + 9] = v1;
+                        shadowTexs[vLen + 10] = u0; shadowTexs[vLen + 11] = v1;
+                        vLen += 12;
+                    }
+                } else if (kind == 2 && curvesEntry != null) {
+                    int l = cx[from], t = cy[y], rr = cx[x], bb = cy[y + 1];
+                    if (rr > l && bb > t) {
+                        int tx = at == 0 ? e.left : e.right - cr - cl;
+                        int ty = qy == 0 ? e.top : e.bottom - cb - ct;
+                        if (shadowCurves.length < cLen + 6) {
+                            shadowCurves = java.util.Arrays.copyOf(shadowCurves, Math.max(shadowCurves.length * 2, cLen + 12));
+                        }
+                        shadowCurves[cLen] = l;
+                        shadowCurves[cLen + 1] = t;
+                        shadowCurves[cLen + 2] = rr;
+                        shadowCurves[cLen + 3] = bb;
+                        shadowCurves[cLen + 4] = tx;
+                        shadowCurves[cLen + 5] = ty;
+                        cLen += 6;
+                    }
                 }
                 from = x;
                 kind = nextKind;
                 at = nextAt;
             }
         }
-        shadowPaint.setShader(null);
+        if (vLen > 0) {
+            shadowPaint.setShader(slicesEntry.shader);
+            canvas.drawVertices(Canvas.VertexMode.TRIANGLES, vLen, shadowVerts, 0, shadowTexs, 0,
+                    null, 0, null, 0, 0, shadowPaint);
+            shadowPaint.setShader(null);
+        }
+        if (cLen > 0 && curvesEntry != null) {
+            Bitmap curves = curvesEntry.bitmap;
+            if (shadowSrcRect == null) {
+                shadowSrcRect = new Rect();
+                shadowDstRect = new Rect();
+            }
+            for (int k2 = 0; k2 < cLen; k2 += 6) {
+                int l = shadowCurves[k2], t = shadowCurves[k2 + 1], rr = shadowCurves[k2 + 2], bb = shadowCurves[k2 + 3];
+                int tx = shadowCurves[k2 + 4], ty = shadowCurves[k2 + 5];
+                shadowSrcRect.set(l - tx, t - ty, rr - tx, bb - ty);
+                shadowDstRect.set(l, t, rr, bb);
+                canvas.drawBitmap(curves, shadowSrcRect, shadowDstRect, null);
+            }
+        }
         return true;
     }
 
@@ -989,31 +1303,34 @@ final class Decor extends Drawable {
         return r > 0 ? (int) Math.ceil(r * k) + 1 : 0;
     }
 
-    /** Draws the pieces of shadows' bitmaps. */
+    /** Reusable scratch buffers for batched cached shadow drawing (UI thread only). */
     private Paint shadowPaint;
-
-    /** Draws a rectangle of `shader`, placed by `matrix`. */
-    private void drawPiece(Canvas canvas, android.graphics.BitmapShader shader, android.graphics.Matrix matrix,
-            int l, int t, int r, int b) {
-        shader.setLocalMatrix(matrix);
-        shadowPaint.setShader(shader);
-        canvas.drawRect(l, t, r, b, shadowPaint);
-    }
+    private static float[] shadowVerts = new float[256];
+    private static float[] shadowTexs = new float[256];
+    private static int[] shadowCurves = new int[48];
+    private static Rect shadowSrcRect;
+    private static Rect shadowDstRect;
 
     /**
      * The bounds of `slices`, cut where the clip's edges (`from`, `to`) and
      * the ends of its corners' curves (`a` and `z` inside them) cross them,
-     * in order.
+     * in order (zero-boxing primitive sort).
      */
     private static int[] cuts(int[] slices, int from, int to, int a, int z) {
         int first = slices[0], last = slices[slices.length - 1];
-        java.util.TreeSet<Integer> at = new java.util.TreeSet<>();
-        for (int v : slices) at.add(v);
-        for (int v : new int[] {from, from + a, to - z, to}) at.add(Math.max(first, Math.min(last, v)));
-        int[] out = new int[at.size()];
-        int j = 0;
-        for (int v : at) out[j++] = v;
-        return out;
+        int[] buf = new int[slices.length + 4];
+        int n = 0;
+        for (int v : slices) buf[n++] = v;
+        buf[n++] = Math.max(first, Math.min(last, from));
+        buf[n++] = Math.max(first, Math.min(last, from + a));
+        buf[n++] = Math.max(first, Math.min(last, to - z));
+        buf[n++] = Math.max(first, Math.min(last, to));
+        java.util.Arrays.sort(buf, 0, n);
+        int u = 1;
+        for (int i = 1; i < n; i++) {
+            if (buf[i] != buf[u - 1]) buf[u++] = buf[i];
+        }
+        return java.util.Arrays.copyOf(buf, u);
     }
 
     /** The slice of `slices` (their starts and the last end) that `v` is in. */

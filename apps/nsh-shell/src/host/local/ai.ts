@@ -85,12 +85,20 @@ import { driveMethods } from "./ai/methods/drive.ts";
 import type { DriveMethods } from "./ai/methods/drive.ts";
 import { toolMethods } from "./ai/methods/tool.ts";
 import type { ToolMethods } from "./ai/methods/tool.ts";
+import { embeddingMethods } from "./ai/methods/embedding.ts";
+import type { EmbeddingMethods } from "./ai/methods/embedding.ts";
 
 export class LocalAiEngine {
   readonly store: LocalStore;
   readonly nowMs: () => number;
   readonly fetchFn: typeof fetch;
   readonly runs = new Map<string, ActiveLocalRun>();
+  readonly embeddingCache = new Map<string, number[]>();
+  embeddingRuntime: { key: string | null; dim: number; lastError: string | null } = {
+    key: null,
+    dim: 0,
+    lastError: null,
+  };
 
   constructor(
     store: LocalStore,
@@ -119,7 +127,8 @@ export interface LocalAiEngine
     ApprovalMethods,
     RunMethods,
     DriveMethods,
-    ToolMethods {}
+    ToolMethods,
+    EmbeddingMethods {}
 
 Object.assign(
   LocalAiEngine.prototype,
@@ -129,4 +138,5 @@ Object.assign(
   runMethods,
   driveMethods,
   toolMethods,
+  embeddingMethods,
 );

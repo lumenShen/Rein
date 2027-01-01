@@ -1,34 +1,14 @@
-// 全局弹性越界滚动容器（1:1 复刻自 AI-Bulter `ui/primitives/elastic_scroll.tsx`）：
+// 跨层弹性滚动容器（兼容旧 API 的薄封装）：底层已统一为 `RubberBandScrollView`。
 //
-// 结合 NSH 原生 `<Scroll bounces>` + `overscroll.ts` 橡皮筋阻尼 `(d*220)/(220+0.55*d)`、
-// 速度匹配回弹（120–300ms）与跨层手势判定（72px armed / 0.45px/ms 轻甩）：
-// - 顶部继续下拉 → 进入「负一层」（首页下拉查看全部历史）；
-// - 底部继续上拉 → 进入「正一层」（历史列表上拉回首页）；
-// 严格尊重系统 `reduceMotion()`。
+// 顶部继续下拉 → 上一层（首页下拉进「全部历史」）；底部继续上拉 → 下一层（历史列表上拉回首页）。
+// 差异只在跨层提交钩子：越界位移、任意位置起拖、惯性撞边超伸、滚轮越界全部走主滚动系统。
+// 跨层阈值沿用 `overscroll.ts`：阻尼位移 ≥72px（或 raw ≥24px 且外甩 ≥0.45px/ms）松手提交。
 
-import {
-  Easing,
-  PanResponder,
-  Scroll,
-  View,
-  createAnimatedValue,
-  reduceMotion,
-  signal,
-} from "nsh";
 import type { JSX, ScrollEvent, ViewStyle } from "nsh";
-import {
-  evaluateLayerPull,
-  overscrollReboundDuration,
-  shouldCommitLayerPull,
-  velocityMatchedBezier,
-  type LayerPullStage,
-} from "../lib/overscroll.ts";
+import { RubberBandScrollView, type RubberBandScrollHandle } from "./RubberBandScrollView.tsx";
+import type { LayerCommitDetail, LayerPullStage } from "../lib/overscroll.ts";
 
-export interface LayerCommitDetail {
-  readonly trigger: "gesture";
-  readonly offset_px: number;
-  readonly velocity_px_ms: number;
-}
+export type { LayerCommitDetail };
 
 export interface ElasticScrollViewProps {
   readonly style?: ViewStyle;
@@ -47,122 +27,43 @@ export interface ElasticScrollViewProps {
   /** 底部上拉状态变化。 */
   readonly onPullBottomStageChange?: (stage: LayerPullStage, progress: number) => void;
   readonly onScroll?: (event: ScrollEvent) => void;
+  /** 当前越界视觉位移（正 = 顶部下拉，负 = 底部上推；回弹期间逐帧报告真实值）。 */
+  readonly onOverscrollChange?: (offsetY: number) => void;
+  readonly scrollRef?: (handle: RubberBandScrollHandle | null) => void;
   readonly children?: JSX.Element;
 }
 
 export function ElasticScrollView(props: ElasticScrollViewProps): JSX.Element {
-  const translateY = createAnimatedValue(0);
-  const atTop = signal(true);
-  const atEnd = signal(false);
-  let lastStage: LayerPullStage = "idle";
-  let lastDampedOffset = 0;
-  let direction: "top" | "bottom" | null = null;
-
-  const reduced = (): boolean => {
-    try {
-      return reduceMotion() === true;
-    } catch {
-      return false;
-    }
-  };
-
-  const notifyStage = (stage: LayerPullStage, progress: number): void => {
-    if (stage !== lastStage || stage !== "idle") {
-      lastStage = stage;
-      if (direction === "bottom") {
-        props.onPullBottomStageChange?.(stage, progress);
-      } else {
-        props.onPullStageChange?.(stage, progress);
-      }
-    }
-  };
-
-  const panResponder = PanResponder.create({
-    onStartShouldSetPanResponder: () => false,
-    onMoveShouldSetPanResponder: (_evt, gs) => {
-      if (Math.abs(gs.dy) <= 6 || Math.abs(gs.dy) <= Math.abs(gs.dx)) return false;
-      if (gs.dy > 0 && atTop() && (props.onPullTopCommit !== undefined || props.onPullTopCommitDetail !== undefined)) {
-        direction = "top";
-        return true;
-      }
-      if (gs.dy < 0 && atEnd() && (props.onPullBottomCommit !== undefined || props.onPullBottomCommitDetail !== undefined)) {
-        direction = "bottom";
-        return true;
-      }
-      return false;
-    },
-    onPanResponderMove: (_evt, gs) => {
-      const raw = direction === "bottom" ? Math.max(0, -gs.dy) : Math.max(0, gs.dy);
-      if (direction === "top" && lastDampedOffset === 0 && raw > 2) {
-        props.onTopPullStart?.();
-      }
-      const evalRes = evaluateLayerPull(raw);
-      lastDampedOffset = evalRes.dampedOffset;
-      if (!reduced()) {
-        translateY.set((direction === "bottom" ? -1 : 1) * evalRes.dampedOffset);
-      }
-      notifyStage(evalRes.stage, evalRes.progress);
-    },
-    onPanResponderRelease: (_evt, gs) => {
-      const raw = direction === "bottom" ? Math.max(0, -gs.dy) : Math.max(0, gs.dy);
-      const velocity = Math.abs(gs.vy);
-      const committed =
-        direction === "bottom"
-          ? (props.onPullBottomCommit !== undefined || props.onPullBottomCommitDetail !== undefined) && shouldCommitLayerPull(raw, velocity)
-          : (props.onPullTopCommit !== undefined || props.onPullTopCommitDetail !== undefined) && shouldCommitLayerPull(raw, velocity);
-      const currentOffset = lastDampedOffset;
-      lastDampedOffset = 0;
-      const currentDirection = direction;
-      direction = null;
-      const duration = overscrollReboundDuration(currentOffset, gs.vy);
-      const [x1, y1, x2, y2] = velocityMatchedBezier(Math.abs(gs.vy));
-      if (reduced()) {
-        translateY.set(0);
-      } else {
-        void translateY.timing(0, { duration, easing: Easing.bezier(x1, y1, x2, y2) });
-      }
-      notifyStage(committed ? "committed" : "idle", 0);
-      if (!committed) return;
-      const detail: LayerCommitDetail = {
-        trigger: "gesture",
-        offset_px: currentOffset,
-        velocity_px_ms: velocity,
-      };
-      if (currentDirection === "bottom") {
-        props.onPullBottomCommit?.();
-        props.onPullBottomCommitDetail?.(detail);
-      } else {
-        props.onPullTopCommit?.();
-        props.onPullTopCommitDetail?.(detail);
-      }
-    },
-    onPanResponderTerminate: () => {
-      direction = null;
-      translateY.set(0);
-      notifyStage("idle", 0);
-    },
-  });
-
-  const handleScroll = (event: ScrollEvent): void => {
-    atTop.set(event.offset.y <= 1);
-    atEnd.set(event.contentSize.height - event.size.height - event.offset.y <= 1);
-    props.onScroll?.(event);
-  };
+  const topCommit =
+    props.onPullTopCommit !== undefined || props.onPullTopCommitDetail !== undefined
+      ? (detail: LayerCommitDetail) => {
+          props.onPullTopCommit?.();
+          props.onPullTopCommitDetail?.(detail);
+        }
+      : undefined;
+  const bottomCommit =
+    props.onPullBottomCommit !== undefined || props.onPullBottomCommitDetail !== undefined
+      ? (detail: LayerCommitDetail) => {
+          props.onPullBottomCommit?.();
+          props.onPullBottomCommitDetail?.(detail);
+        }
+      : undefined;
 
   return (
-    <Scroll
+    <RubberBandScrollView
       testID={props.testID ?? "elastic-scroll"}
-      bounces
-      onScroll={handleScroll}
-      scrollEventThrottle={16}
-      style={[{ flexGrow: 1, minHeight: 0 }, props.style]}
+      style={{ flexGrow: 1, minHeight: 0, ...props.style }}
+      contentStyle={props.contentStyle}
+      onScroll={props.onScroll}
+      onOverscrollChange={props.onOverscrollChange}
+      scrollRef={props.scrollRef}
+      onTopPullStart={props.onTopPullStart}
+      onPullTopStageChange={props.onPullStageChange}
+      onPullTopCommit={topCommit}
+      onPullBottomStageChange={props.onPullBottomStageChange}
+      onPullBottomCommit={bottomCommit}
     >
-      <View
-        {...panResponder.panHandlers}
-        style={[{ transform: [{ translateY }] }, props.contentStyle]}
-      >
-        {props.children}
-      </View>
-    </Scroll>
+      {props.children}
+    </RubberBandScrollView>
   );
 }

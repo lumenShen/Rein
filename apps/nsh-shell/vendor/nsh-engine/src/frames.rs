@@ -12,6 +12,8 @@ use std::sync::{
     Arc,
     atomic::{AtomicU8, Ordering},
 };
+#[cfg(target_os = "android")]
+use std::sync::{Mutex, PoisonError, atomic::AtomicBool};
 
 #[cfg(windows)]
 use crate::shader_frame::SharedTexture;
@@ -85,6 +87,39 @@ impl Submission {
             }
             #[cfg(target_vendor = "apple")]
             Completion::Surface(submitted) => submitted.after_submit(queue),
+        }
+    }
+
+    /// Android: writes, finishes, and submits a batch of readback encoders in a
+    /// single `queue.submit`.
+    #[cfg(target_os = "android")]
+    pub(crate) fn run_batch(batch: Vec<Self>, queue: &wgpu::Queue) {
+        if batch.is_empty() {
+            return;
+        }
+        let mut cmd_bufs = Vec::with_capacity(batch.len());
+        let mut completions = Vec::with_capacity(batch.len());
+        for sub in batch {
+            write(queue, sub.writes);
+            cmd_bufs.push(sub.encoder.finish());
+            completions.push(sub.completion);
+        }
+        queue.submit(cmd_bufs);
+        for completion in completions {
+            match completion {
+                Completion::Readback(buffer, flag) => {
+                    buffer
+                        .slice(..)
+                        .map_async(wgpu::MapMode::Read, move |result| {
+                            let state = if result.is_ok() {
+                                state::MAPPED
+                            } else {
+                                state::FAILED
+                            };
+                            flag.store(state, Ordering::Release);
+                        });
+                }
+            }
         }
     }
 }
@@ -176,17 +211,122 @@ pub(crate) enum Destination {
     Window,
 }
 
+/// Android: a `TextureView`'s `wgpu::Surface` owned behind a mutex so all
+/// Vulkan surface configuration, `get_current_texture()` (`AcquireNextImageKHR`),
+/// command encoding, submission, and `present()` run exclusively on the
+/// background `nsh-shader-submit` thread — zero Vulkan calls on `UI-Main`.
+#[cfg(target_os = "android")]
+pub(crate) struct AndroidSurface {
+    surface: wgpu::Surface<'static>,
+    config: Option<wgpu::SurfaceConfiguration>,
+}
+
+/// Android: a deferred full-screen shader pass targeting a `TextureView` window,
+/// encoded and presented off the UI thread on `nsh-shader-submit`.
+#[cfg(target_os = "android")]
+pub(crate) struct WindowDraw {
+    pub(crate) surface: Arc<Mutex<AndroidSurface>>,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) pipeline: Arc<wgpu::RenderPipeline>,
+    pub(crate) bind_group: wgpu::BindGroup,
+    pub(crate) writes: Writes,
+    pub(crate) in_flight: Arc<AtomicBool>,
+}
+
+/// Android: acquires all surfaces in `batch`, records every glass pass into ONE
+/// shared `CommandEncoder` (1 command buffer + 1 `queue.submit` per frame), then
+/// presents each acquired `SurfaceTexture` and releases `in_flight`.
+#[cfg(target_os = "android")]
+pub(crate) fn run_window_batch(
+    batch: Vec<WindowDraw>,
+    adapter: &wgpu::Adapter,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+) {
+    if batch.is_empty() {
+        return;
+    }
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("nsh shader window batch"),
+    });
+    let mut acquired: Vec<(wgpu::SurfaceTexture, Arc<AtomicBool>)> = Vec::with_capacity(batch.len());
+    for draw in batch {
+        write(queue, draw.writes);
+        let mut guard = draw
+            .surface
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let needs_cfg = !guard
+            .config
+            .as_ref()
+            .is_some_and(|c| (c.width, c.height) == (draw.width, draw.height));
+        if needs_cfg {
+            let caps = guard.surface.get_capabilities(adapter);
+            let Some(config) = window_config(&caps, draw.width, draw.height) else {
+                draw.in_flight.store(false, Ordering::Release);
+                continue;
+            };
+            guard.surface.configure(device, &config);
+            guard.config = Some(config);
+        }
+        let texture = match guard.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(t)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+                draw.in_flight.store(false, Ordering::Release);
+                continue;
+            }
+            _ => {
+                guard.config = None;
+                draw.in_flight.store(false, Ordering::Release);
+                continue;
+            }
+        };
+        drop(guard);
+        let view = texture.texture.create_view(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("nsh shader"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&draw.pipeline);
+            pass.set_bind_group(0, &draw.bind_group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        drop(view);
+        acquired.push((texture, draw.in_flight));
+    }
+    if !acquired.is_empty() {
+        queue.submit([encoder.finish()]);
+        for (texture, in_flight) in acquired {
+            texture.present();
+            in_flight.store(false, Ordering::Release);
+        }
+    }
+}
+
 /// Android: a `TextureView`'s window that a view's frames are presented to,
-/// with no read-back: wgpu renders into the `SurfaceTexture`'s buffers and
-/// HWUI composes the newest one under the view's children.
+/// with no read-back: wgpu renders into the `SurfaceTexture`'s buffers on
+/// `nsh-shader-submit` and HWUI composes the newest one under the view's children.
 #[cfg(target_os = "android")]
 struct Window {
-    surface: wgpu::Surface<'static>,
-    /// Its configuration, once made for the current size (`None`: to make,
-    /// or none could be: [`FrameTarget::configure_window`]).
-    config: Option<wgpu::SurfaceConfiguration>,
-    /// The texture acquired for the frame being encoded.
-    current: Option<(wgpu::SurfaceTexture, wgpu::TextureView)>,
+    surface: Arc<Mutex<AndroidSurface>>,
+    format: wgpu::TextureFormat,
+    /// True while a frame for this window is queued/rendering on `nsh-shader-submit`.
+    in_flight: Arc<AtomicBool>,
     /// A frame was presented since the last [`FrameTarget::collect`].
     presented: bool,
 }
@@ -272,6 +412,7 @@ impl FrameTarget {
     pub(crate) unsafe fn show_on_window(
         &mut self,
         instance: &wgpu::Instance,
+        adapter: &wgpu::Adapter,
         window: std::ptr::NonNull<std::ffi::c_void>,
     ) -> bool {
         use wgpu::rwh::{
@@ -285,10 +426,18 @@ impl FrameTarget {
         // SAFETY: the window outlives the surface, as the caller promises.
         match unsafe { instance.create_surface_unsafe(target) } {
             Ok(surface) => {
+                let caps = surface.get_capabilities(adapter);
+                let Some(cfg) = window_config(&caps, 1, 1) else {
+                    log::debug!("shaders: the view's window offers no format; reading frames back");
+                    return false;
+                };
                 self.window = Some(Window {
-                    surface,
-                    config: None,
-                    current: None,
+                    surface: Arc::new(Mutex::new(AndroidSurface {
+                        surface,
+                        config: None,
+                    })),
+                    format: cfg.format,
+                    in_flight: Arc::new(AtomicBool::new(false)),
                     presented: false,
                 });
                 // The read-back frames and their buffers go.
@@ -313,63 +462,25 @@ impl FrameTarget {
         self.window.is_some()
     }
 
-    /// Configures its window for frames of `width` × `height` pixels when
-    /// it is not yet; a window the adapter offers nothing for is dropped
-    /// (frames are read back).
-    pub(crate) fn configure_window(
-        &mut self,
-        adapter: &wgpu::Adapter,
-        device: &wgpu::Device,
-        width: u32,
-        height: u32,
-    ) {
-        let Some(window) = &mut self.window else {
-            return;
-        };
-        if window
-            .config
+    /// Lock-free check whether this window already has an off-thread draw in flight.
+    pub(crate) fn window_busy(&self) -> bool {
+        self.window
             .as_ref()
-            .is_some_and(|c| (c.width, c.height) == (width, height))
-        {
-            return;
-        }
-        window.current = None;
-        let caps = window.surface.get_capabilities(adapter);
-        let Some(config) = window_config(&caps, width, height) else {
-            log::debug!("shaders: the view's window offers no format; reading frames back");
-            self.window = None;
-            return;
-        };
-        log::debug!(
-            "shaders: window {width}x{height} {:?} {:?} {:?}",
-            config.format,
-            config.present_mode,
-            config.alpha_mode
-        );
-        window.surface.configure(device, &config);
-        window.config = Some(config);
+            .is_some_and(|w| w.in_flight.load(Ordering::Acquire))
     }
 
-    /// The texture of its window's next frame; `None` when none is free
-    /// (skipped) or the window must be configured again.
-    fn acquire(&mut self) -> Option<Destination> {
+    /// Claims the window for one off-thread draw on `nsh-shader-submit` (zero
+    /// Vulkan calls on the UI thread). Returns `None` if busy or detached.
+    pub(crate) fn take_window_draw(&mut self) -> Option<(Arc<Mutex<AndroidSurface>>, Arc<AtomicBool>)> {
         let window = self.window.as_mut()?;
-        window.config.as_ref()?;
-        let texture = match window.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
-            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-                return None;
-            }
-            _ => {
-                // Outdated or lost: configured again before the next one.
-                window.config = None;
-                return None;
-            }
-        };
-        let view = texture.texture.create_view(&Default::default());
-        window.current = Some((texture, view));
-        Some(Destination::Window)
+        if window.in_flight.load(Ordering::Acquire) {
+            return None;
+        }
+        window.in_flight.store(true, Ordering::Release);
+        window.presented = true;
+        self.serial += 1;
+        self.frame.serial = self.serial;
+        Some((window.surface.clone(), window.in_flight.clone()))
     }
 }
 
@@ -435,8 +546,8 @@ impl FrameTarget {
             }
         }
         #[cfg(target_os = "android")]
-        if let Some(config) = self.window.as_ref().and_then(|w| w.config.as_ref()) {
-            return Some(config.format);
+        if let Some(window) = self.window.as_ref() {
+            return Some(window.format);
         }
         #[cfg(not(any(target_vendor = "apple", windows)))]
         let _ = (device, width, height);
@@ -465,7 +576,7 @@ impl FrameTarget {
         }
         #[cfg(target_os = "android")]
         if self.window.is_some() {
-            return self.acquire();
+            return None;
         }
         if self
             .target
@@ -489,10 +600,7 @@ impl FrameTarget {
             #[cfg(any(target_vendor = "apple", windows))]
             Destination::Surface(i) => self.surfaces.as_ref().expect("surfaces").view(i),
             #[cfg(target_os = "android")]
-            Destination::Window => {
-                let window = self.window.as_ref().expect("window");
-                &window.current.as_ref().expect("an acquired texture").1
-            }
+            Destination::Window => unreachable!("Android windows use off-thread WindowDraw"),
         }
     }
 
@@ -539,21 +647,8 @@ impl FrameTarget {
                     .submitted(i, self.serial, queue);
                 return;
             }
-            // Presented once submitted, on this thread: the next frame's
-            // texture is acquired only after.
             #[cfg(target_os = "android")]
-            Destination::Window => {
-                let _ = send;
-                let window = self.window.as_mut().expect("window");
-                let (texture, view) = window.current.take().expect("an acquired texture");
-                drop(view);
-                write(queue, writes);
-                queue.submit([encoder.finish()]);
-                texture.present();
-                window.presented = true;
-                self.frame.serial = self.serial;
-                return;
-            }
+            Destination::Window => unreachable!("Android windows use off-thread WindowDraw"),
             Destination::Readback(i) => {
                 let target = self.target.as_mut().expect("target");
                 let (width, height, stride) = (target.width, target.height, target.stride);
@@ -639,7 +734,6 @@ impl FrameTarget {
         }
         #[cfg(target_os = "android")]
         if let Some(window) = &mut self.window {
-            window.current = None;
             window.presented = false;
         }
         #[cfg(windows)]

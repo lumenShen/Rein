@@ -26,11 +26,30 @@ export function serializeRunAutoPause(enabled: boolean): string {
   return enabled ? "true" : "false";
 }
 
+/** 语音提醒下五个子开关的状态。 */
+export interface RunVoiceSubAlerts {
+  readonly kmSplit: boolean;
+  readonly pace: boolean;
+  readonly heartRate: boolean;
+  readonly autoPause: boolean;
+  readonly cadence: boolean;
+}
+
+/** 语音提醒子开关的默认值：与旧版写死的内存初始值一致（全部开启）。 */
+export const RUN_VOICE_SUB_ALERTS_DEFAULT: RunVoiceSubAlerts = {
+  kmSplit: true,
+  pace: true,
+  heartRate: true,
+  autoPause: true,
+  cadence: true,
+};
+
 /** 跑步页专属工具配置（右上角设置入口）。 */
 export interface RunToolConfig {
   readonly metronome: boolean;
   readonly metronomeBpm: number;
   readonly voiceAlerts: boolean;
+  readonly voiceSubAlerts: RunVoiceSubAlerts;
   readonly intervalRunner: boolean;
   readonly intervalPreset: string;
   readonly trackTools: boolean;
@@ -42,6 +61,7 @@ export const RUN_TOOL_CONFIG_DEFAULT: RunToolConfig = {
   metronome: false,
   metronomeBpm: 180,
   voiceAlerts: false,
+  voiceSubAlerts: RUN_VOICE_SUB_ALERTS_DEFAULT,
   intervalRunner: false,
   intervalPreset: "running-intervals",
   trackTools: false,
@@ -78,10 +98,26 @@ export function parseRunToolConfig(raw: string | null | undefined): RunToolConfi
     typeof rawPreset === "string" && (RUN_INTERVAL_PRESETS as readonly string[]).includes(rawPreset)
       ? rawPreset
       : RUN_TOOL_CONFIG_DEFAULT.intervalPreset;
+  const rawSubAlerts = record.voiceSubAlerts;
+  const subRecord =
+    typeof rawSubAlerts === "object" && rawSubAlerts !== null && !Array.isArray(rawSubAlerts)
+      ? (rawSubAlerts as Record<string, unknown>)
+      : {};
+  const subBool = (key: keyof RunVoiceSubAlerts): boolean =>
+    typeof subRecord[key] === "boolean"
+      ? (subRecord[key] as boolean)
+      : RUN_VOICE_SUB_ALERTS_DEFAULT[key];
   return {
     metronome: bool("metronome", RUN_TOOL_CONFIG_DEFAULT.metronome),
     metronomeBpm: bpm,
     voiceAlerts: bool("voiceAlerts", RUN_TOOL_CONFIG_DEFAULT.voiceAlerts),
+    voiceSubAlerts: {
+      kmSplit: subBool("kmSplit"),
+      pace: subBool("pace"),
+      heartRate: subBool("heartRate"),
+      autoPause: subBool("autoPause"),
+      cadence: subBool("cadence"),
+    },
     intervalRunner: bool("intervalRunner", RUN_TOOL_CONFIG_DEFAULT.intervalRunner),
     intervalPreset: preset,
     trackTools: bool("trackTools", RUN_TOOL_CONFIG_DEFAULT.trackTools),
@@ -90,10 +126,21 @@ export function parseRunToolConfig(raw: string | null | undefined): RunToolConfi
 
 /** 序列化跑步工具配置（只写已知字段，保证版本可控）。 */
 export function serializeRunToolConfig(config: RunToolConfig): string {
+  const subValue = (key: keyof RunVoiceSubAlerts): boolean => {
+    const value = config.voiceSubAlerts?.[key];
+    return typeof value === "boolean" ? value : RUN_VOICE_SUB_ALERTS_DEFAULT[key];
+  };
   const normalized: RunToolConfig = {
     metronome: config.metronome === true,
     metronomeBpm: Math.max(30, Math.min(240, Math.round(Number.isFinite(config.metronomeBpm) ? config.metronomeBpm : 180))),
     voiceAlerts: config.voiceAlerts === true,
+    voiceSubAlerts: {
+      kmSplit: subValue("kmSplit"),
+      pace: subValue("pace"),
+      heartRate: subValue("heartRate"),
+      autoPause: subValue("autoPause"),
+      cadence: subValue("cadence"),
+    },
     intervalRunner: config.intervalRunner === true,
     intervalPreset: (RUN_INTERVAL_PRESETS as readonly string[]).includes(config.intervalPreset)
       ? config.intervalPreset

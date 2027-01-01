@@ -2,8 +2,8 @@
 //
 // 宽屏是 52px 的标题条（左键 / 标题 / 右键），窄屏是浮在内容之上的胶囊行。
 // 具体排版交给 `components/Toolbar`（它本来就按窄 / 宽两套几何画），这一层只做
-// 「这一页要不要标题栏」的决定：番茄钟沉浸页不画（`chrome.titleBar === false`），
-// 其余页面一律走同一条标题栏，页面不再自绘标题。
+// 「这一页要不要标题栏」的决定（`chrome.titleBar`）；当前所有页面都走同一条标题栏，
+// 页面不再自绘标题与页头控件。
 
 import { Toolbar } from "../components/Toolbar";
 import type { ToolbarView } from "../view";
@@ -13,7 +13,7 @@ export interface TitleBarProps {
   readonly view: ToolbarView;
   readonly availableWidth: number;
   readonly narrow: boolean;
-  /** 这一页不画标题栏（沉浸式整页排版）。 */
+  /** 这一页不画标题栏（布局豁免，当前无页面使用）。 */
   readonly hidden: boolean;
   /** 窄屏大标题模式下行内居中标题的渐显透明度（0..1）。 */
   readonly inlineTitleOpacity?: number;

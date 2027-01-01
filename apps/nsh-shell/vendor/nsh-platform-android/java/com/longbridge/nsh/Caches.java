@@ -54,6 +54,7 @@ final class Caches {
     private static void clear(int level) {
         Images.clearCaches();
         Decor.clearCaches();
+        CanvasBox.clearCaches();
         SystemMenus.clearCaches();
         Native.trimCaches();
         Log.i(TAG, (level < 0 ? "low memory" : "memory trim (level " + level + ")")

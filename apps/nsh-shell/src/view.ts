@@ -56,6 +56,8 @@ export type ToolbarButtonVariant = "plain" | "primary" | "back";
 
 export interface ToolbarButtonView {
   readonly id: string;
+  /** 覆盖默认 `tb-<id>` 测试标识（兼容旧页面里的稳定 id）。 */
+  readonly testID?: string;
   readonly label?: string;
   readonly icon?: IconName;
   readonly variant?: ToolbarButtonVariant;
@@ -221,6 +223,14 @@ export interface AiDockView {
   readonly selection?: import("./lib/chatDomain.ts").ChatModelSelection;
   readonly onSelectionChange?: (selection: import("./lib/chatDomain.ts").ChatModelSelection) => void;
   readonly onManageConfigs?: () => void;
+  /** 模型选择器里长按模型卡打开配置抽屉后的保存 / 移除回调（持久化到服务商配置）。 */
+  readonly onSaveModelConfig?: (
+    providerId: string,
+    previousId: string,
+    nextId: string,
+    setting: import("./lib/modelConfig.ts").ModelSetting,
+  ) => Promise<boolean>;
+  readonly onRemoveModelConfig?: (providerId: string, modelId: string) => Promise<boolean>;
   /** 点击输入条「+」时若有 pending 附件等拒绝原因的提示回调。 */
   readonly onNotify?: (message: string) => void;
   /** 递增时触发输入框聚焦（发送失败回填草稿后恢复焦点）。 */

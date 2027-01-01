@@ -22,9 +22,12 @@
 //! **密钥只以打码形式离开这个模块**（[`Provider::masked_key`]）。任何返回给界面的结构
 //! 都不含明文密钥——包括错误信息，因为错误信息常常被贴到工单里。
 
+use std::collections::BTreeMap;
+
 use crate::ApiFormat;
 use crate::model_list::{ModelSpec, parse_model_list};
 use crate::presets::allows_keyless_base_url;
+use crate::store::{StoredChatProcessSettings, StoredHeader, StoredModelSetting, StoredProvider};
 
 /// 一个服务商。
 #[derive(Debug, Clone)]
@@ -47,8 +50,18 @@ pub struct Provider {
     pub reasoning_dialect: String,
     /// 推理档位（`off` 表示不发送）。
     pub reasoning_effort: String,
-    /// 自定义固定请求头。
-    pub custom_headers: Vec<(String, String)>,
+    /// 自定义固定请求头（含停用项，发送时跳过 `enabled == false`）。
+    pub custom_headers: Vec<StoredHeader>,
+    /// 供应商预设 id。
+    pub preset_id: Option<String>,
+    /// 供应商级默认上下文窗口。
+    pub context_window: Option<u32>,
+    /// 供应商级默认最大输出 token。
+    pub max_tokens: Option<u32>,
+    /// 供应商级默认采样温度。
+    pub temperature: Option<f64>,
+    /// 模型级覆盖设置。
+    pub model_settings: BTreeMap<String, StoredModelSetting>,
 }
 
 impl Provider {
@@ -58,15 +71,28 @@ impl Provider {
         allows_keyless_base_url(&self.base_url)
     }
 
+    /// 某个模型的覆盖设置。
+    #[must_use]
+    pub fn model_setting(&self, id: &str) -> Option<&StoredModelSetting> {
+        self.model_settings.get(id)
+    }
+
+    /// 模型是否启用（未单独设置时默认启用）。
+    #[must_use]
+    pub fn is_model_enabled(&self, id: &str) -> bool {
+        self.model_settings
+            .get(id)
+            .is_none_or(|setting| setting.enabled)
+    }
+
     /// 网关默认头 + 用户自定义头（自定义头不覆盖同名的网关必需头）。
     #[must_use]
     pub fn merged_headers(&self) -> Vec<(String, String)> {
         let mut headers = Vec::new();
         if self.base_url.contains("opencode.ai")
-            && !self
-                .custom_headers
-                .iter()
-                .any(|(name, _)| name.eq_ignore_ascii_case("x-opencode-session"))
+            && !self.custom_headers.iter().any(|header| {
+                header.enabled && header.key.eq_ignore_ascii_case("x-opencode-session")
+            })
         {
             let session = std::env::var("REIN_AI_SESSION")
                 .ok()
@@ -75,17 +101,18 @@ impl Provider {
                 .unwrap_or_else(|| format!("rein-{}", std::process::id()));
             headers.push(("x-opencode-session".to_owned(), session));
         }
-        for (name, value) in &self.custom_headers {
-            if name.trim().is_empty() {
+        for header in &self.custom_headers {
+            if !header.enabled || header.key.trim().is_empty() {
                 continue;
             }
+            let name = &header.key;
             if let Some(pos) = headers
                 .iter()
                 .position(|(key, _)| key.eq_ignore_ascii_case(name))
             {
-                headers[pos].1 = value.clone();
+                headers[pos].1 = header.value.clone();
             } else {
-                headers.push((name.clone(), value.clone()));
+                headers.push((name.clone(), header.value.clone()));
             }
         }
         headers
@@ -121,16 +148,22 @@ impl Provider {
         self.models.iter().find(|model| model.id == id)
     }
 
-    /// 默认模型：第一个支持工具调用的；都不支持就退回第一个。
+    /// 默认模型：优先第一个启用且支持工具调用的；都不支持就退回第一个启用模型。
     ///
     /// 优先支持工具的理由：Rein 的 AI 要能改日程、起计时，选一个不会用工具的模型，
     /// 用户会以为是产品坏了。
     #[must_use]
     pub fn default_model(&self) -> Option<&ModelSpec> {
-        self.models
+        let mut enabled = self
+            .models
             .iter()
-            .find(|model| model.supports_tools())
-            .or_else(|| self.models.first())
+            .filter(|model| self.is_model_enabled(&model.id));
+        let first = enabled.next()?;
+        let tools = self
+            .models
+            .iter()
+            .find(|model| self.is_model_enabled(&model.id) && model.supports_tools());
+        tools.or(Some(first))
     }
 }
 
@@ -221,6 +254,11 @@ impl ProviderRegistry {
                 reasoning_effort: read_env("REIN_AI_REASONING_EFFORT")
                     .unwrap_or_else(|| "off".to_owned()),
                 custom_headers: Vec::new(),
+                preset_id: None,
+                context_window: Some(65536),
+                max_tokens: None,
+                temperature: Some(0.7),
+                model_settings: BTreeMap::new(),
             }],
             warnings,
             active_model: requested_model,
@@ -267,7 +305,10 @@ impl ProviderRegistry {
             };
         };
         match &self.active_model {
-            Some(requested) => match provider.model(requested) {
+            Some(requested) => match provider
+                .model(requested)
+                .filter(|model| provider.is_model_enabled(&model.id))
+            {
                 Some(model) => ActiveModel {
                     provider: Some(provider),
                     model: Some(model),
@@ -275,7 +316,7 @@ impl ProviderRegistry {
                 },
                 None => ActiveModel {
                     provider: Some(provider),
-                    // 仍然退回默认模型以便系统可用，但把"你要的那个不存在"如实报出去。
+                    // 仍然退回默认模型以便系统可用，但把"你要的那个不存在"如实报出来。
                     model: provider.default_model(),
                     requested_missing: Some(requested.as_str()),
                 },
@@ -342,6 +383,11 @@ mod tests {
             reasoning_dialect: "none".to_owned(),
             reasoning_effort: "off".to_owned(),
             custom_headers: Vec::new(),
+            preset_id: None,
+            context_window: Some(65536),
+            max_tokens: None,
+            temperature: Some(0.7),
+            model_settings: BTreeMap::new(),
         }
     }
 
@@ -420,7 +466,7 @@ mod tests {
 // 持久化：环境变量是基线，配置文件是覆盖层
 // ---------------------------------------------------------------------------
 
-use crate::store::{SecretStore, StoredEmbeddingConfig, StoredProvider};
+use crate::store::{SecretStore, StoredEmbeddingConfig};
 
 impl ProviderRegistry {
     /// 从**环境变量 + 配置文件**装载。
@@ -450,11 +496,11 @@ impl ProviderRegistry {
                     .push(format!("服务商 {}：{reason}", stored.id));
                 ApiFormat::Chat
             });
-            let custom_headers: Vec<(String, String)> = stored
+            let custom_headers: Vec<StoredHeader> = stored
                 .custom_headers
                 .iter()
-                .map(|header| (header.key.trim().to_owned(), header.value.clone()))
-                .filter(|(key, _)| !key.is_empty())
+                .filter(|header| !header.key.trim().is_empty())
+                .cloned()
                 .collect();
             let provider = Provider {
                 id: stored.id.clone(),
@@ -471,6 +517,11 @@ impl ProviderRegistry {
                 reasoning_dialect: stored.reasoning_dialect.clone(),
                 reasoning_effort: stored.reasoning_effort.clone(),
                 custom_headers,
+                preset_id: stored.preset_id.clone(),
+                context_window: stored.context_window,
+                max_tokens: stored.max_tokens,
+                temperature: stored.temperature,
+                model_settings: stored.model_settings.clone(),
             };
             match registry
                 .providers
@@ -532,6 +583,11 @@ impl ProviderRegistry {
             reasoning_dialect,
             reasoning_effort,
             custom_headers,
+            preset_id,
+            context_window,
+            max_tokens,
+            temperature,
+            model_settings,
         } = draft;
         let id = id.trim().to_ascii_lowercase();
         validate_provider_id(&id)?;
@@ -549,14 +605,35 @@ impl ProviderRegistry {
                 value
             }
         };
-        let custom_headers: Vec<crate::store::StoredHeader> = custom_headers
+        let custom_headers: Vec<StoredHeader> = custom_headers
             .into_iter()
-            .map(|header| crate::store::StoredHeader {
+            .map(|header| StoredHeader {
                 key: header.key.trim().to_owned(),
-                value: header.value,
+                value: header.value.trim().to_owned(),
+                enabled: header.enabled,
             })
             .filter(|header| !header.key.is_empty())
             .collect();
+        if let Some(value) = context_window
+            && value == 0
+        {
+            return Err("context_window 必须为正整数".to_owned());
+        }
+        if let Some(value) = max_tokens
+            && value == 0
+        {
+            return Err("max_tokens 必须为正整数".to_owned());
+        }
+        if let Some(value) = temperature
+            && (!value.is_finite() || !(0.0..=2.0).contains(&value))
+        {
+            return Err("temperature 需在 0 到 2 之间".to_owned());
+        }
+        let parsed = crate::model_list::parse_model_list(&model_list, &[]);
+        let model_settings = normalize_model_settings(&model_settings, &parsed.models)?;
+        let preset_id = preset_id
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
 
         let mut config = store.load()?.unwrap_or_default();
         let entry = StoredProvider {
@@ -575,6 +652,11 @@ impl ProviderRegistry {
             reasoning_dialect,
             reasoning_effort,
             custom_headers,
+            preset_id,
+            context_window,
+            max_tokens,
+            temperature,
+            model_settings,
         };
         match config.providers.iter_mut().find(|item| item.id == entry.id) {
             Some(existing) => {
@@ -643,6 +725,36 @@ impl ProviderRegistry {
             config.active_provider = None;
         }
         store.save(&config)
+    }
+
+    /// 读取聊天过程配置（缺失时返回默认值）。
+    ///
+    /// # Errors
+    ///
+    /// 配置文件读取失败时返回人话错误。
+    pub fn load_process_settings(
+        store: &dyn SecretStore,
+    ) -> Result<StoredChatProcessSettings, String> {
+        Ok(store
+            .load()?
+            .map(|config| config.chat_process_settings.normalized())
+            .unwrap_or_default())
+    }
+
+    /// 保存聊天过程配置（归一化后原子写盘）。
+    ///
+    /// # Errors
+    ///
+    /// 写盘失败时返回人话错误。
+    pub fn save_process_settings(
+        store: &dyn SecretStore,
+        settings: StoredChatProcessSettings,
+    ) -> Result<StoredChatProcessSettings, String> {
+        let normalized = settings.normalized();
+        let mut config = store.load()?.unwrap_or_default();
+        config.chat_process_settings = normalized.clone();
+        store.save(&config)?;
+        Ok(normalized)
     }
 
     /// 读取持久化的记忆词嵌入配置（环境变量可覆盖，缺省为本地内置模型）。
@@ -716,6 +828,127 @@ impl ProviderRegistry {
     }
 }
 
+const ALL_INPUT_TYPES: [&str; 5] = ["text", "image", "video", "audio", "pdf"];
+const ALL_MODEL_CAPABILITIES: [&str; 3] = ["structuredOutput", "nativeSearch", "systemMessage"];
+const ALL_DIALECT_IDS: [&str; 5] = ["none", "openai", "deepseek", "anthropic", "gemini"];
+const BUILTIN_REASONING_LEVELS: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
+
+fn normalize_string_choice_list(values: &[String], allowed: &[&str]) -> Vec<String> {
+    let mut out = Vec::new();
+    for value in values {
+        let trimmed = value.trim();
+        if trimmed.is_empty()
+            || !allowed.contains(&trimmed)
+            || out.iter().any(|item| item == trimmed)
+        {
+            continue;
+        }
+        out.push(trimmed.to_owned());
+    }
+    out
+}
+
+fn normalize_free_levels(values: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for value in values {
+        let trimmed = value.trim();
+        if trimmed.is_empty() || out.iter().any(|item| item == trimmed) {
+            continue;
+        }
+        out.push(trimmed.to_owned());
+    }
+    out
+}
+
+/// 归一化模型级覆盖设置：丢弃不在模型列表里的条目；非法值直接报错（不静默吞掉）。
+fn normalize_model_settings(
+    input: &BTreeMap<String, StoredModelSetting>,
+    models: &[ModelSpec],
+) -> Result<BTreeMap<String, StoredModelSetting>, String> {
+    let mut out = BTreeMap::new();
+    for (model_id, setting) in input {
+        if !models.iter().any(|model| &model.id == model_id) {
+            continue;
+        }
+        let dialect_raw = setting.reasoning_dialect.trim().to_ascii_lowercase();
+        let dialect = if dialect_raw.is_empty() {
+            "none".to_owned()
+        } else {
+            dialect_raw
+        };
+        if !ALL_DIALECT_IDS.contains(&dialect.as_str()) {
+            return Err(format!("模型 {model_id} 的推理参数格式 {dialect} 不受支持"));
+        }
+        let levels = normalize_free_levels(&setting.reasoning_levels);
+        let effort_raw = setting
+            .reasoning_effort
+            .as_deref()
+            .map(|value| value.trim().to_ascii_lowercase())
+            .filter(|value| !value.is_empty());
+        let reasoning_effort = if setting.supports_reasoning {
+            match effort_raw {
+                None => None,
+                Some(effort) => {
+                    let allowed = effort == "off"
+                        || effort == "none"
+                        || levels
+                            .iter()
+                            .any(|level| level.eq_ignore_ascii_case(&effort))
+                        || (levels.is_empty()
+                            && BUILTIN_REASONING_LEVELS.contains(&effort.as_str()));
+                    if !allowed {
+                        return Err(format!(
+                            "模型 {model_id} 的默认思考强度 {effort} 未在其推理档位中列出"
+                        ));
+                    }
+                    Some(effort)
+                }
+            }
+        } else {
+            None
+        };
+        if let Some(value) = setting.context_window
+            && value == 0
+        {
+            return Err(format!("模型 {model_id} 的上下文窗口必须为正整数"));
+        }
+        if setting.max_output_tokens == Some(0) || setting.max_tokens == Some(0) {
+            return Err(format!("模型 {model_id} 的最大输出 token 必须为正整数"));
+        }
+        if let Some(value) = setting.temperature
+            && (!value.is_finite() || !(0.0..=2.0).contains(&value))
+        {
+            return Err(format!("模型 {model_id} 的 temperature 需在 0 到 2 之间"));
+        }
+        out.insert(
+            model_id.clone(),
+            StoredModelSetting {
+                supports_reasoning: setting.supports_reasoning,
+                reasoning_dialect: dialect,
+                reasoning_effort,
+                enabled: setting.enabled,
+                context_window: setting.context_window,
+                max_output_tokens: setting.max_output_tokens,
+                input_types: normalize_string_choice_list(&setting.input_types, &ALL_INPUT_TYPES),
+                capabilities: normalize_string_choice_list(
+                    &setting.capabilities,
+                    &ALL_MODEL_CAPABILITIES,
+                ),
+                reasoning_levels: levels,
+                temperature: setting.temperature,
+                max_tokens: setting.max_tokens,
+                reasoning_param_name: setting
+                    .reasoning_param_name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_owned),
+            },
+        );
+    }
+    Ok(out)
+}
+
 /// `id` 会被放进 URL 与日志，因此限制字符集。
 fn validate_provider_id(id: &str) -> Result<(), String> {
     if id.is_empty() {
@@ -778,6 +1011,11 @@ mod store_tests {
             reasoning_dialect: "none".to_owned(),
             reasoning_effort: "off".to_owned(),
             custom_headers: Vec::new(),
+            preset_id: None,
+            context_window: Some(65536),
+            max_tokens: None,
+            temperature: Some(0.7),
+            model_settings: BTreeMap::new(),
         }
     }
 
@@ -918,6 +1156,11 @@ mod store_tests {
             reasoning_dialect: "none".to_owned(),
             reasoning_effort: "off".to_owned(),
             custom_headers: Vec::new(),
+            preset_id: None,
+            context_window: Some(65536),
+            max_tokens: None,
+            temperature: Some(0.7),
+            model_settings: BTreeMap::new(),
         };
         let env_registry = ProviderRegistry {
             providers: vec![env_provider],
@@ -935,5 +1178,129 @@ mod store_tests {
             stored.providers[0].base_url, "https://example.com/v1",
             "用户点出来的配置应当成为覆盖层"
         );
+    }
+
+    #[test]
+    fn model_settings_round_trip_and_filter_disabled_models() {
+        let store = temp_store("model_settings");
+        let mut entry = draft("deepseek");
+        entry.model_list =
+            "+chat=Chat<131072:fc>,+reasoner=Reasoner<131072:fc:reasoning>".to_owned();
+        entry.preset_id = Some("deepseek".to_owned());
+        entry.context_window = Some(131072);
+        entry.temperature = Some(0.4);
+        entry.custom_headers = vec![
+            StoredHeader {
+                key: "X-On".to_owned(),
+                value: "1".to_owned(),
+                enabled: true,
+            },
+            StoredHeader {
+                key: "X-Off".to_owned(),
+                value: "2".to_owned(),
+                enabled: false,
+            },
+        ];
+        entry.model_settings.insert(
+            "chat".to_owned(),
+            StoredModelSetting {
+                supports_reasoning: false,
+                reasoning_dialect: "none".to_owned(),
+                enabled: true,
+                context_window: Some(65536),
+                max_output_tokens: Some(4096),
+                input_types: vec!["text".to_owned(), "telepathy".to_owned()],
+                temperature: Some(0.2),
+                ..StoredModelSetting::default()
+            },
+        );
+        entry.model_settings.insert(
+            "reasoner".to_owned(),
+            StoredModelSetting {
+                supports_reasoning: true,
+                reasoning_dialect: "deepseek".to_owned(),
+                reasoning_effort: Some("high".to_owned()),
+                enabled: false,
+                reasoning_levels: vec!["high".to_owned(), "max".to_owned()],
+                reasoning_param_name: Some("reasoning_effort".to_owned()),
+                input_types: vec!["text".to_owned(), "image".to_owned()],
+                ..StoredModelSetting::default()
+            },
+        );
+        let registry = ProviderRegistry::upsert(&store, entry).expect("模型级设置应可保存");
+        let provider = registry
+            .providers()
+            .iter()
+            .find(|item| item.id == "deepseek")
+            .unwrap();
+        assert_eq!(provider.preset_id.as_deref(), Some("deepseek"));
+        assert_eq!(provider.context_window, Some(131072));
+        assert_eq!(provider.temperature, Some(0.4));
+        // 未知输入类型被丢弃，合法值保留。
+        let chat = provider.model_setting("chat").unwrap();
+        assert_eq!(chat.input_types, vec!["text".to_owned()]);
+        assert_eq!(chat.max_output_tokens, Some(4096));
+        // 停用模型不参与默认模型选择。
+        assert_eq!(
+            provider.default_model().map(|model| model.id.as_str()),
+            Some("chat")
+        );
+        // 停用请求头不随请求发送。
+        let headers = provider.merged_headers();
+        assert!(headers.iter().any(|(k, v)| k == "X-On" && v == "1"));
+        assert!(!headers.iter().any(|(k, _)| k == "X-Off"));
+    }
+
+    #[test]
+    fn model_settings_reject_invalid_values_and_drop_unknown_models() {
+        let store = temp_store("model_settings_invalid");
+        let mut entry = draft("acme");
+        entry
+            .model_settings
+            .insert("unknown-model".to_owned(), StoredModelSetting::default());
+        let registry = ProviderRegistry::upsert(&store, entry).expect("未知模型条目应被丢弃");
+        let provider = registry
+            .providers()
+            .iter()
+            .find(|item| item.id == "acme")
+            .unwrap();
+        assert!(provider.model_settings.is_empty());
+
+        let mut bad = draft("acme");
+        bad.model_settings.insert(
+            "m".to_owned(),
+            StoredModelSetting {
+                reasoning_dialect: "martian".to_owned(),
+                ..StoredModelSetting::default()
+            },
+        );
+        let error = ProviderRegistry::upsert(&store, bad).expect_err("非法方言必须报错");
+        assert!(error.contains("推理参数格式"), "{error}");
+    }
+
+    #[test]
+    fn process_settings_round_trip_and_normalize() {
+        let store = temp_store("process_settings");
+        let initial = ProviderRegistry::load_process_settings(&store).unwrap();
+        assert_eq!(initial.thinking_summary_strategy, "realtime");
+        assert!(initial.keep_summary_bar_after_round_end);
+
+        let saved = ProviderRegistry::save_process_settings(
+            &store,
+            StoredChatProcessSettings {
+                summary_model_config_id: Some("deepseek".to_owned()),
+                summary_model: Some("deepseek-chat".to_owned()),
+                thinking_summary_strategy: "end_only".to_owned(),
+                thinking_summary_interval_ms: 10,
+                keep_summary_bar_after_round_end: false,
+                ..StoredChatProcessSettings::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(saved.thinking_summary_strategy, "end_only");
+        assert_eq!(saved.thinking_summary_interval_ms, 2000);
+        let reloaded = ProviderRegistry::load_process_settings(&store).unwrap();
+        assert_eq!(reloaded.summary_model.as_deref(), Some("deepseek-chat"));
+        assert!(!reloaded.keep_summary_bar_after_round_end);
     }
 }

@@ -39,6 +39,7 @@ export interface PillTrackProps<T extends PillTrackItem> {
   /** `glass`: 液态玻璃外壳胶囊（TabBar / 侧轨）；`surface`: 实色分段轨道。 */
   readonly variant?: "glass" | "surface";
   readonly sharedBackdrop?: boolean;
+  readonly captureGroup?: string;
   readonly lightGroup?: LightGroup;
   readonly padding?: number;
   readonly borderRadius?: number;
@@ -276,6 +277,7 @@ export function PillTrack<T extends PillTrackItem>(props: PillTrackProps<T>): JS
       <GlassSurface
         testID={props.testID}
         sharedBackdrop={props.sharedBackdrop}
+        captureGroup={props.captureGroup}
         lightGroup={props.lightGroup}
         kind="pill"
         radius={radius()}

@@ -514,6 +514,79 @@ export class ResilientHostApi implements HostApi {
     }
   }
 
+  async searchMemories(
+    query: string,
+    options?: { mode?: "tool" | "preinject"; limit?: number },
+  ): Promise<ApiResult<"searchMemories">> {
+    try {
+      return await this.remote.searchMemories(query, options);
+    } catch (error) {
+      if (!isNetworkError(error)) throw error;
+      return await this.local.searchMemories(query, options);
+    }
+  }
+
+  async getMemoryEmbeddingStatus(): Promise<ApiResult<"getMemoryEmbeddingStatus">> {
+    try {
+      return await this.remote.getMemoryEmbeddingStatus();
+    } catch (error) {
+      if (!isNetworkError(error)) throw error;
+      return await this.local.getMemoryEmbeddingStatus();
+    }
+  }
+
+  async saveMemoryEmbeddingConfig(
+    input: ApiInput<"saveMemoryEmbeddingConfig">,
+  ): Promise<ApiResult<"saveMemoryEmbeddingConfig">> {
+    try {
+      return await this.remote.saveMemoryEmbeddingConfig(input);
+    } catch (error) {
+      if (!isNetworkError(error)) throw error;
+      this.notifyFallback("saveMemoryEmbeddingConfig", error);
+      return await this.local.saveMemoryEmbeddingConfig(input);
+    }
+  }
+
+  async loadLocalMemoryEmbedding(): Promise<ApiResult<"loadLocalMemoryEmbedding">> {
+    try {
+      return await this.remote.loadLocalMemoryEmbedding();
+    } catch (error) {
+      if (!isNetworkError(error)) throw error;
+      return await this.local.loadLocalMemoryEmbedding();
+    }
+  }
+
+  async importLocalMemoryEmbedding(
+    path: string,
+  ): Promise<ApiResult<"importLocalMemoryEmbedding">> {
+    try {
+      return await this.remote.importLocalMemoryEmbedding(path);
+    } catch (error) {
+      if (!isNetworkError(error)) throw error;
+      return await this.local.importLocalMemoryEmbedding(path);
+    }
+  }
+
+  async testMemoryEmbedding(
+    input: ApiInput<"testMemoryEmbedding">,
+  ): Promise<ApiResult<"testMemoryEmbedding">> {
+    try {
+      return await this.remote.testMemoryEmbedding(input);
+    } catch (error) {
+      if (!isNetworkError(error)) throw error;
+      return await this.local.testMemoryEmbedding(input);
+    }
+  }
+
+  async rebuildMemoryEmbeddings(): Promise<ApiResult<"rebuildMemoryEmbeddings">> {
+    try {
+      return await this.remote.rebuildMemoryEmbeddings();
+    } catch (error) {
+      if (!isNetworkError(error)) throw error;
+      return await this.local.rebuildMemoryEmbeddings();
+    }
+  }
+
   async getProfile(): Promise<ProfileResponse> {
     try {
       const remoteRes = await this.remote.getProfile();
@@ -651,6 +724,35 @@ export class ResilientHostApi implements HostApi {
     } catch (error) {
       if (!isNetworkError(error)) throw error;
       return await this.local.testProvider(id);
+    }
+  }
+
+  async revealProviderKey(id: string): Promise<ApiResult<"revealProviderKey">> {
+    try {
+      return await this.remote.revealProviderKey(id);
+    } catch (error) {
+      if (!isNetworkError(error)) throw error;
+      return await this.local.revealProviderKey(id);
+    }
+  }
+
+  async getProcessSettings(): Promise<ApiResult<"getProcessSettings">> {
+    try {
+      return await this.remote.getProcessSettings();
+    } catch (error) {
+      if (!isNetworkError(error)) throw error;
+      return await this.local.getProcessSettings();
+    }
+  }
+
+  async saveProcessSettings(
+    settings: ApiInput<"saveProcessSettings">,
+  ): Promise<ApiResult<"saveProcessSettings">> {
+    try {
+      return await this.remote.saveProcessSettings(settings);
+    } catch (error) {
+      if (!isNetworkError(error)) throw error;
+      return await this.local.saveProcessSettings(settings);
     }
   }
 

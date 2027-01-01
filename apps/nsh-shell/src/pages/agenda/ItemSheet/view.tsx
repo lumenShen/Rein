@@ -3,10 +3,9 @@
 // 从 `ItemSheet.tsx` 拆出。
 
 import { Scroll, Text, View } from "nsh";
-import { Sheet } from "nsh/base";
 import { Icon } from "../../../components/Icon";
-import { homeBarSlot } from "../../../lib/systemBars";
 import { focusRing, palette } from "../../../theme";
+import { SheetFooter } from "../../../ui/ios27";
 import { PRIORITY_LABEL, priorityNeedsMark } from "../../../lib/agendaPriority";
 import { AgendaChip, InfoRow, SheetButton, SourceDot } from "../shared";
 import {
@@ -74,7 +73,7 @@ export function ViewBody(props: {
   return (
     <Scroll
       class="flex-col"
-      style={{ flex: 1, minHeight: 0 }}
+      style={{ flexGrow: 1, flexShrink: 1, minHeight: 0 }}
       contentStyle={{ gap: 12, paddingLeft: 16, paddingRight: 16, paddingTop: 4, paddingBottom: 12 }}
     >
       <View class="flex-col" style={{ gap: 12 }}>
@@ -238,18 +237,7 @@ export function ViewActions(props: {
   const proposed = () => props.item()?.status === "proposed";
   const completed = () => props.item()?.status === "completed";
   return (
-    <View
-      class="flex-col"
-      style={{
-        gap: 10,
-        paddingLeft: 16,
-        paddingRight: 16,
-        paddingTop: 10,
-        paddingBottom: 16 + homeBarSlot(),
-        boxShadow: `0 -0.5px 0 ${c().separator}`,
-        backgroundColor: c().panelBg,
-      }}
-    >
+    <SheetFooter gap={10} paddingTop={10} paddingBottom={16}>
       <If when={(props.error() ?? "").length > 0}>
         <Text style={{ color: c().dangerText, fontSize: 13 }}>{props.error()}</Text>
       </If>
@@ -270,7 +258,7 @@ export function ViewActions(props: {
         </View>
         <SheetButton label="删除日程" tone="danger" grow onPress={props.onDelete} />
       </If>
-    </View>
+    </SheetFooter>
   );
 }
 

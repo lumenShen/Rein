@@ -1531,18 +1531,36 @@ pub(crate) fn build_model() -> Result<Box<dyn rein_agent_core::ModelClient + Sen
     }
 
     let wire_model = model.deployment.clone().unwrap_or_else(|| model.id.clone());
-    let reasoning = rein_model_openai::ReasoningParams::from_config(
-        &provider.reasoning_dialect,
-        &provider.reasoning_effort,
-    );
+    let setting = provider.model_setting(&model.id);
+    let reasoning = if setting.is_some_and(|value| !value.supports_reasoning) {
+        None
+    } else {
+        let dialect = setting
+            .map(|value| value.reasoning_dialect.as_str())
+            .unwrap_or(provider.reasoning_dialect.as_str());
+        let effort = setting
+            .and_then(|value| value.reasoning_effort.clone())
+            .unwrap_or_else(|| provider.reasoning_effort.clone());
+        let param_name = setting.and_then(|value| value.reasoning_param_name.as_deref());
+        rein_model_openai::ReasoningParams::from_config(dialect, &effort)
+            .map(|params| params.with_param_name(param_name))
+    };
+    let max_tokens = setting
+        .and_then(|value| value.max_output_tokens.or(value.max_tokens))
+        .or(provider.max_tokens)
+        .unwrap_or_else(output_token_budget);
+    let temperature = setting
+        .and_then(|value| value.temperature)
+        .or(provider.temperature);
     let config = OpenAiConfig {
         base_url: provider.base_url.clone(),
         api_key: provider.api_key.clone(),
         model: wire_model,
         api_format: provider.api_format,
         extra_headers: provider.merged_headers(),
-        max_tokens: output_token_budget(),
+        max_tokens,
         reasoning,
+        temperature,
         timeout: std::time::Duration::from_secs(rein_model_openai::DEFAULT_TIMEOUT_SECS),
         chunk_chars: rein_model_openai::DEFAULT_CHUNK_CHARS,
     };

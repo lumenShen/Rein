@@ -125,6 +125,9 @@ test("窄屏：点条目先看，点编辑再改，保存后列表更新", async
   expect(view).toContain("标记完成");
   expect(view).toContain("删除日程");
   expect(app.shows("label:标题")).toBe(false);
+  // 面板正文必须真的可见（曾因 auto 高度 Sheet 内 Scroll 收缩而只剩底部按钮）。
+  const bindingCard = app.layout("text:来源与绑定");
+  expect(bindingCard !== null && !bindingCard.clipped).toBe(true);
 
   // 面板停在半屏，三个动作在下半屏里、完整可见——拇指够得到，也没有被裁掉。
   const editButton = app.layout("text:编辑");
@@ -138,6 +141,8 @@ test("窄屏：点条目先看，点编辑再改，保存后列表更新", async
   // 进编辑就铺满：顶栏的「保存」在屏幕上方，日期与时间不用滚动就能看到。
   expect(app.layout("label:保存")?.y ?? 999).toBeLessThan(160);
   expect(app.shows("label:开始时间")).toBe(true);
+  const dateField = app.layout("label:日程日期");
+  expect(dateField !== null && !dateField.clipped).toBe(true);
 
   await app.clear("label:标题");
   await app.type("label:标题", "周会");
@@ -183,20 +188,17 @@ test("窄屏：删除要确认；确认后条目消失", async () => {
   await app.press(`label:${labels[0]}`);
   await app.waitFor("删除日程");
 
-  // 第一次选「取消」：条目还在。
-  let seen = "";
-  app.onDialog((dialog) => {
-    seen = dialog.title ?? "";
-    return dialog.buttons[0] ?? null;
-  });
+  // 第一次选「取消」：应用内 IosAlert 确认框弹出，取消后条目还在。
   await app.press("删除日程");
+  await app.waitFor("text:删除这条日程？");
+  await app.press("取消");
   await app.wait(300);
-  expect(seen).toBe("删除这条日程？");
   expect(items.length).toBe(1);
 
   // 第二次选「删除」：服务端删掉，面板收起，时间轴上不再有它。
-  app.onDialog(() => "删除");
   await app.press("删除日程");
+  await app.waitFor("text:删除这条日程？");
+  await app.press("label:删除");
   await app.waitFor("已删除");
   expect(items.length).toBe(0);
   await app.wait(600);

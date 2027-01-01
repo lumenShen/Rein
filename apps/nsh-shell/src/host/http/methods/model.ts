@@ -8,11 +8,17 @@
 
 import type { HttpHostApi } from "../../http.ts";
 import type {
+  ChatProcessSettingsView,
   MemoriesResponse,
+  MemoryEmbeddingConfigInput,
+  MemoryEmbeddingStatusView,
+  MemoryEmbeddingTestResult,
   MemoryEntryView,
+  MemorySearchResponse,
   ProfileResponse,
   ProviderCustomHeader,
   ProviderModelView,
+  ProviderPresetView,
   ProviderView,
   ProvidersResponse,
   ReflectResponse,
@@ -20,6 +26,23 @@ import type {
 } from "../types.ts";
 import { expectArray, finiteNumber, isRecord } from "../helpers.ts";
 import { allowsKeylessBaseUrl } from "../../../lib/aiModel.ts";
+import { normalizeProcessSettings } from "../../../lib/processSettings.ts";
+
+/** 单个模型的覆盖设置（前端 camelCase；HTTP 层转成服务端 snake_case）。 */
+export interface ProviderModelSettingDraft {
+  supportsReasoning?: boolean;
+  reasoningDialect?: string;
+  reasoningEffort?: string | null;
+  enabled?: boolean;
+  contextWindow?: number | null;
+  maxOutputTokens?: number | null;
+  inputTypes?: readonly string[];
+  capabilities?: readonly string[];
+  reasoningLevels?: readonly string[];
+  temperature?: number | null;
+  maxTokens?: number | null;
+  reasoningParamName?: string | null;
+}
 
 export interface ProviderDraftInput {
   id: string;
@@ -33,6 +56,95 @@ export interface ProviderDraftInput {
   reasoningDialect?: string;
   reasoningEffort?: string;
   customHeaders?: readonly ProviderCustomHeader[];
+  /** 供应商预设 id（`openai` / `deepseek` / `custom` …）。 */
+  presetId?: string | null;
+  /** 供应商级默认上下文窗口。 */
+  contextWindow?: number | null;
+  /** 供应商级默认最大输出 token。 */
+  maxTokens?: number | null;
+  /** 供应商级默认采样温度。 */
+  temperature?: number | null;
+  /** 模型级覆盖设置（缺省不传表示保持原值）。 */
+  modelSettings?: Readonly<Record<string, ProviderModelSettingDraft>> | null;
+}
+
+function serializeModelSettings(
+  settings: Readonly<Record<string, ProviderModelSettingDraft>>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [modelId, setting] of Object.entries(settings)) {
+    out[modelId] = {
+      supports_reasoning: setting.supportsReasoning === true,
+      reasoning_dialect: setting.reasoningDialect ?? "none",
+      reasoning_effort: setting.reasoningEffort ?? null,
+      enabled: setting.enabled !== false,
+      context_window: setting.contextWindow ?? null,
+      max_output_tokens: setting.maxOutputTokens ?? null,
+      input_types: [...(setting.inputTypes ?? [])],
+      capabilities: [...(setting.capabilities ?? [])],
+      reasoning_levels: [...(setting.reasoningLevels ?? [])],
+      temperature: setting.temperature ?? null,
+      max_tokens: setting.maxTokens ?? null,
+      reasoning_param_name: setting.reasoningParamName ?? null,
+    };
+  }
+  return out;
+}
+
+function normalizeStringList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.filter((item): item is string => typeof item === "string");
+}
+
+function optionalFiniteNumber(value: unknown): number | null | undefined {
+  if (value === null) return null;
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function normalizeCustomHeaders(raw: unknown): ProviderCustomHeader[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => isRecord(item) && typeof item.key === "string")
+    .map((item) => ({
+      key: String(item.key),
+      value: String(item.value ?? ""),
+      enabled: item.enabled !== false,
+    }));
+}
+
+function normalizeModelView(model: Record<string, unknown>): ProviderModelView {
+  const view: ProviderModelView = {
+    ...(model as unknown as ProviderModelView),
+    id: String(model.id),
+    display_name: typeof model.display_name === "string" ? model.display_name : String(model.id),
+    deployment: typeof model.deployment === "string" ? model.deployment : null,
+    max_tokens:
+      typeof model.max_tokens === "number" && Number.isFinite(model.max_tokens)
+        ? model.max_tokens
+        : null,
+    supports_tools: model.supports_tools === true,
+    capabilities: normalizeStringList(model.capabilities) ?? [],
+  };
+  if (typeof model.enabled === "boolean") view.enabled = model.enabled;
+  if (typeof model.supports_reasoning === "boolean") view.supports_reasoning = model.supports_reasoning;
+  if (typeof model.reasoning_dialect === "string") view.reasoning_dialect = model.reasoning_dialect;
+  if (model.reasoning_effort === null || typeof model.reasoning_effort === "string") {
+    view.reasoning_effort = model.reasoning_effort as string | null;
+  }
+  const levels = normalizeStringList(model.reasoning_levels);
+  if (levels !== undefined) view.reasoning_levels = levels;
+  if (model.reasoning_param_name === null || typeof model.reasoning_param_name === "string") {
+    view.reasoning_param_name = model.reasoning_param_name as string | null;
+  }
+  const inputTypes = normalizeStringList(model.input_types);
+  if (inputTypes !== undefined) view.input_types = inputTypes;
+  const contextWindow = optionalFiniteNumber(model.context_window);
+  if (contextWindow !== undefined) view.context_window = contextWindow;
+  const maxOutputTokens = optionalFiniteNumber(model.max_output_tokens);
+  if (maxOutputTokens !== undefined) view.max_output_tokens = maxOutputTokens;
+  const temperature = optionalFiniteNumber(model.temperature);
+  if (temperature !== undefined) view.temperature = temperature;
+  return view;
 }
 
 export interface ModelMethods {
@@ -51,14 +163,44 @@ export interface ModelMethods {
     apiKey?: string;
     customHeaders?: readonly ProviderCustomHeader[];
   }): Promise<RemoteProviderModel[]>;
+  /** 显式读取某个服务商的明文 API Key（仅「显示 Key」按钮调用）。 */
+  revealProviderKey(id: string): Promise<string | null>;
+  getProcessSettings(): Promise<ChatProcessSettingsView>;
+  saveProcessSettings(
+    settings: Partial<ChatProcessSettingsView>,
+  ): Promise<ChatProcessSettingsView>;
   listMemories(): Promise<MemoriesResponse> ;
   createMemory(content: string): Promise<{ memory_id: string }> ;
+  searchMemories(
+    query: string,
+    options?: { mode?: "tool" | "preinject"; limit?: number },
+  ): Promise<MemorySearchResponse>;
+  getMemoryEmbeddingStatus(): Promise<MemoryEmbeddingStatusView>;
+  saveMemoryEmbeddingConfig(
+    input: MemoryEmbeddingConfigInput,
+  ): Promise<MemoryEmbeddingStatusView>;
+  loadLocalMemoryEmbedding(): Promise<MemoryEmbeddingStatusView>;
+  importLocalMemoryEmbedding(path: string): Promise<{
+    ok: boolean;
+    files: string[];
+    status: MemoryEmbeddingStatusView;
+  }>;
+  testMemoryEmbedding(
+    input: MemoryEmbeddingConfigInput,
+  ): Promise<MemoryEmbeddingTestResult>;
+  rebuildMemoryEmbeddings(): Promise<{
+    ok: boolean;
+    rebuilt: number;
+    status: MemoryEmbeddingStatusView;
+  }>;
   getProfile(): Promise<ProfileResponse> ;
   saveProfile(profile: string): Promise<ProfileResponse> ;
   deleteMemory(memoryId: string): Promise<void> ;
   runReflect(force?: boolean): Promise<ReflectResponse>;
   getProviders(): Promise<ProvidersResponse> ;
 }
+
+export { normalizeProcessSettings } from "../../../lib/processSettings.ts";
 
 export const modelMethods = {
   async upsertProvider(this: HttpHostApi, draft: ProviderDraftInput): Promise<ProvidersResponse> {
@@ -74,7 +216,18 @@ export const modelMethods = {
       reasoning_effort: draft.reasoningEffort ?? "off",
       custom_headers: (draft.customHeaders ?? [])
         .filter((header) => header.key.trim().length > 0)
-        .map((header) => ({ key: header.key.trim(), value: header.value })),
+        .map((header) => ({
+          key: header.key.trim(),
+          value: header.value,
+          enabled: header.enabled !== false,
+        })),
+      ...(draft.presetId !== undefined ? { preset_id: draft.presetId } : {}),
+      ...(draft.contextWindow !== undefined ? { context_window: draft.contextWindow } : {}),
+      ...(draft.maxTokens !== undefined ? { max_tokens: draft.maxTokens } : {}),
+      ...(draft.temperature !== undefined ? { temperature: draft.temperature } : {}),
+      ...(draft.modelSettings !== undefined && draft.modelSettings !== null
+        ? { model_settings: serializeModelSettings(draft.modelSettings) }
+        : {}),
     });
   },
 
@@ -93,7 +246,11 @@ export const modelMethods = {
         ...(input.apiKey ? { api_key: input.apiKey } : {}),
         custom_headers: (input.customHeaders ?? [])
           .filter((header) => header.key.trim().length > 0)
-          .map((header) => ({ key: header.key.trim(), value: header.value })),
+          .map((header) => ({
+            key: header.key.trim(),
+            value: header.value,
+            enabled: header.enabled !== false,
+          })),
       },
       undefined,
       Math.max(this.requestTimeoutMs, 45_000),
@@ -138,6 +295,25 @@ export const modelMethods = {
     return this.request("POST", "/v1/providers/test", { id }, undefined, Math.max(this.requestTimeoutMs, 45_000));
   },
 
+  async revealProviderKey(this: HttpHostApi, id: string): Promise<string | null> {
+    const raw: unknown = await this.request<unknown>("POST", "/v1/providers/reveal", { id });
+    if (!isRecord(raw)) return null;
+    return typeof raw.api_key === "string" && raw.api_key.length > 0 ? raw.api_key : null;
+  },
+
+  async getProcessSettings(this: HttpHostApi): Promise<ChatProcessSettingsView> {
+    const raw: unknown = await this.request<unknown>("GET", "/v1/ai/process-settings");
+    return normalizeProcessSettings(raw);
+  },
+
+  async saveProcessSettings(
+    this: HttpHostApi,
+    settings: Partial<ChatProcessSettingsView>,
+  ): Promise<ChatProcessSettingsView> {
+    const raw: unknown = await this.request<unknown>("PUT", "/v1/ai/process-settings", settings);
+    return normalizeProcessSettings(raw);
+  },
+
   async listMemories(this: HttpHostApi): Promise<MemoriesResponse> {
     const raw: unknown = await this.request<MemoriesResponse>("GET", "/v1/memories");
     const body = isRecord(raw) ? raw : {};
@@ -155,6 +331,86 @@ export const modelMethods = {
 
   async createMemory(this: HttpHostApi, content: string): Promise<{ memory_id: string }> {
     return this.request("POST", "/v1/memories", { content });
+  },
+
+  async searchMemories(
+    this: HttpHostApi,
+    query: string,
+    options?: { mode?: "tool" | "preinject"; limit?: number },
+  ): Promise<MemorySearchResponse> {
+    return this.request<MemorySearchResponse>("POST", "/v1/memories/search", {
+      query,
+      mode: options?.mode ?? "tool",
+      ...(options?.limit !== undefined ? { limit: options.limit } : {}),
+    });
+  },
+
+  async getMemoryEmbeddingStatus(this: HttpHostApi): Promise<MemoryEmbeddingStatusView> {
+    return this.request<MemoryEmbeddingStatusView>("GET", "/v1/memories/embedding");
+  },
+
+  async saveMemoryEmbeddingConfig(
+    this: HttpHostApi,
+    input: MemoryEmbeddingConfigInput,
+  ): Promise<MemoryEmbeddingStatusView> {
+    return this.request<MemoryEmbeddingStatusView>("PUT", "/v1/memories/embedding", {
+      source: input.source,
+      provider_id: input.provider_id ?? null,
+      model: input.model ?? null,
+    });
+  },
+
+  async loadLocalMemoryEmbedding(this: HttpHostApi): Promise<MemoryEmbeddingStatusView> {
+    // 首次下载 multilingual-e5-small（~120MB ONNX）耗时较长，放宽请求超时。
+    return this.request<MemoryEmbeddingStatusView>(
+      "POST",
+      "/v1/memories/embedding/load",
+      {},
+      undefined,
+      Math.max(this.requestTimeoutMs, 600_000),
+    );
+  },
+
+  async importLocalMemoryEmbedding(
+    this: HttpHostApi,
+    path: string,
+  ): Promise<{ ok: boolean; files: string[]; status: MemoryEmbeddingStatusView }> {
+    return this.request(
+      "POST",
+      "/v1/memories/embedding/import",
+      { path },
+      undefined,
+      Math.max(this.requestTimeoutMs, 120_000),
+    );
+  },
+
+  async testMemoryEmbedding(
+    this: HttpHostApi,
+    input: MemoryEmbeddingConfigInput,
+  ): Promise<MemoryEmbeddingTestResult> {
+    return this.request<MemoryEmbeddingTestResult>(
+      "POST",
+      "/v1/memories/embedding/test",
+      {
+        source: input.source,
+        provider_id: input.provider_id ?? null,
+        model: input.model ?? null,
+      },
+      undefined,
+      Math.max(this.requestTimeoutMs, 60_000),
+    );
+  },
+
+  async rebuildMemoryEmbeddings(
+    this: HttpHostApi,
+  ): Promise<{ ok: boolean; rebuilt: number; status: MemoryEmbeddingStatusView }> {
+    return this.request(
+      "POST",
+      "/v1/memories/embedding/rebuild",
+      {},
+      undefined,
+      Math.max(this.requestTimeoutMs, 120_000),
+    );
   },
 
   async getProfile(this: HttpHostApi): Promise<ProfileResponse> {
@@ -201,19 +457,15 @@ export const modelMethods = {
         const models: ProviderModelView[] = (Array.isArray(provider.models) ? provider.models : [])
           .filter(isRecord)
           .filter((model) => typeof model.id === "string" && model.id.length > 0)
-          .map((model) => ({
-            ...(model as unknown as ProviderModelView),
-            id: String(model.id),
-            display_name: typeof model.display_name === "string" ? model.display_name : String(model.id),
-            deployment: typeof model.deployment === "string" ? model.deployment : null,
-            max_tokens: typeof model.max_tokens === "number" && Number.isFinite(model.max_tokens) ? model.max_tokens : null,
-            supports_tools: model.supports_tools === true,
-            capabilities: Array.isArray(model.capabilities)
-              ? model.capabilities.filter((item): item is string => typeof item === "string")
-              : [],
-          }));
+          .map((model) => normalizeModelView(model));
         const baseUrl = typeof provider.base_url === "string" ? provider.base_url : "";
         const apiFormat = provider.api_format === "responses" ? "responses" : "chat";
+        const contextWindow =
+          typeof provider.context_window === "number" && Number.isFinite(provider.context_window)
+            ? provider.context_window
+            : undefined;
+        const maxTokens = optionalFiniteNumber(provider.max_tokens);
+        const temperature = optionalFiniteNumber(provider.temperature);
         return {
           ...(provider as unknown as ProviderView),
           id,
@@ -229,11 +481,13 @@ export const modelMethods = {
             typeof provider.reasoning_dialect === "string" ? provider.reasoning_dialect : "none",
           reasoning_effort:
             typeof provider.reasoning_effort === "string" ? provider.reasoning_effort : "off",
-          custom_headers: Array.isArray(provider.custom_headers)
-            ? provider.custom_headers.filter(
-                (item): item is ProviderCustomHeader => isRecord(item) && typeof item.key === "string",
-              ).map((item) => ({ key: item.key, value: String(item.value ?? "") }))
-            : [],
+          custom_headers: normalizeCustomHeaders(provider.custom_headers),
+          ...(typeof provider.preset_id === "string" || provider.preset_id === null
+            ? { preset_id: provider.preset_id as string | null }
+            : {}),
+          ...(contextWindow !== undefined ? { context_window: contextWindow } : {}),
+          ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
+          ...(typeof temperature === "number" ? { temperature } : {}),
           models,
         };
       });
@@ -249,6 +503,11 @@ export const modelMethods = {
               typeof activeRaw.requested_missing === "string" ? activeRaw.requested_missing : null,
           }
         : null;
+    const presets = Array.isArray(body.presets)
+      ? (body.presets.filter(
+          (entry) => isRecord(entry) && typeof entry.id === "string",
+        ) as unknown as ProviderPresetView[])
+      : undefined;
     return {
       configured: body.configured === true,
       providers,
@@ -257,6 +516,7 @@ export const modelMethods = {
         ? body.warnings.filter((entry): entry is string => typeof entry === "string")
         : [],
       config_path: typeof body.config_path === "string" ? body.config_path : "",
+      ...(presets ? { presets } : {}),
     };
   }
 };

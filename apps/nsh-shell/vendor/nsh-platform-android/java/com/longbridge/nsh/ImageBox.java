@@ -137,6 +137,17 @@ final class ImageBox extends View implements Node {
     private int tint;
     /** What is shown: a Bitmap or an animated Drawable. */
     private Images.Image current;
+
+    /** Whether an animated drawable (GIF/WebP/APNG) is currently displayed. */
+    boolean hasAnimatedDrawable() {
+        return current != null && current.content instanceof Animatable;
+    }
+
+    /** Frozen immutable downscaled snapshot of an animated drawable for thread-safe software backdrop capture. */
+    private Bitmap backdropSnap;
+    private long backdropSnapMs;
+    private static final int BACKDROP_SNAP_MAX = 64;
+    private static final long BACKDROP_SNAP_TTL_MS = 64L;
     /** What it fades in over (a placeholder). */
     private Images.Image previous;
     /**
@@ -197,6 +208,8 @@ final class ImageBox extends View implements Node {
         }
         fading = image == null ? 0 : fadeMs;
         fadeStart = android.os.SystemClock.uptimeMillis();
+        backdropSnap = null;
+        backdropSnapMs = 0L;
         invalidate();
     }
 
@@ -213,6 +226,47 @@ final class ImageBox extends View implements Node {
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
         if (current != null && current.content instanceof Animatable) ((Animatable) current.content).stop();
+        backdropSnap = null;
+        backdropSnapMs = 0L;
+    }
+
+    /**
+     * Thread-safe software backdrop draw used by {@link Backdrop#behindCulledSoftware}:
+     * freezes an {@link Animatable} drawable's current frame into a tiny immutable software
+     * bitmap on the UI thread so {@link Pictures#takeAsync} stays on its fast worker-thread
+     * raster path instead of falling back to offscreen {@code HardwareRenderer}.
+     */
+    void drawForBackdrop(Canvas canvas) {
+        if (!hasAnimatedDrawable()) {
+            draw(canvas);
+            return;
+        }
+        int w = getWidth(), h = getHeight();
+        if (w <= 0 || h <= 0) return;
+        android.graphics.drawable.Drawable bg = getBackground();
+        if (bg != null) {
+            if (!(bg instanceof Decor) || ((Decor) bg).hasAnyDecoration()) {
+                bg.setBounds(0, 0, w, h);
+                bg.draw(canvas);
+            }
+        }
+        long now = android.os.SystemClock.uptimeMillis();
+        Bitmap snap = backdropSnap;
+        if (snap == null || now - backdropSnapMs >= BACKDROP_SNAP_TTL_MS) {
+            float s = Math.min(1f, (float) BACKDROP_SNAP_MAX / Math.max(w, h));
+            int sw = Math.max(1, Math.round(w * s));
+            int sh = Math.max(1, Math.round(h * s));
+            Bitmap fresh = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888);
+            Canvas sc = new Canvas(fresh);
+            sc.scale((float) sw / w, (float) sh / h);
+            draw(sc, current.content, contentWidth, contentHeight, paint, 255);
+            backdropSnap = fresh;
+            backdropSnapMs = now;
+            snap = fresh;
+        }
+        dest.set(0, 0, w, h);
+        canvas.drawBitmap(snap, null, dest, null);
+        decor.drawBorders(canvas);
     }
 
     @Override

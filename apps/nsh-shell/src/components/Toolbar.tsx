@@ -100,7 +100,7 @@ function DesktopToolbarButton(props: {
       ref={(node: ViewRef | null) => {
         buttonRef = node ?? undefined;
       }}
-      testID={`tb-${button().id}`}
+      testID={button().testID ?? `tb-${button().id}`}
       role="button"
       accessibilityLabel={button().ariaLabel ?? button().label}
       accessibilityState={{ pressed: pressed(), disabled: disabled() }}

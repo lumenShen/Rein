@@ -12,6 +12,7 @@ import { IOS27_METRICS } from "./metrics.ts";
 import { ios27 } from "./theme";
 import { MACOS27_METRICS } from "../macos27/metrics.ts";
 import { IosTextField } from "./TextField";
+import { dismissOnBack } from "./modalDismiss";
 
 export interface Ios27AlertAction {
   readonly id: string;
@@ -55,6 +56,7 @@ export interface Ios27AlertProps {
 export function IosAlert(props: Ios27AlertProps): JSX.Element {
   const c = () => palette();
   const k = () => ios27();
+  dismissOnBack(() => props.open && props.onDismiss !== undefined, () => props.onDismiss?.());
   const presence = createPresence({
     open: () => props.open,
     kind: "dialog",

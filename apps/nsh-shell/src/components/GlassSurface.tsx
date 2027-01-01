@@ -53,6 +53,7 @@ export interface GlassSurfaceProps
   /** 该表面的度量。圆角写在这里，折射层读取同一个值。 */
   readonly style?: ViewStyle;
   readonly pressed?: boolean;
+  /** 主体染色（来源色 / 强调色）：替换中性白 / 深灰基底，透明度仍跟随 kind 的 tintAlpha。 */
   readonly tint?: string | null;
   /** 可选覆盖 AI-Bulter 液态玻璃预设（surface / capsule / card / bar）。 */
   readonly variant?: LiquidGlassVariant;
@@ -70,6 +71,8 @@ export interface GlassSurfaceProps
    * 不让 Java 为这个面单独拍一张（`docs/performance.md` §17）。观感不变。
    */
   readonly sharedBackdrop?: boolean;
+  /** 共享采图分组名：整屏浮层传独立组名，与外壳 provider 隔离。 */
+  readonly captureGroup?: string;
   /** 覆盖折射圆角（默认读 `style.borderRadius`）。 */
   readonly radius?: number;
   /** 点光源分组：浮层/模态用 `"modal"`，防止主界面光斑穿透遮罩。 */
@@ -164,6 +167,7 @@ export function GlassSurface(props: GlassSurfaceProps): JSX.Element {
     tintAlpha: props.tintAlpha,
     gravitySheen: props.gravitySheen,
     sharedBackdrop: props.sharedBackdrop === true && glassCaptureActive(),
+    captureGroup: props.captureGroup,
   });
   const currentRadius = () => radiusOf(props.style, props.radius);
   const refraction = () => (active() ? glassRefraction(props.kind, currentRadius(), opts()) : null);

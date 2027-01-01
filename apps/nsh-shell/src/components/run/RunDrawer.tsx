@@ -28,7 +28,8 @@ import {
   resolveSnapDetent,
   type SheetDetent,
 } from "../../lib/runSheet";
-import { focusRing, METRICS, palette } from "../../theme";
+import { focusRing, palette } from "../../theme";
+import { IOS27_METRICS, ios27 } from "../../ui/ios27";
 
 const DRAG_START_PX = 4;
 
@@ -191,10 +192,10 @@ export function RunDrawer(props: RunDrawerProps): JSX.Element {
             position: "absolute",
             bottom: footerBottom(),
             height: geometry().sheetHeight,
-            borderTopLeftRadius: METRICS.sheetRadius,
-            borderTopRightRadius: METRICS.sheetRadius,
-            borderBottomLeftRadius: props.narrow ? 0 : METRICS.sheetRadius,
-            borderBottomRightRadius: props.narrow ? 0 : METRICS.sheetRadius,
+            borderTopLeftRadius: IOS27_METRICS.sheetMediumRadius,
+            borderTopRightRadius: IOS27_METRICS.sheetMediumRadius,
+            borderBottomLeftRadius: props.narrow ? 0 : IOS27_METRICS.sheetMediumRadius,
+            borderBottomRightRadius: props.narrow ? 0 : IOS27_METRICS.sheetMediumRadius,
             overflow: "hidden",
             transform: [{ translateY: offset }],
           },
@@ -219,10 +220,10 @@ export function RunDrawer(props: RunDrawerProps): JSX.Element {
           >
             <View
               style={{
-                width: 38,
-                height: 5,
-                borderRadius: 3,
-                backgroundColor: c().sheetGrabber,
+                width: IOS27_METRICS.sheetGrabberW,
+                height: IOS27_METRICS.sheetGrabberH,
+                borderRadius: IOS27_METRICS.sheetGrabberRadius,
+                backgroundColor: ios27().materials.grabber,
               }}
             />
             <Text style={{ color: c().label3, fontSize: 9 }}>
@@ -274,8 +275,8 @@ export function RunDrawer(props: RunDrawerProps): JSX.Element {
               backgroundColor: c().sheetBg,
               borderTopWidth: 0.5,
               borderTopColor: c().separator,
-              borderBottomLeftRadius: props.narrow ? 0 : METRICS.sheetRadius,
-              borderBottomRightRadius: props.narrow ? 0 : METRICS.sheetRadius,
+              borderBottomLeftRadius: props.narrow ? 0 : IOS27_METRICS.sheetMediumRadius,
+              borderBottomRightRadius: props.narrow ? 0 : IOS27_METRICS.sheetMediumRadius,
             },
           ]}
         >

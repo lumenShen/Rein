@@ -21,6 +21,16 @@ export type LiquidGlassVariant = "surface" | "capsule" | "card" | "bar";
 export type LiquidGlassBlurMode = "gaussian" | "progressive";
 export type LiquidGlassTintMode = "subtle" | "gradient" | "uniform";
 
+/**
+ * 统一折射参数（pt）：所有走折射层的 `GlassSurface` 固定使用，不再按短边比例缩放。
+ *
+ * 数值取原 44pt 胶囊（`capsule` 预设 0.24 / 0.38 × 44）的取值并保留一位小数：
+ * 折射带宽 10.6pt、最大位移 16.7pt。`refractionHeightRatio` /
+ * `refractionAmountRatio` 仅保留给旧的比例路径与对照工具。
+ */
+export const GLASS_REFRACTION_BAND_PT = 10.6;
+export const GLASS_REFRACTION_AMOUNT_PT = 16.7;
+
 export interface LiquidGlassPresetConfig {
   readonly blurRadius: number;
   readonly blurMode: LiquidGlassBlurMode;

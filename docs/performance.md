@@ -742,3 +742,279 @@ node .perf/measure.mjs collect my-label    # 取一份 framestats 并生成 summ
 2026-12-16 第一轮 `tier-*` 数据就是没点进子页而误测成低档，已在结果中剔除，只采用
 经 `checked` 校验的 `high2-*` / `medium2-*` / `low-*` 数据。
 
+
+## 18. 真机 120 Hz 全链路同效优化（Redmi Turbo 3 实测验收）
+
+> 本节数据全部来自**真机 Xiaomi Redmi Turbo 3**（`24069RA21C` / `peridot`，序列号 `f924524f`，
+> 1220×2712 @ 480 dpi / 3× scale，120 Hz，Android 17 / HyperOS）。所有灌数、安装、采样、
+> `atrace` 与清数据均严格隔离在独立测试包 **`com.gozaoo.rein.v3.perf`**；真机正式包
+> **`com.gozaoo.rein.v3`**（`lastUpdateTime=2026-12-29 11:48:06`）全程未触碰。
+>
+> 全程坚守**同效优化红线**：不降画质档位、不换材质、不改模糊半径与遮罩参数、不在滚动中关模糊。
+> 经多轮真机截图目视对比（顶/底 `GradualBlur`、底栏 `PillTrack` + `今天`、`AiDock`、`TabBar` +
+> 主页圆钮、顶栏圆钮外投影与液态玻璃折射）与基线观感完全一致。
+
+### 18.1 根因定位与架构演进
+
+最初在模拟器上验证的 `HardwareRenderer.notifyFramePending()` 方案在真机上失效——`HardwareRenderer`
+未连接 Choreographer 时 `notifyFramePending()` 根本不触发帧提交，且真机高档（4× 液态玻璃）与低档
+分别存在多重叠加瓶颈。通过 Redmi Turbo 3 `atrace`（`gfx view sched` + 应用级打点）逐层定位并消除
+了全部 6 处根因：
+
+1. **渐进边缘模糊合并为单 `RenderNode` + 2-pass AGSL `RenderEffect`（`ProgressiveBlur.java` / `Backdrop.java` / `Box.java`）**：
+   - 基线顶/底 `GradualBlur` 各由 5 层同几何 `onlyBlurs` 切片组成，每层独立录制、独立 `RenderEffect`
+     模糊并加 `saveLayer + DST_IN` 遮罩，单低档即吃掉 `rtDrawP50 = 16.63 ms / rtP50 = 36.95 ms`。
+   - API 33+ 将连续同几何、同轴线性遮罩的 `onlyBlurs` 栈折叠为 **1 个 `RenderNode` + 两趟可分离 AGSL
+     `RuntimeShader` `RenderEffect`**（`createChainEffect(vEffect, hEffect)` + 64×1 线性 LUT，零
+     `saveLayer`/`DST_IN`）；当 `maxSigma ∈ (2.5, 5.0]`（覆盖顶/底 `GradualBlur`）时锁定整倍 `0.5×`
+     降采样（`610×81` / `610×138`），配合 4 对双线性 tap（单趟最多 9 次采样 + `wp < 0.004` 早停）与
+     单 `exp` 递推权重，Python 精度校验最坏平均误差 `0.28 / 255`，GPU 负载降低约 **12×**。
+   - 折叠从片（`collapsedMode == 2`）在 `onPreDraw` / `draw` 走 O(1) 零分配快路径并跳过 `Decor.drawMasked`。
+2. **零 `RenderThread` 争用的双路径异步共享拍图 + 缩尺直传（`Pictures.java` / `Backdrop.java` / `encode.rs` / `shader.rs`）**：
+   - 替换失效的 `notifyFramePending()`：当 provider 背景裁剪区内无硬件专属视图（`WebView`/`Video`/
+     `TextureView`/`SurfaceView`/动画 Drawable/分层特效）时，UI 线程用单趟裁剪遍历 `Backdrop.behindCulledSoftware`
+     录制轻量软件 `Picture`，交给独立工作线程 `nsh-picture-in` 在复用 `ARGB_8888` `SwRaster` 上光栅化
+     （4× 档仅 `305×64` / `305×186` px）并经池化 direct `ByteBuffer` 回投主线程 `Native.shaderInput`，
+     **彻底消除主窗口与拍图之间的 RenderThread/GPU 锁竞争**；遇到硬件视图时自动无缝回退到
+     `HardwareRenderer` + `FrameRenderRequest.setWaitForPresent(false).setFrameCommitCallback(...)`。
+   - `encode.rs` 在 `SHADER` 挂载指令末尾追加 `captureScale` float（仅 provider 下发 `render_scale`），
+     `provide_backdrop` 直接将 consumer 裁剪矩形映射到缩尺图坐标并 `copy_rect` 上传，省去 CPU 2×2 二次降采样。
+     （协议一致性要求：`classes.dex` 与 `libnsh.so` 必须同包更新。）
+3. **零 JNI 浮点矩形裁剪 + `TextBox` 背景显示列表缓存（`Backdrop.java` / `TextBox.java`）**：
+   - `Backdrop.recordStandalone` 改为直接录制硬件 `RecordingCanvas`（消除 `Picture -> drawPicture` 双重录制），
+     `drawSubtree` 改为传递局部浮点裁剪矩形 `(cL, cT, cR, cB)`（离屏子树零 `canvas.save/translate/getClipBounds`
+     JNI 调用），并补齐 `Box`/`ScrollBox`/`ScrollView`/`HorizontalScrollView`/`StackBox`/`ScreenBox` 递归裁剪。
+   - 应用级 trace 抓到 `Backdrop.drawLeaf` 对仅 17–39 个 `TextBox` 逐次调 `StaticLayout.draw()` 触发
+     Minikin CJK 重排，每帧耗掉 4.3–5.3 ms UI CPU；为 `TextBox` 增加按需惰性缓存的背景显示列表
+     （API 29+ 硬件 `RenderNode` + 不可变软件 `Picture`，在 `invalidate`/`invalidateDrawable`/`onSizeChanged`/
+     `onDetachedFromWindow` 自动失效与释放），将 `BEFORE draw-VRI` 从 `3.25 ms p50 / 4.92 ms p90` 压降至 **`~1.0 ms`**。
+4. **Rust 侧 Android 异步合批 Vulkan 提交与呈现（`nsh-engine/src/frames.rs` / `shader.rs`、`nsh-platform-android/src/shader.rs`）**：
+   - 基线高档 UI 线程 `animation` 阶段每帧阻塞在 5.6 次同步 `vkQueuePresentKHR` + 14 次 `device.poll(Poll)`
+     （`p50 = 3.74 ms`）。
+   - 在 Android 上启用独立 `"nsh-shader-submit"` 提交线程，经 `try_recv()` 合批所有待提交命令为单次
+     `queue.submit(cmd_bufs)` 并异步执行 `SurfaceTexture::present()` 与每批单次 `device.poll`，通过
+     `Window::in_flight` 原子标志无锁防重入，并在窗口重配/销毁（`configure_window` / `show_on_window` /
+     `Shaders::clear` / `delete` / `Drop`）前调用 `Renderer::flush_submissions()` 保障生命周期安全；
+     UI 线程 `animation` 耗时降至 **`p50 = 0.56–0.74 ms`**（5× 下降）。
+5. **解析锐利阴影 + 同极性模糊阴影合批 `drawVertices` + `TextureView` 原生轮廓裁剪（`Decor.java` / `Box.java`）**：
+   - `Decor.drawSharpRingShadow` 扩展支持单轴锐利内嵌色条（如 `TimelineItem` 的 `inset 3px 0 0 <tint>`，
+     剪裁区 `drawDoubleRoundRect` 无共享角锯齿边）与无圆角外细线，消除日程卡片约 **173 个 `BitmapShader` `FillRectOp`**。
+   - `Decor.drawLayeredShadows` / `drawCachedShadowRange` 将玻璃面连续同极性模糊阴影层（如浅色玻璃
+     `contact + ambient`）合并缓存为单 `ShadowEntry`（复用不可变 `BitmapShader`），并用单次
+     `canvas.drawVertices`（全部 slice 片）+ 连续 `drawBitmap(curves)`（Skia 自动合批为单 `TextureOp`）
+     替代每块玻璃 16–32 次不可合批的 `FillRectOp`，整帧 `FillRectOp` 从 **101 降至 19**。
+   - `Box` 为统一圆角 `shaderTexture`（`TextureView`）配置原生硬件 `ViewOutlineProvider + setClipToOutline(true)`
+     （兼容动画圆角实时同步），消除 `canvas.clipPath()` 引发的 `DrawAtlasPathOp` 路径遮罩光栅化。
+
+### 18.2 真机温控交叉 A/B 与干净包验收结果（Redmi Turbo 3，120.00 Hz）
+
+在同一会话、面板全程 `SurfaceFlinger renderRate=120.00 Hz`、电池温度稳定在 **34.3–34.4 °C** 下，按
+**`optv6-p1 → base-p1 → optv6-p2`** 交叉顺序实测（207 条日程种子，高档除数 4；`DRAG` 为连续 1.4 s 拖拽，
+`BURST` 为多轮快滑；`dp` = 相邻 `DisplayPresentTime` 差，`dp120Pct` = `< 10.5 ms` 占比，`ui` = `SyncQueued - Vsync`，
+`rtDraw` = `IssueDrawCommandsStart - SyncStart`，`rt` = `SwapBuffers - SyncStart`，`gpu` = `GpuCompleted - SwapBuffers`，单位 ms）：
+
+#### A. 同温交叉 A/B（`.perf/ab-120-final.json`）
+
+| 档位 | 场景 | 版本（温度） | 口径 | 实测 fps | dp120Pct (%) | dpP50 / dpP90 | uiP50 / uiP90 | rtDrawP50 / rtP50 | gpuP50 |
+| --- | --- | --- | --- | ---: | ---: | --- | --- | --- | ---: |
+| 高 4× | 日程·日 | base-p1 (34.4°C) | BURST | 10.0 | 0.0 | 100.24 / — | 83.51 / 88.99 | 16.83 / 26.43 | 11.95 |
+| 高 4× | 日程·日 | optv6-p1 (34.4°C) | BURST | **119.7** | **100.0** | **8.35 / 8.35** | **3.08 / 4.08** | **0.92 / 6.27** | 7.19 |
+| 高 4× | 日程·日 | optv6-p2 (34.4°C) | BURST | **89.6** | **75.6** | **8.35 / 16.71** | **2.85 / 5.22** | **0.98 / 6.64** | 7.18 |
+| 高 4× | 日程·周 | base-p1 (34.4°C) | DRAG / BURST | 2.7 / 10.3 | 0.0 / 0.0 | 91.89 / 100.24 | 78.70 / 84.44 | 11.64 / 26.35 | 15.26 |
+| 高 4× | 日程·周 | optv6-p1 (34.3°C) | DRAG | **111.3** | **95.0** | **8.35 / 8.35** | **2.67 / 3.34** | **1.11 / 5.27** | 6.72 |
+| 高 4× | 日程·周 | optv6-p2 (34.4°C) | DRAG | **98.2** | **81.5** | **8.35 / 16.71** | **2.60 / 3.31** | **1.14 / 5.52** | 5.89 |
+| 高 4× | 运动 | base-p1 (34.4°C) | DRAG / BURST | 9.7 / 17.0 | 0.0 / 0.0 | 58.47 / 75.18 | 52.33 / 64.38 | 8.24 / 14.09 | 6.25 |
+| 高 4× | 运动 | optv6-p1 (34.3°C) | DRAG / BURST | **113.1 / 119.7** | **95.8 / 100.0** | **8.35 / 8.35** | **2.74 / 3.35** | **0.82 / 4.31** | 6.55 |
+| 高 4× | 运动 | optv6-p2 (34.4°C) | DRAG / BURST | **98.9 / 94.3** | **84.0 / 73.1** | **8.35 / 16.71** | **2.53 / 3.42** | **0.85 / 4.60** | 6.51 |
+| 低 | 日程·日 | base-p1 (34.3°C) | DRAG / BURST | 8.2 / 26.0 | 3.6 / 0.0 | 33.41 / 41.77 | 6.37 / 9.64 | 15.43 / 33.90 | 12.11 |
+| 低 | 日程·日 | optv6-p2 (34.4°C) | DRAG | **112.2** | **94.1** | **8.35 / 8.35** | **1.92 / 2.20** | **1.09 / 5.70** | 6.90 |
+
+#### B. 干净发布版 `.perf` 包（无 `perfSeedUrl` 钩子）无干扰连续拖拽验收（高 · 液态玻璃 4×）
+
+覆盖安装 `dist/android-perf-id/Rein.apk`（保留已种好的高档 4× 数据），确认 `SurfaceFlinger renderRate=120.00 Hz`、
+logcat 零报错/零回退，三主视图热态连续 1.4 s 拖拽（无中途 `dumpsys` 锁干扰与循环 `input swipe` 进程启动间隙）实测：
+
+| 场景（高 4×，干净 APK） | 实测 fps | dp120Pct (%) | dp60Pct (%) | dpP50 / dpP90 / dpP95 | uiP50 / uiP90 | rtDrawP50 | rtP50 | gpuP50 |
+| --- | ---: | ---: | ---: | --- | --- | ---: | ---: | ---: |
+| 日程·日（`agenda-day`） | **119.7** | **100.0** | **0.0** | **8.35 / 8.35 / 8.35** | **2.62 / 3.07** | **1.01** | **6.14** | **6.02** |
+| 日程·周（`agenda-week`） | **119.7** | **100.0** | **0.0** | **8.35 / 8.35 / 8.35** | **2.22 / 2.62** | **1.08** | **5.39** | **5.84** |
+| 运动（`fitness`） | **118.7** | **99.2** | **0.8** | **8.35 / 8.35 / 8.35** | **2.54 / 2.97** | **0.75** | **4.45** | **5.80** |
+
+> 附注：旧 `probe-120.mjs` 采用 `for i in $(seq 1 16); do input swipe ... 200; done` 循环且在结束后取最近 120 帧，
+> 每次 `input swipe` 进程启停与末次停滑会引入约 100–200 ms 静止帧间隙，因此总跨度 `fps` 会偏低（实测 `dp120Pct`
+> 仍达 82.4%–99.2%）；而无干扰连续拖拽直接反映真实 120 Hz 滚动管线能力（三页全部 **99.2%–100.0% 稳锁 8.35 ms**）。
+
+### 18.3 已知边界：页面内非 `sharedBackdrop` 玻璃仍同步采图
+
+「更多 → 设置 → 外观与窗口」页内嵌的非 `sharedBackdrop` 预览卡片（`w=630 h=509`、`input=BACKDROP`、
+`capScale=1.0`）不在顶/底 provider 条带内，仍走独立同步 `Pictures.take`（基线同样存在），与共享外壳玻璃
+优化正交，未在本次强行改动。
+
+### 18.4 正式产物与验证摘要
+
+两份干净产物均由 `node scripts/build-android-apk.mjs` 从干净工作区产出，已通过 `apksigner verify` V2/V3 验签，
+包含完全一致的 `libnsh.so`（arm64-v8a，44,335,800 B，sha256 `23cf14dce80d3a58...`）与 `classes.dex`
+（90 个 Java 源文件，661,212 B，sha256 `186d254b91081f3f...`，确认不含 `perfSeedUrl`）：
+
+- **正式包（未安装到测试真机）**：`dist/android-perf/Rein.apk`（`com.gozaoo.rein.v3`，22.1 MB，sha256 `5e046a9382ac0ad1176e8b57d7b4c681bea0cd5d1fa9cdf0ab868ad8d73870ca`）
+- **独立 `.perf` 验收包**：`dist/android-perf-id/Rein.apk`（`com.gozaoo.rein.v3.perf`，22.1 MB，sha256 `140ac7bb6774f1110a9ba5368b331728570fdf0f78d50164e7928339d61596ee`）
+
+回归检查：`node --test apps/nsh-shell/tests/android-runtime-dex.test.mjs` 通过，`typescript-7.0.2`
+`tsc --noEmit -p apps/nsh-shell/tsconfig.json` 零错误，`nsh check` 通过。
+
+## 19. 托举容器 / 容器遮罩过渡性能（无头确定性计数）
+
+测量的是 `App.tsx` 里「运动主页 → 历史统计」的 400ms 托举容器过渡（以及课程浮层、减弱动态效果分支）。
+数据来自 NSH 确定性工作量计数 `app.workCounts()`（ops / commits / mountItems / layouts / textMeasures，
+与机器快慢无关），由 `apps/nsh-shell/tests/fitness-morph-perf.test.tsx` 跑出并守门。无头 runner 不做
+真实 GPU 光栅，所以这里只覆盖 JS / 提交 / 布局成本，真机 GPU 合成另需按 §17 的方法实测。
+
+### 19.1 飞行帧：只改浮层外框与透明度
+
+400ms ≈ 24 个 60Hz 帧；不含 commit 时挂载历史统计页的那一帧：
+
+| 指标 | 每飞行帧平均 | 单帧上限 | 整段 24 帧合计 |
+|---|---|---|---|
+| ops | **7.9** | ≤ 32 | ≤ 190 |
+| commits | 1 | ≤ 2 | 24 |
+| mountItems | **24.1** | — | ≤ 580 |
+| layouts | **6.1**（峰值 12） | ≤ 24 | ≤ 150 |
+| textMeasures | **0** | 0 | **0** |
+
+- 飞行期间没有任何文字重测，也没有整页重排；每帧只更新固定定位的叠加层（外框 `left/top/width/height`、
+  `borderRadius`、底色/阴影）、壳内容 `opacity` 与原生 `clipPath: inset(... round ...)` 裁切串
+  （裁切是纯绘制/命中属性，不参与布局）。
+- 透明度的 `rampWindow` 与几何共用平缓的 `EASE.glide`，只改 opacity 的帧不触发布局（减弱动态效果分支
+  实测 `layouts = 0`）。
+
+### 19.2 页面切换那一帧才是大头（且与动画无关）
+
+| 场景 | ops | commits | mountItems | layouts | textMeasures |
+|---|---|---|---|---|---|
+| 400ms 过渡的 commit 帧（挂载历史统计页） | 1259 | 2 | 1047 | 596 | 50 |
+| 减弱动态效果：立即切页的 commit 帧 | 1243 | 3 | 1040 | 593 | 50 |
+
+两者几乎相等：页面挂载 / props 重建的成本是切页本身固有的，托举容器动画只在前后多出 24 个轻量飞行帧。
+全屏浮层（「全部课程」→ `CourseListPage`）整段 400ms 过渡合计约 600 ops、26 commits、730 mountItems、
+320 layouts、19 textMeasures（含列表页挂载）。裁切遮罩（`clipPath`）逐帧更新没有增加布局或文字重测。
+
+### 19.3 减弱动态效果（140ms 原地淡入）
+
+8 个活跃帧：每帧 ops ≈ 1.5、`layouts = 0`、`textMeasures = 0`；仅透明度提交，无几何变化。
+
+### 19.4 纯函数 JS 成本
+
+Node 26 微基准（`src/ui/containerMotionTokens.ts`，含 `shared` 幽灵框 + 底色混色的最重路径）：
+`computeContainerFrame` 约 **0.68 µs / 帧**（≈ 147 万帧/秒），`cubicBezierAt` 约 35 ns / 次。
+即使 120Hz 下跑 48 帧，整段数学计算也只有约 33 µs，相比 NSH 每帧提交成本可忽略。
+
+### 复测
+
+```bash
+cd apps/nsh-shell
+nsh test tests/fitness-morph-perf.test.tsx   # 打印并断言上面的每帧预算
+nsh test tests/fitness-morph-ui.test.tsx     # 过渡行为与中间帧几何
+node --test tests/container-motion.test.mjs  # 曲线/窗口平缓度单测
+```
+
+## 20. 模拟器图形性能热点分析（Android x86_64 / SwiftShader · 2027-01-01）
+
+> 设备拿走后的替代环境：AVD `rein_api35`（`emulator-5554`，1080×2400 @ 60 Hz，API 35，软件 GPU SwiftShader）。
+> 独立测试包 `com.gozaoo.rein.v3.scrollperf`（`dist/emu-scroll*/Rein.apk`，低档 / 除数 4 / 207 条日程种子），
+> 不触碰 `com.gozaoo.rein.v3` 与 `.perf` 包。脚本与原始数据在 `.perf/gfx-hotspots/`。
+> **口径**：`dumpsys gfxinfo` 会混入同进程多个 ViewRootImpl，页面间横向对比以 `atrace`（`gfx view sched freq`）为准；
+> 模拟器是软件光栅，绝对毫秒数不代表真机，只看**热点占比与 A/B 相对变化**。
+
+### 20.1 热点定位（`atrace` RenderThread / UI 线程）
+
+| 场景（模拟器，滚动中） | RT `Drawing` p50 | UI `postAndWait` p50 / p90 | Skia op / 帧（主要） |
+|---|---:|---:|---|
+| 运动首页 | 16.39 ms | 3.49 / 18.17 ms | `CircularRRectOp` 61.7、`FillRectOp` 39.9、`AtlasTextOp` 23.3、`TextureOp` 16.0、`DrawAtlasPathOp` 14.9、`MeshOp` 14.0、`FillRRectOp` 10.6、`CircleOp` 7.2 |
+| 日程·日 | 18.47 ms | 15.96 / 19.60 ms | `CircularRRectOp` 112.5、`FillRectOp` 40.0、`AtlasTextOp` 34.8、`CircleOp` 22.5、`TextureOp` 20.6、`MeshOp` 18.9、`DrawAtlasPathOp` 10.0 |
+| 设置·外观与窗口 | 15.18 ms | 3.23 / 4.50 ms | `CircularRRectOp` 63.2、`FillRectOp` 33.7、`MeshOp` 23.0、`AtlasTextOp` 18.8、`TextureOp` 18.2、`DrawAtlasPathOp` 8.0 |
+
+结论：
+
+1. **UI 线程本身很轻**（`traversal` 扣除 `postAndWait` 后 <1 ms；`Record View#draw` p50 0.03 ms），页面内容显示列表已缓存；
+   卡顿来自 `postAndWait` 等 RenderThread，而 RT 的 15–19 ms 几乎全部花在 `Drawing → flush commands / flush layers → OpsTask`
+   执行 Skia 绘制命令（SwiftShader 软执行）。
+2. **最大宗绘制命令是圆角矩形族**：`CircularRRectOp` + `FillRRectOp` + `DrawAtlasPathOp` + `PathStencilCoverOp`
+   在模拟器运动页合计约 90 条/帧；其中大量来自 `boxShadow: 0 0 0 0.5px` / `inset 0 0 0 0.5px`
+   的「零模糊圆角环」——`Decor.drawSharpRingShadow` 原先用 `drawDoubleRoundRect`（outer − inner），
+   在 HWUI 上会拆成多条圆角/路径裁剪 op。
+3. 真机同口径交叉核对（`.perf/optv6-high.trace`，Redmi Turbo 3，高档）：RT `Drawing` p50 8.25 ms（已贴近 120 Hz 8.33 ms 预算）、
+   `flush` p50 1.29 / p90 3.73 ms；op 排名一致：`CircularRRectOp` 167.0/帧（300.3 ms）、`FillRectOp` 40.0（164.1 ms）、
+   `AtlasTextOp` 56.9（150.8 ms）、`TextureOp` 32.1（89.9 ms）、`CircleOp` 33.3（59.4 ms）、`MeshOp` 16.1（51.7 ms）、
+   `DrawAtlasPathOp` 10.0（22.1 ms）。说明**削减圆角环 op 数在真机上同样落在 RT 关键路径上**。
+
+### 20.2 已实施同效优化：零模糊圆角环 → 单次描边 `drawRoundRect`
+
+`vendor/nsh-platform-android/java/com/longbridge/nsh/Decor.java` 的 `drawSharpRingShadow`：
+
+- 外扩环（`dx=dy=0, spread>0`）：`outer` 是 `base` 外扩 `spread`、半径 `r+spread`，`inner` 是 `base`、半径 `r`；
+  `outer − inner` 几何上就是一条宽 `spread` 的圆角描边（中心线取内外中线：矩形各边内缩 `spread/2`、半径 `(outerR+innerR)/2`）。
+  改用 `Paint.Style.STROKE` + `drawRoundRect`，覆盖区域与 `drawDoubleRoundRect` 逐点重合；inset 环同理
+  （`spread > 圆角半径` 时内圆角被夹到 0，不再是等距环，保留旧 `drawDoubleRoundRect` 回退）。
+- 不改颜色、圆角、粗细、阴影参数、画质档位；布局零变化。
+
+A/B（模拟器运动首页，`atrace` 6 s，前后同脚本同数据）：
+
+| 指标（每帧） | 优化前 | 优化后 | 变化 |
+|---|---:|---:|---:|
+| RT `Drawing` p50 / p90 | 16.39 / 20.35 ms | **15.63 / 18.07 ms** | −0.76 / −2.28 ms |
+| RT `DrawFrames` p50 | 17.14 ms | **16.28 ms** | −0.86 ms |
+| UI `postAndWait` p50 / p90（总等待） | 3.49 / 18.17 ms（2066.7 ms） | **5.34 / 7.60 ms（1551.5 ms）** | p90 −10.6 ms，总等待 −25% |
+| `CircularRRectOp` | 61.7 | **35.0** | **−43%** |
+| `DrawAtlasPathOp` | 14.9 | **0.3** | **−98%** |
+| `FillRRectOp` | 10.6 | **4.4** | −58% |
+| `PathStencilCoverOp` | 3.5 | **0.3** | −91% |
+| `TextureOp` | 16.0 | 34.2 | +18.2（描边环改走纹理描边 op） |
+| `glVertexAttribPointerOffset encode` | 258.7 | **192.8** | −26% |
+| `glVertexAttribDivisor encode` | 52.3 | **5.2** | −90% |
+| `glUseProgram encode` | 91.0 | **76.4** | −16% |
+
+- `gfxinfo` 辅助口径（同一脚本 8 次往返滑动）：运动页有效 fps 44.1 → **54.1**，总帧耗时 p50 37.96 → **25.11 ms**；
+  注意该项受多 ViewRoot 干扰，仅作旁证。
+- 视觉一致性：静止截图逐像素对比（`base0-fitness.png` vs `var-fitness.png`），2,592,000 像素中 3,211 个有差异（0.12%，
+  均在发丝环/圆角抗锯齿边缘，最大差 93；同版本二次截图噪声为 423 px、最大差 150）；局部放大目视无差异。
+
+### 20.3 复测
+
+```bash
+# 独立测试包（x86_64），AVD rein_api35 已启动时：
+node scripts/build-android-apk.mjs --abi x86_64 --out dist/emu-scroll-ab --id com.gozaoo.rein.v3.scrollperf
+adb -s emulator-5554 install -r dist/emu-scroll-ab/Rein.apk
+REIN_SERIAL=emulator-5554 REIN_PKG=com.gozaoo.rein.v3.scrollperf node .perf/gfx-hotspots/run.mjs fitness agenda-day
+REIN_SERIAL=emulator-5554 REIN_PKG=com.gozaoo.rein.v3.scrollperf node .perf/gfx-hotspots/trace.mjs fitness 6
+python .perf/gfx-hotspots/analyze_trace.py .perf/gfx-hotspots/data/fitness.trace.txt <pid> top
+```
+
+原始产物：`.perf/gfx-hotspots/data/`（`base-*` 为优化前 trace/截图，`fitness.trace.txt` 为优化后）；
+`analyze_trace.py` 输出各线程 self time 与 op/帧统计；`shot.mjs` 做静止截图对比；`ov-sheet.png` 为模拟器上
+Android JS 驱动滚动（`scrollable={false}` + `jsWheel`）从运动页滚动到底部并回弹的录屏抽帧验证。
+
+### 20.4 后续可继续挖的方向（按模拟器 trace 收益排序）
+
+1. `FillRectOp`（34–40/帧，全页面几乎恒定）与 `MeshOp`/`TextureOp` 阴影缓存组：来自外壳/浮动玻璃的缓存阴影切片与角贴图，
+   下一步可把「同半径/同阴影的外壳面」合并为共享的环形几何或一次多实例绘制，减少每面 1 MeshOp + 2–4 TextureOp。
+2. `AtlasTextOp`（19–57/帧）：高密度文字页可评估同段落相邻 Text 合并成单 TextBox 以减少字形 op 数（需保证换行/可访问性不变）。
+3. 真机复测：手机连回后用 `dist/emu-scroll-ab` 同版本源码出 arm64 包，在高档 4× 下按 §18.2 口径重跑
+   `agenda-day` / `fitness`，确认 `CircularRRectOp`/`DrawAtlasPathOp` 下降对 RT `Drawing`（8.25 ms 预算边缘）的实际余量。
+
+### 20.5 真机复测（Redmi Turbo 3 · 120 Hz · 手机连回后）
+
+- 安装：`com.gozaoo.rein.v3.perf` 覆盖安装 `dist/android-perf-scroll/Rein.apk`（arm64-v8a，含最新滚动系统 + 圆角环描边优化；
+  `lastUpdateTime 2027-01-01 18:17:25`）。正式包 `com.gozaoo.rein.v3` 仍为 12-29 旧构建（旧证书 `32E9…` 与发布密钥 `E1A9…` 不一致，未动用户数据）。
+- 功能：`verify-scroll-phone.mjs` 录屏抽帧（`data/ov-phone-sheet.png`）确认运动页从计算小工具区上甩到底部出现超伸位移并回弹。
+- 帧耗时（同一 `run.mjs` 口径，4 次往返滑动，`framestats` 120 帧，高档 4×）：
+
+| 场景（真机 120 Hz） | 有效 fps | 总帧耗时 p50 / p90 | UI p50 / p90 | RT `IssueDraw` p50 | RT 总 p50 | GPU p50 |
+|---|---:|---:|---:|---:|---:|---:|
+| 运动 | **119.7** | 11.21 / 12.24 ms | **1.65 / 2.48 ms** | 0.84 ms | 4.62 ms | **4.48 ms** |
+| 日程·日 | **118.7** | 14.93 / 17.91 ms | **1.94 / 2.46 ms** | 0.93 ms | 6.79 ms | **5.60 ms** |
+| 日程·周 | **118.7** | 15.18 / 18.07 ms | **2.15 / 2.67 ms** | 1.02 ms | 6.50 ms | **6.17 ms** |
+| 设置·外观与窗口 | **119.7** | 14.47 / 15.16 ms | **1.87 / 2.29 ms** | 0.95 ms | 6.76 ms | **5.53 ms** |
+
+对照 §18.2 干净版（原生滚动、圆角环优化前，同设备同口径）：运动 UI p50 2.54→**1.65 ms**、GPU p50 5.80→**4.48 ms**、
+有效 fps 118.7→**119.7**；日程·日 UI p50 2.62→**1.94 ms**、GPU 6.02→**5.60 ms**。说明 JS 全权驱动的 Android 滚动
+没有拖慢 120 Hz 管线，圆角环描边优化在真机上也落到 GPU/UI 余量上；三主页面稳定 120 Hz 节拍。

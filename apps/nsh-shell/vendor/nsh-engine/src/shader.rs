@@ -54,6 +54,8 @@ use nsh_core::{
 };
 use rustc_hash::FxHashMap;
 
+#[cfg(target_os = "android")]
+use crate::frames::{WindowDraw, run_window_batch};
 use crate::frames::{FrameTarget, Submission, Writes, texture_format};
 #[cfg(windows)]
 pub use crate::shader_frame::{SharedInputTexture, SharedTexture};
@@ -131,10 +133,14 @@ pub struct Renderer {
     /// The worker thread's queue, started with the first pipeline asked for
     /// (the thread ends when the renderer is dropped).
     worker: OnceLock<Option<mpsc::Sender<Job>>>,
-    /// Metal: finishes and submits draws and texture transfers in order, so
-    /// a later write cannot overtake a draw that samples the same texture.
-    #[cfg(target_vendor = "apple")]
+    /// Metal / Android: finishes and submits draws (and Android `SurfaceTexture::present`)
+    /// on a dedicated background thread so Vulkan/Metal queue submit & present never block UI.
+    #[cfg(any(target_vendor = "apple", target_os = "android"))]
     submitter: OnceLock<Option<mpsc::Sender<Submit>>>,
+    /// Android: frame-scoped submission buffers filled between `begin_batch` and `end_batch`
+    /// so every glass view drawn in one Choreographer frame merges into a single `queue.submit`.
+    #[cfg(target_os = "android")]
+    batch: Mutex<Option<(Vec<Submission>, Vec<WindowDraw>)>>,
     /// Windows: built-in 1-triangle GPU blit pipeline for zero-copy D3D11 → D3D12
     /// shared backdrop inputs (fixes `D2D1_ALPHA_MODE_IGNORE` alpha and masks
     /// out-of-window pixels entirely on GPU).
@@ -198,13 +204,29 @@ fn fs(in: VsOut) -> @location(0) vec4f {
 "#;
 
 /// Work for the submitting thread ([`Renderer::submitter`]).
-#[cfg(target_vendor = "apple")]
+#[cfg(any(target_vendor = "apple", target_os = "android"))]
 enum Submit {
     Commands(Submission),
+    #[cfg(target_os = "android")]
+    Batch(Vec<Submission>),
+    #[cfg(target_os = "android")]
+    WindowDraw(WindowDraw),
+    #[cfg(target_os = "android")]
+    WindowBatch(Vec<WindowDraw>),
+    #[cfg(target_os = "android")]
+    WriteTexture {
+        texture: wgpu::Texture,
+        pixels: Vec<u8>,
+        stride: u32,
+    },
     #[cfg(test)]
     Pause(mpsc::Receiver<()>),
     /// Once the commands sent before are submitted.
+    #[cfg(target_vendor = "apple")]
     WhenDone(Box<dyn FnOnce() + Send>),
+    /// Android: drains all in-flight window submits/presents before surface reconfigure or drop.
+    #[cfg(target_os = "android")]
+    Flush(mpsc::SyncSender<()>),
 }
 
 /// The backends to open a device on, in order: the renderer takes the
@@ -455,8 +477,10 @@ impl Renderer {
             sampler,
             cache: Default::default(),
             worker: OnceLock::new(),
-            #[cfg(target_vendor = "apple")]
+            #[cfg(any(target_vendor = "apple", target_os = "android"))]
             submitter: OnceLock::new(),
+            #[cfg(target_os = "android")]
+            batch: Mutex::new(None),
             #[cfg(windows)]
             backdrop_blit: OnceLock::new(),
             #[cfg(target_os = "android")]
@@ -754,10 +778,185 @@ impl Renderer {
             .as_ref()
     }
 
+    /// Android: dedicated background thread that runs texture uploads, acquires
+    /// `TextureView` surfaces, encodes all glass passes into ONE command buffer,
+    /// submits once per frame, and runs `present()` + `device.poll` off `UI-Main`.
+    #[cfg(target_os = "android")]
+    fn submitter(&self) -> Option<&mpsc::Sender<Submit>> {
+        self.submitter
+            .get_or_init(|| {
+                let (tx, rx) = mpsc::channel::<Submit>();
+                let adapter = self.adapter.clone();
+                let device = self.device.clone();
+                let queue = self.queue.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("nsh-shader-submit".into())
+                    .spawn(move || {
+                        let write_tex = |texture: wgpu::Texture, pixels: Vec<u8>, stride: u32| {
+                            queue.write_texture(
+                                texture.as_image_copy(),
+                                &pixels,
+                                wgpu::TexelCopyBufferLayout {
+                                    offset: 0,
+                                    bytes_per_row: Some(stride),
+                                    rows_per_image: Some(texture.height()),
+                                },
+                                texture.size(),
+                            );
+                        };
+                        let flush_draws = |subs: &mut Vec<Submission>, wins: &mut Vec<WindowDraw>| {
+                            if !subs.is_empty() {
+                                Submission::run_batch(std::mem::take(subs), &queue);
+                            }
+                            if !wins.is_empty() {
+                                run_window_batch(std::mem::take(wins), &adapter, &device, &queue);
+                            }
+                        };
+                        while let Ok(first) = rx.recv() {
+                            let mut subs = Vec::new();
+                            let mut wins = Vec::new();
+                            let mut flushes = Vec::new();
+                            let mut handle_item = |item: Submit,
+                                                   subs: &mut Vec<Submission>,
+                                                   wins: &mut Vec<WindowDraw>,
+                                                   flushes: &mut Vec<mpsc::SyncSender<()>>| {
+                                match item {
+                                    Submit::WriteTexture {
+                                        texture,
+                                        pixels,
+                                        stride,
+                                    } => {
+                                        flush_draws(subs, wins);
+                                        write_tex(texture, pixels, stride);
+                                    }
+                                    Submit::Commands(sub) => subs.push(sub),
+                                    Submit::Batch(mut more) => subs.append(&mut more),
+                                    Submit::WindowDraw(draw) => wins.push(draw),
+                                    Submit::WindowBatch(mut more) => wins.append(&mut more),
+                                    Submit::Flush(done) => {
+                                        flush_draws(subs, wins);
+                                        flushes.push(done);
+                                    }
+                                    #[cfg(test)]
+                                    Submit::Pause(until) => {
+                                        let _ = until.recv();
+                                    }
+                                }
+                            };
+                            handle_item(first, &mut subs, &mut wins, &mut flushes);
+                            while let Ok(next) = rx.try_recv() {
+                                handle_item(next, &mut subs, &mut wins, &mut flushes);
+                            }
+                            let did_draw = !subs.is_empty() || !wins.is_empty();
+                            flush_draws(&mut subs, &mut wins);
+                            if did_draw {
+                                let _ = device.poll(wgpu::PollType::Poll);
+                            }
+                            for done in flushes {
+                                let _ = done.send(());
+                            }
+                        }
+                    });
+                match spawned {
+                    Ok(_) => Some(tx),
+                    Err(e) => {
+                        log::warn!("shaders: no thread to submit frames on ({e})");
+                        None
+                    }
+                }
+            })
+            .as_ref()
+    }
+
+    /// Android: starts collecting subsequent view submissions into a single
+    /// frame batch until [`Self::end_batch`] is called.
+    #[cfg(target_os = "android")]
+    pub fn begin_batch(&self) {
+        let mut slot = self.batch.lock().unwrap_or_else(PoisonError::into_inner);
+        if slot.is_none() {
+            *slot = Some((Vec::new(), Vec::with_capacity(8)));
+        }
+    }
+
+    /// Android: dispatches all submissions collected since [`Self::begin_batch`]
+    /// to the submitter thread as a single `queue.submit` batch.
+    #[cfg(target_os = "android")]
+    pub fn end_batch(&self) {
+        let pending = self
+            .batch
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some((subs, wins)) = pending {
+            if !subs.is_empty() {
+                if let Some(thread) = self.submitter() {
+                    if let Err(mpsc::SendError(Submit::Batch(subs))) = thread.send(Submit::Batch(subs)) {
+                        Submission::run_batch(subs, &self.queue);
+                    }
+                } else {
+                    Submission::run_batch(subs, &self.queue);
+                }
+            }
+            if !wins.is_empty() {
+                if let Some(thread) = self.submitter() {
+                    if let Err(mpsc::SendError(Submit::WindowBatch(wins))) =
+                        thread.send(Submit::WindowBatch(wins))
+                    {
+                        run_window_batch(wins, &self.adapter, &self.device, &self.queue);
+                    }
+                } else {
+                    run_window_batch(wins, &self.adapter, &self.device, &self.queue);
+                }
+            }
+        }
+    }
+
+    /// Android: queues an off-thread `TextureView` draw (batched when inside `begin_batch`).
+    #[cfg(target_os = "android")]
+    fn submit_window_draw(&self, draw: WindowDraw) {
+        {
+            let mut slot = self.batch.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some((_, wins)) = slot.as_mut() {
+                wins.push(draw);
+                return;
+            }
+        }
+        if let Some(thread) = self.submitter() {
+            if let Err(mpsc::SendError(Submit::WindowDraw(draw))) =
+                thread.send(Submit::WindowDraw(draw))
+            {
+                run_window_batch(vec![draw], &self.adapter, &self.device, &self.queue);
+            }
+            return;
+        }
+        run_window_batch(vec![draw], &self.adapter, &self.device, &self.queue);
+    }
+
+    /// Android: waits for all queued background submissions and window presents
+    /// to finish (called only before surface reconfigure, detach, or drop).
+    #[cfg(target_os = "android")]
+    pub fn flush_submissions(&self) {
+        self.end_batch();
+        if let Some(Some(thread)) = self.submitter.get() {
+            let (tx, rx) = mpsc::sync_channel(1);
+            if thread.send(Submit::Flush(tx)).is_ok() {
+                let _ = rx.recv();
+            }
+        }
+    }
+
     /// Sends the commands to the submitting thread, or submits them here without
     /// one.
     fn submit(&self, submission: Submission) {
-        #[cfg(target_vendor = "apple")]
+        #[cfg(target_os = "android")]
+        {
+            let mut slot = self.batch.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some((subs, _)) = slot.as_mut() {
+                subs.push(submission);
+                return;
+            }
+        }
+        #[cfg(any(target_vendor = "apple", target_os = "android"))]
         if let Some(thread) = self.submitter() {
             if let Err(mpsc::SendError(Submit::Commands(submission))) =
                 thread.send(Submit::Commands(submission))
@@ -774,6 +973,21 @@ impl Renderer {
         if self.submitter().is_some() {
             self.stage_picture(texture, pixels, stride);
             return;
+        }
+        #[cfg(target_os = "android")]
+        if let Some(thread) = self.submitter() {
+            // Keep FIFO ordering if a frame batch is somehow open.
+            self.end_batch();
+            if thread
+                .send(Submit::WriteTexture {
+                    texture: texture.clone(),
+                    pixels: pixels.to_vec(),
+                    stride,
+                })
+                .is_ok()
+            {
+                return;
+            }
         }
         self.queue.write_texture(
             texture.as_image_copy(),
@@ -1017,6 +1231,10 @@ struct Bindings {
     layout: usize,
     /// The uniforms' size it was made for.
     size: u32,
+    /// Last bytes queued into `builtins` (skips unchanged GPU buffer writes).
+    written_builtins: Option<[u8; 32]>,
+    /// Last bytes queued into `uniforms` (skips unchanged GPU buffer writes).
+    written_uniforms: Option<Arc<[u8]>>,
 }
 
 /// The clock of `nsh.time`: seconds while it runs, kept while it is paused.
@@ -1612,9 +1830,15 @@ impl ShaderView {
         window: Option<std::ptr::NonNull<std::ffi::c_void>>,
     ) -> bool {
         self.dirty = true;
+        if self.frames.on_window() {
+            renderer.flush_submissions();
+        }
         match window {
             // SAFETY: as the caller promises.
-            Some(window) => unsafe { self.frames.show_on_window(&renderer.instance, window) },
+            Some(window) => unsafe {
+                self.frames
+                    .show_on_window(&renderer.instance, &renderer.adapter, window)
+            },
             None => {
                 self.frames.drop_window();
                 true
@@ -1653,6 +1877,10 @@ impl ShaderView {
     pub fn collect_frame(&mut self, renderer: &Renderer) -> bool {
         if self.collapsed() {
             return self.frames.clear_frame();
+        }
+        #[cfg(target_os = "android")]
+        if self.frames.on_window() {
+            return self.frames.collect();
         }
         let _ = renderer.device.poll(wgpu::PollType::Poll);
         self.frames.collect()
@@ -1697,11 +1925,6 @@ impl ShaderView {
         if !due {
             return collected;
         }
-        // On surfaces where asked and possible (else read back); none free:
-        // the frame is skipped.
-        #[cfg(target_os = "android")]
-        self.frames
-            .configure_window(&renderer.adapter, &renderer.device, width, height);
         let Some(format) =
             self.frames
                 .surface_format(&renderer.device, renderer.format, width, height)
@@ -1711,6 +1934,82 @@ impl ShaderView {
         let Some(pipeline) = self.ready_pipeline(renderer.pipeline(&layer, format), refused) else {
             return collected;
         };
+        // Android `TextureView` fast path: zero Vulkan calls on `UI-Main`!
+        // Surface configure, `AcquireNextImageKHR`, single shared `CommandEncoder`,
+        // `queue.submit`, and `present()` all execute on `nsh-shader-submit`.
+        #[cfg(target_os = "android")]
+        if self.frames.on_window() {
+            if self.frames.window_busy() {
+                return collected;
+            }
+            let size = layer.shader.uniform_size();
+            let layout = layout_index(&layer);
+            if std::mem::take(&mut self.pictures_changed)
+                || self
+                    .bindings
+                    .as_ref()
+                    .is_none_or(|b| b.size != size || b.layout != layout)
+            {
+                self.bindings = Some(bindings(renderer, size, layout, &self.pictures));
+            }
+            let bindings = self.bindings.as_mut().expect("bindings");
+            let overflow = layer.overflow;
+            let scale = width as f32 / (box_size.width.0 + 2.0 * overflow.0).max(f32::MIN_POSITIVE);
+            let time = if layer.shader.animated() {
+                self.clock.time(now)
+            } else {
+                0.0
+            };
+            let next_builtins = builtin_bytes(builtins(
+                box_size,
+                time,
+                scale,
+                Percentage(progress),
+                overflow,
+            ));
+            let write_builtins = if bindings.written_builtins != Some(next_builtins) {
+                bindings.written_builtins = Some(next_builtins);
+                Some((bindings.builtins.clone(), next_builtins))
+            } else {
+                None
+            };
+            let write_uniforms = bindings.uniforms.as_ref().and_then(|buffer| {
+                let bytes = frame_uniform_bytes(&mut self.uniform_bytes, &self.words);
+                let same = bindings
+                    .written_uniforms
+                    .as_ref()
+                    .is_some_and(|prev| Arc::ptr_eq(prev, &bytes) || **prev == *bytes);
+                if same {
+                    None
+                } else {
+                    bindings.written_uniforms = Some(bytes.clone());
+                    Some((buffer.clone(), bytes))
+                }
+            });
+            let writes = Writes {
+                builtins: write_builtins,
+                uniforms: write_uniforms,
+            };
+            let Some((surface, in_flight)) = self.frames.take_window_draw() else {
+                return collected;
+            };
+            renderer.submit_window_draw(WindowDraw {
+                surface,
+                width,
+                height,
+                pipeline,
+                bind_group: bindings.group.clone(),
+                writes,
+                in_flight,
+            });
+            self.dirty = false;
+            let revision = layer.source_revision;
+            if revision != 0 && self.drawn_revision != revision {
+                self.drawn_revision = revision;
+                self.first_frame = Some(revision);
+            }
+            return self.frames.collect() || collected;
+        }
         // None free: the GPU is behind, skip this frame.
         let Some(destination) =
             self.frames
@@ -1728,26 +2027,46 @@ impl ShaderView {
         {
             self.bindings = Some(bindings(renderer, size, layout, &self.pictures));
         }
-        let bindings = self.bindings.as_ref().expect("bindings");
+        let bindings = self.bindings.as_mut().expect("bindings");
         let overflow = layer.overflow;
         let scale = width as f32 / (box_size.width.0 + 2.0 * overflow.0).max(f32::MIN_POSITIVE);
-        let time = self.clock.time(now);
-        // Written with the frame, wherever it is submitted.
+        // Static shaders never read `nsh.time`; freezing it at 0 lets `builtins` stay constant
+        // across backdrop-only scroll updates, avoiding per-frame Vulkan staging buffer allocs.
+        let time = if layer.shader.animated() {
+            self.clock.time(now)
+        } else {
+            0.0
+        };
+        let next_builtins = builtin_bytes(builtins(
+            box_size,
+            time,
+            scale,
+            Percentage(progress),
+            overflow,
+        ));
+        let write_builtins = if bindings.written_builtins != Some(next_builtins) {
+            bindings.written_builtins = Some(next_builtins);
+            Some((bindings.builtins.clone(), next_builtins))
+        } else {
+            None
+        };
+        let write_uniforms = bindings.uniforms.as_ref().and_then(|buffer| {
+            let bytes = frame_uniform_bytes(&mut self.uniform_bytes, &self.words);
+            let same = bindings
+                .written_uniforms
+                .as_ref()
+                .is_some_and(|prev| Arc::ptr_eq(prev, &bytes) || **prev == *bytes);
+            if same {
+                None
+            } else {
+                bindings.written_uniforms = Some(bytes.clone());
+                Some((buffer.clone(), bytes))
+            }
+        });
+        // Written with the frame, wherever it is submitted (skipped when unchanged).
         let writes = Writes {
-            builtins: Some((
-                bindings.builtins.clone(),
-                builtin_bytes(builtins(
-                    box_size,
-                    time,
-                    scale,
-                    Percentage(progress),
-                    overflow,
-                )),
-            )),
-            uniforms: bindings.uniforms.as_ref().map(|buffer| {
-                let bytes = frame_uniform_bytes(&mut self.uniform_bytes, &self.words);
-                (buffer.clone(), bytes)
-            }),
+            builtins: write_builtins,
+            uniforms: write_uniforms,
         };
         let view = self.frames.view(destination);
         let mut encoder = renderer
@@ -1830,6 +2149,10 @@ impl ShaderView {
         if revision != 0 && self.drawn_revision != revision {
             self.drawn_revision = revision;
             self.first_frame = Some(revision);
+        }
+        #[cfg(target_os = "android")]
+        if self.frames.on_window() {
+            return self.frames.collect() || collected;
         }
         let _ = renderer.device.poll(wgpu::PollType::Poll);
         self.frames.collect() || collected
@@ -1983,6 +2306,8 @@ fn bindings(
         group,
         layout,
         size,
+        written_builtins: None,
+        written_uniforms: None,
     }
 }
 

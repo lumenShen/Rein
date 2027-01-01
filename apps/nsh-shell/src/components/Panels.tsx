@@ -3,14 +3,14 @@
 import { Scroll, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Icon } from "./Icon";
+import { GlassCaptureStrip } from "./GlassCaptureProvider";
 import { GlassSurface } from "./GlassSurface";
-import { DrawerGrabber, createDrawerDrag } from "./Drawer";
 import { splitHighlight } from "../highlight";
-import { glassBackdrop } from "../lib/glassRuntime";
-import { createPresence, holdLast } from "../lib/motionRuntime";
-import { homeBarSlot } from "../lib/systemBars";
+import { useOverlayGlassCapture } from "../lib/glassCapture";
+import { glass } from "../lib/glassRuntime";
+import { createPresence } from "../lib/motionRuntime";
 import { METRICS, cardOutline, focusRing, palette } from "../theme";
-import { IOS27_METRICS, IosBadge, IosEmptyState, IosSearchField, ios27 } from "../ui/ios27";
+import { IOS27_METRICS, IosBadge, IosEmptyState, IosPopover, IosSearchField, IosSheet, ios27 } from "../ui/ios27";
 import type { HistPanelView, InspectorView } from "../view";
 
 export interface HistPanelProps {
@@ -21,6 +21,8 @@ export interface HistPanelProps {
   readonly onClose: () => void;
 }
 
+const HIST_CAPTURE_GROUP = "hist-panel";
+
 /** 历史记录搜索：覆盖会话区，输入即时过滤，点结果跳回原文。 */
 export function HistPanel(props: HistPanelProps) {
   const c = () => palette();
@@ -28,6 +30,7 @@ export function HistPanel(props: HistPanelProps) {
   const narrow = () => props.narrow;
   // 整屏覆盖层只淡入（`overlay`）：几何一动底下的消息就会「跑一下」。
   const presence = createPresence({ open: () => props.view.open, kind: "overlay" });
+  useOverlayGlassCapture(presence.mounted);
 
   return (
     <If when={presence.mounted()}>
@@ -46,15 +49,23 @@ export function HistPanel(props: HistPanelProps) {
           paddingRight: narrow() ? METRICS.gutterNarrow : 20,
           paddingTop: narrow() ? 10 : 14,
           paddingBottom: narrow() ? 170 : 90,
-          backgroundColor: narrow() ? k().backgrounds.groupedPrimary : c().winBg,
-          opacity: 0.96,
-          backdropFilter: glassBackdrop(18),
+          ...glass("bar"),
           ...presence.panelStyle(0.96),
         }}
       >
-        <View class="flex-row items-center" style={{ gap: 8 }}>
+        {/* 窄屏高画质：顶部搜索栏与关闭圆键共用一次 0.25× 背景采图。 */}
+        <GlassCaptureStrip
+          testID="hist-capture-top"
+          enabled={narrow()}
+          captureGroup={HIST_CAPTURE_GROUP}
+          style={{ top: 0, left: 0, right: 0, height: 64, zIndex: 1 }}
+        />
+
+        <View class="flex-row items-center" style={{ gap: 8, zIndex: 2 }}>
           <IosSearchField
             variant={narrow() ? "glass" : "filled"}
+            sharedBackdrop={narrow()}
+            captureGroup={HIST_CAPTURE_GROUP}
             height={narrow() ? IOS27_METRICS.toolbarBtn44 : 36}
             value={props.view.query}
             placeholder="搜索全部历史消息"
@@ -82,6 +93,8 @@ export function HistPanel(props: HistPanelProps) {
           >
             <GlassSurface
               emitLight
+              sharedBackdrop
+              captureGroup={HIST_CAPTURE_GROUP}
               kind="key"
               role="button"
               accessibilityLabel="关闭搜索"
@@ -206,116 +219,80 @@ export interface InspectorProps {
   readonly children?: JSX.Element;
 }
 
-/** 详情浮层：桌面右下角卡片，窄窗口 1:1 对照 iOS 27 `Sheets / iPhone / Inspector`（r=34 + 8pt 内缩 + 遮罩 + 60×4 抓手）。 */
+/** 详情浮层：窄窗口走 iOS 27 底部 Sheet，桌面走 macOS 27 浮层卡片。 */
 export function Inspector(props: InspectorProps) {
   const c = () => palette();
   const k = () => ios27();
   const narrow = () => props.narrow;
-  const drag = createDrawerDrag({ onDismiss: () => props.onClose() });
-  const presence = createPresence({
-    open: () => props.view?.open === true,
-    kind: narrow() ? "sheet" : "popover",
-    anchor: narrow() ? "bottom" : "bottom-right",
-  });
-  const view = holdLast(() => props.view, presence.mounted);
-  const close = (): void => presence.dismiss(() => props.onClose());
+  let lastView: InspectorView | undefined = props.view;
+  const view = () => {
+    const current = props.view;
+    if (current !== undefined) lastView = current;
+    return current ?? lastView;
+  };
+  const open = () => props.view?.open === true;
+
+  const header = () => (
+    <View class="flex-row items-center justify-between" style={{ gap: 10 }}>
+      <View class="flex-col" style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <Text class="truncate" style={{ color: c().label1, fontSize: 14, fontWeight: 600 }}>
+          {view()?.title ?? ""}
+        </Text>
+        {view()?.sub ? (
+          <Text class="truncate" style={{ color: c().label2, fontSize: 11 }}>{view()?.sub}</Text>
+        ) : null}
+      </View>
+      <View
+        hitSlop={7}
+        role="button"
+        accessibilityLabel="关闭"
+        focusVisibleStyle={focusRing()}
+        onPress={props.onClose}
+        class="items-center justify-center"
+        style={{ width: 30, height: 30, borderRadius: METRICS.radiusCtl, flexShrink: 0 }}
+        hoverStyle={{ backgroundColor: c().fill4 }}
+      >
+        <Icon name="x" size={15} color={c().label1} strokeWidth={2} />
+      </View>
+    </View>
+  );
 
   return (
-    <If when={presence.mounted()}>
-      <If when={narrow()}>
-        <View
-          testID="inspector-backdrop"
-          onPress={close}
-          style={{
-            position: "absolute",
-            left: 0,
-            right: 0,
-            top: 0,
-            bottom: 0,
-            zIndex: 13,
-            backgroundColor: k().materials.sheetOverlay,
-            ...presence.scrimStyle(),
-          }}
-        />
-      </If>
-
-      <GlassSurface
-        kind="sheet"
-        enabled={narrow()}
-        lightGroup="modal"
-        class="flex-col"
+    <If
+      when={narrow()}
+      else={
+        <IosPopover
+          testID="inspector-popover"
+          open={open()}
+          arrow="none"
+          density="macos"
+          width={METRICS.inspectorW}
+          zIndex={14}
+          anchorStyle={{ right: 16, bottom: 16 }}
+          onClose={props.onClose}
+        >
+          <View class="flex-col" style={{ gap: 10, padding: 14 }}>
+            {header()}
+            {props.children}
+          </View>
+        </IosPopover>
+      }
+    >
+      <IosSheet
+        testID="inspector-sheet"
+        open={open()}
+        narrow
+        popupStyle={{ maxHeight: "76%" }}
+        title={view()?.title ?? ""}
+        subtitle={view()?.sub}
+        closeLabel="关闭详情"
         accessibilityLabel="详情"
-        onLayout={drag.onLayout}
-        style={{
-          ...(narrow()
-            ? {
-                position: "absolute",
-                left: IOS27_METRICS.sheetInset,
-                right: IOS27_METRICS.sheetInset,
-                bottom: Math.max(IOS27_METRICS.sheetInset, homeBarSlot()),
-                zIndex: 14,
-                maxHeight: "76%",
-                gap: 10,
-                paddingLeft: 16,
-                paddingRight: 16,
-                paddingTop: 0,
-                paddingBottom: 20,
-                borderRadius: IOS27_METRICS.sheetMediumRadius,
-              }
-            : {
-                position: "absolute",
-                right: 16,
-                bottom: 16,
-                zIndex: 5,
-                width: METRICS.inspectorW,
-                gap: 10,
-                padding: 14,
-                borderRadius: 12,
-                backgroundColor: c().winBg,
-                boxShadow: c().inspectorShadow,
-              }),
-          ...drag.panelStyle(),
-          ...presence.panelStyle(),
-        }}
+        onClose={props.onClose}
       >
-        <If when={narrow()}>
-          <DrawerGrabber drag={drag} />
-        </If>
-        <View class="flex-row items-center justify-between" style={{ gap: 10 }}>
-          <View class="flex-col" style={{ flex: 1, minWidth: 0, gap: 2 }}>
-            <Text class="truncate" style={{ color: c().label1, fontSize: narrow() ? 17 : 14, fontWeight: 600 }}>
-              {view()?.title ?? ""}
-            </Text>
-            {view()?.sub ? (
-              <Text class="truncate" style={{ color: c().label2, fontSize: narrow() ? 12.5 : 11 }}>{view()?.sub}</Text>
-            ) : null}
-          </View>
-          <View
-            hitSlop={narrow() ? 4 : 7}
-            role="button"
-            accessibilityLabel="关闭"
-            onPress={close}
-            class="items-center justify-center"
-            style={
-              narrow()
-                ? {
-                    width: 36,
-                    height: 36,
-                    borderRadius: 18,
-                    backgroundColor: k().fills.tertiary,
-                    flexShrink: 0,
-                  }
-                : { width: 30, height: 30, borderRadius: METRICS.radiusCtl, flexShrink: 0 }
-            }
-            focusVisibleStyle={focusRing()}
-            hoverStyle={{ backgroundColor: c().fill4 }}
-            activeStyle={narrow() ? { transform: [{ scale: 0.93 }] } : undefined}
-          >
-            <Icon name="x" size={15} color={c().label1} strokeWidth={2} />
-          </View>
+        <View class="flex-col" style={{ gap: 10, paddingLeft: 16, paddingRight: 16, paddingBottom: 20 }}>
+          {props.children}
         </View>
-        {props.children}
-      </GlassSurface>
+      </IosSheet>
     </If>
   );
 }

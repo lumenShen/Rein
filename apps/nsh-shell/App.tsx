@@ -6,7 +6,7 @@ import { bootPerf } from "./src/lib/bootPerf";
 import { ErrorBoundary, Notifications, Picker, Storage, Text, View, computed, effect, keymap, mount, openUrl, reduceMotion, setColorScheme, signal, windowSize } from "nsh";
 import type { ViewRef } from "nsh";
 import { Window } from "nsh/desktop";
-import { AlertDialog } from "nsh/base";
+import { AlertDialog } from "./src/components/AlertDialog";
 import { AppShell } from "./src/app";
 import { AGENDA_PERIOD_ITEMS } from "./src/pages/agenda/PeriodSwitch";
 
@@ -27,7 +27,7 @@ import { FocusPlanSheet } from "./src/components/FocusPlanSheet";
 import type { FocusPlanMode } from "./src/components/FocusPlanSheet";
 import { FocusConfirmDialog } from "./src/components/FocusConfirmDialog";
 import { countUpReading } from "./src/components/RhythmRail";
-import { playRunSound } from "./src/lib/runAudio";
+import { playHaptic, playRunSound } from "./src/lib/runAudio";
 import { UpdateDialog } from "./src/components/UpdateDialog";
 import { ToastOverlay, toastDurationMs, type ToastMessage, type ToastTone } from "./src/components/Toast";
 import { AppCrashView } from "./src/components/AppErrorBoundary";
@@ -124,6 +124,11 @@ import type {
   SessionState,
 } from "./src/lib/sessionMachine";
 import { SessionPage } from "./src/pages/SessionPage";
+import {
+  cueForTransition,
+  hapticForTransition,
+  type SessionCueView,
+} from "./src/lib/sessionCue";
 import { HeartRateRecorder } from "./src/lib/heartRateRecorder";
 import {
   resolveMaxHr,
@@ -166,6 +171,11 @@ import {
   parseRunAutoPause,
   serializeRunAutoPause,
 } from "./src/lib/runPrefs";
+import {
+  FOCUS_FORCED_MODE_STORAGE_KEY,
+  parseFocusForcedMode,
+  serializeFocusForcedMode,
+} from "./src/lib/focusPrefs";
 import { gpsLabel, runBridge, toRunPoint, type RunMotionDto } from "./src/host/run";
 import { installNativeRunBridge } from "./src/host/runNative";
 import {
@@ -239,6 +249,7 @@ import {
 } from "./src/lib/messageFlight";
 import { measureComposerSource } from "./src/lib/flightRegistry";
 import { STORAGE_KEY_NEW_SESSION_MODEL } from "./src/lib/modelSelectorModel";
+import { rememberModelEffort } from "./src/components/chat/modelSelectorPrefs";
 import {
   configureChatRuntime,
   getChatRuntime,
@@ -246,14 +257,27 @@ import {
 } from "./src/lib/chatRuntime";
 import type { ChatModelSelection, ConversationAttachment } from "./src/lib/chatDomain";
 import { MessageFlightLayer } from "./src/components/chat/MessageFlightLayer";
+import { BranchTreeDialog } from "./src/components/chat/BranchTreeDialog";
 import { activeModelPair, formatTokenCount } from "./src/lib/aiModel";
+import {
+  modelSettingsFromProvider,
+  normalizeModelSetting,
+  providerConfigsFromResponse,
+  serializeModelListFromSettings,
+  type ModelSetting,
+} from "./src/lib/modelConfig.ts";
+import { toChatProcessSettings } from "./src/lib/processSettings.ts";
 import { ModelPickerSheet } from "./src/components/ModelPickerSheet";
 import type { AiSettingsTab, ProviderFormDraft } from "./src/pages/AiSettingsPage";
 import type {
   ApprovalRequestView,
+  ChatProcessSettingsView,
   ConnectorsResponse,
   InstallPluginRequestDto,
   MemoriesResponse,
+  MemoryEmbeddingConfigInput,
+  MemoryEmbeddingStatusView,
+  MemoryEmbeddingTestResult,
   ProfileResponse,
   ProvidersResponse,
   ReflectResponse,
@@ -296,6 +320,7 @@ import type { CourseListView } from "./src/pages/course/CourseListPage";
 import { ContainerTransitionLayer } from "./src/components/ContainerTransitionLayer";
 import { createContainerTransition, measureMotionRect } from "./src/lib/containerMotionRuntime";
 import type { ContainerPresetName, MotionRect } from "./src/ui/containerMotionTokens";
+import { containerClipPath } from "./src/ui/containerClip";
 import {
   AcademicSessionError,
   TIMETABLE_STORE_KEY,
@@ -553,6 +578,10 @@ const TARGET_BY_NAME = new Map<string, string>();
   // 浮层挂不挂着单独一个信号：`sessionOverlay()` 只读它，训练中每秒 tick 不会让浮层
   // 重建——重建会重跑 `SessionPage` 的组件体，展开的卡片、打开的抽屉都会被清掉。
   const sessionMounted = signal(false);
+  // 休息结束 / 进入下一组的全屏提示：id 递增，SessionPage 的提示层只在 id 变化时重播。
+  // 收起 / 结束 / 用户下一次操作都会清掉它；触感不依赖这个信号（后台也照常震）。
+  const sessionCue = signal<SessionCueView | null>(null);
+  let sessionCueSeq = 0;
 
   // ---- 心率 ----
   //
@@ -911,8 +940,27 @@ const TARGET_BY_NAME = new Map<string, string>();
   const focusNotice = createTextToastNotice("info");
   /** 沉浸层：0 = 关闭，1 = 专注层，2 = 完全沉浸。 */
   const immersiveLevel = signal<0 | 1 | 2>(0);
-  /** 🔒 强制模式：开启后专注中离开窗口会结束本段（默认关，破坏性动作不默认开）。 */
+  /** 🔒 强制模式：本地持久化偏好（离开窗口才结束本段专注；默认关，破坏性动作不默认开）。 */
   const forcedMode = signal(false);
+  let forcedModeTouched = false;
+  const setForcedMode = (enabled: boolean) => {
+    forcedModeTouched = true;
+    forcedMode.set(enabled);
+    void Storage.setItem(FOCUS_FORCED_MODE_STORAGE_KEY, serializeFocusForcedMode(enabled)).catch(
+      (error: unknown) => {
+        console.log(`保存强制模式设置失败（本次仍生效）：${String(error)}`);
+      },
+    );
+  };
+  void Storage.getItem(FOCUS_FORCED_MODE_STORAGE_KEY)
+    .then((raw) => {
+      if (!forcedModeTouched) {
+        forcedMode.set(parseFocusForcedMode(raw));
+      }
+    })
+    .catch((error: unknown) => {
+      console.log(`读取强制模式设置失败（本次用默认关闭）：${String(error)}`);
+    });
   // 会话列表：壳没有独立的侧栏，顶部 chips 用它渲染。
   const aiConversations = signal<readonly ConversationRow[]>([]);
   // 历史搜索命中。之前这个面板读的是 `state.messages`（演示数据），
@@ -925,6 +973,10 @@ const TARGET_BY_NAME = new Map<string, string>();
   const aiModelError = signal<string | null>(null);
   // 模型选择 Sheet（输入条上的芯片打开）是否展开。
   const aiModelPickerOpen = signal(false);
+  // 聊天过程配置（思考摘要策略 / 摘要模型 / 摘要行常驻）。
+  const aiProcessSettings = signal<ChatProcessSettingsView | null>(null);
+  const aiProcessSettingsError = signal<string | null>(null);
+  const aiProcessSettingsBusy = signal(false);
   // 待发送的 AI 附件（通过输入条左侧「+」按钮或粘贴添加）。
   const aiAttachments = signal<readonly AiComposerAttachmentView[]>([]);
   let aiAttachmentSeq = 0;
@@ -942,6 +994,8 @@ const TARGET_BY_NAME = new Map<string, string>();
   let aiPendingSeq = 0;
   // 会话树 / 发送 / 分支 / 队列统一运行时：订阅其变更驱动壳 JSX 重算。
   const chatRuntimeVersion = signal(0);
+  /** 单会话「分支结构」弹窗开关（标题栏动作只改状态，弹窗仍由持久舞台渲染）。 */
+  const aiBranchDialogOpen = signal(false);
   const composerFocusToken = signal(0);
   const chatRuntime = configureChatRuntime({
     getApi: () => {
@@ -1048,6 +1102,11 @@ const TARGET_BY_NAME = new Map<string, string>();
   const aiProfileError = signal<string | null>(null);
   const aiProfileBusy = signal(false);
   const aiProfileNotice = createToastNotice<{ ok: boolean; text: string }>();
+  // 记忆向量模型（本地 multilingual-e5-small ONNX + 远程 /embeddings）
+  const aiMemoryEmbedding = signal<MemoryEmbeddingStatusView | null>(null);
+  const aiMemoryEmbeddingError = signal<string | null>(null);
+  const aiMemoryEmbeddingBusy = signal(false);
+  const aiMemoryEmbeddingNotice = createToastNotice<{ ok: boolean; text: string }>();
   // AI 连接器（工具分组的导入/开关）
   const aiConnectors = signal<ConnectorsResponse | null>(null);
   const aiConnectorsError = signal<string | null>(null);
@@ -1140,7 +1199,8 @@ const TARGET_BY_NAME = new Map<string, string>();
     if (!narrow()) return 12;
     const dock = demo.demoDock(state()).enabled ? METRICS.composerDockHNarrow : 0;
     const floatTask = taskFloatVisible() ? METRICS.taskFloatH + FLOAT_STACK_GAP : 0;
-    return METRICS.tabBarH + METRICS.periodBarH + 8 + dock + floatTask + 8;
+    // 有任务胶囊时底部壳多一层 `FLOAT_STACK_GAP`，留 16pt 让位避免压住任务条与壳底采图条。
+    return METRICS.tabBarH + METRICS.periodBarH + 8 + dock + floatTask + (floatTask > 0 ? 16 : 8);
   };
 
   /**
@@ -2208,6 +2268,41 @@ const TARGET_BY_NAME = new Map<string, string>();
       });
   };
 
+  const refreshAiProcessSettings = () => {
+    const api = createHostApi();
+    if (!api) return;
+    void api
+      .getProcessSettings()
+      .then((view) => {
+        aiProcessSettings.set(view);
+        aiProcessSettingsError.set(null);
+      })
+      .catch((error: unknown) => {
+        aiProcessSettingsError.set(String(error).slice(0, 160));
+      });
+  };
+
+  const saveAiProcessSettings = async (
+    patch: Partial<ChatProcessSettingsView>,
+  ): Promise<boolean> => {
+    const api = createHostApi();
+    if (!api) return false;
+    aiProcessSettingsBusy.set(true);
+    try {
+      const saved = await api.saveProcessSettings({ ...(aiProcessSettings() ?? {}), ...patch });
+      aiProcessSettings.set(saved);
+      aiProcessSettingsError.set(null);
+      return true;
+    } catch (error: unknown) {
+      const message = `保存思考摘要配置失败：${String(error)}`;
+      aiProcessSettingsError.set(message.slice(0, 180));
+      showToast(message, "error");
+      return false;
+    } finally {
+      aiProcessSettingsBusy.set(false);
+    }
+  };
+
   const refreshAiStanding = () => {
     const api = createHostApi();
     if (!api) return;
@@ -2234,6 +2329,113 @@ const TARGET_BY_NAME = new Map<string, string>();
       .catch((error: unknown) => {
         aiProfileError.set(String(error).slice(0, 160));
       });
+  };
+
+  const refreshAiMemoryEmbedding = () => {
+    const api = createHostApi();
+    if (!api) return;
+    void api
+      .getMemoryEmbeddingStatus()
+      .then((view) => {
+        aiMemoryEmbedding.set(view);
+        aiMemoryEmbeddingError.set(null);
+      })
+      .catch((error: unknown) => {
+        aiMemoryEmbeddingError.set(String(error).slice(0, 160));
+      });
+  };
+
+  const saveAiMemoryEmbedding = async (input: MemoryEmbeddingConfigInput): Promise<boolean> => {
+    const api = createHostApi();
+    if (!api) return false;
+    aiMemoryEmbeddingBusy.set(true);
+    try {
+      const status = await api.saveMemoryEmbeddingConfig(input);
+      aiMemoryEmbedding.set(status);
+      aiMemoryEmbeddingError.set(null);
+      aiMemoryEmbeddingNotice.set({
+        ok: true,
+        text: input.source === "remote" ? `已切换为远程词嵌入：${input.model ?? ""}` : "已切回本地内置记忆模型",
+      });
+      return true;
+    } catch (error) {
+      aiMemoryEmbeddingNotice.set({ ok: false, text: `保存失败：${String(error)}` });
+      return false;
+    } finally {
+      aiMemoryEmbeddingBusy.set(false);
+    }
+  };
+
+  const loadLocalAiMemoryEmbedding = async (): Promise<boolean> => {
+    const api = createHostApi();
+    if (!api) return false;
+    aiMemoryEmbeddingBusy.set(true);
+    aiMemoryEmbeddingError.set(null);
+    try {
+      const status = await api.loadLocalMemoryEmbedding();
+      aiMemoryEmbedding.set(status);
+      aiMemoryEmbeddingNotice.set({ ok: true, text: `本地向量模型 ${status.local_model} 已加载就绪` });
+      return true;
+    } catch (error) {
+      aiMemoryEmbeddingNotice.set({ ok: false, text: String(error) });
+      refreshAiMemoryEmbedding();
+      return false;
+    } finally {
+      aiMemoryEmbeddingBusy.set(false);
+    }
+  };
+
+  const importLocalAiMemoryEmbedding = async (path: string): Promise<boolean> => {
+    const api = createHostApi();
+    if (!api) return false;
+    aiMemoryEmbeddingBusy.set(true);
+    try {
+      const res = await api.importLocalMemoryEmbedding(path);
+      aiMemoryEmbedding.set(res.status);
+      aiMemoryEmbeddingError.set(null);
+      aiMemoryEmbeddingNotice.set({ ok: true, text: `已导入 ${res.files.length} 个模型文件` });
+      return true;
+    } catch (error) {
+      aiMemoryEmbeddingNotice.set({ ok: false, text: `导入失败：${String(error)}` });
+      return false;
+    } finally {
+      aiMemoryEmbeddingBusy.set(false);
+    }
+  };
+
+  const testAiMemoryEmbedding = async (
+    input: MemoryEmbeddingConfigInput,
+  ): Promise<MemoryEmbeddingTestResult | null> => {
+    const api = createHostApi();
+    if (!api) return null;
+    aiMemoryEmbeddingBusy.set(true);
+    try {
+      const res = await api.testMemoryEmbedding(input);
+      refreshAiMemoryEmbedding();
+      return res;
+    } catch (error) {
+      return { ok: false, message: String(error), latency_ms: 0, dim: null };
+    } finally {
+      aiMemoryEmbeddingBusy.set(false);
+    }
+  };
+
+  const rebuildAiMemoryEmbeddings = async (): Promise<boolean> => {
+    const api = createHostApi();
+    if (!api) return false;
+    aiMemoryEmbeddingBusy.set(true);
+    try {
+      const res = await api.rebuildMemoryEmbeddings();
+      aiMemoryEmbedding.set(res.status);
+      aiMemoryEmbeddingError.set(null);
+      aiMemoryEmbeddingNotice.set({ ok: true, text: `已重建 ${res.rebuilt} 条记忆的向量缓存` });
+      return true;
+    } catch (error) {
+      aiMemoryEmbeddingNotice.set({ ok: false, text: `重建失败：${String(error)}` });
+      return false;
+    } finally {
+      aiMemoryEmbeddingBusy.set(false);
+    }
   };
 
   const refreshAiConnectors = () => {
@@ -2332,6 +2534,7 @@ const TARGET_BY_NAME = new Map<string, string>();
   effect(() => {
     if (state().page !== "ai-settings") return;
     refreshAiProfile();
+    refreshAiMemoryEmbedding();
     refreshAiConnectors();
   });
 
@@ -2474,6 +2677,7 @@ const TARGET_BY_NAME = new Map<string, string>();
   });
 
   const navigate = (id: string) => {
+    aiBranchDialogOpen.set(false);
     if (state().page === id) {
       if (!hasListPane(id)) {
         // 整页无列表投影（AI / AI 控制中心 / 主页 / 课表设置）：重复导航保持内容页，绝不切到列表屏。
@@ -2514,16 +2718,55 @@ const TARGET_BY_NAME = new Map<string, string>();
   let morphSeq = 0;
   /** 壳主内容区（AppShell 的 children 容器）：量得的目标矩形与透明度载体。 */
   let contentAreaRef: ViewRef | undefined;
+  /** 当前路由页内容盒子的实测矩形（用于把新页内容裁到托举容器当前形状内）。 */
+  const contentBox = signal<MotionRect | null>(null);
 
-  /** 全屏浮层根节点的入场透明度（只在浮层过渡期间跟随 inOpacity，平时为 1）。 */
-  const overlayMorphOpacity = (): number =>
-    containerMorph.active() && morphOverlay() ? containerMorph.inOpacity() : 1;
+  /**
+   * 全屏浮层根节点的入场不透明度：常规过渡下新内容保持不透明（由容器圆角裁切 + 壳底色溶解负责
+   * 露出，不再整屏淡入）；只有减弱动态效果（不渲染托举壳）才退回原地透明度渐变。
+   */
+  const overlayMorphOpacity = (): number => {
+    if (!containerMorph.active() || !morphOverlay()) return 1;
+    if (containerMorph.frame().containerOpacity <= 0) return containerMorph.inOpacity();
+    return 1;
+  };
 
-  /** 壳页面内容的透明度：去程淡出旧页；到 commit 后路由页淡入 / 浮层下保持淡出。 */
+  /**
+   * 壳页面内容的透明度：
+   * - 去程旧页按 `outOpacity` 淡出；
+   * - 常规过渡 commit 后新页保持不透明（内容被裁进托举容器形状内露出，避免整屏透明闪烁）；
+   * - 减弱动态效果退回 `inOpacity` 原地淡入；浮层过渡时旧页在下面保持淡出。
+   */
   const pageContentOpacity = (): number => {
     if (!containerMorph.active()) return 1;
     if (morphOverlay()) return containerMorph.outOpacity();
-    return containerMorph.committed() ? containerMorph.inOpacity() : containerMorph.outOpacity();
+    if (containerMorph.frame().containerOpacity <= 0) {
+      return containerMorph.committed() ? containerMorph.inOpacity() : containerMorph.outOpacity();
+    }
+    return containerMorph.committed() ? 1 : containerMorph.outOpacity();
+  };
+
+  /** 新页内容裁进托举容器当前圆角矩形（原生 inset clip-path，不参与布局、不重排整页）。 */
+  const pageContentClip = (): string | undefined => {
+    if (!containerMorph.active() || morphOverlay() || !containerMorph.committed()) return undefined;
+    const f = containerMorph.frame();
+    if (f.containerOpacity <= 0) return undefined;
+    const box = contentBox();
+    if (box === null) return undefined;
+    return containerClipPath(f.rect, box, f.radius);
+  };
+
+  /** 全屏浮层（根节点铺满窗口）裁进托举容器当前圆角矩形。 */
+  const overlayMorphClip = (): string | undefined => {
+    if (!containerMorph.active() || !morphOverlay()) return undefined;
+    const f = containerMorph.frame();
+    if (f.containerOpacity <= 0) return undefined;
+    const size = windowSize();
+    return containerClipPath(
+      f.rect,
+      { x: 0, y: 0, width: size.width, height: size.height },
+      f.radius,
+    );
   };
 
   /**
@@ -2579,6 +2822,7 @@ const TARGET_BY_NAME = new Map<string, string>();
     morphSeq += 1;
     const mine = morphSeq;
     morphOverlay.set(false);
+    contentBox.set(null);
     void (async () => {
       const size = windowSize();
       const measured = await measureMotionRect(contentAreaRef).catch(() => null);
@@ -2607,7 +2851,29 @@ const TARGET_BY_NAME = new Map<string, string>();
         targetRadius: 0,
         surfaceFrom: palette().panelBg,
         surfaceTo: palette().panelBg,
-        onCommit: () => navigate(page),
+        onCommit: () => {
+          navigate(page);
+          // 新页挂载后量它自己的内容盒子：既用于把新页裁进托举容器形状，也让壳改道落到
+          // 新页真实内容区（不同页壳的大标题/内边距不同，旧页的矩形未必对齐）。
+          void measureMotionRect(contentAreaRef).then(
+            (box) => {
+              if (box === null || mine !== morphSeq || !containerMorph.active()) return;
+              const nextSize = windowSize();
+              const visible = {
+                x: box.x,
+                y: box.y,
+                width: box.width,
+                height: Math.max(
+                  1,
+                  Math.min(box.height, nextSize.height - Math.max(0, box.y)),
+                ),
+              };
+              contentBox.set(box);
+              containerMorph.retarget({ targetRect: visible });
+            },
+            () => undefined,
+          );
+        },
       });
     })();
   };
@@ -2681,7 +2947,8 @@ const TARGET_BY_NAME = new Map<string, string>();
   /**
    * 切换当前模型（模型选择 Sheet 与控制中心共用）。
    *
-   * 成功后收起 Sheet；失败时把上游原文交给 Toast，Sheet 留着让用户换一个模型。
+   * 对齐 AI-Bulter：点模型卡不关闭选择抽屉，用户可继续调整思考深度；
+   * 失败时把上游原文交给 Toast，抽屉保持打开让用户换一个模型。
    */
   const selectAiModel = (modelId: string, providerId?: string) => {
     const api = createHostApi();
@@ -2694,7 +2961,6 @@ const TARGET_BY_NAME = new Map<string, string>();
         aiModelError.set(null);
         const name = activeModelPair(view).model?.display_name || modelId;
         aiModelNotice.set({ ok: true, text: `已切换到 ${name}` });
-        aiModelPickerOpen.set(false);
       })
       .catch((error: unknown) => {
         aiModelNotice.set({ ok: false, text: String(error) });
@@ -2702,23 +2968,49 @@ const TARGET_BY_NAME = new Map<string, string>();
       .finally(() => aiModelBusy.set(false));
   };
 
+  /** 根壳模型选择抽屉里的思考深度分段：写会话偏好并记住档位。 */
+  const selectAiReasoningEffort = (
+    providerId: string,
+    modelId: string,
+    level: string | null,
+  ) => {
+    rememberModelEffort(providerId, modelId, level);
+    handleDockSelectionChange({
+      config_id: providerId,
+      model: modelId,
+      reasoning_effort: level,
+    });
+  };
+
   /** 连通性测试。`ok=false` 是上游不可用，不是服务端错误，所以照样把原文给用户。 */
-  const testAiProvider = (providerId: string) => {
+  const testAiProvider = async (
+    providerId: string,
+  ): Promise<{ readonly ok: boolean; readonly message: string } | null> => {
     const api = createHostApi();
-    if (!api || providerId.length === 0) return;
+    if (!api || providerId.length === 0) return null;
     aiModelBusy.set(true);
-    void api
-      .testProvider(providerId)
-      .then((outcome) => {
-        aiModelNotice.set({ ok: outcome.ok, text: outcome.message });
-        if (outcome.ok) {
-          aiModelError.set(null);
-        }
-      })
-      .catch((error: unknown) => {
-        aiModelNotice.set({ ok: false, text: String(error) });
-      })
-      .finally(() => aiModelBusy.set(false));
+    try {
+      const outcome = await api.testProvider(providerId);
+      aiModelNotice.set({ ok: outcome.ok, text: outcome.message });
+      if (outcome.ok) aiModelError.set(null);
+      return { ok: outcome.ok, message: outcome.message };
+    } catch (error: unknown) {
+      aiModelNotice.set({ ok: false, text: String(error) });
+      return { ok: false, message: String(error) };
+    } finally {
+      aiModelBusy.set(false);
+    }
+  };
+
+  const revealAiProviderKey = async (providerId: string): Promise<string | null> => {
+    const api = createHostApi();
+    if (!api) return null;
+    try {
+      return await api.revealProviderKey(providerId);
+    } catch (error: unknown) {
+      aiModelNotice.set({ ok: false, text: String(error) });
+      return null;
+    }
   };
 
   const saveAiProvider = async (draft: ProviderFormDraft): Promise<boolean> => {
@@ -2743,10 +3035,113 @@ const TARGET_BY_NAME = new Map<string, string>();
     id?: string;
     baseUrl?: string;
     apiKey?: string;
+    customHeaders?: readonly import("./src/host/http").ProviderCustomHeader[];
   }) => {
     const api = createHostApi();
     if (!api) throw new Error("宿主连接未就绪");
     return await api.fetchProviderModels(input);
+  };
+
+  /** 模型选择器长按配置抽屉：把单个模型的新增 / 重命名 / 设置保存回服务商配置。 */
+  const saveAiProviderModelSetting = async (
+    providerId: string,
+    previousId: string,
+    nextId: string,
+    setting: ModelSetting,
+  ): Promise<boolean> => {
+    const api = createHostApi();
+    const provider = aiProviders()?.providers.find((item) => item.id === providerId);
+    if (!api || !provider) return false;
+    const currentModels = provider.models.map((model) => model.id);
+    const nextModels = previousId.length > 0
+      ? currentModels.map((id) => (id === previousId ? nextId : id))
+      : currentModels.includes(nextId)
+        ? currentModels
+        : [...currentModels, nextId];
+    const settings = modelSettingsFromProvider(provider);
+    if (previousId.length > 0) delete settings[previousId];
+    settings[nextId] = normalizeModelSetting(setting);
+    const modelList = serializeModelListFromSettings(
+      nextModels,
+      settings,
+      provider.models,
+      provider.context_window ?? null,
+    );
+    aiModelBusy.set(true);
+    try {
+      const view = await api.upsertProvider({
+        id: provider.id,
+        name: provider.name,
+        baseUrl: provider.base_url,
+        apiKey: "",
+        modelList,
+        enabled: provider.enabled,
+        apiFormat: provider.api_format ?? "chat",
+        reasoningDialect: provider.reasoning_dialect ?? "none",
+        reasoningEffort: provider.reasoning_effort ?? "off",
+        customHeaders: provider.custom_headers ?? [],
+        presetId: provider.preset_id ?? null,
+        contextWindow: provider.context_window ?? 65536,
+        maxTokens: provider.max_tokens ?? null,
+        temperature: provider.temperature ?? 0.7,
+        modelSettings: settings,
+      });
+      aiProviders.set(view);
+      aiModelNotice.set({ ok: true, text: `已保存模型 ${nextId}` });
+      return true;
+    } catch (error: unknown) {
+      aiModelNotice.set({ ok: false, text: String(error) });
+      return false;
+    } finally {
+      aiModelBusy.set(false);
+    }
+  };
+
+  /** 模型选择器配置抽屉：从服务商配置中移除某个模型。 */
+  const removeAiProviderModelSetting = async (
+    providerId: string,
+    modelId: string,
+  ): Promise<boolean> => {
+    const api = createHostApi();
+    const provider = aiProviders()?.providers.find((item) => item.id === providerId);
+    if (!api || !provider) return false;
+    const nextModels = provider.models.map((model) => model.id).filter((id) => id !== modelId);
+    const settings = modelSettingsFromProvider(provider);
+    delete settings[modelId];
+    const modelList = serializeModelListFromSettings(
+      nextModels,
+      settings,
+      provider.models,
+      provider.context_window ?? null,
+    );
+    aiModelBusy.set(true);
+    try {
+      const view = await api.upsertProvider({
+        id: provider.id,
+        name: provider.name,
+        baseUrl: provider.base_url,
+        apiKey: "",
+        modelList,
+        enabled: provider.enabled,
+        apiFormat: provider.api_format ?? "chat",
+        reasoningDialect: provider.reasoning_dialect ?? "none",
+        reasoningEffort: provider.reasoning_effort ?? "off",
+        customHeaders: provider.custom_headers ?? [],
+        presetId: provider.preset_id ?? null,
+        contextWindow: provider.context_window ?? 65536,
+        maxTokens: provider.max_tokens ?? null,
+        temperature: provider.temperature ?? 0.7,
+        modelSettings: settings,
+      });
+      aiProviders.set(view);
+      aiModelNotice.set({ ok: true, text: `已移除模型 ${modelId}` });
+      return true;
+    } catch (error: unknown) {
+      aiModelNotice.set({ ok: false, text: String(error) });
+      return false;
+    } finally {
+      aiModelBusy.set(false);
+    }
   };
 
   const deleteAiProvider = (providerId: string) => {
@@ -3499,6 +3894,12 @@ const TARGET_BY_NAME = new Map<string, string>();
   const agendaSheet = signal<AgendaSheetDraft | null>(null);
   /** 面板里最近一次写入失败的原因；下一次操作开始时清空。 */
   const agendaSheetError = signal<string | null>(null);
+  /** 删除 / 忽略日程前的应用内确认弹窗（与记忆、服务商删除同一套 IosAlert）。 */
+  const agendaDeleteConfirm = signal<{
+    readonly itemId: string;
+    readonly title: string;
+    readonly proposal: boolean;
+  } | null>(null);
   /** 顶部的结果提示（保存 / 删除成功）。 */
   const showAgendaNotice = (text: string) => {
     showToast(text, "info");
@@ -3746,32 +4147,30 @@ const TARGET_BY_NAME = new Map<string, string>();
   };
 
   /** 删除前先确认：删除不可逆，而手机上误触的概率不低。 */
-  const confirmDeleteAgendaItem = async (itemId: string) => {
+  const confirmDeleteAgendaItem = (itemId: string) => {
     const row = agendaRows().find((candidate) => candidate.id === itemId);
     if (!row) return;
     // AI 建议在界面上写作「忽略」：同一个删除动作，两处说法要一致。
-    const proposal = row.status === "proposed";
-    const result = await AlertDialog.show({
-      title: proposal ? "忽略这条建议？" : "删除这条日程？",
-      description: `「${row.title}」${proposal ? "将不再出现在日程里。" : "删除后无法恢复。"}`,
-      actions: [
-        { id: "cancel", label: "取消", role: "cancel" },
-        { id: "delete", label: proposal ? "忽略" : "删除", role: "destructive" },
-      ],
-      presentation: narrow() ? "actionSheet" : "alert",
+    agendaDeleteConfirm.set({
+      itemId,
+      title: row.title,
+      proposal: row.status === "proposed",
     });
-    if (result.action !== "delete") return;
+  };
+
+  const performDeleteAgendaItem = async (itemId: string, proposal: boolean) => {
     const api = createHostApi();
     if (!api) {
       agendaSheetError.set("宿主配置非法，无法删除");
       return;
     }
     try {
+      const row = agendaRows().find((candidate) => candidate.id === itemId);
       await api.deleteAgendaItem(itemId);
       // 生命周期：课表投影是幂等的，删掉之后下一次同步会原样写回。用户在日程里
       // 明确删掉的那一节课要记下来（`hiddenProjections`），否则「删了又回来」
       // 会一直重复到学期结束。设置页里有「恢复」入口。
-      const entityId = row.entityId ?? "";
+      const entityId = row?.entityId ?? "";
       if (
         entityId.startsWith("timetable:course:") ||
         entityId.startsWith("timetable:exam:")
@@ -5269,6 +5668,7 @@ const TARGET_BY_NAME = new Map<string, string>();
       sessionMachine.set(null);
     }
     sessionMounted.set(false);
+    sessionCue.set(null);
   };
 
   /** 打开守卫弹窗并快照当前阻塞锁。 */
@@ -5366,6 +5766,7 @@ const TARGET_BY_NAME = new Map<string, string>();
     }
     sessionMachine.set(null);
     sessionMounted.set(true);
+    sessionCue.set(null);
     update((current) => ({
       ...current,
       sessionOrigin: null,
@@ -5419,6 +5820,7 @@ const TARGET_BY_NAME = new Map<string, string>();
     });
     sessionMachine.set(createSession(exercises, { title: item?.title ?? "训练" }));
     sessionMounted.set(true);
+    sessionCue.set(null);
     // 开练后动作库的筛选从头来：上一场的搜索词留在输入框里只会让人以为搜不到东西。
     sessionLibrary.set({ query: "", part: "chest", muscle: null });
     update((current) => ({
@@ -5802,6 +6204,7 @@ const TARGET_BY_NAME = new Map<string, string>();
     }
     sessionMachine.set(createSession(exercises, { title: entry.course.name }));
     sessionMounted.set(true);
+    sessionCue.set(null);
     sessionLibrary.set({ query: "", part: "chest", muscle: null });
     update((current) => ({ ...current, sessionOrigin: origin, sessionPage: "status" }));
     // 预设不在用户课程表里，`touchCourse` 对它没有意义；只有自己存的课才记「最近使用」。
@@ -5922,10 +6325,22 @@ const TARGET_BY_NAME = new Map<string, string>();
   /** 课程浮层：编辑页优先于列表（列表里点「新建」要能顶上来）。 */
   const courseOverlay = () => {
     if (courseEditorOpen()) {
-      return <CourseEditorPage view={courseEditorView} opacity={overlayMorphOpacity} />;
+      return (
+        <CourseEditorPage
+          view={courseEditorView}
+          opacity={overlayMorphOpacity}
+          clipPath={overlayMorphClip}
+        />
+      );
     }
     if (courseListOpen()) {
-      return <CourseListPage view={courseListView} opacity={overlayMorphOpacity} />;
+      return (
+        <CourseListPage
+          view={courseListView}
+          opacity={overlayMorphOpacity}
+          clipPath={overlayMorphClip}
+        />
+      );
     }
     return null;
   };
@@ -5971,6 +6386,7 @@ const TARGET_BY_NAME = new Map<string, string>();
       sessionPage: "status",
     }));
     sessionMounted.set(true);
+    sessionCue.set(null);
     beginHeartRate();
     const first = sessionMachine()?.exercises[0]?.name;
     if (first !== undefined) {
@@ -5981,6 +6397,7 @@ const TARGET_BY_NAME = new Map<string, string>();
   /** 收起：只把浮层藏起来，状态机继续走（全局悬浮窗与健身页恢复胶囊都能回到场上）。 */
   const leaveSession = () => {
     sessionMounted.set(false);
+    sessionCue.set(null);
     update((current) =>
       current.sessionOrigin === null ? current : { ...current, sessionOrigin: null },
     );
@@ -6255,6 +6672,7 @@ const TARGET_BY_NAME = new Map<string, string>();
     // 先把本地收干净：保存失败也不能让用户卡在「已结束」的浮层里。
     sessionMachine.set(null);
     sessionMounted.set(false);
+    sessionCue.set(null);
     update((current) => ({ ...current, sessionOrigin: null }));
     navigate("fitness");
     void saveSession(machine);
@@ -6266,6 +6684,20 @@ const TARGET_BY_NAME = new Map<string, string>();
       return;
     }
     const next = sessionReducer(current, action);
+    // 触感与提示都由同一次状态转换驱动：tick（休息自然归零）与按钮操作都经过这里，
+    // 所以收起成悬浮窗 / 在别的页面时休息结束照样会震。
+    const haptic = hapticForTransition(current, next, action.type);
+    if (haptic !== null) {
+      playHaptic(haptic);
+    }
+    const cue = cueForTransition(current, next, action.type);
+    if (cue !== null && sessionMounted()) {
+      sessionCueSeq += 1;
+      sessionCue.set({ ...cue, id: sessionCueSeq });
+    } else if (action.type !== "tick") {
+      // 用户的任何操作都收起还在播的提示；tick 不清，否则休息结束的提示只活一秒。
+      sessionCue.set(null);
+    }
     if (next.phase === "done" && current.phase !== "done") {
       const anyDone = next.exercises.some((exercise) =>
         exercise.sets.some((set) => set.done),
@@ -6275,6 +6707,7 @@ const TARGET_BY_NAME = new Map<string, string>();
         // 数据一句不留。保存后回健身页，新记录就在「最近训练」最上面。
         sessionMachine.set(null);
         sessionMounted.set(false);
+        sessionCue.set(null);
         update((saved) => ({ ...saved, sessionOrigin: null }));
         navigate("fitness");
         void saveSession(next);
@@ -6301,6 +6734,8 @@ const TARGET_BY_NAME = new Map<string, string>();
 
   const resumeSession = () => {
     sessionMounted.set(true);
+    // 收起期间过期 / 已经播过的提示不重播。
+    sessionCue.set(null);
   };
 
   /**
@@ -6494,7 +6929,7 @@ const TARGET_BY_NAME = new Map<string, string>();
       onSave={() => void saveAgendaDraft()}
       onDelete={() => {
         const itemId = agendaSheet()?.itemId;
-        if (itemId !== null && itemId !== undefined) void confirmDeleteAgendaItem(itemId);
+        if (itemId !== null && itemId !== undefined) confirmDeleteAgendaItem(itemId);
       }}
       onToggleDone={() => {
         const itemId = agendaSheet()?.itemId;
@@ -6590,7 +7025,7 @@ const TARGET_BY_NAME = new Map<string, string>();
         progress={progress}
         onExit={() => immersiveLevel.set(0)}
         onLevel={(level) => immersiveLevel.set(level)}
-        onForced={(forced) => forcedMode.set(forced)}
+        onForced={(forced) => setForcedMode(forced)}
         onCommand={handleTimerPageCommand}
       />
     );
@@ -7456,6 +7891,19 @@ const TARGET_BY_NAME = new Map<string, string>();
       } else if (id === "aiHistory") {
         // 工具栏「历史」进入全部历史聊天合成页（与主页构成上下楼两层）。
         navigate("ai-history");
+      } else if (id === "chat-page-back") {
+        // 单会话返回上一层（来自主页回主页，来自历史回历史）。
+        chatRuntime.openChatPage(null);
+      } else if (id === "chat-branch-tree-open") {
+        aiBranchDialogOpen.set(true);
+      } else if (id === "history-open-bound-chat") {
+        const bound = chatRuntime.boundConversationId;
+        if (bound !== null) chatRuntime.openChatPage(bound);
+      } else if (id === "history-new-session") {
+        chatRuntime.requestNewSession();
+        chatRuntime.bindConversation(null);
+        update((s) => ({ ...s, pane: "content", moreOpen: false }));
+        navigate("ai");
       } else if (id === "closeSearch") {
         update((s) => ({
           ...s,
@@ -7471,6 +7919,14 @@ const TARGET_BY_NAME = new Map<string, string>();
       } else if (id === "installPlugin") {
         pluginInstallOpen.update((open) => !open);
         update((s) => ({ ...s, pane: "content" }));
+      } else if (id === "timer:sound") {
+        toggleTimerSound();
+      } else if (id === "timer:immersive") {
+        if ((timerSnapshot() ?? state().timer).status !== "idle") {
+          immersiveLevel.set(1);
+        }
+      } else if (id === "timer:collapse") {
+        navigate("agenda");
       } else if (id.startsWith("timer:")) {
         void runTimerCommand(id.slice("timer:".length) as TimerCommand);
       } else if (id === "timetable:prevWeek") {
@@ -7681,12 +8137,7 @@ const TARGET_BY_NAME = new Map<string, string>();
   const dockModelProviders = () => {
     const view = aiProviders();
     if (!view) return undefined;
-    return view.providers.map((p) => ({
-      id: p.id,
-      name: p.name,
-      enabled: p.enabled,
-      models: p.models,
-    }));
+    return providerConfigsFromResponse(view);
   };
 
   const buildAiStageProps = (layer: "home" | "history") => {
@@ -7716,6 +8167,7 @@ const TARGET_BY_NAME = new Map<string, string>();
       })),
       onNotify: (message: string) => showToast(message, "info", 2600),
       onOpenItem: (id: string) => openAgendaItem(id, demo.dateKeyForOffset(0)),
+      processSettings: aiProcessSettings() ? toChatProcessSettings(aiProcessSettings()!) : undefined,
     };
   };
 
@@ -7724,8 +8176,12 @@ const TARGET_BY_NAME = new Map<string, string>();
     const error = aiModelError();
     if (!view && !error) return undefined;
     const { provider, model } = activeModelPair(view ?? undefined);
+    // 本机离线模式没有配置模型时仍可使用内置工具助手直接对话（不拦发送）；
+    // 在线模式下才把「未配置模型」引导到模型配置。
+    const offlineAssistantReady =
+      !isServerBackend() && (view?.providers.length ?? 0) === 0 && error === null;
     return {
-      configured: view?.configured === true,
+      configured: view?.configured === true || offlineAssistantReady,
       label: model ? model.display_name || model.id : (view?.active?.model ?? ""),
       providerName: provider ? provider.name || provider.id : "",
       supportsTools: model?.supports_tools === true,
@@ -7813,7 +8269,15 @@ const TARGET_BY_NAME = new Map<string, string>();
         onSelectTab: (tab: AiSettingsTab) => {
           aiSettingsTab.set(tab);
           if (tab === "providers") refreshAiProviders();
-          if (tab === "memory") refreshAiProfile();
+          if (tab === "selection") {
+            refreshAiProviders();
+            refreshAiProcessSettings();
+            refreshAiMemoryEmbedding();
+          }
+          if (tab === "memory") {
+            refreshAiProfile();
+            refreshAiMemoryEmbedding();
+          }
           if (tab === "approvals") refreshAiStanding();
           if (tab === "connectors") refreshAiConnectors();
         },
@@ -7823,6 +8287,7 @@ const TARGET_BY_NAME = new Map<string, string>();
         providerNotice: null,
         onSelectModel: selectAiModel,
         onTestProvider: testAiProvider,
+        onRevealProviderKey: revealAiProviderKey,
         onFetchProviderModels: fetchAiProviderModels,
         onOpenModelPicker: openModelPicker,
     onPickAttachment: pickAiAttachment,
@@ -7833,6 +8298,11 @@ const TARGET_BY_NAME = new Map<string, string>();
         onRefreshProviders: refreshAiProviders,
         // 一页两态：枚举进详情（真页面跳转）。
         onOpenProviderDetail: openAiProviderDetail,
+        processSettings: aiProcessSettings() ?? undefined,
+        processSettingsBusy: aiProcessSettingsBusy(),
+        processSettingsError: aiProcessSettingsError(),
+        processSettingsNotice: null,
+        onSaveProcessSettings: saveAiProcessSettings,
         memories: aiMemories() ?? undefined,
         memoriesError: aiMemoriesError(),
         memoryBusy: aiMemoryBusy(),
@@ -7858,6 +8328,16 @@ const TARGET_BY_NAME = new Map<string, string>();
         reflectResult: aiReflectResult(),
         reflectError: aiReflectError(),
         onRunReflect: runAiReflect,
+        memoryEmbedding: aiMemoryEmbedding() ?? undefined,
+        memoryEmbeddingBusy: aiMemoryEmbeddingBusy(),
+        memoryEmbeddingError: aiMemoryEmbeddingError(),
+        memoryEmbeddingNotice: null,
+        onSaveMemoryEmbedding: saveAiMemoryEmbedding,
+        onLoadLocalMemoryEmbedding: loadLocalAiMemoryEmbedding,
+        onImportLocalMemoryEmbedding: importLocalAiMemoryEmbedding,
+        onTestMemoryEmbedding: testAiMemoryEmbedding,
+        onRebuildMemoryEmbeddings: rebuildAiMemoryEmbeddings,
+        onRefreshMemoryEmbedding: refreshAiMemoryEmbedding,
         standing: aiStanding() ?? undefined,
         standingError: aiStandingError(),
         standingBusy: aiStandingBusy(),
@@ -7939,15 +8419,7 @@ const TARGET_BY_NAME = new Map<string, string>();
         // 桌面端计划在左二栏，主内容不重复渲染（否则读屏会读到两份）。
         planInSidebar: state().page === "timer" && !narrow(),
         onOpenPlan: openPlanSheet,
-        onImmersive: () => {
-          if ((timerSnapshot() ?? state().timer).status !== "idle") {
-            immersiveLevel.set(1);
-          }
-        },
-        onCollapse: () => navigate("agenda"),
         onOpenAgenda: () => navigate("agenda"),
-        soundOn: timerSoundOn(),
-        onToggleSound: toggleTimerSound,
         // 环内说明与相位提示跟着计时状态走；今日账跟着真实记录走（不是演示种子）。
         caption: demo.timerCaption(snap, preview),
         hint: demo.timerHint(snap, pauseElapsedMs()),
@@ -8433,6 +8905,7 @@ demo.demoCollectionProps(
       origin: state().sessionOrigin,
       advice: state().sessionAdvice,
       library: sessionLibraryInput().view,
+      cue: sessionCue(),
       dispatch: dispatchSession,
       onMinimize: leaveSession,
       onFinish: finishSessionAndSave,
@@ -8453,7 +8926,9 @@ demo.demoCollectionProps(
 
   /** 沉浸浮层：盖在壳之上；自选动作与训练中走同一个容器。 */
   const sessionOverlay = () =>
-    sessionMounted() ? <SessionPage view={sessionView} opacity={overlayMorphOpacity} /> : null;
+    sessionMounted() ? (
+      <SessionPage view={sessionView} opacity={overlayMorphOpacity} clipPath={overlayMorphClip} />
+    ) : null;
 
   /**
    * 跑步浮层：与 `sessionView` 同理，`computed` 保证每秒 GPS/心率 tick
@@ -8534,7 +9009,9 @@ demo.demoCollectionProps(
   }));
 
   const runOverlay = () =>
-    runMounted() ? <RunPage view={runView} opacity={overlayMorphOpacity} /> : null;
+    runMounted() ? (
+      <RunPage view={runView} opacity={overlayMorphOpacity} clipPath={overlayMorphClip} />
+    ) : null;
 
   const openFocusPage = () => {
     if (state().page === "timer") {
@@ -8972,6 +9449,9 @@ demo.demoCollectionProps(
         toolbar={demo.demoToolbarInput(
           {
             ...state(),
+            // 标题栏动作（专注模式 / 收起 / 跳过 / 重置）跟着权威计时快照走，
+            // 不能读演示态的初始 timer。
+            timer: timerSnapshot() ?? state().timer,
             pane: hasListPane(state().page) ? state().pane : "content",
             agendaView: agendaViewFor(state(), narrow()),
           },
@@ -8998,6 +9478,19 @@ demo.demoCollectionProps(
               connected: doc.account !== null,
               syncing: timetableSyncing(),
             };
+          })(),
+          timerSoundOn(),
+          (() => {
+            const page = state().page;
+            if (page !== "ai" && page !== "ai-history") return undefined;
+            chatRuntimeVersion();
+            const chatId = chatRuntime.chatPageConversationId;
+            const chatTitle = chatId === null ? undefined : chatRuntime.getTitle(chatId).trim() || "对话";
+            return {
+              mode: chatId !== null ? "chat" : page === "ai-history" ? "history" : "home",
+              chatTitle,
+              hasBoundConversation: chatRuntime.boundConversationId !== null,
+            } as const;
           })(),
         )}
         list={demo.demoList(
@@ -9155,6 +9648,8 @@ demo.demoCollectionProps(
           selection: currentDockSelection(),
           onSelectionChange: handleDockSelectionChange,
           onManageConfigs: () => openAiSettings("providers"),
+          onSaveModelConfig: saveAiProviderModelSetting,
+          onRemoveModelConfig: removeAiProviderModelSetting,
           onNotify: (message: string) => showToast(message, "info", 2600),
           focusRequestToken: composerFocusToken(),
         }}
@@ -9241,13 +9736,33 @@ demo.demoCollectionProps(
               open={aiModelPickerOpen()}
               narrow={narrow()}
               view={aiProviders() ?? undefined}
+              reasoningEffort={currentDockSelection().reasoning_effort}
               error={aiModelError()}
               busy={aiModelBusy()}
               onSelectModel={selectAiModel}
+              onSelectEffort={selectAiReasoningEffort}
               onManage={() => openAiSettings("providers")}
               onRefresh={refreshAiProviders}
               onClose={() => aiModelPickerOpen.set(false)}
             />
+            {(() => {
+              chatRuntimeVersion();
+              const chatId = chatRuntime.chatPageConversationId;
+              const open = aiBranchDialogOpen() && chatId !== null;
+              return (
+                <BranchTreeDialog
+                  open={open}
+                  narrow={narrow()}
+                  nodes={chatId === null ? [] : chatRuntime.getNodes(chatId)}
+                  activeNodeId={chatId === null ? null : chatRuntime.getActiveNodeId(chatId)}
+                  isGenerating={chatId !== null && chatRuntime.isGenerating(chatId)}
+                  onActivate={(nodeId) => {
+                    if (chatId !== null) return chatRuntime.activateNode(chatId, nodeId);
+                  }}
+                  onClose={() => aiBranchDialogOpen.set(false)}
+                />
+              );
+            })()}
             <MessageFlightLayer />
           </View>
         }
@@ -9271,7 +9786,13 @@ demo.demoCollectionProps(
             }}
             testID="shell-page-content"
             class="flex-col"
-            style={{ flex: 1, minWidth: 0, minHeight: 0, opacity: pageContentOpacity() }}
+            style={{
+              flex: 1,
+              minWidth: 0,
+              minHeight: 0,
+              opacity: pageContentOpacity(),
+              clipPath: pageContentClip() ?? "none",
+            }}
           >
             {children()}
           </View>
@@ -9290,6 +9811,7 @@ demo.demoCollectionProps(
           error={runDetailError()}
           narrow={narrow()}
           opacity={overlayMorphOpacity}
+          clipPath={overlayMorphClip}
           onClose={() => {
             runDetail.set(null);
             runDetailPoints.set([]);
@@ -9319,6 +9841,34 @@ demo.demoCollectionProps(
       )}
       {courseOverlay()}
       {agendaSheetOverlay}
+      <AlertDialog
+        open={agendaDeleteConfirm() !== null}
+        narrow={narrow()}
+        title={agendaDeleteConfirm()?.proposal === true ? "忽略这条建议？" : "删除这条日程？"}
+        message={`「${agendaDeleteConfirm()?.title ?? ""}」${
+          agendaDeleteConfirm()?.proposal === true ? "将不再出现在日程里。" : "删除后无法恢复。"
+        }`}
+        testID="agenda-delete-dialog"
+        onDismiss={() => agendaDeleteConfirm.set(null)}
+        actions={[
+          {
+            id: "cancel",
+            label: "取消",
+            tone: "default",
+            onPress: () => agendaDeleteConfirm.set(null),
+          },
+          {
+            id: "confirm",
+            label: agendaDeleteConfirm()?.proposal === true ? "忽略" : "删除",
+            tone: "danger",
+            onPress: () => {
+              const target = agendaDeleteConfirm();
+              agendaDeleteConfirm.set(null);
+              if (target !== null) void performDeleteAgendaItem(target.itemId, target.proposal);
+            },
+          },
+        ]}
+      />
       {timetableSheetsOverlay}
       {appToastOverlay()}
       {focusImmersiveOverlay()}

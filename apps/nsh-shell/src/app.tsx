@@ -20,7 +20,8 @@ import {
   largeTitleCollapseProgress,
 } from "./shell/mobile/index.ts";
 import { hideSyncWhenCramped, resolveShell } from "./shell/registry.ts";
-import { glassCaptureActive } from "./lib/glassCapture";
+import { shellGlassCaptureActive } from "./lib/glassCapture";
+import { glassRefracts } from "./lib/glassRuntime";
 import { HistPanel, Inspector } from "./components/Panels";
 import { buildToolbarView } from "./toolbar";
 import type { ToolbarInput } from "./toolbar";
@@ -382,7 +383,7 @@ export function AppShell(props: AppShellProps) {
         bottomInset={contentBottomInset()}
         composerInset={aiContentBottomInset()}
         floatingTaskVisible={showFloatingTask()}
-        captureGlass={glassCaptureActive()}
+        captureGlass={shellGlassCaptureActive() && glassRefracts()}
         onAction={props.actions.onToolbarAction}
         onSegment={props.actions.onToolbarSegment}
         onSearchChange={props.actions.onSearchChange}
@@ -476,7 +477,8 @@ export function AppShell(props: AppShellProps) {
               <View class="flex-col" style={{ flexGrow: 1, minWidth: 0, minHeight: 0 }}>
                 {/* 列表屏的顶栏同样是悬浮键，列表从它下面滚过时需要同一层渐隐。 */}
                 <NarrowTopEdge />
-                {glassCaptureActive() ? (
+                {/* 采图 provider 只在有折射 consumer 的高档挂载：低/中档不白做逐帧同步截帧回读。 */}
+                {shellGlassCaptureActive() && glassRefracts() ? (
                   <GlassCaptureProvider
                     testID="glass-capture-top-list"
                     style={{
@@ -526,16 +528,19 @@ export function AppShell(props: AppShellProps) {
         Android 窄屏：底部外壳（AI 输入条、底部周期/课表条、悬浮任务胶囊、Tab Bar、
         主屏键）共用的透明采图提供者。同为 zIndex 6，DOM 排在 AiDock 与底部条之前
         = 画在底部渐隐（z5）之后、所有底部玻璃面之下；键盘抬起时跟着上移。
+        高度紧贴最顶一颗底部壳控件上方留 6pt 余量（`GlassSurface` 折射溢出为 0），
+        避免向上越界盖住页内悬浮控件（如日程浏览模式的时间跳转器 `TextureView`）而
+        触发 `Backdrop.requiresHardwareView` 退回慢速 `HardwareRenderer`。
         docs/performance.md §17。
       */}
-      {glassCaptureActive() ? (
+      {shellGlassCaptureActive() && glassRefracts() ? (
         <GlassCaptureProvider
           testID="glass-capture-bottom"
           style={{
             left: 0,
             right: 0,
             bottom: keyboardLift(),
-            height: bottomStackHeight() + homeBarSlot() + 48,
+            height: bottomStackHeight() + homeBarSlot() + (showFloatingTask() ? 14 : 6),
             zIndex: 6,
           }}
         />

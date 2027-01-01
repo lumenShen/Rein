@@ -3,18 +3,16 @@
 // 从 `TimetableSheets.tsx` 拆出。`DetailRow` 只被本文件使用。
 
 import { Scroll, Text, View, effect, signal } from "nsh";
-import { Sheet } from "nsh/base";
-import { Icon } from "../../../components/Icon";
 import {
   ISO_WEEKDAY_SHORT,
   examCountdown,
   type TimetableCourseSession,
   type TimetableExam,
 } from "../../../lib/timetable";
-import { homeBarSlot } from "../../../lib/systemBars";
-import { focusRing, METRICS, palette } from "../../../theme";
-import { sheetGrabberStyle } from "../../../ui/surfaces";
-import { IosBadge, IosButton, IosListGroup, IosListRow } from "../../../ui/ios27";
+import { METRICS, palette } from "../../../theme";
+import { AppleButton } from "../../../ui/controls";
+import { IosBadge, IosListGroup, IosListRow, SheetFooter } from "../../../ui/ios27";
+import { FloatingSheet } from "../../../components/FloatingSheet";
 import { TIMETABLE_MONO_FONT, courseSwatch } from "../palette";
 
 export interface TimetableDetailSheetProps {
@@ -63,164 +61,124 @@ export function TimetableDetailSheet(props: TimetableDetailSheetProps) {
   });
 
   return (
-    <Sheet
+    <FloatingSheet
       open={isOpen()}
-      side={props.narrow() ? "bottom" : "right"}
-      detents={props.narrow() ? [{ fraction: 0.72 }, "large"] : undefined}
-      closeOnSwipe={props.narrow()}
-      grabber={props.narrow()}
-      grabberStyle={props.narrow() ? sheetGrabberStyle() : undefined}
+      narrow={props.narrow()}
+      detent={props.narrow() ? "large" : undefined}
+      fill={props.narrow()}
+      desktopMaxWidth={METRICS.sheetWidth}
+      title={props.course() ? "课程详情" : "考试详情"}
+      accessibilityLabel={props.course() ? "课程详情" : "考试详情"}
+      onClose={props.onClose}
       footer={
         isOpen() ? (
-          <View
-            class="flex-row items-center"
-            style={{
-              gap: 8,
-              paddingLeft: 16,
-              paddingRight: 16,
-              paddingTop: 10,
-              paddingBottom: props.narrow() ? homeBarSlot() + 12 : 16,
-              borderTopWidth: 0.5,
-              borderTopColor: c().separator,
-              backgroundColor: c().panelBg,
-            }}
-          >
-            <IosButton
-              label="在日程中查看 ↗"
-              accessibilityLabel={props.course() ? "在日程页查看课程" : "在日程页查看考试"}
-              size="medium"
-              variant="bordered"
-              grow
-              onPress={props.onOpenAgenda}
-              style={{ height: 38, borderRadius: 19 }}
-            />
-            <If when={props.course()?.source === "manual" || props.exam()?.source === "manual"}>
-              <IosButton
-                label={confirmDel() ? "确认删除" : "删除"}
-                accessibilityLabel={
-                  props.course()
-                    ? confirmDel()
-                      ? "确认删除课程"
-                      : "删除课程"
-                    : confirmDel()
-                      ? "确认删除考试"
-                      : "删除考试"
-                }
-                size="medium"
-                variant={confirmDel() ? "borderedProminent" : "bordered"}
-                role="destructive"
-                onPress={() => {
-                  if (confirmDel()) {
-                    confirmDel.set(false);
-                    const course = props.course();
-                    const exam = props.exam();
-                    if (course) props.onDeleteCourse(course.id);
-                    else if (exam) props.onDeleteExam(exam.id);
-                  } else {
-                    confirmDel.set(true);
-                  }
-                }}
-                style={{ height: 38, borderRadius: 19 }}
+          <SheetFooter narrow={props.narrow()}>
+            <View class="flex-row items-center" style={{ gap: 8 }}>
+              <AppleButton
+                narrow={props.narrow()}
+                label="在日程中查看 ↗"
+                accessibilityLabel={props.course() ? "在日程页查看课程" : "在日程页查看考试"}
+                size="regular"
+                tone="default"
+                grow
+                onPress={props.onOpenAgenda}
               />
-            </If>
-          </View>
+              <If when={props.course()?.source === "manual" || props.exam()?.source === "manual"}>
+                <AppleButton
+                  narrow={props.narrow()}
+                  label={confirmDel() ? "确认删除" : "删除"}
+                  accessibilityLabel={
+                    props.course()
+                      ? confirmDel()
+                        ? "确认删除课程"
+                        : "删除课程"
+                      : confirmDel()
+                        ? "确认删除考试"
+                        : "删除考试"
+                  }
+                  size="regular"
+                  tone={confirmDel() ? "dangerSolid" : "danger"}
+                  grow
+                  onPress={() => {
+                    if (confirmDel()) {
+                      confirmDel.set(false);
+                      const course = props.course();
+                      const exam = props.exam();
+                      if (course) props.onDeleteCourse(course.id);
+                      else if (exam) props.onDeleteExam(exam.id);
+                    } else {
+                      confirmDel.set(true);
+                    }
+                  }}
+                />
+              </If>
+            </View>
+          </SheetFooter>
         ) : undefined
       }
-      accessibilityLabel={props.course() ? "课程详情" : "考试详情"}
-      onOpenChange={({ open }) => {
-        if (!open) props.onClose();
-      }}
-      popupStyle={{
-        backgroundColor: c().sheetBg,
-        ...(props.narrow()
-          ? {
-              borderTopLeftRadius: METRICS.sheetRadius,
-              borderTopRightRadius: METRICS.sheetRadius,
-            }
-          : { width: METRICS.sheetWidth }),
-      }}
-      backdropStyle={{ backgroundColor: c().sheetScrim }}
     >
-      <View
-        class="flex-col"
-        style={{
-          flex: 1,
-          minHeight: 0,
-          paddingTop: props.narrow() ? 0 : 52,
-        }}
-      >
+      <View class="flex-col" style={{ flexGrow: 1, flexShrink: 1, minHeight: 0 }}>
         <If when={props.course()}>
           {(course) => {
             const swatch = () => courseSwatch(course().colorIndex);
             const venue = () =>
               [course().campus, course().building, course().room].filter(Boolean).join(" · ") || "地点待定";
             return (
-              <View class="flex-col" style={{ flex: 1, minHeight: 0 }}>
+              <View class="flex-col" style={{ flexGrow: 1, flexShrink: 1, minHeight: 0 }}>
                 <View
-                  class="flex-row items-start justify-between"
+                  class="flex-col"
                   style={{
                     paddingLeft: 18,
                     paddingRight: 16,
                     paddingTop: props.narrow() ? 8 : 16,
                     paddingBottom: 12,
-                    gap: 10,
+                    gap: 4,
                     borderBottomWidth: 0.5,
                     borderBottomColor: c().separator,
                     flexShrink: 0,
                   }}
                 >
-                  <View class="flex-col" style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                    <View class="flex-row items-center" style={{ gap: 8 }}>
+                  <View class="flex-row items-center" style={{ gap: 8 }}>
+                    <View
+                      style={{
+                        width: 10,
+                        height: 10,
+                        borderRadius: 5,
+                        backgroundColor: swatch().stripe,
+                        flexShrink: 0,
+                      }}
+                    />
+                    <Text style={{ color: c().label1, fontSize: 16, fontWeight: 600 }}>
+                      {course().courseName}
+                    </Text>
+                  </View>
+                  <View class="flex-row items-center" style={{ gap: 6, flexWrap: "wrap" }}>
+                    {course().credits !== undefined ? (
                       <View
                         style={{
-                          width: 10,
-                          height: 10,
+                          paddingLeft: 7,
+                          paddingRight: 7,
+                          paddingTop: 1,
+                          paddingBottom: 1,
                           borderRadius: 5,
-                          backgroundColor: swatch().stripe,
-                          flexShrink: 0,
+                          backgroundColor: swatch().bg,
                         }}
-                      />
-                      <Text style={{ color: c().label1, fontSize: 16, fontWeight: 600 }}>
-                        {course().courseName}
-                      </Text>
-                    </View>
-                    <View class="flex-row items-center" style={{ gap: 6, flexWrap: "wrap" }}>
-                      {course().credits !== undefined ? (
-                        <View
-                          style={{
-                            paddingLeft: 7,
-                            paddingRight: 7,
-                            paddingTop: 1,
-                            paddingBottom: 1,
-                            borderRadius: 5,
-                            backgroundColor: swatch().bg,
-                          }}
-                        >
-                          <Text style={{ color: swatch().meta, fontSize: 11, fontWeight: 600 }}>
-                            {`${course().credits} 学分`}
-                          </Text>
-                        </View>
-                      ) : null}
-                      {course().courseProperty ? (
-                        <Text style={{ color: c().label2, fontSize: 11.5 }}>{course().courseProperty}</Text>
-                      ) : null}
-                      {course().examCategory ? (
-                        <Text style={{ color: c().label2, fontSize: 11.5 }}>{course().examCategory}</Text>
-                      ) : null}
-                    </View>
-                  </View>
-                  <View hitSlop={8} focusVisibleStyle={focusRing()}
-                    role="button"
-                    accessibilityLabel="关闭课程详情"
-                    onPress={props.onClose}
-                    class="items-center justify-center"
-                    style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: c().fill3 }}
-                  >
-                    <Icon name="x" size={14} color={c().label2} />
+                      >
+                        <Text style={{ color: swatch().meta, fontSize: 11, fontWeight: 600 }}>
+                          {`${course().credits} 学分`}
+                        </Text>
+                      </View>
+                    ) : null}
+                    {course().courseProperty ? (
+                      <Text style={{ color: c().label2, fontSize: 11.5 }}>{course().courseProperty}</Text>
+                    ) : null}
+                    {course().examCategory ? (
+                      <Text style={{ color: c().label2, fontSize: 11.5 }}>{course().examCategory}</Text>
+                    ) : null}
                   </View>
                 </View>
 
-                <Scroll class="flex-1" style={{ flex: 1, minHeight: 0 }}>
+                <Scroll style={{ flexGrow: 1, flexShrink: 1, minHeight: 0 }}>
                   <View class="flex-col" style={{ padding: 16, gap: 12 }}>
                     <IosListGroup narrow={props.narrow()}>
                       <DetailRow
@@ -267,45 +225,34 @@ export function TimetableDetailSheet(props: TimetableDetailSheetProps) {
                     ? ("neutral" as const)
                     : ("accent" as const);
             return (
-              <View class="flex-col" style={{ flex: 1, minHeight: 0 }}>
+              <View class="flex-col" style={{ flexGrow: 1, flexShrink: 1, minHeight: 0 }}>
                 <View
-                  class="flex-row items-start justify-between"
+                  class="flex-col"
                   style={{
                     paddingLeft: 18,
                     paddingRight: 16,
                     paddingTop: props.narrow() ? 8 : 16,
                     paddingBottom: 12,
-                    gap: 10,
+                    gap: 4,
                     borderBottomWidth: 0.5,
                     borderBottomColor: c().separator,
                     flexShrink: 0,
                   }}
                 >
-                  <View class="flex-col" style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                    <Text style={{ color: c().label1, fontSize: 16, fontWeight: 600 }}>
-                      {exam().courseName}
-                    </Text>
-                    <View class="flex-row items-center" style={{ gap: 6 }}>
-                      <IosBadge
-                        label={`${exam().examKind} · ${cd().label}`}
-                        variant="soft"
-                        size="compact"
-                        tone={badgeTone()}
-                      />
-                    </View>
-                  </View>
-                  <View hitSlop={8} focusVisibleStyle={focusRing()}
-                    role="button"
-                    accessibilityLabel="关闭考试详情"
-                    onPress={props.onClose}
-                    class="items-center justify-center"
-                    style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: c().fill3 }}
-                  >
-                    <Icon name="x" size={14} color={c().label2} />
+                  <Text style={{ color: c().label1, fontSize: 16, fontWeight: 600 }}>
+                    {exam().courseName}
+                  </Text>
+                  <View class="flex-row items-center" style={{ gap: 6 }}>
+                    <IosBadge
+                      label={`${exam().examKind} · ${cd().label}`}
+                      variant="soft"
+                      size="compact"
+                      tone={badgeTone()}
+                    />
                   </View>
                 </View>
 
-                <Scroll class="flex-1" style={{ flex: 1, minHeight: 0 }}>
+                <Scroll style={{ flexGrow: 1, flexShrink: 1, minHeight: 0 }}>
                   <View class="flex-col" style={{ padding: 16, gap: 12 }}>
                     <IosListGroup narrow={props.narrow()}>
                       <DetailRow label="考试日期" value={exam().date} mono />
@@ -325,7 +272,7 @@ export function TimetableDetailSheet(props: TimetableDetailSheetProps) {
           }}
         </If>
       </View>
-    </Sheet>
+    </FloatingSheet>
   );
 }
 

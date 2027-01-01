@@ -593,7 +593,9 @@ export function AiDock(props: AiDockProps): JSX.Element {
             const h = event.bounds.size.height;
             props.onDockHeight?.(narrow() ? h : h + 42);
           }}
-          onPress={expanded() ? undefined : focusEditor}
+          // 整个输入条（含展开态的文字行留白）都可点击聚焦：旧版只在收起态挂 onPress，
+          // 展开后点到编辑区 padding / 行间空隙时既不会聚焦也不会有任何反馈，像输入框坏了。
+          onPress={focusEditor}
           class="flex-col"
           style={{
             width: "100%",
@@ -819,6 +821,8 @@ export function AiDock(props: AiDockProps): JSX.Element {
                     if (props.view.onManageConfigs) props.view.onManageConfigs();
                     else props.onOpenModelPicker();
                   }}
+                  onSaveModelConfig={props.view.onSaveModelConfig}
+                  onRemoveModelConfig={props.view.onRemoveModelConfig}
                   onOpenChange={(open) => modelSelectorOpen.set(open)}
                 />
               </If>

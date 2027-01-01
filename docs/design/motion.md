@@ -155,7 +155,8 @@ nsh test tests/glass-visual.test.tsx --target windows   # 真窗口：按「更�
 
 - **纯令牌 / 纯函数**：`src/ui/motionTokens.ts`（不 import `nsh`，由
   `node --test tests/component-motion.test.mjs` 直接断言）：
-  `EASE` / `DURATION`（UI 过渡 ≤ 300ms，入场与退场都用强 ease-out，禁止 ease-in）、
+  `EASE` / `DURATION`（常规 UI 过渡 ≤ 300ms，入场与退场用快起缓收曲线、禁止 ease-in；
+  托举容器整页展开例外给到 400ms，用更平缓的 `EASE.glide`）、
   `SPRING`（`snappy` / `gentle` / `drawer` / `elastic`）、`PRESS_PRESETS`（button / icon / row / segment）、
   `TOGGLE_LENS`、`STAGGER`（步长 36ms、封顶 8 项）、`REVEAL_PRESETS`。
 - **NSH 运行时**：`src/lib/componentMotionRuntime.ts`，统一把 `reduceMotion()` 实时接进每个原语：
@@ -194,13 +195,25 @@ nsh test tests/ios27-components-ui.test.tsx     # iOS 27 组件交互与 Toast /
 
 - **`crossfade`（A、B 完全没有共享元素）**：A → B 内容走错峰交叉淡化，同时一枚**托举容器外框**
   从 A 的外框连续滑向并形变为 B 的外框，垫在视觉底部「托举」画面，让人眼以为底框本来就是同一个：
-  - `t=0` 时外框精确落在 A 的矩形和圆角上，底色为 A 的表面色；A 的内容在 `outWindow`（前 34% 进度）内
-    用 `EASE.out` 快速淡出（到 commit 点时已低于 8% 不透明度，切走 A 毫无跳变）。
-  - `onCommit`（组件预设第 64ms、页面预设第 72ms）触发调用方切换路由 / 挂载 B；B 的非共享内容在
-    `inWindow`（24%→84%）内渐入。托举壳自身的底色在**同一个 `inWindow` 同步溶解**（`surfaceAlpha`
-    与 `inOpacity` 互补），这样不透明壳子不会盖住底下的 B。
-  - 结束时（280ms）外框精确等于目标矩形、半径等于目标圆角、阴影抛物线归零，B 已是不透明度 1，
+  - `t=0` 时外框精确落在 A 的矩形和圆角上，底色为 A 的表面色；A 的内容在 `outWindow`（前 30% 进度）内
+    用与几何相同的平缓曲线 `EASE.glide` 淡出（到 commit 点时已低于 8% 不透明度，切走 A 毫无跳变）。
+  - `onCommit`（组件预设第 104ms、页面预设第 112ms）触发调用方切换路由 / 挂载 B；**B 的内容保持
+    不透明，被容器当前圆角矩形裁切露出**：壳内容包装层 / 浮层根节点应用原生
+    `clipPath: inset(top right bottom left round radius)`（`containerClipPath(f.rect, box, f.radius)`），
+    裁切窗口随 `f.rect` 逐帧扩张；托举壳自身的底色在 `inWindow`（组件 22%→86%、页面 24%→88%）内
+    同步溶解（`surfaceAlpha` 由 1→0），像揭幕一样把底下不透明的 B 露出来——**不再整屏淡入透明度**，
+    避免「透明全屏闪现」的割裂感。commit 时还会重新量新页内容盒并 `retarget` 托举壳，让裁切与落点
+    对齐新页真实内容区（不同页壳大标题/内边距顶部不同）。
+  - 为什么用 `clipPath` 而不是给内容套 `overflow:hidden` 的动态尺寸盒子：逐帧改内容盒子的宽高/位置
+    会触发整页重排（文字重测、输入焦点与滚动位置抖动）；`clipPath` 是纯绘制与命中裁切，不参与布局，
+    且 NSH 文档明确支持 `inset()` 逐帧变形、只有形状内部才显示并接收点击。
+  - 结束时（400ms）外框精确等于目标内容区矩形、半径归 0、阴影抛物线归零，裁切自然回到铺满，
     整层直接卸载，交接零跳变。
+  - **曲线与时长**：展开用 `EASE.glide = [0.42, 0.12, 0.28, 1]`，时长 **400ms**（大面跨页/全屏展开的
+    例外，收回 220ms），几何与透明度窗口共用：半程约走 75%、80% 时刻仍保留约 2.7% 位移、
+    90% 时刻约 0.6%，把运动平缓分摊到全程。旧版 `EASE.drawer = [0.32, 0.72, 0, 1]` + `EASE.out`
+    透明度在前 1/3 就冲到 90% 以上，观感是「已经到终点了还在等卸载」，因此只保留 `EASE.drawer`
+    令牌给别处，容器预设改用 `EASE.glide`。
 - **`shared`（有共享元素，如头像 / 图标 / 封面）**：同样由托举容器从源外框展开到目标外框
   （可以是组件卡，也可以是整页 `targetRadius: 0`），同时一枚共享元素**幽灵框**从 `sourceSharedRect`
   飞到 `targetSharedRect` 并插值圆角，盖在托举壳之上、共享内容只画一份不分裂。幽灵框终点与目标真实
@@ -215,11 +228,14 @@ nsh test tests/ios27-components-ui.test.tsx     # iOS 27 组件交互与 Toast /
   同一套做法）放在 `position: "fixed"` 的独立浮层里只重算这一枚外框，**不挤压兄弟节点布局**，且可以
   用 `clock` + `runFor` 在无头测试里精确断言中间帧几何。
 - **文件分工**：
-  - `src/ui/containerMotionTokens.ts`（纯函数，无 `nsh`）：`CONTAINER_PRESETS`（component 280ms /
-    page 280ms / exit 200ms，收回快于展开）、`CONTAINER_LIFT`（阴影抬升）、`computeContainerFrame`、
+  - `src/ui/containerMotionTokens.ts`（纯函数，无 `nsh`）：`CONTAINER_PRESETS`（component 400ms /
+    page 400ms / exit 220ms，收回快于展开）、`CONTAINER_LIFT`（阴影抬升）、`computeContainerFrame`、
     `cubicBezierAt`、`mixSurfaceColor`、`lerpRect`。
+  - `src/ui/containerClip.ts`（纯函数，无 `nsh`）：`containerClipInsets` / `containerClipPath`——
+    把容器当前矩形换算成相对内容盒子的 `inset(... round ...)`；四边夹紧、圆角夹到可见短边一半，
+    完全露出时返回 `undefined`（写 `"none"`），非法输入安全回退。
   - `src/lib/containerMotionRuntime.ts`：`createContainerTransition()`（`run` / `retarget` / `cancel` /
-    `active` / `frame` / `outOpacity` / `inOpacity`）与 `measureMotionRect(ref)`。
+    `active` / `committed` / `frame` / `outOpacity` / `inOpacity`）与 `measureMotionRect(ref)`。
   - `src/components/ContainerTransitionLayer.tsx`：可直接放进根 JSX 的叠加层，`position: "fixed"`、
     `pointerEvents: "none"`（永不遮挡底层点击）、`accessibilityElementsHidden`。
 - **可打断与防竞态**：
@@ -228,8 +244,8 @@ nsh test tests/ios27-components-ui.test.tsx     # iOS 27 组件交互与 Toast /
   - `retarget({ targetRect, targetSharedRect })` 给「commit 后 B 才布局完成」的场景用：在 B 的 `onLayout`
     或 `measure()` 里把真实目标矩形喂回来，外框从**当前插值位置**用剩余时长平滑改道，当前位置不跳、
     `inOpacity` 进度不重播。
-- **减弱动态效果**：不显示移动托举外框（`containerOpacity = 0`）、不显示共享元素幽灵框，只播 140ms
-  原地透明度交叉淡化，且 `onCommit` 立即执行。
+- **减弱动态效果**：不显示移动托举外框（`containerOpacity = 0`）、不做裁切、不显示共享元素幽灵框，
+  只播 140ms 原地透明度交叉淡化（`outOpacity` / `inOpacity` 退回主导），且 `onCommit` 立即执行。
 
 ### 最小用法
 
@@ -266,13 +282,15 @@ nsh test tests/container-motion-ui.test.tsx   # 无头手动时钟：中间帧�
 `<ContainerTransitionLayer controller={containerMorph} />` 挂在根浮层里；壳主内容区
 （`testID="shell-page-content"`）透明度绑 `pageContentOpacity()`：
 
-- **路由页过渡（crossfade）**：commit 前旧页按 `outOpacity` 淡出，commit 后路由切换、新页按
-  `inOpacity` 淡入；目标矩形取内容区可见矩形（夹到视口底部，不按滚动内容整列拉出去）。
+- **路由页过渡（crossfade + 容器裁切）**：commit 前旧页按 `outOpacity` 淡出；commit 后路由切换，
+  新页保持不透明，由 `pageContentClip()` 裁进托举容器当前圆角矩形露出（壳底色同步溶解），
+  同时重量新页内容盒并 `retarget` 对齐落点（目标矩形夹到视口底部，不按滚动内容整列拉出去）。
   - 运动主页「本周运动」卡片右上「统计」/ 窄屏工具栏 `fitness:stats` / 宽屏左二栏「历史统计」行
     → `/fitness-stats`。
   - 运动主页快捷格「全部记录」/ 宽屏左二栏「全部记录」行 → `/fitness-all`。
-- **全屏浮层过渡（crossfade）**：commit 时挂载浮层，浮层根节点用 `opacity` prop 绑
-  `overlayMorphOpacity`（`inOpacity`），壳内容保持淡出在下面；收尾后壳透明度回到 1。
+- **全屏浮层过渡（crossfade + 容器裁切）**：commit 时挂载浮层，浮层根节点绑 `clipPath={overlayMorphClip}`
+  （相对整窗盒子的 `inset` 裁切）并保持不透明，随容器展开从圆角形状里露出；`clipPath` 归 none 后
+  露出的就是完整浮层。减弱动态效果下才退回 `opacity={overlayMorphOpacity}` 原地淡入。
   - 快捷格「开始训练」/ 左二栏「力量训练」/ 工具栏 `fitness:start` → `SessionPage` 自选动作
     （`SessionPage` 的 `origin` 缩放仍保留给课程卡 / 记录卡播放键，两条路互不重叠）。
   - 快捷格「去跑步」/ 左二栏「户外跑步」/ 工具栏 `fitness:run` → `RunPage`。
@@ -282,5 +300,10 @@ nsh test tests/container-motion-ui.test.tsx   # 无头手动时钟：中间帧�
   量被点元素；工具栏由 `Toolbar`（桌面 `DesktopToolbarButton`）与 `MobileNavBar`
   （`GlassSurface` 新增 `nodeRef`）按下时量；左二栏由 `ListPane` 行按下时量；量不到就退回即时操作。
 - **回归守门**：`tests/fitness-morph-ui.test.tsx`（真实 `App.tsx` + 手动时钟逐帧断言容器从卡片 /
-  快捷格展开、commit 切页、浮层淡入、减弱动态效果与工具栏入口）与
-  `tests/container-motion-ui.test.tsx`（运行时原语级）。
+  快捷格展开、commit 切页、裁切期间内容保持不透明、减弱动态效果与工具栏入口）、
+  `tests/container-motion-ui.test.tsx`（运行时原语级 + `container-clip-fixture.tsx` 验证 NSH
+  `clipPath` 真实命中裁切）与 `tests/container-motion.test.mjs`（纯裁切几何 / 接线守门）。
+- **性能**：`tests/fitness-morph-perf.test.tsx` 用 `app.workCounts()` 守住确定性预算——飞行期间每帧
+  约 8 ops / 7–12 layouts / 24 mountItems、**0 次文字重测**；页面挂载帧的成本与减弱动态效果即时切页
+  一致（约 1250 ops / 594 layouts / 50 textMeasures），说明动画本身没有触发整页重排。实测明细见
+  [`performance.md`](../performance.md) §19。

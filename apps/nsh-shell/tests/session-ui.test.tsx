@@ -56,6 +56,27 @@ test("沉浸模式：动作库选动作 → 状态板 / 编辑页 → 完成一�
   const app = await open("../App.tsx", { platform: "windows", width: 390, height: 844 });
   await startPickedSession(app);
 
+  // 更多操作菜单：贴近触发键、固定定位，不挤占底部浮窗高度。
+  const dockPrimaryBefore = app.layout("id:dock-primary");
+  await app.press("id:dock-more");
+  await app.waitFor("id:session-more-menu");
+  await app.wait(280);
+  const moreTrigger = app.layout("id:dock-more");
+  const moreMenu = app.layout("id:session-more-menu");
+  const dockPrimaryAfter = app.layout("id:dock-primary");
+  expect(moreTrigger === null).toBe(false);
+  expect(moreMenu === null).toBe(false);
+  expect(app.texts()).toContain("跳过当前组");
+  expect(app.texts()).toContain("结束训练");
+  // 菜单固定在触发键上方 6pt（规范 gap），且不把底部操作行挤动。
+  expect(moreTrigger!.y - (moreMenu!.y + moreMenu!.height)).toBeGreaterThanOrEqual(4);
+  expect(moreTrigger!.y - (moreMenu!.y + moreMenu!.height)).toBeLessThanOrEqual(10);
+  expect(dockPrimaryAfter!.y).toBe(dockPrimaryBefore!.y);
+  expect(dockPrimaryAfter!.height).toBe(dockPrimaryBefore!.height);
+  // 点遮罩收起，不改训练状态。
+  await app.press("id:session-more-menu-backdrop", { position: { x: 4, y: 4 } });
+  await app.waitUntil(() => app.layout("id:session-more-menu") === null);
+
   // 顶栏三块 + 底部三层浮窗。
   const opened = app.texts();
   expect(opened).toContain("收起");
@@ -97,11 +118,27 @@ test("沉浸模式：动作库选动作 → 状态板 / 编辑页 → 完成一�
   await app.press("id:edit-card-0");
   await app.waitFor("text:新增一组");
 
-  // 三点菜单：标记热身组。
+  // 三点菜单：标记热身组。菜单固定在触发键旁、不撑高卡片；先验证几何与关闭，再选动作。
+  const cardBefore = app.layout("id:edit-card-0");
   await app.press("id:edit-set-more-0-0");
   await app.waitFor("text:标记为热身组");
+  await app.waitFor("id:edit-set-menu");
+  await app.wait(280);
+  const setTrigger = app.layout("id:edit-set-more-0-0");
+  const setMenu = app.layout("id:edit-set-menu");
+  const cardAfter = app.layout("id:edit-card-0");
+  expect(setTrigger === null).toBe(false);
+  expect(setMenu === null).toBe(false);
+  expect(cardAfter!.height).toBe(cardBefore!.height);
+  const setGap =
+    setMenu!.y >= setTrigger!.y + setTrigger!.height
+      ? setMenu!.y - (setTrigger!.y + setTrigger!.height)
+      : setTrigger!.y - (setMenu!.y + setMenu!.height);
+  expect(setGap).toBeGreaterThanOrEqual(4);
+  expect(setGap).toBeLessThanOrEqual(10);
   await app.press("id:edit-kind-warmup-0-0");
   await app.waitFor("text:热身组");
+  await app.waitUntil(() => app.layout("id:edit-set-menu") === null);
 
   // 新增一组：这张卡片从 4 组变 5 组。
   await app.press("id:edit-add-set-0");
@@ -194,4 +231,47 @@ test("编辑页：长按拎起动作卡片后上下拖动可以改顺序", async
 
   const after = order();
   expect(after.second).toBeLessThan(after.first);
+});
+
+test("沉浸模式：计时条情绪底色随状态切换，休息结束弹出全屏提示且不挡操作", async () => {
+  const app = await open("../App.tsx", { platform: "windows", width: 390, height: 844 });
+  await startPickedSession(app);
+
+  // 准备开做：计时条底色是「准备」蓝。
+  const prepareTint = app.viewStyle("id:stage-timer-tint")?.backgroundColor ?? null;
+  expect(prepareTint).not.toBeNull();
+
+  // 立即开始 → 做组：底色换成「做组」橙。
+  await app.press("id:dock-primary");
+  await app.waitFor("text:完成本组");
+  const workTint = app.viewStyle("id:stage-timer-tint")?.backgroundColor ?? null;
+  expect(workTint).not.toBeNull();
+  expect(workTint).not.toBe(prepareTint);
+
+  // 完成本组 → 组间休息：底色换成「休息」青绿。
+  await app.press("id:dock-primary");
+  await app.waitFor("text:跳过休息");
+  const restTint = app.viewStyle("id:stage-timer-tint")?.backgroundColor ?? null;
+  expect(restTint).not.toBeNull();
+  expect(restTint).not.toBe(workTint);
+
+  // 跳过休息 → 进入下一组准备：全屏提示「下一组」+ 动作名 + 第几组 + 处方。
+  await app.press("id:dock-primary");
+  await app.waitFor("id:session-cue");
+  expect(app.texts()).toContain("下一组");
+  expect(app.texts()).toContain("第 2 / 4 组 · 10 秒后开始");
+  expect(app.texts()).toContain("8 次");
+
+  // 提示层 pointerEvents: none：下面的「立即开始」仍可按，按下后提示立刻收起。
+  await app.press("id:dock-primary");
+  await app.waitFor("text:完成本组");
+  await app.waitUntil(() => app.layout("id:session-cue") === null, { timeout: 3000 });
+
+  // 再触发一次（自然/手动都是同一入口），这次不操作，等它自动退场。
+  await app.press("id:dock-primary");
+  await app.waitFor("text:跳过休息");
+  await app.press("id:dock-primary");
+  await app.waitFor("id:session-cue");
+  expect(app.texts()).toContain("第 3 / 4 组 · 10 秒后开始");
+  await app.waitUntil(() => app.layout("id:session-cue") === null, { timeout: 4000 });
 });

@@ -71,6 +71,16 @@ function buildParts(): readonly LibraryPart[] {
 /** 部位 → 肌群两级索引（模块加载时建一次）。 */
 export const LIBRARY_PARTS: readonly LibraryPart[] = buildParts();
 
+/** 左栏顶部的「全部」分类：不按部位收窄，方便用户一次浏览整个动作库。 */
+export const LIBRARY_ALL_PART_ID = "all";
+
+export const LIBRARY_ALL_PART: LibraryPart = {
+  id: LIBRARY_ALL_PART_ID,
+  label: "全部",
+  count: EXERCISE_LIBRARY.length,
+  muscles: [],
+};
+
 export interface LibraryFilter {
   readonly part: string;
   /** 肌群（`target`）；null = 这个部位的全部 */
@@ -125,6 +135,12 @@ export function filterLibrary(filter: LibraryFilter): readonly LibraryExercise[]
       }
     }
     return hits;
+  }
+  if (filter.part === LIBRARY_ALL_PART_ID) {
+    if (filter.muscle === null) {
+      return EXERCISE_LIBRARY;
+    }
+    return EXERCISE_LIBRARY.filter((entry) => entry.target === filter.muscle);
   }
   return EXERCISE_LIBRARY.filter(
     (entry) =>

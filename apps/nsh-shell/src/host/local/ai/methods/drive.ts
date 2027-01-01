@@ -12,7 +12,7 @@ import { resolveActiveProvider } from "../model.ts";
 import { uuid } from "../../model.ts";
 import type { ActiveLocalRun, StepRecord } from "../shared.ts";
 import { localEnabledTools } from "../../../../lib/connectors.ts";
-import { renderRecallBlock, selectPreinjectMemories } from "../../../../lib/memorySelect.ts";
+import { renderRecallBlock } from "../../../../lib/memorySelect.ts";
 
 export interface DriveMethods {
   pushEvent(run: ActiveLocalRun, kind: string, payload: unknown): void ;
@@ -146,7 +146,7 @@ export const driveMethods = {
     const now = this.nowMs();
     // 画像完整注入；长期记忆改为两阶段：对话前选择性预注入（保守提醒块附加到当前用户消息），
     // 对话中由模型按需调用免审批的 `search_memory` 走宽松 Top-K 查漏补缺。
-    const recallHits = selectPreinjectMemories(snapshot.memories, prompt);
+    const recallHits = await this.preinjectMemoriesForPrompt(snapshot, prompt);
     const recallBlock = renderRecallBlock(recallHits);
     const enabledTools = localEnabledTools(snapshot.connectors);
     const systemPrompt = buildSystemPrompt(now, snapshot.profile, enabledTools);
